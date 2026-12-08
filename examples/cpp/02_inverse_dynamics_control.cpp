@@ -13,7 +13,7 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 05_inverse_dynamics_control [--robot panda] [--seconds 6] [--payload 1.0] "
+            "Usage: 02_inverse_dynamics_control [--robot panda] [--seconds 6] [--payload 1.0] "
             "[--kp 400]\n"
             "       [--dt 0.001] [--viewer]");
         const std::string name = args.robot({ "panda" });
@@ -81,6 +81,7 @@ int main(int argc, char** argv)
                     e[i] = q_ref(t, i) - run.q[i];
                     ed[i] = v_ref(t, i) - run.v[i];
                 }
+                // --8<-- [start:control_step]
                 if (r == 0) {
                     for (int i = 0; i < nv; ++i) {
                         a_cmd[i] = a_ref(t, i) + kp * e[i] + kd * ed[i];
@@ -108,6 +109,7 @@ int main(int argc, char** argv)
                 load[carrier].force
                     = poses[carrier].rotation.inverse().act(model.gravity() * payload);
                 step_dynamics(model, plant_workspace, run.q, run.v, run.tau, dt, load.data());
+                // --8<-- [end:control_step]
 
                 error_norm[r] = norm(e);
                 if (t > 1.0) { // after the initial transient

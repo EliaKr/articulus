@@ -31,6 +31,7 @@ q_start = np.stack([arti.random_configuration(model, seed=i) for i in range(N)])
 report = Report()
 
 
+# --8<-- [start:zero_copy]
 def run_steps(state, device, contiguous=True, out=False):
     """`args.steps` semi-implicit Euler steps of a damped arm, outside autograd. `state` is one (N, 2 nv)
     tensor holding q and v side by side, the way a simulator might keep them."""
@@ -49,6 +50,7 @@ def run_steps(state, device, contiguous=True, out=False):
             v += dt * a                                # in place, into q's and v's own memory
             q += dt * v                                # revolute and prismatic joints: integrate is a sum
     return torch.cat([q, v], dim=1)
+# --8<-- [end:zero_copy]
 
 
 def seconds(work, device):
@@ -63,7 +65,9 @@ def seconds(work, device):
     return (time.perf_counter() - start) / (args.repetitions * args.steps)
 
 
-state = torch.cat([torch.tensor(q_start), torch.zeros(N, nv, dtype=torch.float64)], dim=1)
+rng = np.random.default_rng(7)
+v_start = rng.uniform(-0.5, 0.5, size=(N, nv))
+state = torch.cat([torch.tensor(q_start), torch.tensor(v_start, dtype=torch.float64)], dim=1)
 
 # ---- On the CPU ------------------------------------------------------------------------------------------------
 print(f"{args.robot}: {N} robots, {args.steps} steps per run")

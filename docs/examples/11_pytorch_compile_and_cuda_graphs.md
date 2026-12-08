@@ -2,88 +2,60 @@
 
 [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/11_pytorch_compile_and_cuda_graphs.py){ .md-button }
 
-PyTorch only: prints a message and exits 0 if PyTorch is not installed, or if there is no CUDA build or device
-for either Articulus or PyTorch. Demonstrates both `at.cuda_graph` (rollout + BPTT capture) and
-`torch.compile(..., fullgraph=True)` (zero graph breaks).
+**Robot:** Unitree Go2 (`go2`, floating base, `float32`, $n_q = 19$, $n_v = 18$)
 
-## The big picture
+Eliminate Python interpreter and CUDA kernel-launch overhead for multi-step GPU rollouts and backpropagation through time on a floating-base Unitree Go2 (`float32`), using **`at.cuda_graph`** and **`torch.compile(..., fullgraph=True)`**.
 
-Example 17 showed that `articulus.torch`'s CUDA path keeps every call on the device. That does
-not make a loop of calls cheap: on the GPU, a rollout of a few robots costs what *launching* its
-kernels costs, not what running them does. Every step pays PyTorch's dispatch, the autograd
-bookkeeping and one launch per small kernel (the PD law, the SE(3) exponential and product, the
-dynamics) on the host, while the GPU waits. `at.cuda_graph` records the whole loop once as a CUDA
-graph; replaying it launches every kernel again with none of that host work.
+![GPU rollout latency and speedup of at.cuda_graph vs eager PyTorch CUDA](../assets/examples/11_cuda_graph_speedup-light.svg#only-light)
+![GPU rollout latency and speedup of at.cuda_graph vs eager PyTorch CUDA](../assets/examples/11_cuda_graph_speedup-dark.svg#only-dark)
 
-The example builds a floating-base Go2 batch in float32 (what learning pipelines run), captures
-three functions, checks each against the same code run eagerly, and times the first both ways.
+## Why host-side overhead dominates small-batch GPU rollouts
 
-## Walkthrough
+For $B = 16\text{–}256$ robots running $T = 100$ timesteps on a GPU, each Articulus CUDA kernel finishes in a few microseconds — often *less* than the 10–30 µs Python + PyTorch dispatcher + CUDA launch latency per step.
 
-**A rollout.** A PD-controlled, semi-implicit-Euler rollout through `at.Configuration`, the base
-integrated on SE(3) with `base @ at.SE3.exp(dt * v[:, :6])`. `at.cuda_graph` takes the function
-and example arguments of the shapes it will be called with -- here an `at.SE3` and three tensors:
+- **`at.cuda_graph(fn, *example_args)`** warms up and captures the entire sequence of GPU kernels (including `at.aba`, `at.rnea`, `at.frame_jacobian`, `at.SE3.exp`, and even `torch.autograd.grad` for a full forward + backward BPTT step!) into a single `torch.cuda.CUDAGraph`. Subsequent calls copy new inputs into the graph's static buffers and replay the entire multi-step rollout with **one** GPU submission.
+- **`torch.compile(fn, fullgraph=True)`** traces Articulus's registered `torch.library` custom ops (`at.step`, `at.Configuration.from_blocks`, `at.SE3.from_value`) into a single FX graph with **zero graph breaks**, fusing surrounding PyTorch elementwise ops (torque clipping, losses, activations) with Inductor.
 
-```python
-graphed = at.cuda_graph(rollout, base, joints, v, target)
-graph_base, graph_joints, graph_v = graphed(base, joints, v, target)
-```
+## Library walkthrough
 
-The capture runs the function three times first (a warm-up, on a side stream, which also builds
-every workspace and cuBLAS handle the calls need), then records one run. A call copies its
-arguments into the graph's own input tensors and replays the recording, so a call with *new*
-arguments -- the second check, with a shifted target -- computes with those, not with the
-capture's.
+### Key types and functions
 
-**A whole BPTT step.** The loss of an open-loop torque sequence over a 20-step rollout and its
-gradient, `torch.autograd.grad` inside the captured function: the backward pass is captured
-along with the forward one, so a whole training step is one graph.
+| API | Role and signature |
+|---|---|
+| `model.to_float32()` | Converts a `float64` URDF model to `float32` so all GPU kernels run in single precision (matching standard RL/BPTT training pipelines). |
+| `at.cuda_graph(fn, *args)` | Captures `fn(*args)` on a dedicated CUDA stream and returns a callable wrapper. Replays accept *new* tensors of the same shape/dtype/device; outputs are static graph buffers (`.clone()` if keeping across replays). |
+| `torch.autograd.grad(loss, u)` inside `at.cuda_graph` | Captures both the forward rollout and the entire analytical VJP backward pass inside one CUDA graph — zero Python between forward and backward! |
+| `at.SE3.from_value(t)` & `at.Configuration.from_blocks(model, base, joints)` | Pure-tensor constructors with no Python-side loops or dynamic control flow, making them 100% compatible with `torch.compile(..., fullgraph=True)`. |
+
+### Capturing a full BPTT step with `at.cuda_graph`
 
 ```python
-def bptt_step(base, joints, v, u):
-    u = u.detach().requires_grad_(True)
-    ...                                   # the rollout, accumulating the loss
-    (grad,) = torch.autograd.grad(loss, u)
-    return loss.detach(), grad
+--8<-- "examples/pytorch/11_pytorch_compile_and_cuda_graphs.py:cuda_graph"
 ```
 
-**RNEA and a frame Jacobian**, and the gradient of a loss on both with respect to the joints,
-in one graph.
+### Compiling a floating-base rollout with `torch.compile(..., fullgraph=True)`
 
-Each of the three is checked against its eager run, and is bit-identical: the graph replays the
-same kernels on the same inputs.
-
-**The timing.** The rollout, eagerly and as a graph. With 16 robots and 100 steps, on an
-RTX 3080:
-
-```text
-16 robots, 100 steps: eager 50.47 ms, graph 19.39 ms (2.6x)
+```python
+--8<-- "examples/pytorch/11_pytorch_compile_and_cuda_graphs.py:compile"
 ```
 
-## What to keep in mind
+## Checks
 
-- The outputs are the graph's own tensors, overwritten by the next call: `.clone()` what must
-  outlive it. `at.cuda_graph` also accepts `at.Configuration` arguments and preserves `requires_grad` on the
-  captured graph's inputs (so `torch.autograd.grad` inside the function can differentiate with respect to
-  them directly), while the graph itself has no autograd connection back to the caller's arguments.
-- The function must launch the same kernels on every call: no data-dependent Python control
-  flow, and no host transfers or synchronizations (`.item()`, `.cpu()`, CPU tensors,
-  `torch.linalg.solve`, which checks for singular matrices on the host -- use
-  `torch.linalg.solve_ex`).
-- A failed capture can leave the CUDA context unusable; fix the function and restart the
-  process.
-- The gain shrinks with the batch: at thousands of robots the kernels themselves dominate, and
-  the graph and eager runs come within a few percent of each other.
+- 100-step floating-base `at.cuda_graph` rollout matches eager execution to $< 10^{-12}$, including when replayed with new target arguments.
+- Full 20-step BPTT gradient (`torch.autograd.grad` inside `at.cuda_graph`) matches eager execution to $< 10^{-12}$.
+- Combined `at.rnea` + `at.frame_jacobian` forward and backward pass inside `at.cuda_graph` matches eager execution to $< 10^{-12}$.
+- `torch.compile(fn, fullgraph=True)` BPTT gradient matches eager execution to $< 10^{-5}$ (gracefully skipped on Python/PyTorch builds without Dynamo support).
+- Prints eager vs CUDA-graph wall-clock timing and speedup factor.
 
 ## Options
 
-`--robots` (batch size, default 16), `--steps` (rollout length, default 100), `--repetitions`.
+- `--robots B` — batch size (default `16`)
+- `--steps T` — rollout length for timing (default `100`)
+- `--repetitions R` — timing repetitions (default `10`)
 
 ## Try it
 
 ```sh
-python examples/pytorch/11_pytorch_compile_and_cuda_graphs.py --robots 1
-python examples/pytorch/11_pytorch_compile_and_cuda_graphs.py --robots 4096
+python examples/pytorch/11_pytorch_compile_and_cuda_graphs.py --robots 16 --steps 100
+python examples/pytorch/11_pytorch_compile_and_cuda_graphs.py --robots 64 --steps 100
 ```
-
-The first shows the largest gain, the second how little is left once the GPU is busy.

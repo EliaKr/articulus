@@ -41,6 +41,17 @@ def main():
     foot_init = [frames[fid][:3, 3].copy() for fid in foot_ids]
     q_stand = q.copy()
 
+    # Exact static-equilibrium feedforward torques tau_eq = g_j - Jc_j^T lam0 (zero initial sag)
+    z0 = np.zeros(nv, dtype=np.float64)
+    g0 = np.asarray(arti.rnea(model, q_stand, z0, z0), dtype=np.float64)
+    Jc = np.vstack([
+        np.asarray(arti.frame_jacobian(model, q_stand, fid, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED))[3:6, :]
+        for fid in foot_ids
+    ])
+    lam0, *_ = np.linalg.lstsq(Jc[:, :6].T, g0[:6], rcond=None)
+    tau_eq = g0[6:] - Jc[:, 6:].T @ lam0
+
+    # --8<-- [start:setup]
     contacts = arti.ContactSet(
         model, [(f, arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED) for f in feet]
     )
@@ -50,6 +61,7 @@ def main():
         else arti.ConstraintSolver.DIRECT
     )
     settings = arti.ConstraintSettings(solver=solver, Kp=100.0, Kd=20.0)
+    # --8<-- [end:setup]
 
     v = np.zeros(nv, dtype=np.float64)
     base_body = model.body_index("base" if args.robot == "go2" else "trunk")
@@ -63,22 +75,25 @@ def main():
         t = step * args.dt
         q_ref = q_stand.copy()
         if t > 0.5:
-            c = 0.12 * (1.0 - np.cos(2.0 * np.pi * 0.5 * (t - 0.5)))
+            c = 0.08 * (1.0 - np.cos(2.0 * np.pi * 0.4 * (t - 0.5)))
             for leg in ("FL", "FR", "RL", "RR"):
                 q_ref[common.coordinate_of(model, f"{leg}_thigh")] += c
                 q_ref[common.coordinate_of(model, f"{leg}_calf")] -= 2.0 * c
         tau = np.zeros(nv, dtype=np.float64)
-        tau[6:] = 60.0 * (q_ref[7:] - q[7:]) - 3.0 * v[6:]
+        tau[6:] = tau_eq + 24.0 * (q_ref[7:] - q[7:]) - 2.2 * v[6:]
 
+        # --8<-- [start:step]
         f_ext = None
-        if 0.9 <= t <= 1.1:
+        if 0.9 <= t <= 1.2:
+            w = float(np.sin(np.pi * (t - 0.9) / 0.3))
             f_ext = np.zeros((model.num_bodies, 6), dtype=np.float64)
-            f_ext[base_body, 3] = 15.0
-            f_ext[base_body, 4] = -10.0
+            f_ext[base_body, 3] = 28.0 * w
+            f_ext[base_body, 4] = -18.0 * w
 
         q, v, lam, _ = arti.constrained_step(
             model, contacts, q, v, tau, args.dt, settings=settings, external_forces=f_ext
         )
+        # --8<-- [end:step]
         min_z = min(min_z, float(q[6]))
 
         if step % 5 == 0:

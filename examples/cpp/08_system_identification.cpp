@@ -1,7 +1,7 @@
 // 08. System identification: recovering joint damping, Coulomb friction, and end-effector payload.
 //
 // Generates noisy trajectory data (q, v, a, tau) on a Panda arm with unknown true joint damping,
-// dry friction, and an unknown payload mass attached to `panda_link7`, then recovers all parameters
+// dry friction, and an unknown payload mass attached to `panda_ee`, then recovers all parameters
 // via Gauss-Newton on the inverse-dynamics residual r_t(theta) = tau_pred(q_t, v_t, a_t; theta) -
 // tau_t.
 #include "common.hpp"
@@ -65,7 +65,7 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 08_system_identification [--samples 120] [--noise 0.02] [--seed 0]");
+            "Usage: 08_system_identification [--samples 200] [--noise 0.02] [--seed 0]");
         const int samples = args.integer("samples", 200);
         const double noise_std = args.number("noise", 0.02);
         const int seed = args.integer("seed", 0);
@@ -134,6 +134,7 @@ int main(int argc, char** argv)
         Vec JTJ(k * k, 0.0), JTr(k, 0.0);
         const auto wall0 = std::chrono::steady_clock::now();
 
+        // --8<-- [start:identify]
         Vec tau_nom(nv, 0.0), J_ee(6 * nv, 0.0);
         const double g_mag = -nominal.gravity().z;
         for (int s = 0; s < samples; ++s) {
@@ -163,6 +164,7 @@ int main(int argc, char** argv)
         }
         Vec theta(k, 0.0);
         const bool ok = solve_spd(JTJ, rhs, k, theta);
+        // --8<-- [end:identify]
         const double elapsed_ms
             = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0)
                   .count();

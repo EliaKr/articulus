@@ -2,115 +2,95 @@
 
 [:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/02_inverse_dynamics_control.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/02_inverse_dynamics_control.py){ .md-button }
 
-## The big picture
+**Robot:** Franka Emika Panda (`panda`, fixed base, $n_q = 8$, $n_v = 8$, unmodelled 1 kg payload on `panda_link7`)
 
-The point of this example is a direct comparison: two controllers chase the same reference on the
-same plant (which carries a payload neither one is told about), one using RNEA inside the control
-loop (computed-torque / inverse-dynamics control) and one a plain model-free joint PD law. Everything
-else — the reference, the gains' critical-damping relationship, the effort saturation, the plant
-simulation — is shared, so the only variable between the two runs is whether the dynamics model is
-used at all.
+Track sinusoidal joint trajectories on a fixed-base Panda arm carrying an unmodelled 1 kg payload on `panda_link7`, comparing **computed-torque (inverse-dynamics) control** via `rnea` against a model-free **plain joint PD** controller under actuator effort saturation.
 
-## Walkthrough
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/02_id_control.mp4" type="video/mp4">
+</video>
 
-A twice-differentiable reference, in closed form so `a_ref` is exact rather than finite-differenced
-— inverse dynamics needs a real acceleration target, not an approximation of one, since RNEA will
-otherwise faithfully produce the torque for the *wrong* acceleration:
+![Computed-torque RNEA vs plain joint PD tracking error](../assets/examples/02_id_vs_pd-light.svg#only-light)
+![Computed-torque RNEA vs plain joint PD tracking error](../assets/examples/02_id_vs_pd-dark.svg#only-dark)
 
-```cpp
-const auto q_ref = [&](double t, int i) { return q0[i] + amplitude(i) * std::sin(omega * t + 0.5 * i); };
-const auto v_ref = [&](double t, int i) { return amplitude(i) * omega * std::cos(omega * t + 0.5 * i); };
-const auto a_ref = [&](double t, int i) {
-    return -amplitude(i) * omega * omega * std::sin(omega * t + 0.5 * i);
-};
-```
+## Mathematical formulation
 
-The plant obeys $\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{\tau}$ (acceleration here is $\dot{\boldsymbol{v}}$, the derivative of the
-generalized velocity `v`, which is what `a_ref`/`a_cmd` are in the code below — not literally
-$\ddot{\boldsymbol{q}}$, since `q` alone doesn't admit a well-defined second time derivative on every joint type).
-If `rnea`'s model of $\boldsymbol{M}$ and $\boldsymbol{h}$ is exact and the commanded torque is exactly
-$\boldsymbol{\tau} = \mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}_{\mathrm{cmd}}) = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}_{\mathrm{cmd}} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, substituting back into
-the plant equation and cancelling $\boldsymbol{M}(\boldsymbol{q})$ (invertible) gives $\dot{\boldsymbol{v}} = \boldsymbol{a}_{\mathrm{cmd}}$ *exactly*,
-regardless of pose — the nonlinear, coupled dynamics disappear completely from the closed loop.
-Choosing $\boldsymbol{a}_{\mathrm{cmd}} = \boldsymbol{a}_{\mathrm{ref}} + k_p \boldsymbol{e} + k_d \dot{\boldsymbol{e}}$ (code: `a_cmd = a_ref + kp*e +
-kd*ed`) then turns $\dot{\boldsymbol{v}} = \boldsymbol{a}_{\mathrm{cmd}}$ into a linear, decoupled error equation
-$\ddot{\boldsymbol{e}} + k_d\dot{\boldsymbol{e}} + k_p \boldsymbol{e} = 0$ per joint — critically damped (no overshoot, fastest non-oscillating
-return to zero error) exactly when $k_d = 2\sqrt{k_p}$, which is why the code below derives `kd` from
-`kp` that way rather than taking it as an independent parameter. So the law has two steps: an
-ordinary PD computes the desired acceleration $\boldsymbol{a}_{\mathrm{cmd}}$, then RNEA turns "this is the
-acceleration I want" into "this is the torque that produces it, given the actual current dynamics":
+The rigid-body equations of motion with an external payload wrench $\boldsymbol{f}_{\text{ext}}$ acting on body $c$ (`panda_link7`) are:
 
-```cpp
-for (int i = 0; i < nv; ++i) {
-    a_cmd[i] = a_ref(t, i) + kp * e[i] + kd * ed[i];
-}
-rnea(model, controller_workspace, run.q.data(), run.v.data(), a_cmd.data(), run.tau.data());
-```
+$$
+\boldsymbol{M}(\boldsymbol{q})\dot{\boldsymbol{v}} + \boldsymbol{C}(\boldsymbol{q}, \boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q}) = \boldsymbol{\tau} + \boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T}\boldsymbol{f}_{\text{ext}}.
+$$
 
-> **`rnea(model, workspace, q, v, a, tau)`** — inverse dynamics: the torque `tau` needed to realize
-> acceleration `a` at state `(q, v)`. Used here as a feedback *element* rather than a one-shot
-> calculation — called fresh every control step with the plant's current `(q, v)` and a
-> feedback-adjusted `a_cmd`, which is what turns a kinematic acceleration target into a dynamically
-> consistent torque command.
+A **computed-torque controller** forms a desired joint acceleration $\boldsymbol{a}_{\text{cmd}}$ from the reference $(\boldsymbol{q}_{\text{ref}}, \boldsymbol{v}_{\text{ref}}, \boldsymbol{a}_{\text{ref}})$ and calls RNEA on the *nominal* model (without knowledge of the payload):
 
-The comparison controller skips RNEA entirely — same gains, same reference, but with `tau` set
-directly from the position/velocity error, with no model of the arm's dynamics at all:
+$$
+\boldsymbol{a}_{\text{cmd}} = \boldsymbol{a}_{\text{ref}} + K_p(\boldsymbol{q}_{\text{ref}} - \boldsymbol{q}) + K_d(\boldsymbol{v}_{\text{ref}} - \boldsymbol{v}), \qquad
+\boldsymbol{\tau} = \operatorname{RNEA}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}_{\text{cmd}}) = \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}_{\text{cmd}} + \boldsymbol{C}(\boldsymbol{q}, \boldsymbol{v})\boldsymbol{v} + \boldsymbol{g}(\boldsymbol{q}).
+$$
 
-```cpp
-for (int i = 0; i < nv; ++i) {
-    run.tau[i] = kp * e[i] + kd * ed[i];
-}
-```
+Choosing $K_d = 2\sqrt{K_p}$ gives critical damping. Substituting $\boldsymbol{\tau}$ into the plant dynamics cancels $\boldsymbol{C}\boldsymbol{v} + \boldsymbol{g}$ and decouples the inertia matrix $\boldsymbol{M}(\boldsymbol{q})$, leaving the closed-loop error dynamics:
 
-Both controllers' torques are clamped to the robot's own effort limits — a sanity bound on the task,
-not part of either control law:
+$$
+\ddot{\boldsymbol{e}} + K_d\dot{\boldsymbol{e}} + K_p\boldsymbol{e} = -\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T}\boldsymbol{f}_{\text{ext}},
+$$
 
-```cpp
-for (int i = 0; i < nv; ++i) {
-    const double limit = model.effort_limits()[i];
-    run.tau[i] = std::clamp(run.tau[i], -limit, limit);
-}
-```
+so each joint behaves like a critically damped second-order oscillator disturbed only by the unmodelled 1 kg payload, whereas plain PD ($\boldsymbol{\tau} = K_p \boldsymbol{e} + K_d \dot{\boldsymbol{e}}$) must fight gravity, Coriolis forces, and inertia coupling through its proportional error alone.
 
-> **`model.effort_limits()`** — the per-coordinate maximum generalized force from the URDF, one entry
-> per `nv` index; used here only as a saturation bound, since neither controller reads it as part of
-> its control law.
+## Library walkthrough
 
-The payload's weight is expressed in the carrier body's *own* frame (what `external_forces` expects)
-and handed to the plant as an external wrench; the controller's `rnea` call above never receives this
-array, which is precisely what makes the payload "unmodelled":
+### Key types and functions
 
-```cpp
-forward_kinematics(model, poses_workspace, run.q.data(), poses.data());
-std::fill(load.begin(), load.end(), SpatialForce<double>());
-load[carrier].force = poses[carrier].rotation.inverse().act(model.gravity() * payload);
-step_dynamics(model, plant_workspace, run.q, run.v, run.tau, dt, load.data());
-```
+| API | Role and signature |
+|---|---|
+| `rnea(model, ws, q, v, a, tau_out)` | Recursive Newton–Euler Algorithm in $O(n)$ time; maps $(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}_{\text{cmd}})$ to joint torques $\boldsymbol{\tau}$. |
+| `model.effort_limits()` | Per-DoF actuator torque limits parsed from URDF `<limit effort="..."/>`, used to clamp commanded torques. |
+| `forward_kinematics(model, ws, q, poses_out)` | Computes every body's world pose ${}^W\boldsymbol{T}_B = ({}^W\boldsymbol{R}_B, {}^W\boldsymbol{p}_B)$. |
+| `SpatialForce<T>` | 6-D spatial wrench `{ moment, force }` expressed in the **body's local frame**. A world gravity force $m\boldsymbol{g}_W$ is rotated into the carrier frame via ${}^W\boldsymbol{R}_c^{\mathsf T}(m\boldsymbol{g}_W)$. |
+| `aba(model, ws, q, v, tau, a_out, f_ext)` | Articulated Body Algorithm (called inside `step_dynamics`); computes forward accelerations $\dot{\boldsymbol{v}}$ including the body-frame external wrench array `f_ext`. |
+| Separate `Workspace<T>` instances | `controller_workspace`, `plant_workspace`, and `poses_workspace` keep the controller and simulator completely decoupled with zero heap allocation per step. |
 
-> **`forward_kinematics(model, workspace, q, body_poses)`** — body poses only (no frames), the
-> minimal call needed here just to get the carrier body's orientation for the world-to-body rotation
-> above. **`step_dynamics(..., external)`** (example helper) forwards its trailing `external` array
-> straight into `aba`, so the plant's dynamics sees the payload while the controller's own `rnea`
-> call, several lines above and with no such array, does not.
+### Control & simulation step
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/02_inverse_dynamics_control.cpp:control_step"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/02_inverse_dynamics_control.py:control_step"
+    ```
+
+Note the frame convention on `f_ext` / `load`: Articulus expects external wrenches in **each body's own local frame** (`[moment (3), force (3)]`). In C++, `poses[carrier].rotation.inverse().act(model.gravity() * payload)` rotates the world force into `panda_link7`; in Python, `pose[:3, :3].T @ (model.gravity * args.payload)` does the same.
+
+## Checks
+
+- Inverse-dynamics RMS tracking error after the 1 s transient stays below $2 \times 10^{-2}\,\text{rad}$ despite the unmodelled 1 kg payload.
+- Plain PD RMS error is at least $5\times$ worse than computed-torque control.
+- Commanded torques stay strictly within `model.effort_limits()` after the initial transient.
 
 ## Options
 
-`--robot panda`, `--seconds`, `--payload` (kg, unknown to the controller), `--kp` (`kd` is set to
-critical damping, `2√kp`), `--dt`, `--viewer`.
+- `--seconds T` — simulation duration (default `6.0`)
+- `--payload M` — unmodelled payload mass in kg on `panda_link7` (default `1.0`)
+- `--kp K` — position gain; $K_d = 2\sqrt{K_p}$ is set automatically (default `400.0`)
+- `--dt DT` — integration step in seconds (default `0.001`)
+- `--viewer` — watch the controlled arm live in the browser
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_02_inverse_dynamics_control --payload 5.0
+    ./build/articulus_example_02_inverse_dynamics_control
+    ./build/articulus_example_02_inverse_dynamics_control --payload 2.0 --viewer
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/02_inverse_dynamics_control.py --payload 5.0
+    python examples/python/02_inverse_dynamics_control.py
+    python examples/python/02_inverse_dynamics_control.py --payload 2.0 --viewer
     ```
-
-A heavier unmodelled payload degrades the inverse-dynamics controller too (RNEA is only as good as
-its model) — a concrete way to see where this architecture's assumptions start to break down.

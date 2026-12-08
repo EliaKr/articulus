@@ -29,13 +29,17 @@ if args.viewer:
         return pose
 
     moving_pose = placement(-1.0)
+    moving_pose[2, 3] = 0.85
     arm_pose = placement(1.0)
+    # --8<-- [start:scene]
     moving_instance = arti.viz.ModelInstance(
         moving.model, moving.urdf_path, collision=args.collision, name=moving.name, pose=moving_pose)
     arm_instance = arti.viz.ModelInstance(
         arm.model, arm.urdf_path, collision=args.collision, name="panda", pose=arm_pose)
+    box_init = placement(0.0, -0.45)
+    box_init[2, 3] = 0.15
     box = arti.viz.SceneObject(
-        "box", kind="box", size=np.array([0.5, 0.5, 0.3]), pose=placement(0.0, -0.45),
+        "box", kind="box", size=np.array([0.5, 0.5, 0.3]), pose=box_init,
         color=np.array([0.9, 0.2, 0.05, 1.0]))
     cylinder_pose = placement(0.0, 0.45)
     cylinder_pose[2, 3] = 0.3
@@ -43,6 +47,7 @@ if args.viewer:
         "cylinder", kind="cylinder", radius=0.16, length=0.6, pose=cylinder_pose,
         color=np.array([0.1, 0.45, 0.95, 1.0]))
     viewer = arti.viz.Viewer([moving_instance, arm_instance], objects=[box, cylinder], port=args.port)
+    # --8<-- [end:scene]
     print(f"Viewer: open {viewer.url} in a browser (waiting up to {args.wait:g} s for a tab to connect)")
     deadline = time.monotonic() + args.wait
     while viewer.connected_clients == 0 and time.monotonic() < deadline:
@@ -61,7 +66,10 @@ worst_arm_violation = 0.0
 last_viewer_time = -1.0
 for step in range(int(args.seconds / dt) + 1):
     t = step * dt
-    moving_v = 0.35 * np.cos(0.7 * t + 0.31 * np.arange(moving.model.nv))
+    idx_m = np.arange(moving.model.nv)
+    amp_m = np.where(idx_m < 6, np.where(idx_m == 5, 0.12, 0.20), 0.35)
+    phase_m = np.where(idx_m < 6, 0.0, 0.31 * idx_m)
+    moving_v = amp_m * np.sin(0.5 * np.pi * t + phase_m)
     arm_v = 0.30 * np.cos(0.8 * t + 0.23 * np.arange(arm.model.nv) + 0.5)
     moving_q = arti.integrate(moving.model, moving_q, moving_v, dt)
     arm_q = arti.integrate(arm.model, arm_q, arm_v, dt)
@@ -76,9 +84,11 @@ for step in range(int(args.seconds / dt) + 1):
         arm_pose = placement(1.0, 0.12 * np.sin(0.6 * t))
         box_pose = placement(0.0, -0.45 + 0.1 * np.sin(0.9 * t))
         box_pose[2, 3] = 0.15
+        # --8<-- [start:update]
         update = arti.viz.Update()
         update.model_pose(1, arm_pose).model(0, moving_q).model(1, arm_q).object_pose(0, box_pose)
         viewer.apply(update)
+        # --8<-- [end:update]
         delay = viewer_start + t - time.monotonic()
         if delay > 0:
             time.sleep(delay)

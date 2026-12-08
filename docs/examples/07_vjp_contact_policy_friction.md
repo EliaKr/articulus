@@ -1,129 +1,181 @@
-# 07. VJP: contact policy learning with friction-cone penalties
+# 07. VJP: Unitree G1 balancing + friction cones
 
 [:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/07_vjp_contact_policy_friction.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/07_vjp_contact_policy_friction.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/07_vjp_contact_policy_friction.py){ .md-button }
 
-Available in C++ (`constrained_step_vjp` + `center_of_mass_vjp`), pure Python/SIMD
-(`articulus.batch.constrained_step_vjp`), and PyTorch (`at.constrained_step` + `at.cuda_graph` with per-robot
-domain randomization via `at.upload_inertias` / `at.upload_gravity`).
+**Robot:** Unitree G1 (`g1`, floating base, $n_q = 30$, $n_v = 29$, 23 actuated joints, 6-D wrench contact at `left_sole`)
 
-## The big picture
+Train a causal closed-loop MLP whole-body controller on a floating-base **Unitree G1** humanoid ($n_q = 30$, $n_v = 29$, $23$ actuated joints) balancing on its **left foot** (6-D `WRENCH` contact at `left_sole` with the right swing leg raised) via reverse-mode BPTT through `constrained_step_vjp`, `center_of_mass_vjp`, and Lie-group `log6` base-orientation error. Crucially, the loss directly differentiates through the **6-D ground-reaction wrench** $\boldsymbol{\lambda}_t = [\boldsymbol{m}_t^{\mathsf T}, \boldsymbol{f}_t^{\mathsf T}]^{\mathsf T} \in \mathbb{R}^6$ to enforce Coulomb friction-cone, non-tensile, and foot-moment constraints. In the 2.4 s rollout below, the zero-bias policy $\pi_{\boldsymbol{\theta}}(\log_{\mathrm{SE}(3)}(\boldsymbol{T}_{b,0}^{-1}\boldsymbol{T}_{b,t}),\,\boldsymbol{q}_{j,t}-\boldsymbol{q}_{j,0},\,\boldsymbol{v}_t)$ reacts causally (no pre-emptive lean) to a lateral torso push followed by a forward-and-downward pull at the left hand palm (orange arrow), coordinating all 23 joints and arm counter-swing to keep the foot force strictly inside the $\mu = 0.25$ friction cone (`0.0%` slip) before settling back to upright equilibrium.
 
-When training a neural policy with many parameters ($k \gg 1$) against a scalar rollout loss, reverse-mode AD (BPTT)
-is the right tool: one backward pass computes the exact gradient with respect to every weight in the network.
-In contact-rich robotics, however, two things commonly break naive differentiable simulators:
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/07_vjp_g1.mp4" type="video/mp4">
+</video>
 
-1. **Missing contact-force gradients:** differentiating only through $(\boldsymbol{q}, \boldsymbol{v})$ ignores how
-   the policy's torques reshape the ground-reaction forces $\boldsymbol{\lambda}_t$, making it impossible to penalize
-   foot slip directly.
-2. **Memory blow-up:** tracing ABA/CRBA through general-purpose AD (or saving dense $n_v \times n_v$ Jacobians at
-   every step) blows up GPU VRAM as $O(T \cdot B \cdot n_v^2)$.
+![Unitree G1 causal push-recovery CoM sway and 6-D wrench friction-cone ablation](../assets/examples/07_vjp_g1_training-light.svg#only-light)
+![Unitree G1 causal push-recovery CoM sway and 6-D wrench friction-cone ablation](../assets/examples/07_vjp_g1_training-dark.svg#only-dark)
 
-Articulus's `at.constrained_step` provides an analytic, **matrix-free VJP** with respect to
-$(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau})$ **and** the contact forces $\boldsymbol{\lambda}_t$ — saving
-only $O(n_v)$ per robot per step. This example trains an MLP torque policy on a floating-base Go2 standing on four
-point contacts, with per-robot domain randomization and a Coulomb friction-cone penalty directly on
-$\boldsymbol{\lambda}_t$.
+## Mathematical formulation
 
-## Walkthrough
+### 1. Static-equilibrium feedforward and constrained-inertia PD
 
-**Per-robot domain randomization.** Every robot $b \in \{0,\dots,B-1\}$ in the workspace gets its own perturbed body
-masses, inertias ($\pm 10\%$), and gravity vector ($\pm 0.2\,\text{m/s}^2$) uploaded directly to the device workspace
-before training:
+Starting from a flat-footed single-leg stance $\boldsymbol{q}_{\text{stand}}$ with the left sole flush at $z = 0$ and the right swing leg raised, we compute the exact static-equilibrium feedforward torques $\boldsymbol{\tau}_{\text{eq}} \in \mathbb{R}^{23}$ by solving the floating-base equilibrium equations:
 
-```python
-ws = at.make_workspace(model, args.batch, device=device)
-at.upload_inertias(ws, mass, com, inertia)
-at.upload_gravity(ws, gravity)
-```
+$$
+\boldsymbol{J}_{c,b}(\boldsymbol{q}_{\text{stand}})^{\mathsf T} \boldsymbol{\lambda}_0 = \boldsymbol{g}_b(\boldsymbol{q}_{\text{stand}}), \qquad
+\boldsymbol{\tau}_{\text{eq}} = \boldsymbol{g}_j(\boldsymbol{q}_{\text{stand}}) - \boldsymbol{J}_{c,j}(\boldsymbol{q}_{\text{stand}})^{\mathsf T} \boldsymbol{\lambda}_0,
+$$
 
-> **`at.upload_inertias` / `at.upload_gravity`** — update per-robot physical parameters inside a workspace without
-> recompiling or copying the model. Every subsequent `at.constrained_step` and `at.center_of_mass` call using
-> `workspace=ws` evaluates both its primal pass and its VJP with each robot's own parameters.
+where $\boldsymbol{g} = \operatorname{RNEA}(\boldsymbol{q}_{\text{stand}}, \boldsymbol{0}, \boldsymbol{0})$ is split into unactuated base rows $b \in [0..5]$ and actuated joint rows $j \in [6..28]$, and $\boldsymbol{J}_c \in \mathbb{R}^{6 \times 29}$ is the `LOCAL_WORLD_ALIGNED` Jacobian of `left_sole`.
 
-**Manifold-aware rollout with a neural torque policy.** Go2 has a floating base (`nq = 19`, `nv = 18`), so its
-configuration is represented as an `at.Configuration` built from a base `SE3` block and a 12-D joint block. At each
-step, the policy observes the joint-angle offset, full spatial + joint velocity `v`, and center-of-mass tracking error
-`target_com[t] - com`, and adds a bounded torque correction on top of a stabilizing PD baseline:
+Because distal humanoid joints (wrists, elbows, shoulders) have orders of magnitude smaller inertia than stance-leg joints, we compute each joint's **constrained effective inertia** from the operational-space-projected inverse mass matrix:
 
-```python
-q_cfg = at.Configuration.from_blocks(model, at.SE3.from_value(q0[:, :7]), q0[:, 7:])
-v = v0
-for t in range(steps):
-    com = at.center_of_mass(model, q_cfg, workspace=ws)
-    com_err = target_com[t] - com
-    _, q_joints = q_cfg.blocks()
-    tau_pd = 35.0 * (q_stand_t[:, 7:] - q_joints) - 2.0 * v[:, 6:]
-    tau_j = tau_pd + policy(q_joints - q_stand_t[:, 7:], v, com_err)
-    tau = torch.cat([zeros_base, tau_j], dim=1)
-    q_cfg, v, lam = at.constrained_step(
-        model, contacts, q_cfg, v, tau, dt, settings=settings, workspace=ws
-    )
-```
+$$
+\boldsymbol{M}_c^{-1} = \boldsymbol{M}^{-1} - \boldsymbol{M}^{-1}\boldsymbol{J}_c^{\mathsf T}\!\left(\boldsymbol{J}_c \boldsymbol{M}^{-1} \boldsymbol{J}_c^{\mathsf T}\right)^{-1}\!\boldsymbol{J}_c \boldsymbol{M}^{-1}, \qquad
+I_{c,j} = \min\!\left(\frac{1}{(\boldsymbol{M}_c^{-1})_{6+j,\,6+j}},\; 1.5\right),
+$$
 
-> **`at.Configuration.from_blocks(model, base, joints)` / `q_cfg.blocks()`** — keeps the floating-base pose on
-> $\mathrm{SE}(3)$ via its 6-D tangent carrier while exposing the 12-D joint angles as an ordinary PyTorch tensor.
-> During `loss.backward()`, Articulus propagates 6-D Lie-algebra cotangents across every step without ever
-> differentiating redundant quaternion coordinates.
+and set critically damped gains $k_{p,j} = 100\,I_{c,j}$, $k_{d,j} = 20\,I_{c,j}$ (with the five stance-leg pitch/roll/knee joints boosted above the inverted-pendulum gravitational stiffness $m g h$). The MLP policy $\pi_{\boldsymbol{\theta}}$ outputs bounded joint-position offsets $\Delta \boldsymbol{q}_j = 0.35\,\tanh(\dots)$ fed into the PD layer:
 
-**Differentiating directly through the Coulomb friction cone.** Each foot's 3-D contact force
-$\boldsymbol{\lambda}_i = (\lambda_{i,x}, \lambda_{i,y}, \lambda_{i,z})$ is unpacked from `lam`, and any tangential
-force exceeding $\mu \max(\lambda_{i,z}, 0)$ is penalized directly in the loss alongside CoM tracking:
+$$
+\boldsymbol{\tau}_{j,t} = \boldsymbol{\tau}_{\text{eq}} + \boldsymbol{k}_p \odot \left(\boldsymbol{q}_{\text{stand},j} + \Delta\boldsymbol{q}_j - \boldsymbol{q}_{j,t}\right) - \boldsymbol{k}_d \odot \boldsymbol{v}_{j,t}.
+$$
 
-```python
-com_next = at.center_of_mass(model, q_cfg, workspace=ws)
-com_loss = com_loss + (com_next - target_com[t]).pow(2).mean()
-lam3 = lam.view(B, -1, 3)
-tang = torch.sqrt(lam3[..., 0] ** 2 + lam3[..., 1] ** 2 + 1e-8)
-norm = lam3[..., 2].clamp(min=0.0)
-excess = torch.relu(tang - mu * norm)
-slip_loss = slip_loss + excess.pow(2).mean()
-```
+### 2. CoM tracking + 6-D wrench friction-cone loss
 
-When `loss.backward()` runs, PyTorch feeds the cotangent $\bar{\boldsymbol{\lambda}}_t$ from `slip_loss` straight into
-`at.constrained_step`'s analytic VJP, which pulls it back through the constrained dynamics solve into `tau`, `q_cfg`,
-`v`, and all earlier time steps — steering the policy to shift body weight and coordinate joint torques so the feet
-stay inside the friction cone.
+Normalize the 6-D foot wrench $\boldsymbol{\lambda}_t = [\boldsymbol{m}_t, \boldsymbol{f}_t]$ in `LOCAL_WORLD_ALIGNED` by body weight $F_0 = m_{\text{total}} g$: $\tilde{\boldsymbol{m}}_t = \boldsymbol{m}_t / (0.15\,F_0)$, $\tilde{\boldsymbol{f}}_t = \boldsymbol{f}_t / F_0$, and let $f_{\text{tan}} = \sqrt{\tilde{f}_{x}^2 + \tilde{f}_{y}^2 + \varepsilon}$ and $f_n = \max(\tilde{f}_z, 0)$. With friction coefficient $\mu = 0.25$ and safety margin $0.72\,\mu$:
 
-**Self-checks.** Before exiting, the script verifies:
+$$
+\mathcal{L} = \frac{1}{T}\sum_{t=0}^{T-1}\left[
+\frac{500}{3}\,\|\boldsymbol{c}(\boldsymbol{q}_{t+1}) - \boldsymbol{c}^\star_t\|_2^2
++ w_{\text{cone}}\left(
+\max(0,\, f_{\text{tan}} - 0.72\mu f_n)^2
++ 2\,\max(0,\, -\tilde{f}_z)^2
++ 0.05\,\|\tilde{\boldsymbol{m}}_t\|_2^2
+\right)
+\right].
+$$
 
-1. **End-to-end BPTT gradient check:** computes the directional derivative $\langle \nabla_\theta L, \boldsymbol{d}\rangle$
-   over a 6-step rollout (with the friction-cone penalty active) and compares it against a central finite difference
-   along a random unit direction $\boldsymbol{d}$ (typically `< 1e-7` relative error in `float64`).
-2. **Policy optimization:** trains the MLP for `--epochs` steps of Adam and verifies that total loss drops by more
-   than 30% (typically `0.0314 -> 0.00076`, cutting foot-slip rate roughly in half while improving CoM tracking).
+At epoch 0 the policy output layer is zero-initialized, so the humanoid starts in static equilibrium ($\text{slip} = 0\%$). As Adam optimizes the CoM sway trajectory, the exact wrench cotangent $\bar{\boldsymbol{\lambda}}_t = \frac{\partial \mathcal{L}}{\partial \boldsymbol{\lambda}_t}$ flows backward through the constrained-step KKT adjoint solve:
+
+$$
+\begin{bmatrix}
+\boldsymbol{M} & -\boldsymbol{J}_c^{\mathsf T} \\
+\boldsymbol{J}_c & \boldsymbol{0}
+\end{bmatrix}
+\begin{bmatrix}
+\boldsymbol{u}_t \\ \boldsymbol{\eta}_t
+\end{bmatrix}
+=
+\begin{bmatrix}
+\Delta t\,\bar{\boldsymbol{v}}_{t+1} + \Delta t^2 \left(\frac{\partial \boldsymbol{q}_{t+1}}{\partial \boldsymbol{v}_{t+1}}\right)^{\!\mathsf T}\bar{\boldsymbol{q}}_{t+1} \\
+\bar{\boldsymbol{\lambda}}_t
+\end{bmatrix},
+$$
+
+pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymbol{\lambda}}_t)$ back to $(\bar{\boldsymbol{q}}_t, \bar{\boldsymbol{v}}_t, \bar{\boldsymbol{\tau}}_t)$ in $O(n)$ without ever forming dense dynamics Jacobians! Without $\bar{\boldsymbol{\lambda}}_t$ ($w_{\text{cone}} = 0$), the policy pushes aggressively on the foot and violates the friction cone; with $w_{\text{cone}} = 40$, it tracks the CoM sway while keeping foot slip at **$0.0\%$**.
+
+## Library walkthrough
+
+### Key types and functions
+
+| API | Role and signature |
+|---|---|
+| `model.add_frame("left_sole", body, SE3)` | Attaches a fixed sole frame at offset $(0.035, 0.0, -0.03)\,\text{m}$ under `left_ankle_roll_link` without modifying the URDF. |
+| `ContactSet` with `ContactKind::Wrench` | Enforces all 6 spatial DOFs of `left_sole` (3 angular moments + 3 linear forces in `LOCAL_WORLD_ALIGNED`). |
+| `ConstraintSettings(DIRECT, Kp=0, Kd=20)` | Velocity-level Baumgarte damping with exact Delassus Cholesky solve. |
+| `VjpWorkspace<T>(model)` | Reusable C++ scratch buffer for reverse-mode constrained dynamics (`constrained_step_vjp`). |
+| `constrained_step_vjp(..., q_next_bar, v_next_bar, lambda_bar, ..., q_bar, v_bar, tau_bar)` | Matrix-free reverse-mode pullback through the KKT saddle-point contact step, accepting exact contact-wrench cotangents `lambda_bar`. |
+| `center_of_mass_vjp(model, ws, q, com_bar, q_bar)` | Analytical reverse-mode pullback of the whole-body center of mass $\boldsymbol{c}(\boldsymbol{q}) \in \mathbb{R}^3$. |
+| `at.upload_inertias` / `at.upload_gravity` | Per-robot domain randomization on GPU/CPU inside the PyTorch batch workspace. |
+
+### G1 single-leg contact setup
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:setup"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/07_vjp_contact_policy_friction.py:setup"
+    ```
+
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:setup"
+    ```
+
+### 6-D wrench friction-cone penalty and cotangent $\bar{\boldsymbol{\lambda}}_t$
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:friction"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/07_vjp_contact_policy_friction.py:friction"
+    ```
+
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:friction"
+    ```
+
+### Constrained-step VJP (C++ / Python) vs autograd (PyTorch)
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:vjp"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/07_vjp_contact_policy_friction.py:vjp"
+    ```
+
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:vjp"
+    ```
+
+## Checks
+
+- Directional BPTT gradient (including the 6-D wrench cotangent $\bar{\boldsymbol{\lambda}}_t$) matches central finite differences with relative error $< 10^{-4}$.
+- Adam reduces total G1 balancing loss by more than $30\%$ in 35 epochs across the domain-randomized batch.
+- Foot friction-cone violation rate stays below $2\%$ (typically $0.0\%$).
 
 ## Options
 
-- `--batch` (default `8`): number of domain-randomized robots trained in parallel.
-- `--threads` (C++ only, default `0` = auto): worker threads across the batch.
-- `--steps` (default `30`): BPTT rollout horizon $T$.
-- `--epochs` (default `25`): Adam optimization steps.
-- `--dt` (default `0.005`): simulation time step [s].
-- `--mu` (default `0.25`): Coulomb friction coefficient $\mu$.
-- `--seed` (default `0`): RNG seed for domain randomization and policy initialization.
-- `--device auto|cpu|cuda` / `--no-cuda-graph` (Python only): execution backend; on CUDA, `at.cuda_graph` captures the BPTT step by default.
+- `--batch B` — number of domain-randomized G1 robots (default `8`)
+- `--threads N` — CPU worker threads (C++ / Python, default `0` = automatic)
+- `--steps T`, `--epochs E`, `--dt DT`, `--mu MU`, `--seed S` — rollout horizon, training epochs, timestep, friction coefficient, RNG seed
+- `--device auto|cpu|cuda`, `--no-cuda-graph` — device selection and `at.cuda_graph` toggle (PyTorch)
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_07_vjp_contact_policy_friction --batch 8 --mu 0.20 --epochs 40
+    ./build/articulus_example_07_vjp_contact_policy_friction --batch 8 --steps 35 --epochs 35
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/07_vjp_contact_policy_friction.py --batch 8 --mu 0.20 --epochs 40
+    python examples/python/07_vjp_contact_policy_friction.py --batch 8 --steps 35 --epochs 35
     ```
 
 === "PyTorch"
 
     ```sh
-    python examples/pytorch/07_vjp_contact_policy_friction.py --batch 8 --mu 0.20 --epochs 40
+    python examples/pytorch/07_vjp_contact_policy_friction.py --batch 8 --steps 35 --epochs 35
     ```
-
-Try lowering `--mu` (slipperier ground) or setting `w_slip = 0.0` in `rollout_loss` to see how directly
-differentiating through $\boldsymbol{\lambda}_t$ changes the learned foot forces. For VRAM and runtime scaling of
-matrix-free VJP vs dense Jacobians and `frax` (JAX AD), see
-[Autodiff memory & JVP vs VJP](../benchmarks/ad_memory.md#vjp-vs-dense-vs-frax).

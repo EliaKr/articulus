@@ -1,170 +1,144 @@
-# 06. JVP: constant-memory Gauss–Newton through contacts
+# 06. JVP: Gauss–Newton through contacts
 
 [:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/06_jvp_gauss_newton_contacts.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/06_jvp_gauss_newton_contacts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/06_jvp_gauss_newton_contacts.py){ .md-button }
 
-Available in C++ (`articulus::TangentGroup<double>` + `constrained_step_jvp`), pure Python/SIMD
-(`articulus.batch.constrained_step_jvp(..., tangent_group=k)`), and PyTorch
-(`torch.autograd.forward_ad` + `at.tangent_group(k)` + `at.cuda_graph`).
+**Robot:** Unitree Go2 (`go2`, floating base, $n_q = 19$, $n_v = 18$, 4 point foot contacts)
 
-## The big picture
+Tune a $k = 30$ parameter standing balance controller (`log_kp`, `log_kd`, `k_base`) on a floating-base Unitree Go2 quadruped with four rigid point foot contacts under randomized lateral pushes using **forward-mode multi-tangent JVP** (`constrained_step_jvp`) and **Levenberg–Marquardt**, with **constant $O(1)$ memory in the rollout horizon $T$**. The 5.0 s rollout below shows Go2 performing three smooth vertical CoM squats while absorbing two opposing lateral torso pushes (orange arrow) with all four foot contact forces (green arrows) staying strictly inside their $\mu = 0.6$ friction cones.
 
-Nonlinear least-squares solvers such as Gauss–Newton and Levenberg–Marquardt (LM) minimize a sum of squared
-residuals over a $T$-step trajectory,
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/06_jvp_go2.mp4" type="video/mp4">
+</video>
+
+![Levenberg–Marquardt balance objective across iterations](../assets/examples/06_jvp_lm-light.svg#only-light)
+![Levenberg–Marquardt balance objective across iterations](../assets/examples/06_jvp_lm-dark.svg#only-dark)
+
+## Mathematical formulation
+
+Let $\boldsymbol{\theta} \in \mathbb{R}^k$ ($k = 2n_j + 6 = 30$) be the controller parameters. At each timestep $t = 0, \dots, T-1$, we define a vector residual $\boldsymbol{r}_t(\boldsymbol{\theta}) \in \mathbb{R}^m$ combining base $\mathrm{SE}(3)$ pose error, base velocity, joint effort, and Coulomb friction-cone excess across the four feet:
 
 $$
-\min_{\boldsymbol{\theta}\in\mathbb{R}^k} \frac{1}{2 B T} \sum_{b=1}^{B}\sum_{t=1}^{T}
-\|\boldsymbol{r}_{b,t}(\boldsymbol{\theta})\|_2^2,
+\boldsymbol{r}_t = \begin{bmatrix}
+5.0\,\log_{\mathrm{SE}(3)}\!\left({}^W\boldsymbol{T}_{b,t+1}^{-1}\,{}^W\boldsymbol{T}_{b,\text{ref}}\right) \\
+0.5\,\boldsymbol{v}_{b,t+1} \\
+0.02\,(\boldsymbol{\tau}_{j,t} - \boldsymbol{\tau}_{\text{eq}}) \\
+0.35\,\max\!\left(\boldsymbol{0},\;\sqrt{\lambda_{f,x}^2 + \lambda_{f,y}^2 + \varepsilon} - \mu \max(\lambda_{f,z}, 0)\right)_{f=1..4}
+\end{bmatrix}, \qquad
+F(\boldsymbol{\theta}) = \frac{1}{2 B T} \sum_{b=1}^{B} \sum_{t=0}^{T-1} \|\boldsymbol{r}_{b,t}(\boldsymbol{\theta})\|_2^2.
 $$
 
-and need the Gauss–Newton normal equations
+Instead of storing an autograd tape over $T$ steps (which scales as $O(T)$ in memory), **forward-mode AD** pushes all $k$ parameter tangent directions $\dot{\boldsymbol{\theta}}_1, \dots, \dot{\boldsymbol{\theta}}_k = \boldsymbol{e}_1, \dots, \boldsymbol{e}_k$ forward simultaneously through the implicit KKT contact system:
 
 $$
-\boldsymbol{J}^{\mathsf T}\boldsymbol{J}
-= \frac{1}{B T}\sum_{b,t}\boldsymbol{J}_{b,t}^{\mathsf T}\boldsymbol{J}_{b,t},
-\qquad
-\boldsymbol{J}^{\mathsf T}\boldsymbol{r}
-= \frac{1}{B T}\sum_{b,t}\boldsymbol{J}_{b,t}^{\mathsf T}\boldsymbol{r}_{b,t},
+\begin{bmatrix}
+\boldsymbol{M} & -\boldsymbol{J}_c^{\mathsf T} \\
+\boldsymbol{J}_c & \boldsymbol{0}
+\end{bmatrix}
+\begin{bmatrix}
+\delta\dot{\boldsymbol{v}}^{(d)} \\
+\delta\boldsymbol{\lambda}^{(d)}
+\end{bmatrix}
+=
+\begin{bmatrix}
+\delta\boldsymbol{\tau}^{(d)} - \delta\boldsymbol{h}^{(d)} + \delta(\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda})^{(d)} \\
+-\delta(\dot{\boldsymbol{J}}_c\boldsymbol{v})^{(d)} - K_d\,\delta(\boldsymbol{J}_c\boldsymbol{v})^{(d)} - K_p\,\delta\boldsymbol{e}_c^{(d)}
+\end{bmatrix}, \qquad d = 1, \dots, k.
 $$
 
-where $\boldsymbol{J}_{b,t} = \partial\boldsymbol{r}_{b,t}/\partial\boldsymbol{\theta} \in \mathbb{R}^{m \times k}$.
+Because the KKT matrix on the left-hand side depends only on the primal state $(\boldsymbol{q}_t, \boldsymbol{v}_t)$, **all $k$ tangents share a single Delassus / PV-OSIM factorization per robot per step** via `TangentGroup` / `tangent_group=k` / `at.tangent_group(k)`!
 
-With reverse-mode AD (BPTT), computing $\boldsymbol{J}$ requires storing the entire $T$-step rollout tape (VRAM grows
-linearly with $T$) and running $m$ separate backward passes per step (or forming per-step dense Jacobians).
-With **forward-mode AD (JVP)**, we instead push $k$ parameter tangents alongside the simulation inside
-`torch.no_grad()` and accumulate $\boldsymbol{J}^{\mathsf T}\boldsymbol{J}$ and $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$
-**on the fly** at every step — **zero autograd tape** and **constant GPU memory regardless of horizon length $T$**.
+From the per-step residual Jacobian $\boldsymbol{J}_{b,t} = \frac{\partial \boldsymbol{r}_{b,t}}{\partial \boldsymbol{\theta}} \in \mathbb{R}^{m \times k}$, we accumulate the Gauss–Newton normal equations **on the fly** and immediately discard $(\boldsymbol{r}_{b,t}, \boldsymbol{J}_{b,t})$:
 
-This example puts that to work on a floating-base Go2 quadruped standing on four point contacts under randomized
-lateral base pushes, tuning $k = 30$ feedback gains (`log_kp`, `log_kd`, and base posture feedback) with
-Levenberg–Marquardt.
+$$
+\boldsymbol{H} = \frac{1}{B T} \sum_{b,t} \boldsymbol{J}_{b,t}^{\mathsf T} \boldsymbol{J}_{b,t}, \qquad
+\boldsymbol{g} = \frac{1}{B T} \sum_{b,t} \boldsymbol{J}_{b,t}^{\mathsf T} \boldsymbol{r}_{b,t}, \qquad
+\left(\boldsymbol{H} + \gamma\left(\operatorname{diag}(\boldsymbol{H}) + \boldsymbol{I}_k\right)\right)\Delta\boldsymbol{\theta} = -\boldsymbol{g}.
+$$
 
-## Walkthrough
+Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly on CUDA across a $4\times$ longer horizon!).
 
-**The setup.** Load Go2 with a floating base (`nq = 19`, `nv = 18`, 12 actuated joints) and attach four point contacts
-at the feet in `LOCAL_WORLD_ALIGNED` coordinates. `ConstraintSettings(solver=DIRECT, Kp=100, Kd=20)` solves the
-constrained dynamics directly with Baumgarte stabilization, and a single workspace of size `B` is allocated once:
+## Library walkthrough
 
-```python
-robot = common.load_robot("go2", free_floating_base=True)
-model = robot.model
-feet = ["FL_foot", "FR_foot", "RL_foot", "RR_foot"]
-contacts = arti.ContactSet(
-    model, [(f, arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED) for f in feet]
-)
-settings = arti.ConstraintSettings(solver=arti.ConstraintSolver.DIRECT, Kp=100.0, Kd=20.0)
-ws = at.make_workspace(model, args.batch, device=device)
-```
+### Key types and functions
 
-> **`at.make_workspace(model, batch_size, device=device)`** — pre-allocates reusable dynamics scratch buffers for
-> `B` robots. Crucially, even when we propagate `k` tangents per robot (`B * k` rows), the workspace stays size `B`
-> because `at.tangent_group(k)` shares robot `b`'s primal factorization across all `k` of its tangents.
+| API | Role and signature |
+|---|---|
+| `JvpWorkspace<T>(model)` | Reusable C++ scratch buffer for forward-mode contact and dynamics JVPs (`constrained_step_jvp`, `aba_jvp`, `rnea_jvp`). |
+| `TangentGroup<T>(k, dq, dv, dtau)` | Packages $k$ tangent directions stored contiguously as `(k, nv)` so `constrained_step_jvp` performs **one** primal pass + contact factorization and solves all $k$ tangent right-hand sides together. |
+| `SE3<T>::log_jvp` / `arti.manifold.se3_log6_jvp` | Exact analytical JVP of $\log_{\mathrm{SE}(3)}(\boldsymbol{T}_2^{-1}\boldsymbol{T}_1)$ on the Lie group. |
+| `arti.batch.constrained_step_jvp(..., tangent_group=k)` | Pure-Python SIMD batch JVP taking primals `(B, nq/nv)` and grouped tangents `(B*k, nv)`, returning the 7-tuple `(q_next, v_next, lam, dq_next, dv_next, dlam, info)`. |
+| `at.tangent_group(k)` | PyTorch context manager paired with `torch.autograd.forward_ad.dual_level()`. Inside `with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):`, every `at.constrained_step` call automatically shares one primal factorization across each group of $k$ dual rows. |
+| `at.cuda_graph(jvp_fn, params)` | Captures the entire $T$-step multi-tangent JVP rollout into a single CUDA graph on GPU so each Levenberg–Marquardt iteration replays with zero Python or kernel-launch overhead. |
 
-**Sharing one contact factorization across all $k$ tangents.** To evaluate the full $m \times k$ residual Jacobian
-in a single forward sweep, we repeat each robot's primal state $k$ times (`repeat_interleave(k, dim=0)`) so that
-robot $b$'s $k$ tangent copies sit contiguously at rows $b k, \dots, b k + k - 1$, and seed row $b k + j$ with the
-$j$-th unit parameter vector $\boldsymbol{e}_j$:
+### Multi-tangent contact JVP
 
-```python
-q0_g = q0.repeat_interleave(k, dim=0)
-v0_g = v0.repeat_interleave(k, dim=0)
-base_ref_g = at.SE3.from_value(base_ref.value.repeat_interleave(k, dim=0))
-p_primal = params.unsqueeze(0).repeat(B * k, 1)
-p_tangent = torch.eye(k, device=device, dtype=dtype).repeat(B, 1)
+=== "C++"
 
-with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):
-    q_d = at.Configuration.from_blocks(
-        model,
-        at.SE3.from_value(q0_g[:, :7]),
-        fwad.make_dual(q0_g[:, 7:], torch.zeros(B * k, nj, device=device, dtype=dtype)),
-    )
-    v_d = fwad.make_dual(v0_g, torch.zeros(B * k, nv, device=device, dtype=dtype))
-    p_d = fwad.make_dual(p_primal, p_tangent)
-```
+    ```cpp
+    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:jvp_step"
+    ```
 
-> **`at.tangent_group(k)`** — tells Articulus's CUDA forward-mode ops (`at.constrained_step`, `at.log6`, etc.) that
-> every consecutive block of `k` rows shares the same primal state and contact factorization. Instead of factoring
-> the articulated inertia and contact Delassus matrix `B * k` times, Articulus factors them **`B` times** and runs
-> `k` lightweight tangent sweeps against the shared factorization.
+=== "Python"
 
-**Differentiating through contacts and accumulating on the fly.** At each time step, the feedback law reads the
-floating-base pose error on $\mathrm{SE}(3)$ via `at.log6(base_ref_g, base_pose)`, computes joint torques `tau_d`,
-and advances the constrained system with `at.constrained_step`. Notice that `lam_d` (the 12-D contact-force vector
-for the four feet) is itself a dual tensor — its tangent $\dot{\boldsymbol{\lambda}}_t$ is computed analytically
-from the converged contact solve without finite differences or unrolling an inner solver:
+    ```python
+    --8<-- "examples/python/06_jvp_gauss_newton_contacts.py:jvp_step"
+    ```
 
-```python
-f_t = f_ext[t].repeat_interleave(k, dim=0)
-q_d, v_d, lam_d = at.constrained_step(
-    model, contacts, q_d, v_d, tau_d, dt, settings=settings,
-    external_forces=f_t, workspace=ws)
+=== "PyTorch"
 
-r_d = step_residual(q_d, v_d, tau_d, lam_d, base_ref_g)
-r_all, dr_all = fwad.unpack_dual(r_d)
-m = r_all.shape[1]
-r = r_all.view(B, k, m)[:, 0, :]       # (B, m)
-dr = dr_all.view(B, k, m)              # (B, k, m)
-total_cost += 0.5 * float((r * r).sum().item()) * scale
-JTJ += torch.einsum("bkm,bjm->kj", dr, dr) * scale
-JTr += torch.einsum("bkm,bm->k", dr, r) * scale
-```
+    ```python
+    --8<-- "examples/pytorch/06_jvp_gauss_newton_contacts.py:jvp_step"
+    ```
 
-Because the loop runs inside `torch.no_grad()`, PyTorch builds **no reverse-mode graph** and frees each step's
-intermediates as soon as `JTJ` and `JTr` are updated. The step residual `r_d` combines:
+### Levenberg–Marquardt update
 
-- floating-base $\mathrm{SE}(3)$ posture error `at.log6(ref_base, base_pose)` (6-D),
-- base spatial velocity `v[:, :6]` (6-D),
-- joint torque effort `tau[:, 6:]` (12-D), and
-- Coulomb friction-cone excess $\max(0, \|\boldsymbol{\lambda}_{xy}\|_2 - \mu \max(\lambda_z, 0))$ per foot (4-D).
+=== "C++"
 
-**Levenberg–Marquardt update.** Once the sweep finishes, one $k \times k$ linear solve computes the damped
-Gauss–Newton step:
+    ```cpp
+    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:lm_step"
+    ```
 
-```python
-step = torch.linalg.solve(JTJ + damping * (torch.diag(torch.diag(JTJ)) + eye), -JTr)
-cand = params + step
-```
+=== "Python"
 
-If the candidate lowers the rollout cost, it is accepted and `damping` shrinks; otherwise `damping` grows and the
-step is retried.
+    ```python
+    --8<-- "examples/python/06_jvp_gauss_newton_contacts.py:lm_step"
+    ```
 
-**Self-checks.** The script verifies three properties before exiting:
+=== "PyTorch"
 
-1. **Gradient accuracy:** checks $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ against central finite differences on a
-   10-step rollout (typically `< 1e-8` relative error in `float64`).
-2. **Convergence:** confirms LM reduces the rollout objective by more than 25% (typically ~75% in 8 iterations,
-   cutting peak foot slip from ~50% down to ~9%).
-3. **Constant VRAM across horizon length (CUDA):** runs the JVP sweep at horizon $T$ and $4T$ and asserts that peak
-   allocated GPU memory changes by less than 1.25× (typically ~1.06×, vs ~4× for reverse-mode BPTT).
+    ```python
+    --8<-- "examples/pytorch/06_jvp_gauss_newton_contacts.py:lm_step"
+    ```
+
+## Checks
+
+- Forward-mode gradient $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ matches central finite differences with relative error $< 10^{-4}$.
+- Levenberg–Marquardt reduces the multi-robot balance objective by more than $25\%$ in 8 iterations.
+- On CUDA (PyTorch), verifies constant peak VRAM across a $4\times$ longer horizon (`ratio < 1.25x`).
 
 ## Options
 
-- `--batch` (default `8`): number of parallel robots with distinct randomized lateral pushes.
-- `--threads` (C++ only, default `0` = auto): worker threads across the batch.
-- `--steps` (default `30`): rollout horizon $T$.
-- `--iters` (default `8`): Levenberg–Marquardt iterations.
-- `--dt` (default `0.005`): simulation time step [s].
-- `--seed` (default `0`): RNG seed for the push disturbances.
-- `--device auto|cpu|cuda` / `--no-cuda-graph` (Python only): execution backend; on CUDA, `at.cuda_graph` captures the rollout by default.
+- `--batch B` — number of robots / push scenarios (default `8`)
+- `--threads N` — CPU worker threads (C++ / Python, default `0` = automatic)
+- `--steps T`, `--iters K`, `--dt DT`, `--seed S` — horizon, LM iterations, timestep, RNG seed
+- `--device auto|cpu|cuda`, `--no-cuda-graph` — device selection and CUDA graph toggle (PyTorch)
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_06_jvp_gauss_newton_contacts --batch 8 --steps 60 --iters 10
+    ./build/articulus_example_06_jvp_gauss_newton_contacts --batch 8 --steps 30 --iters 8
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/06_jvp_gauss_newton_contacts.py --batch 8 --steps 60 --iters 10
+    python examples/python/06_jvp_gauss_newton_contacts.py --batch 8 --steps 30 --iters 8
     ```
 
 === "PyTorch"
 
     ```sh
-    python examples/pytorch/06_jvp_gauss_newton_contacts.py --batch 8 --steps 60 --iters 10
+    python examples/pytorch/06_jvp_gauss_newton_contacts.py --batch 8 --steps 30 --iters 8
     ```
-
-Try increasing `--steps` to `200` or `500` on CUDA and watch the peak VRAM stay flat — then see
-[Autodiff memory & JVP vs VJP](../benchmarks/ad_memory.md#jvp-vs-vjp) for a full JVP vs VJP memory sweep.

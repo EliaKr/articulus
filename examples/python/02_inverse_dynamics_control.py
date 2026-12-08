@@ -46,6 +46,7 @@ for step in range(steps + 1):
     display.show(t, runs[0]["q"])
     errors = [0.0, 0.0]
     for r, run in enumerate(runs):
+        # --8<-- [start:control_step]
         e, ed = q_ref(t) - run["q"], v_ref(t) - run["v"]
         if r == 0:
             tau = arti.rnea(model, run["q"], run["v"], a_ref(t) + kp * e + kd * ed, workspace=controller)
@@ -60,6 +61,7 @@ for step in range(steps + 1):
         load = np.zeros((model.num_bodies, 6))
         load[carrier, 3:] = pose[:3, :3].T @ (model.gravity * args.payload)
         run["q"], run["v"] = step_dynamics(model, plant, run["q"], run["v"], tau, dt, load)
+        # --8<-- [end:control_step]
         errors[r] = float(np.linalg.norm(e))
         if t > 1.0:   # after the initial transient
             run["squared"] += errors[r] ** 2

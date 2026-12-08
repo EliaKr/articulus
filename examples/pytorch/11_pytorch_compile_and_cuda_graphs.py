@@ -74,6 +74,7 @@ def main() -> int:
                  "a replay with new arguments matches them eagerly too")
 
     # ---- a whole BPTT step: the loss of an open-loop torque sequence and its gradient -----------
+    # --8<-- [start:cuda_graph]
     def bptt_step(base, joints, v, u):
         u = u.detach().requires_grad_(True)
         loss = 0.0
@@ -88,6 +89,7 @@ def main() -> int:
 
     u = torch.randn(args.robots, 20, nj, generator=gen, **options)
     graphed_bptt = at.cuda_graph(bptt_step, base, joints, v, u)
+    # --8<-- [end:cuda_graph]
     eager_loss, eager_grad = bptt_step(base, joints, v, u)
     graph_loss, graph_grad = graphed_bptt(base, joints, v, u)
     report.small(float((graph_grad - eager_grad).abs().max() / eager_grad.abs().max()), 1e-12,
@@ -112,6 +114,7 @@ def main() -> int:
                  "RNEA, a frame Jacobian and their gradient match it eagerly")
 
     # ---- torch.compile(..., fullgraph=True): one graph, zero graph breaks ----------------------
+    # --8<-- [start:compile]
     def compiled_bptt_fn(base_val, joints_in, v_in, u_in):
         b = at.SE3.from_value(base_val)
         q_cfg = at.Configuration.from_blocks(model, b, joints_in)
@@ -126,6 +129,7 @@ def main() -> int:
 
     try:
         compiled = torch.compile(compiled_bptt_fn, fullgraph=True)
+        # --8<-- [end:compile]
         u_c = u[:, :10].detach().clone().requires_grad_(True)
         loss_e = compiled_bptt_fn(base.value, joints, v, u_c)
         (grad_e,) = torch.autograd.grad(loss_e, u_c)

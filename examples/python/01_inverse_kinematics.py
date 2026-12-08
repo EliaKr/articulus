@@ -17,6 +17,7 @@ def solve_ik(model, workspace, frame, target, position_only, q, tolerance, max_i
     on_iteration(q, error) is called after every update (printing, the viewer)."""
     damping = 1e-3          # Levenberg-Marquardt: keeps the step bounded near singularities
     lower, upper = model.lower_q_limits, model.upper_q_limits
+    # --8<-- [start:ik_step]
     for iteration in range(max_iterations):
         pose = arti.forward_frame_kinematics(model, q, workspace=workspace)[1][frame]
 
@@ -40,6 +41,7 @@ def solve_ik(model, workspace, frame, target, position_only, q, tolerance, max_i
         if largest > 0.5:   # bound the step (a far target would otherwise overshoot the linearization)
             dq *= 0.5 / largest
         q = np.clip(arti.integrate(model, q, dq, 1.0), lower, upper)   # clamp the coordinates with finite limits
+    # --8<-- [end:ik_step]
     return q, max_iterations, error, False
 
 

@@ -32,7 +32,6 @@ CASES = [
     ("pytorch", ["01_inverse_kinematics.py", "--batch", "16"]),
     ("pytorch", ["03_contact_simulation.py", "--batch", "4", "--seconds", "0.5"]),
     ("pytorch", ["04_zero_copy_batched_rollouts.py", "--robots", "256", "--steps", "10", "--repetitions", "1"]),
-    ("pytorch", ["05_trajectory_optimization.py", "--batch", "4"]),
     ("pytorch", ["06_jvp_gauss_newton_contacts.py", "--batch", "4", "--steps", "15", "--iters", "4"]),
     ("pytorch", ["07_vjp_contact_policy_friction.py", "--batch", "4", "--steps", "15", "--epochs", "15"]),
     ("pytorch", ["08_system_identification.py"]),

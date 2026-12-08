@@ -1,86 +1,121 @@
-# 05. Direct shooting trajectory optimization
+# 05. Trajectory optimization
 
-[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/05_trajectory_optimization.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/05_trajectory_optimization.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/05_trajectory_optimization.py){ .md-button }
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/05_trajectory_optimization.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/05_trajectory_optimization.py){ .md-button }
 
-## The big picture
+**Robot:** Franka Emika Panda (`panda`, fixed base, $n_q = 8$, $n_v = 8$)
 
-Direct shooting optimizes an open-loop torque trajectory $\boldsymbol{U} = (\boldsymbol{\tau}_0, \dots, \boldsymbol{\tau}_{T-1})$
-to drive a Panda arm from an initial pose to a target end-effector position $\boldsymbol{p}^*$ with low terminal
-velocity and smooth torques:
+Optimize a $T$-step open-loop torque trajectory $\boldsymbol{U} = (\boldsymbol{\tau}_0, \dots, \boldsymbol{\tau}_{T-1})$ on a fixed-base Panda arm using **dense per-step Jacobians** via `step_derivatives` (the exact linearizations consumed by DDP, iLQR, and SQP solvers).
+
+!!! note "Why there is no PyTorch tab for dense `step_derivatives`"
+    `articulus.torch` intentionally does **not** expose dense $n_v \times n_v$ dynamics Jacobians (`step_derivatives` / `aba_derivatives`). In PyTorch learning pipelines, materializing $6\,B\,T\,n_v^2$ Jacobian matrices is both slow and memory-heavy; use **matrix-free reverse-mode VJP** through `at.step` / `at.constrained_step` (Examples [07](07_vjp_contact_policy_friction.md) and [10](10_pytorch_domain_randomized_learning.md)) or **forward-mode multi-tangent JVP** (`at.tangent_group`, Example [06](06_jvp_gauss_newton_contacts.md)) instead.
+
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/05_trajopt.mp4" type="video/mp4">
+</video>
+
+![Direct shooting trajectory cost and terminal end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-light.svg#only-light)
+![Direct shooting trajectory cost and terminal end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-dark.svg#only-dark)
+
+## Mathematical formulation
+
+We minimize the direct-shooting trajectory-tracking objective over $\boldsymbol{U} \in \mathbb{R}^{T \times n_v}$ (tracking a smooth 3-D sinusoidal end-effector path $\boldsymbol{p}^\star_t$ while closing the gripper $q_{\text{grip},t}^\star$ from $0.04\,\text{m}$ to $0.005\,\text{m}$):
 
 $$
-\min_{\boldsymbol{U}} \;
-\frac{w_p}{2} \|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_T) - \boldsymbol{p}^*\|_2^2
-+ \frac{w_v}{2} \|\boldsymbol{v}_T\|_2^2
-+ \frac{w_u}{2} \sum_{t=0}^{T-1} \|\boldsymbol{\tau}_t\|_2^2.
+J(\boldsymbol{U}) = \frac{1}{2} \sum_{t=0}^{T-1} \left(
+w_u \|\boldsymbol{\tau}_t\|_2^2
++ \frac{w_p}{T} \|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{t+1}) - \boldsymbol{p}^\star_t\|_2^2
++ \frac{w_g}{T} \left(q_{t+1,\text{grip}} - q_{\text{grip},t}^\star\right)^2
+\right)
++ \frac{1}{2} w_v \|\boldsymbol{v}_T\|_2^2,
 $$
 
-In C++ and pure Python, this example uses `step_derivatives` to compute exact per-step dense Jacobians
-$(\partial \boldsymbol{q}_{t+1}/\partial \boldsymbol{q}_t, \dots, \partial \boldsymbol{v}_{t+1}/\partial \boldsymbol{\tau}_t)$
-and propagates reverse-mode adjoints along the trajectory. In PyTorch, the same optimization runs through
-matrix-free `at.step` + `loss.backward()` across a batch of trajectories on CPU or CUDA.
+subject to the discrete-time semi-implicit Euler dynamics $(\boldsymbol{q}_{t+1}, \boldsymbol{v}_{t+1}) = f(\boldsymbol{q}_t, \boldsymbol{v}_t, \boldsymbol{\tau}_t)$.
 
-## Walkthrough
+Starting from $\bar{\boldsymbol{q}}_T = \boldsymbol{0}$ and $\bar{\boldsymbol{v}}_T = w_v\,\boldsymbol{v}_T$, reverse-mode differentiation accumulates each running tracking cotangent via $\boldsymbol{J}_{\text{ee},p}(\boldsymbol{q}_{t+1})$ and propagates $(\bar{\boldsymbol{q}}_t, \bar{\boldsymbol{v}}_t)$ backward for $t = T-1, \dots, 0$:
 
-**Forward pass & derivatives.** Warm-start $\boldsymbol{U}$ with initial gravity compensation
-$\boldsymbol{g}(\boldsymbol{q}_0) = \mathrm{RNEA}(\boldsymbol{q}_0, \mathbf{0}, \mathbf{0})$, then roll out $T$
-steps:
+$$
+\bar{\boldsymbol{q}}_{t+1} \leftarrow \bar{\boldsymbol{q}}_{t+1} + \frac{w_p}{T}\,\boldsymbol{J}_{\text{ee},p}(\boldsymbol{q}_{t+1})^{\mathsf T}\!\left(\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{t+1}) - \boldsymbol{p}^\star_t\right) + \frac{w_g}{T}\,(q_{t+1,\text{grip}} - q_{\text{grip},t}^\star)\,\boldsymbol{e}_{\text{grip}},
+$$
+
+$$
+\nabla_{\boldsymbol{\tau}_t} J = w_u\,\boldsymbol{\tau}_t
++ \left(\frac{\partial \boldsymbol{q}_{t+1}}{\partial \boldsymbol{\tau}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{q}}_{t+1}
++ \left(\frac{\partial \boldsymbol{v}_{t+1}}{\partial \boldsymbol{\tau}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{v}}_{t+1},
+$$
+
+$$
+\bar{\boldsymbol{q}}_t = \left(\frac{\partial \boldsymbol{q}_{t+1}}{\partial \boldsymbol{q}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{q}}_{t+1}
++ \left(\frac{\partial \boldsymbol{v}_{t+1}}{\partial \boldsymbol{q}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{v}}_{t+1}, \qquad
+\bar{\boldsymbol{v}}_t = \left(\frac{\partial \boldsymbol{q}_{t+1}}{\partial \boldsymbol{v}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{q}}_{t+1}
++ \left(\frac{\partial \boldsymbol{v}_{t+1}}{\partial \boldsymbol{v}_t}\right)^{\!\mathsf T}\bar{\boldsymbol{v}}_{t+1}.
+$$
+
+In C++ and Python, `step_derivatives` computes all six $n_v \times n_v$ Jacobians analytically alongside $(\boldsymbol{q}_{t+1}, \boldsymbol{v}_{t+1})$.
+
+## Library walkthrough
+
+### Key types and functions
+
+| API | Role and signature |
+|---|---|
+| `DerivativeWorkspace<T>(model)` | Reusable C++ scratch buffer for analytical dense derivatives (`aba_derivatives`, `rnea_derivatives`, `step_derivatives`). |
+| `step(model, ws, q, v, tau, dt, q_next, v_next)` | Fused semi-implicit Euler step (ABA + manifold integration). |
+| `step_derivatives(model, ws, dws, q, v, tau, dt, q_next, v_next, dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau)` | Computes the step and all six $n_v \times n_v$ row-major Jacobians in one call. In Python, returns the 8-tuple `(dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q_next, v_next)`. |
+| `rnea(model, ws, q0, 0, 0)` | Gravity-compensation torques $\boldsymbol{g}(\boldsymbol{q}_0)$ used to warm-start $\boldsymbol{U}$ so the arm does not fall on iteration 0. |
+
+### Forward rollout
 
 === "C++"
 
     ```cpp
-    step_derivatives(model, ws, dws, q.data(), v.data(), tau, dt,
-        q_next.data(), v_next.data(),
-        J.dq_dq.data(), J.dq_dv.data(), J.dq_dtau.data(),
-        J.dv_dq.data(), J.dv_dv.data(), J.dv_dtau.data());
+    --8<-- "examples/cpp/05_trajectory_optimization.cpp:forward"
     ```
 
 === "Python"
 
     ```python
-    dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q, v = arti.step_derivatives(
-        model, q, v, U[t], dt
-    )
+    --8<-- "examples/python/05_trajectory_optimization.py:forward"
     ```
 
-=== "PyTorch"
+### Backward adjoint pass
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/05_trajectory_optimization.cpp:backward"
+    ```
+
+=== "Python"
 
     ```python
-    q, v = q0, v0
-    for t in range(args.steps):
-        q, v = at.step(model, q, v, U[t], args.dt, workspace=ws)
-    _, p_ee = at.frame_placement(model, q, ee, workspace=ws)
+    --8<-- "examples/python/05_trajectory_optimization.py:backward"
     ```
 
-**Backward adjoints & optimization.** The terminal end-effector cotangent is pulled back through `frame_jacobian`
-(in C++ / Python) or automatically via `cost.backward()` (in PyTorch), verified against central finite differences,
-and minimized with Adam.
+## Checks
 
-**Checks.** Verifies the analytic trajectory gradient against finite differences (`rel err < 1e-4`), confirms
-terminal end-effector error is `< 1 cm`, and checks that total trajectory cost drops by more than 75%.
+- Analytical shooting gradient matches central finite differences with relative error $< 10^{-4}$.
+- Terminal end-effector position error converges below $1\,\text{cm}$ ($10^{-2}\,\text{m}$).
+- Total trajectory cost drops by more than $75\%$ ($J_{\text{final}} < 0.25\,J_0$).
 
 ## Options
 
-- `--steps` (default `25`), `--iters` (default `100`), `--dt` (default `0.02`)
-- `--viewer` (C++ / Python)
-- `--batch`, `--device auto|cpu|cuda` (PyTorch)
+- `--steps T` — horizon length (default `25`)
+- `--iters K` — Adam iterations (default `100`)
+- `--dt DT` — timestep in seconds (default `0.02`)
+- `--viewer` — replay the optimized reaching motion in a browser
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_05_trajectory_optimization --viewer
+    ./build/articulus_example_05_trajectory_optimization
+    ./build/articulus_example_05_trajectory_optimization --viewer
     ```
 
 === "Python"
 
     ```sh
+    python examples/python/05_trajectory_optimization.py
     python examples/python/05_trajectory_optimization.py --viewer
-    ```
-
-=== "PyTorch"
-
-    ```sh
-    python examples/pytorch/05_trajectory_optimization.py --batch 16
     ```

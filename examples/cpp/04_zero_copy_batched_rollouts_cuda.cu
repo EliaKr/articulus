@@ -52,7 +52,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 21_zero_copy_cuda [--robot go2|a1|g1|talos|panda] [--robots 4096] [--steps 50] "
+            "Usage: 04_zero_copy_batched_rollouts_cuda [--robot go2|a1|g1|talos|panda] [--robots "
+            "4096] [--steps 50] "
             "[--repetitions 5]");
         const std::string name = args.robot({ "go2", "a1", "g1", "talos", "panda" });
         const int robots = args.integer("robots", 4096);
@@ -100,6 +101,7 @@ int main(int argc, char** argv)
             check(cudaDeviceSynchronize());
         };
 
+        // --8<-- [start:zero_copy]
         // ---- 3. The state in device arrays of the application (a simulator's, say), bound to the
         // batch: it reads and writes them in place.
         double *q_device = nullptr, *v_device = nullptr, *tau_device = nullptr;
@@ -118,6 +120,7 @@ int main(int argc, char** argv)
             }
             check(cudaDeviceSynchronize());
         };
+        // --8<-- [end:zero_copy]
 
         // ---- the same trajectories, whichever way
         // ---------------------------------------------

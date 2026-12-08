@@ -1,75 +1,95 @@
-# 04. Zero-copy batched rollouts (SIMD & CUDA)
+# 04. Zero-copy batched rollouts
 
 [:fontawesome-brands-github: C++ SIMD](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts.cpp){ .md-button } [:fontawesome-brands-github: C++ CUDA](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts_cuda.cu){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/04_zero_copy_batched_rollouts.py){ .md-button }
 
-## The big picture
+**Robot:** Unitree Go2 (`go2`, floating base; also supports `a1`, `g1`, `talos`, `panda`) — Franka Emika Panda (`panda`, fixed base) in PyTorch
 
-At large batch sizes ($B = 128 \dots 4096$), memory copies and per-step allocations can cost more than the
-articulated-body dynamics themselves. Articulus provides zero-copy paths across every backend:
+Benchmark and verify **zero-copy, zero-allocation** batched dynamics loops across every Articulus backend — CPU SIMD (`simd::BatchView` and fused `simd::step`), raw CUDA (`cuda::Batch::bind` and `cuda::step`), pure Python (`articulus.batch`), and PyTorch (`articulus.torch` with contiguous tensors and `out=`).
 
-- **C++ SIMD:** `simd::BatchView` binds directly onto caller-owned arrays and runs fused `simd::step` in place.
-- **C++ CUDA:** `cuda::Batch::bind` points directly at caller-owned device buffers (swapping ping-pong buffers each step for zero copies).
-- **Python (`articulus.batch`):** C-contiguous NumPy arrays with `out=` avoid pack/unpack and output allocations.
-- **PyTorch (`articulus.torch`):** contiguous CUDA tensors with `out=` allocate zero bytes on PyTorch's caching allocator.
+![Per-step latency comparison across copying, zero-copy, and fused batched loops](../assets/examples/04_zero_copy_bench-light.svg#only-light)
+![Per-step latency comparison across copying, zero-copy, and fused batched loops](../assets/examples/04_zero_copy_bench-dark.svg#only-dark)
 
-Each language version runs the same batched rollout through progressively lower-copy paths, verifies that every
-path produces identical trajectories, and prints the wall-clock timings.
+## Why memory layout matters
 
-## Walkthrough
+At $B = 1024\text{–}4096$ robots, the arithmetic of ABA ($O(n)$ per robot) is fast enough that redundant memory copies or per-step heap allocations dominate wall-clock time:
+
+- **Strided views** (e.g., `x[:, :nq]` sliced out of a packed `(B, nq + nv)` state matrix) are *not* C-contiguous, forcing bindings to allocate and copy contiguous temporary buffers on every call.
+- **Host–device round trips** (`upload_state` / `download_state`) stall the GPU pipeline and pay PCIe latency on every timestep.
+- **Unfused steps** (`aba` followed by a separate `integrate`) read and write $(\boldsymbol{q}, \boldsymbol{v})$ twice instead of once, doubling memory traffic.
+
+Each implementation in this example runs the exact same $T$-step damped rollout ($\boldsymbol{\tau} = -k_d \boldsymbol{v}$, semi-implicit Euler), proves all variants agree to $< 10^{-10}$, and reports per-step wall-clock latency in microseconds.
+
+## Library walkthrough
+
+### Key types and functions
+
+| Backend | Zero-copy mechanism |
+|---|---|
+| **C++ SIMD** | `simd::Workspace<T>(model, B, threads)` owns thread-local SIMD scratch; `simd::BatchView<T>(model, ws, app_state)` borrows the caller's robot-major arrays without copying; `simd::step(model, ws, q, v, tau, dt, q_out, v_out)` fuses ABA + Euler in one pass (and allows `q_out == q`, `v_out == v` in place). |
+| **C++ CUDA** | `cuda::DeviceModel<T>(model)` uploads topology/inertias once; `cuda::Batch<T>::bind(cuda::BatchArray::q, q_dev)` binds caller-owned device pointers directly into the batch; call `bound.invalidate_body_state()` whenever an external CUDA kernel modifies `q` or `v` before `cuda::step`. |
+| **Python (`articulus.batch`)** | `batch.BatchWorkspace(model, B, threads=0)` reuses the SIMD thread pool. Any C-contiguous `float64` (or `float32` for float32 models) NumPy array is read **in place**; `batch.step(ws, q, v, tau, dt)` fuses ABA + manifold integration into one call. |
+| **PyTorch (`articulus.torch`)** | Contiguous tensors matching the model dtype are passed directly by raw `data_ptr()`. Outside autograd (`torch.no_grad()`), passing `out=a` writes into a pre-allocated tensor with **0 bytes** allocated by PyTorch's caching allocator. |
+
+### Zero-copy rollout patterns
 
 === "C++ (SIMD)"
 
     ```cpp
-    // Zero-copy view over caller-owned (q, v, tau) arrays + fused in-place step:
-    simd::BatchView<double> view(robots, q.data(), v.data(), tau.data());
-    simd::step(model, workspace, view, dt, q.data(), v.data());
+    --8<-- "examples/cpp/04_zero_copy_batched_rollouts.cpp:zero_copy"
     ```
 
 === "C++ (CUDA)"
 
     ```cpp
-    // Bind caller-owned device pointers directly (ping-pong swap for zero copies):
-    batch.bind_q(q_cur);
-    batch.bind_v(v_cur);
-    batch.bind_tau(tau_dev);
-    cuda::step(device_model, batch, dt, q_next, v_next);
+    --8<-- "examples/cpp/04_zero_copy_batched_rollouts_cuda.cu:zero_copy"
     ```
 
 === "Python"
 
     ```python
-    # Contiguous NumPy arrays + out= avoid per-step copies and allocations:
-    arti.batch.step(ws, q, v, tau, dt, out=(q_next, v_next))
+    --8<-- "examples/python/04_zero_copy_batched_rollouts.py:zero_copy"
     ```
 
 === "PyTorch"
 
     ```python
-    # Contiguous CUDA tensors + out= allocate zero bytes inside the loop:
-    at.aba(model, q, v, tau, out=a, workspace=ws)
+    --8<-- "examples/pytorch/04_zero_copy_batched_rollouts.py:zero_copy"
     ```
+
+## Checks
+
+- **C++ SIMD / CUDA / Python:** every zero-copy and fused variant matches the copying baseline to $< 10^{-10}$ across all $B$ robots and $T$ steps.
+- **PyTorch:** verifies `returned.data_ptr() == a.data_ptr()` on CPU and proves via `torch.cuda.max_memory_allocated()` that contiguous inputs + `out=` allocate **exactly 0 bytes** on CUDA, while sliced inputs allocate temporary copies.
 
 ## Options
 
-- `--robot` (default `go2` / `panda`), `--robots` (batch size), `--steps`, `--repetitions`, `--threads` (CPU SIMD).
+- `--robot go2|a1|g1|talos|panda` — robot model (default `go2` for C++/Python, `panda` for PyTorch)
+- `--robots N` — batch size (default `1024` CPU SIMD / Python, `4096` CUDA / PyTorch)
+- `--threads T` — CPU worker threads (`0` = one per physical core)
+- `--steps S`, `--repetitions R` — rollout horizon and timing repetitions
 
 ## Try it
 
-=== "C++"
+=== "C++ (SIMD)"
 
     ```sh
-    ./articulus_example_04_zero_copy_batched_rollouts --robots 1024 --steps 50
-    ./articulus_example_04_zero_copy_batched_rollouts_cuda --robots 4096 --steps 50
+    ./build/articulus_example_04_zero_copy_batched_rollouts --robot go2 --robots 1024
+    ```
+
+=== "C++ (CUDA)"
+
+    ```sh
+    ./build/articulus_example_04_zero_copy_batched_rollouts_cuda --robot go2 --robots 4096
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/04_zero_copy_batched_rollouts.py --robots 1024 --steps 50
+    python examples/python/04_zero_copy_batched_rollouts.py --robot go2 --robots 1024
     ```
 
 === "PyTorch"
 
     ```sh
-    python examples/pytorch/04_zero_copy_batched_rollouts.py --robots 1024 --steps 50
+    python examples/pytorch/04_zero_copy_batched_rollouts.py --robots 4096
     ```

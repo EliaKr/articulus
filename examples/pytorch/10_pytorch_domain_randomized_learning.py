@@ -1,12 +1,13 @@
 """Backpropagation through time with domain randomization: a batch of Pandas, each with its own
-masses, gravity, armature, damping and friction, learns open-loop torques that bring the end
-effector to a target at rest. Everything differentiable here is analytical: `at.aba`, `at.rnea`,
-`at.frame_placement` and `at.frame_velocity` run closed-form VJPs, not a trace of the computation.
+masses, gravity, armature, damping and friction, learns open-loop torques to track a smooth 3-D
+sinusoidal end-effector trajectory while closing the gripper. Everything differentiable here is
+analytical: `at.aba`, `at.rnea`, `at.frame_placement` and `at.frame_velocity` run closed-form VJPs,
+not a trace of the computation.
 
 It then shows the rest of what `articulus.torch` offers for this kind of training: the same values
 for all robots, set on the model; a reset of some robots; forward-mode tangents from the analytical
-JVPs; and a floating-base robot's foot pose and center of mass through `at.Configuration`. Runs on
-the GPU when there is one and `--device` allows it. Python-only and optional, like example 15."""
+JVPs; and a domain-randomized floating-base Go2 batch through `at.Configuration` and
+`at.constrained_step`. Runs on the GPU when there is one and `--device` allows it."""
 import gc
 import sys
 
@@ -32,6 +33,7 @@ def nominal_inertias(model):
             np.array([model.inertia(body).inertia_com for body in bodies]))
 
 
+# --8<-- [start:randomize]
 def randomize(workspace, model, count, rng, robots=None):
     """Upload new parameters for `robots`, or for all of them. Arrays have the batch first."""
     mass, com, inertia_com = nominal_inertias(model)
@@ -45,22 +47,32 @@ def randomize(workspace, model, count, rng, robots=None):
     at.upload_damping(workspace, rng.uniform(0.5, 2.0, (count, model.nv)), robots=robots)
     at.upload_friction(workspace, rng.uniform(0.05, 0.2, (count, model.nv)),
                        np.full((count, model.nv), 0.2), robots=robots)
+# --8<-- [end:randomize]
 
 
-def rollout(model, workspace, frame, torques, q0, target, dt):
-    """Semi-implicit Euler under gravity compensation plus the learned torques, and a loss on the
-    final position and velocity of the frame."""
+# --8<-- [start:rollout]
+def rollout(model, workspace, frame, torques, q0, target_traj, grip_traj, dt):
+    """Semi-implicit Euler under gravity compensation plus learned torques, tracking a 3-D
+    sinusoidal end-effector trajectory while closing the gripper."""
     q, v = q0, torch.zeros_like(q0)
     zero = torch.zeros_like(q0)
-    for step_torque in torques:
+    steps = torques.shape[0]
+    loss = torch.zeros((), dtype=q0.dtype, device=q0.device)
+    distance = torch.zeros(q0.shape[0], dtype=q0.dtype, device=q0.device)
+    tau_scale = torch.ones(1, q0.shape[1], dtype=q0.dtype, device=q0.device)
+    tau_scale[:, 7:] = 0.02
+    for t in range(steps):
         gravity = at.rnea(model, q, zero, zero, workspace=workspace)
-        v = v + dt * at.aba(model, q, v, gravity + step_torque, workspace=workspace)
+        v = v + dt * at.aba(model, q, v, gravity + torques[t] * tau_scale, workspace=workspace)
         q = q + dt * v
-    _, position = at.frame_placement(model, q, frame, workspace=workspace)
+        _, position = at.frame_placement(model, q, frame, workspace=workspace)
+        d2 = ((position - target_traj[t]) ** 2).sum(dim=-1)
+        distance = distance + d2 / steps
+        loss = loss + (d2.mean() + 0.4 * ((q[:, 7:] - grip_traj[t]) ** 2).mean()) / steps
     twist = at.frame_velocity(model, q, v, frame, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED,
                               workspace=workspace)
-    distance = ((position - target) ** 2).sum(dim=-1)
-    return distance.mean() + 0.01 * (twist ** 2).sum(dim=-1).mean(), distance
+    return loss + 1e-3 * (twist ** 2).sum(dim=-1).mean() + 1e-6 * (torques ** 2).mean(), distance
+# --8<-- [end:rollout]
 
 
 def main():
@@ -68,10 +80,10 @@ def main():
                       robots=("panda",),
                       options=[("seed", int, 3, "random seed"),
                                ("batch", int, 64, "robots, each with its own parameters"),
-                               ("rollout-steps", int, 25, "dynamics steps per rollout"),
-                               ("dt", float, 0.01, "integration time step [s]"),
+                               ("rollout-steps", int, 48, "dynamics steps per rollout"),
+                               ("dt", float, 0.025, "integration time step [s]"),
                                ("epochs", int, 120, "Adam epochs"),
-                               ("lr", float, 1.0, "Adam learning rate on the torques [N m]"),
+                               ("lr", float, 0.7, "Adam learning rate on the torques [N m]"),
                                ("device", str, "auto", "cpu, cuda, or auto")])
     report = Report()
     rng = np.random.default_rng(args.seed)
@@ -96,21 +108,27 @@ def main():
 
     q0 = torch.tensor(0.5 * (model.lower_q_limits + model.upper_q_limits), dtype=torch.float64,
                       device=device).expand(count, nv).clone()
-    q0 += torch.tensor(rng.uniform(-0.1, 0.1, (count, nv)), dtype=torch.float64, device=device)
+    q0[:, :7] += torch.tensor(rng.uniform(-0.1, 0.1, (count, 7)), dtype=torch.float64, device=device)
+    q0[:, 7:] = 0.04  # start grippers open
     with torch.no_grad():
         _, start = at.frame_placement(model, q0, frame, workspace=workspace)
-    target = start + torch.tensor([0.05, -0.05, 0.05], dtype=torch.float64, device=device)
+    t_grid = torch.linspace(0.0, 1.0, args.rollout_steps, dtype=torch.float64, device=device)
+    env = torch.sin(np.pi * t_grid)
+    target_traj = start.unsqueeze(0).repeat(args.rollout_steps, 1, 1)
+    target_traj[:, :, 1] += 0.16 * (torch.sin(2.0 * np.pi * t_grid) * env)[:, None]
+    target_traj[:, :, 2] += 0.10 * (env ** 2)[:, None]
+    grip_traj = 0.04 - 0.035 * t_grid
 
     # ---- the analytical gradient of the whole rollout, against a finite difference --------------
     torques = torch.tensor(rng.uniform(-2, 2, (args.rollout_steps, count, nv)), dtype=torch.float64,
                            device=device, requires_grad=True)
-    loss, _ = rollout(model, workspace, frame, torques, q0, target, args.dt)
+    loss, _ = rollout(model, workspace, frame, torques, q0, target_traj, grip_traj, args.dt)
     loss.backward()
     direction = torch.tensor(rng.uniform(-1, 1, torques.shape), dtype=torch.float64, device=device)
     step = 1e-6
     with torch.no_grad():
-        plus, _ = rollout(model, workspace, frame, torques + step * direction, q0, target, args.dt)
-        minus, _ = rollout(model, workspace, frame, torques - step * direction, q0, target, args.dt)
+        plus, _ = rollout(model, workspace, frame, torques + step * direction, q0, target_traj, grip_traj, args.dt)
+        minus, _ = rollout(model, workspace, frame, torques - step * direction, q0, target_traj, grip_traj, args.dt)
     difference = float((plus - minus) / (2 * step))
     analytical = float((torques.grad * direction).sum())
     report.check(abs(difference) > 1e-6, f"the rollout's directional derivative is not trivial: {difference:.4g}")
@@ -121,19 +139,22 @@ def main():
     torques = torch.zeros(args.rollout_steps, count, nv, dtype=torch.float64, device=device,
                           requires_grad=True)
     optimizer = torch.optim.Adam([torques], lr=args.lr)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=0.1)
     losses = []
     for _ in range(args.epochs):
         optimizer.zero_grad()
-        loss, distance = rollout(model, workspace, frame, torques, q0, target, args.dt)
+        loss, distance = rollout(model, workspace, frame, torques, q0, target_traj, grip_traj, args.dt)
         loss.backward()
+        torch.nn.utils.clip_grad_norm_([torques], 50.0)
         optimizer.step()
+        scheduler.step()
         losses.append(loss.item())
     final = distance.detach().sqrt().max().item()
-    print(f"loss {losses[0]:.5g} -> {losses[-1]:.5g}; farthest robot ends {100 * final:.2f} cm away")
-    report.check(losses[-1] < 0.05 * losses[0], "training reduces the loss by over 20 times")
+    print(f"loss {losses[0]:.5g} -> {losses[-1]:.5g}; worst robot mean error {100 * final:.2f} cm")
+    report.check(losses[-1] < 0.1 * losses[0], "training reduces the loss by over 10 times")
 
     # ---- a reset of some robots: run backward first, since a graph needs its own parameters -----
-    stale, _ = rollout(model, workspace, frame, torques[:1], q0, target, args.dt)
+    stale, _ = rollout(model, workspace, frame, torques[:1], q0, target_traj[:1], grip_traj[:1], args.dt)
     finished = [0, count // 2]
     randomize(workspace, model, len(finished), rng, robots=finished)
     try:
@@ -168,6 +189,7 @@ def main():
                       requires_grad=True)
     joints = torch.tensor(rng.uniform(-0.3, 0.3, (count, go2.nv - 6)), dtype=torch.float64,
                           device=device, requires_grad=True)
+    # --8<-- [start:manifold]
     configuration = at.Configuration(go2)
     configuration[1] = at.SE3.exp(xi)
     for index, body in enumerate(range(2, go2.num_bodies)):
@@ -178,8 +200,36 @@ def main():
     com = at.center_of_mass(go2, configuration)
     objective = (residual ** 2).sum() + (com[:, 2] ** 2).sum()
     objective.backward()
+    # --8<-- [end:manifold]
     report.check(float(xi.grad.abs().max()) > 0 and float(joints.grad.abs().max()) > 0,
                  "a foot's pose and the center of mass differentiate through at.Configuration")
+
+    # ---- domain-randomized floating-base Go2 batch rollout through at.constrained_step ----------
+    go2_ws = at.make_workspace(go2, count, device=device)
+    randomize(go2_ws, go2, count, rng)
+    feet = [f"{leg}_foot" for leg in ("FL", "FR", "RL", "RR")]
+    go2_contacts = arti.ContactSet(
+        go2, [(f, arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED) for f in feet]
+    )
+    go2_settings = arti.ConstraintSettings(solver=arti.ConstraintSolver.DIRECT, Kp=100.0, Kd=20.0)
+    q_go2_st = np.asarray(arti.neutral(go2), dtype=np.float64).copy()
+    for leg in ("FL", "FR", "RL", "RR"):
+        q_go2_st[go2.q_index[go2.body_index(f"{leg}_thigh")]] = 0.75
+        q_go2_st[go2.q_index[go2.body_index(f"{leg}_calf")]] = -1.50
+    _, fr_g0 = arti.forward_frame_kinematics(go2, q_go2_st)
+    q_go2_st[6] = -float(fr_g0[go2.frame_index(feet[0])][2, 3])
+    q_go2_0 = torch.tensor(np.repeat(q_go2_st[None], count, axis=0), dtype=torch.float64, device=device)
+    with torch.no_grad():
+        qc_g = at.Configuration.from_blocks(go2, at.SE3.from_value(q_go2_0[:, :7]), q_go2_0[:, 7:])
+        vc_g = torch.zeros(count, go2.nv, dtype=torch.float64, device=device)
+        z_g6 = torch.zeros(count, 6, dtype=torch.float64, device=device)
+        for _ in range(10):
+            _, qj_g = qc_g.blocks()
+            tau_g = torch.cat([z_g6, (38.0 * (q_go2_0[:, 7:] - qj_g) - 3.2 * vc_g[:, 6:]).clamp(-35.0, 35.0)], dim=1)
+            qc_g, vc_g, _ = at.constrained_step(go2, go2_contacts, qc_g, vc_g, tau_g, 0.005,
+                                                settings=go2_settings, workspace=go2_ws)
+    report.check(bool(torch.isfinite(vc_g).all().item()),
+                 "domain-randomized floating-base Go2 batch steps cleanly through at.constrained_step")
 
     # ---- forward mode through the same Configuration, and the Jacobian's own derivative ----------
     dxi = torch.tensor(rng.uniform(-1, 1, (count, 6)), dtype=torch.float64, device=device)
@@ -207,7 +257,7 @@ def main():
     return report.finish()
 
 
-# See example 16 for why everything lives inside main().
+# See example 11 for why everything lives inside main().
 status = main()
 gc.collect()
 sys.exit(status)

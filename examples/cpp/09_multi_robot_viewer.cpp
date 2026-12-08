@@ -11,7 +11,7 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 11_multi_robot_viewer [--robot go2|a1] [--seconds 10] [--viewer]\n"
+            "Usage: 09_multi_robot_viewer [--robot go2|a1] [--seconds 10] [--viewer]\n"
             "       [--collision] [--port 8765] [--wait 20]");
         const std::string moving_name = args.robot({ "go2", "a1" });
         const double seconds = args.number("seconds", 10.0);
@@ -29,9 +29,11 @@ int main(int argc, char** argv)
         if (viewer_enabled) {
             auto moving_pose = SE3<double>::identity();
             moving_pose.translation.x = -1.0;
+            moving_pose.translation.z = 0.85;
             auto arm_pose = SE3<double>::identity();
             arm_pose.translation.x = 1.0;
 
+            // --8<-- [start:scene]
             viz::ViewerScene scene;
             scene.models.push_back({ moving.name, moving.model,
                 collision ? viz::load_urdf_collision_geometry(moving.urdf_path, moving.model)
@@ -66,6 +68,7 @@ int main(int argc, char** argv)
             viz::ViewerOptions options;
             options.port = port;
             viewer = std::make_unique<viz::Viewer>(std::move(scene), options);
+            // --8<-- [end:scene]
             std::cout << "Viewer: open " << viewer->url() << " in a browser (waiting up to " << wait
                       << " s for a tab to connect)\n";
             const auto deadline = std::chrono::steady_clock::now()
@@ -104,7 +107,9 @@ int main(int argc, char** argv)
             Vec moving_v(static_cast<std::size_t>(moving.model.nv()));
             Vec arm_v(static_cast<std::size_t>(arm.model.nv()));
             for (int i = 0; i < moving.model.nv(); ++i) {
-                moving_v[static_cast<std::size_t>(i)] = 0.35 * std::cos(0.7 * t + 0.31 * i);
+                const double amp = (i < 6) ? (i == 5 ? 0.12 : 0.20) : 0.35;
+                moving_v[static_cast<std::size_t>(i)]
+                    = amp * std::sin(1.5707963267948966 * t + (i < 6 ? 0.0 : 0.31 * i));
             }
             for (int i = 0; i < arm.model.nv(); ++i) {
                 arm_v[static_cast<std::size_t>(i)] = 0.30 * std::cos(0.8 * t + 0.23 * i + 0.5);
@@ -137,12 +142,14 @@ int main(int argc, char** argv)
                 auto box_pose = SE3<double>::identity();
                 box_pose.translation.y = -0.45 + 0.1 * std::sin(0.9 * t);
                 box_pose.translation.z = 0.15;
+                // --8<-- [start:update]
                 viz::Viewer::Update update;
                 update.model_pose(1, arm_pose)
                     .model(0, moving_q)
                     .model(1, arm_q)
                     .object_pose(0, box_pose);
                 viewer->apply(update);
+                // --8<-- [end:update]
                 std::this_thread::sleep_until(viewer_start
                     + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(t)));

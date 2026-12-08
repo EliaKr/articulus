@@ -43,7 +43,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 20_zero_copy_simd [--robot go2|a1|g1|talos|panda] [--robots 1024] [--threads "
+            "Usage: 04_zero_copy_batched_rollouts [--robot go2|a1|g1|talos|panda] [--robots 1024] "
+            "[--threads "
             "0]\n"
             "       [--steps 50] [--repetitions 5]");
         const std::string name = args.robot({ "go2", "a1", "g1", "talos", "panda" });
@@ -89,6 +90,7 @@ int main(int argc, char** argv)
             }
         };
 
+        // --8<-- [start:zero_copy]
         // ---- 3. simd::BatchView over the application's own state: borrowed, never copied.
         BatchState<double> app_view = start;
         simd::Workspace<double> workspace(model, robots, threads);
@@ -112,6 +114,7 @@ int main(int argc, char** argv)
                     app_fused.tau.data(), dt, app_fused.q.data(), app_fused.v.data());
             }
         };
+        // --8<-- [end:zero_copy]
 
         // ---- the same trajectories, whichever way
         // ---------------------------------------------

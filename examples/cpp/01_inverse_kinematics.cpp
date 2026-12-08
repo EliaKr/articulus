@@ -34,6 +34,7 @@ namespace
         SE3<double>* const no_bodies = nullptr;
         Vec J(6 * nv), dq(nv);
         Result result;
+        // --8<-- [start:ik_step]
         for (; result.iterations < max_iterations; ++result.iterations) {
             forward_frame_kinematics(model, workspace, q.data(), no_bodies, frames.data());
             const SE3<double>& pose = frames[frame];
@@ -91,6 +92,7 @@ namespace
                 q[i] = std::clamp(q[i], model.lower_q_limits()[i], model.upper_q_limits()[i]);
             }
         }
+        // --8<-- [end:ik_step]
         return result;
     }
 } // namespace
@@ -99,7 +101,7 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 04_inverse_kinematics [--robot panda] [--frame NAME] [--targets 5] "
+            "Usage: 01_inverse_kinematics [--robot panda] [--frame NAME] [--targets 5] "
             "[--position-only]\n"
             "       [--seed 3] [--viewer]");
         const std::string name = args.robot({ "panda" });

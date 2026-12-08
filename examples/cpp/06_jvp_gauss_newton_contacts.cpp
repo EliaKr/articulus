@@ -41,6 +41,11 @@ namespace
             q[coordinate_of(model, std::string(leg) + "_thigh")] = 0.75;
             q[coordinate_of(model, std::string(leg) + "_calf")] = -1.50;
         }
+        Workspace<double> ws(model);
+        std::vector<SE3<double>> frames(model.num_frames());
+        forward_frame_kinematics(
+            model, ws, q.data(), static_cast<SE3<double>*>(nullptr), frames.data());
+        q[6] -= frames[model.frame_index("FL_foot")].translation.z;
         return q;
     }
 
@@ -84,6 +89,53 @@ namespace
         return true;
     }
 
+    // Minimum-norm static-equilibrium torques tau_eq = g_j - Jc_j^T lam0, where Jc_b^T lam0 = g_b.
+    Vec static_equilibrium_torques(
+        const Model<double>& model, const Vec& q, const std::vector<int>& foot_frames)
+    {
+        const int nv = model.nv(), nj = nv - 6, nc = 3 * static_cast<int>(foot_frames.size());
+        Workspace<double> ws(model);
+        Vec zero_v(nv, 0.0), g(nv, 0.0), Jf(6 * nv, 0.0);
+        rnea(model, ws, q.data(), zero_v.data(), zero_v.data(), g.data());
+        Vec Jc(nc * nv, 0.0);
+        for (std::size_t f = 0; f < foot_frames.size(); ++f) {
+            frame_jacobian(
+                model, ws, q.data(), foot_frames[f], Jf.data(), ReferenceFrame::LocalWorldAligned);
+            for (int c = 0; c < nv; ++c) {
+                for (int r = 0; r < 3; ++r) {
+                    Jc[(3 * f + r) * nv + c] = Jf[c * 6 + 3 + r];
+                }
+            }
+        }
+        std::vector<double> G(36, 0.0), gb(6, 0.0), y;
+        for (int i = 0; i < 6; ++i) {
+            gb[i] = g[i];
+            for (int j = 0; j < 6; ++j) {
+                double s = 0.0;
+                for (int r = 0; r < nc; ++r) {
+                    s += Jc[r * nv + i] * Jc[r * nv + j];
+                }
+                G[i * 6 + j] = s;
+            }
+        }
+        solve_spd(G, gb, 6, y);
+        Vec lam0(nc, 0.0);
+        for (int r = 0; r < nc; ++r) {
+            for (int i = 0; i < 6; ++i) {
+                lam0[r] += Jc[r * nv + i] * y[i];
+            }
+        }
+        Vec tau_eq(nj, 0.0);
+        for (int j = 0; j < nj; ++j) {
+            double jt = 0.0;
+            for (int r = 0; r < nc; ++r) {
+                jt += Jc[r * nv + (6 + j)] * lam0[r];
+            }
+            tau_eq[j] = g[6 + j] - jt;
+        }
+        return tau_eq;
+    }
+
     struct RolloutResult
     {
         double cost { 0.0 };
@@ -95,8 +147,9 @@ namespace
     RolloutResult rollout_gn(const Model<double>& model, const ContactSet<double>& contacts,
         const ConstraintSettings<double>& settings, Workspace<double>& ws,
         JvpWorkspace<double>& jvp, const Vec& q0, const Vec& v0, const Vec& q_ref,
-        const SE3<double>& base_ref, const std::vector<std::vector<SpatialForce<double>>>& f_ext,
-        const Vec& params, int steps, double dt, double mu, bool with_jvp)
+        const Vec& tau_eq, const SE3<double>& base_ref,
+        const std::vector<std::vector<SpatialForce<double>>>& f_ext, const Vec& params, int steps,
+        double dt, double mu, bool with_jvp)
     {
         const int nq = model.nq();
         const int nv = model.nv();
@@ -131,8 +184,20 @@ namespace
         Vec r(m, 0.0), dr(k * m, 0.0);
 
         const Twist6<double> zero_twist { Vec3<double> { 0, 0, 0 }, Vec3<double> { 0, 0, 0 } };
+        const int thigh_j[4]
+            = { coordinate_of(model, "FL_thigh") - 7, coordinate_of(model, "FR_thigh") - 7,
+                  coordinate_of(model, "RL_thigh") - 7, coordinate_of(model, "RR_thigh") - 7 };
+        const int calf_j[4]
+            = { coordinate_of(model, "FL_calf") - 7, coordinate_of(model, "FR_calf") - 7,
+                  coordinate_of(model, "RL_calf") - 7, coordinate_of(model, "RR_calf") - 7 };
 
         for (int t = 0; t < steps; ++t) {
+            Vec q_ref_t = q_ref;
+            const double sq = 0.16 * std::pow(std::sin(3.14159265358979323846 * t / steps), 2);
+            for (int l = 0; l < 4; ++l) {
+                q_ref_t[7 + thigh_j[l]] += sq;
+                q_ref_t[7 + calf_j[l]] -= 2.0 * sq;
+            }
             const SE3<double> base_pose = base_pose_of(q.data());
             const Twist6<double> base_err = (base_pose.inverse() * base_ref).log();
             const double be[6] = { base_err.angular.x, base_err.angular.y, base_err.angular.z,
@@ -141,7 +206,7 @@ namespace
             std::fill(tau.begin(), tau.end(), 0.0);
             Vec pre_tanh(nj, 0.0), sech2(nj, 0.0);
             for (int j = 0; j < nj; ++j) {
-                const double u = kp[j] * (q_ref[7 + j] - q[7 + j]) - kd[j] * v[6 + j]
+                const double u = tau_eq[j] + kp[j] * (q_ref_t[7 + j] - q[7 + j]) - kd[j] * v[6 + j]
                     + be[0] * k_base[0] + be[1] * k_base[1] + be[3] * k_base[3] + be[4] * k_base[4];
                 pre_tanh[j] = u;
                 const double th = std::tanh(u / 35.0);
@@ -171,7 +236,7 @@ namespace
                         double du = -kp[j] * dq_d[6 + j] - kd[j] * dv_d[6 + j] + dbe[0] * k_base[0]
                             + dbe[1] * k_base[1] + dbe[3] * k_base[3] + dbe[4] * k_base[4];
                         if (d == j) {
-                            du += dkp_dp[j] * (q_ref[7 + j] - q[7 + j]);
+                            du += dkp_dp[j] * (q_ref_t[7 + j] - q[7 + j]);
                         } else if (d == nj + j) {
                             du -= dkd_dp[j] * v[6 + j];
                         } else if (d == 2 * nj + 0) {
@@ -186,10 +251,12 @@ namespace
                         dtau_d[6 + j] = sech2[j] * du;
                     }
                 }
+                // --8<-- [start:jvp_step]
                 const TangentGroup<double> group(k, dq.data(), dv.data(), dtau.data());
                 constrained_step_jvp<double>(model, ws, jvp, contacts, q.data(), v.data(),
                     tau.data(), group, dt, settings, q_next.data(), v_next.data(), lam.data(),
                     dq_next.data(), dv_next.data(), dlam.data(), nullptr, nullptr, f_ext[t].data());
+                // --8<-- [end:jvp_step]
             }
 
             // Step residual r_t and its tangents dr_t (accumulated on the fly, zero tape!)
@@ -202,7 +269,7 @@ namespace
                 r[6 + i] = 0.5 * v_next[i];
             }
             for (int j = 0; j < nj; ++j) {
-                r[12 + j] = 0.02 * tau[6 + j];
+                r[12 + j] = 0.02 * (tau[6 + j] - tau_eq[j]);
             }
             int slipping = 0;
             for (int f = 0; f < nfeet; ++f) {
@@ -212,7 +279,7 @@ namespace
                 if (tang > mu * norm) {
                     ++slipping;
                 }
-                r[12 + nj + f] = 0.15 * std::max(0.0, tang - mu * norm);
+                r[12 + nj + f] = 0.35 * std::max(0.0, tang - mu * norm);
             }
             out.peak_slip = std::max(
                 out.peak_slip, static_cast<double>(slipping) / static_cast<double>(nfeet));
@@ -254,7 +321,7 @@ namespace
                             const double dtang
                                 = (lx * dl_d[3 * f + 0] + ly * dl_d[3 * f + 1]) / tang;
                             const double dnorm = (lz > 0.0) ? dl_d[3 * f + 2] : 0.0;
-                            dr_d[12 + nj + f] = 0.15 * (dtang - mu * dnorm);
+                            dr_d[12 + nj + f] = 0.35 * (dtang - mu * dnorm);
                         } else {
                             dr_d[12 + nj + f] = 0.0;
                         }
@@ -295,7 +362,7 @@ namespace
 
     RolloutResult rollout_gn_batch(const Model<double>& model, const ContactSet<double>& contacts,
         const ConstraintSettings<double>& settings, const Vec& q0, const Vec& v0, const Vec& q_ref,
-        const SE3<double>& base_ref,
+        const Vec& tau_eq, const SE3<double>& base_ref,
         const std::vector<std::vector<std::vector<SpatialForce<double>>>>& f_ext_batch,
         const Vec& params, int steps, double dt, double mu, bool with_jvp, int num_threads)
     {
@@ -316,7 +383,7 @@ namespace
             }
             for (int b = begin; b < end; ++b) {
                 const RolloutResult r = rollout_gn(model, contacts, settings, ws, jvp, q0, v0,
-                    q_ref, base_ref, f_ext_batch[b], params, steps, dt, mu, with_jvp);
+                    q_ref, tau_eq, base_ref, f_ext_batch[b], params, steps, dt, mu, with_jvp);
                 acc.cost += r.cost;
                 acc.peak_slip = std::max(acc.peak_slip, r.peak_slip);
                 if (with_jvp) {
@@ -372,7 +439,7 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 24_jvp_gauss_newton_contacts [--batch 8] [--threads 0] [--steps 30] [--iters "
+            "Usage: 06_jvp_gauss_newton_contacts [--batch 8] [--threads 0] [--steps 30] [--iters "
             "8] [--dt 0.005] [--seed 0]");
         const int batch = std::max(1, args.integer("batch", 8));
         const int req_threads = args.integer("threads", 0);
@@ -390,9 +457,11 @@ int main(int argc, char** argv)
         const int nj = nv - 6;
 
         std::vector<Contact> foot_contacts;
+        std::vector<int> foot_frames;
         for (const char* foot : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
-            foot_contacts.push_back(
-                { model.frame_index(foot), ContactKind::Point, ReferenceFrame::LocalWorldAligned });
+            const int fid = model.frame_index(foot);
+            foot_frames.push_back(fid);
+            foot_contacts.push_back({ fid, ContactKind::Point, ReferenceFrame::LocalWorldAligned });
         }
         const ContactSet<double> contacts(model, foot_contacts);
         ConstraintSettings<double> settings;
@@ -401,12 +470,13 @@ int main(int argc, char** argv)
         settings.Kd = 20.0;
 
         const Vec q0 = standing_go2(model);
+        const Vec tau_eq = static_equilibrium_torques(model, q0, foot_frames);
         const Vec v0(nv, 0.0);
         const SE3<double> base_ref = base_pose_of(q0.data());
 
         // Per-robot external lateral push pulses on the floating base
         std::mt19937_64 rng(static_cast<std::uint64_t>(seed));
-        std::uniform_real_distribution<double> push_dist(-25.0, 25.0);
+        std::uniform_real_distribution<double> push_dist(-45.0, 45.0);
         const int base_body = model.body_index("base");
         std::vector<std::vector<std::vector<SpatialForce<double>>>> f_ext_batch(batch,
             std::vector<std::vector<SpatialForce<double>>>(
@@ -424,30 +494,30 @@ int main(int argc, char** argv)
         const int k = 2 * nj + 6;
         Vec params(k, 0.0);
         for (int j = 0; j < nj; ++j) {
-            params[j] = std::log(20.0);
-            params[nj + j] = std::log(1.5);
+            params[j] = std::log(8.0);
+            params[nj + j] = std::log(0.5);
         }
-        const double mu = 0.4;
+        const double mu = 0.6;
 
-        std::printf("24. JVP Gauss-Newton through contacts (C++, B=%d, %dT, k=%d, T=%d)\n", batch,
+        std::printf("06. JVP Gauss-Newton through contacts (C++, B=%d, %dT, k=%d, T=%d)\n", batch,
             num_threads, k, steps);
         Report report;
 
         // 1. Verify J^T r against central finite differences on a 10-step rollout
         const int fd_steps = std::min(10, steps);
-        const RolloutResult res0 = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
-            f_ext_batch, params, fd_steps, dt, mu, true, num_threads);
+        const RolloutResult res0 = rollout_gn_batch(model, contacts, settings, q0, v0, q0, tau_eq,
+            base_ref, f_ext_batch, params, fd_steps, dt, mu, true, num_threads);
         const double eps = 1e-6;
         double err_sq = 0.0, fd_sq = 0.0;
         for (int j = 0; j < k; ++j) {
             Vec pp = params, pm = params;
             pp[j] += eps;
             pm[j] -= eps;
-            const double cp = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
-                f_ext_batch, pp, fd_steps, dt, mu, false, num_threads)
+            const double cp = rollout_gn_batch(model, contacts, settings, q0, v0, q0, tau_eq,
+                base_ref, f_ext_batch, pp, fd_steps, dt, mu, false, num_threads)
                                   .cost;
-            const double cm = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
-                f_ext_batch, pm, fd_steps, dt, mu, false, num_threads)
+            const double cm = rollout_gn_batch(model, contacts, settings, q0, v0, q0, tau_eq,
+                base_ref, f_ext_batch, pm, fd_steps, dt, mu, false, num_threads)
                                   .cost;
             const double fd = (cp - cm) / (2.0 * eps);
             const double diff = res0.JTr[j] - fd;
@@ -461,13 +531,14 @@ int main(int argc, char** argv)
         // 2. Run Levenberg-Marquardt
         const auto wall0 = std::chrono::steady_clock::now();
         double damping = 1e-2;
-        const RolloutResult init = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
-            f_ext_batch, params, steps, dt, mu, false, num_threads);
+        const RolloutResult init = rollout_gn_batch(model, contacts, settings, q0, v0, q0, tau_eq,
+            base_ref, f_ext_batch, params, steps, dt, mu, false, num_threads);
         double cost = init.cost;
         std::printf("iter 0: cost = %.4f, peak_slip = %.1f%%\n", cost, init.peak_slip * 100.0);
 
+        // --8<-- [start:lm_step]
         for (int it = 1; it <= iters; ++it) {
-            const RolloutResult gn = rollout_gn_batch(model, contacts, settings, q0, v0, q0,
+            const RolloutResult gn = rollout_gn_batch(model, contacts, settings, q0, v0, q0, tau_eq,
                 base_ref, f_ext_batch, params, steps, dt, mu, true, num_threads);
             std::vector<double> A = gn.JTJ;
             std::vector<double> rhs(k);
@@ -484,7 +555,7 @@ int main(int argc, char** argv)
                 }
             }
             const RolloutResult trial = rollout_gn_batch(model, contacts, settings, q0, v0, q0,
-                base_ref, f_ext_batch, cand, steps, dt, mu, false, num_threads);
+                tau_eq, base_ref, f_ext_batch, cand, steps, dt, mu, false, num_threads);
             if (ok && trial.cost < cost) {
                 params = cand;
                 cost = trial.cost;
@@ -497,6 +568,7 @@ int main(int argc, char** argv)
                     "iter %d: cost = %.4f (rejected, damping -> %.1e)\n", it, cost, damping);
             }
         }
+        // --8<-- [end:lm_step]
         const double elapsed_ms
             = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0)
                   .count();

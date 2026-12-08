@@ -64,12 +64,51 @@ int main(int argc, char** argv)
         }
         const Vec q_stand = q;
 
+        // Exact static-equilibrium feedforward torques tau_eq = g_j - Jc_j^T lam0 (zero initial
+        // sag)
+        Vec z0(nv, 0.0), g0(nv, 0.0), Jf(6 * nv, 0.0), Jc(12 * nv, 0.0);
+        rnea(model, ws, q_stand.data(), z0.data(), z0.data(), g0.data());
+        for (int f = 0; f < 4; ++f) {
+            frame_jacobian(model, ws, q_stand.data(), foot_frames[f], Jf.data(),
+                ReferenceFrame::LocalWorldAligned);
+            for (int c = 0; c < nv; ++c) {
+                for (int r = 0; r < 3; ++r) {
+                    Jc[(3 * f + r) * nv + c] = Jf[c * 6 + 3 + r];
+                }
+            }
+        }
+        std::vector<double> G(36, 0.0), gb(6, 0.0);
+        for (int i = 0; i < 6; ++i) {
+            gb[i] = g0[i];
+            for (int j = 0; j < 6; ++j) {
+                for (int r = 0; r < 12; ++r) {
+                    G[i * 6 + j] += Jc[r * nv + i] * Jc[r * nv + j];
+                }
+            }
+        }
+        const Vec y0 = solve_spd(G, gb);
+        Vec lam0(12, 0.0), tau_eq(nj, 0.0);
+        for (int r = 0; r < 12; ++r) {
+            for (int i = 0; i < 6; ++i) {
+                lam0[r] += Jc[r * nv + i] * y0[i];
+            }
+        }
+        for (int j = 0; j < nj; ++j) {
+            double jt = 0.0;
+            for (int r = 0; r < 12; ++r) {
+                jt += Jc[r * nv + (6 + j)] * lam0[r];
+            }
+            tau_eq[j] = g0[6 + j] - jt;
+        }
+
+        // --8<-- [start:setup]
         const ContactSet<double> contacts(model, foot_contacts);
         ConstraintSettings<double> settings;
         settings.solver
             = (solver_name == "recursive") ? ConstraintSolver::Recursive : ConstraintSolver::Direct;
         settings.Kp = 100.0;
         settings.Kd = 20.0;
+        // --8<-- [end:setup]
 
         Vec v(nv, 0.0), q_next(nq, 0.0), v_next(nv, 0.0), tau(nv, 0.0);
         Vec lam(contacts.force_dimension(), 0.0);
@@ -91,7 +130,7 @@ int main(int argc, char** argv)
             Vec q_ref = q_stand;
             if (t > 0.5) {
                 const double c
-                    = 0.12 * (1.0 - std::cos(2.0 * 3.14159265358979323846 * 0.5 * (t - 0.5)));
+                    = 0.08 * (1.0 - std::cos(2.0 * 3.14159265358979323846 * 0.4 * (t - 0.5)));
                 for (const char* leg : { "FL", "FR", "RL", "RR" }) {
                     q_ref[coordinate_of(model, std::string(leg) + "_thigh")] += c;
                     q_ref[coordinate_of(model, std::string(leg) + "_calf")] -= 2.0 * c;
@@ -99,21 +138,24 @@ int main(int argc, char** argv)
             }
             std::fill(tau.begin(), tau.end(), 0.0);
             for (int j = 0; j < nj; ++j) {
-                tau[6 + j] = 60.0 * (q_ref[7 + j] - q[7 + j]) - 3.0 * v[6 + j];
+                tau[6 + j] = tau_eq[j] + 24.0 * (q_ref[7 + j] - q[7 + j]) - 2.2 * v[6 + j];
             }
 
-            // Brief lateral push on base between 0.9 s and 1.1 s
+            // --8<-- [start:step]
+            // Smooth lateral push pulse on base between 0.9 s and 1.2 s
             for (auto& f : f_ext) {
                 f = SpatialForce<double> { };
             }
-            if (t >= 0.9 && t <= 1.1) {
-                f_ext[base_body].force = Vec3<double> { 15.0, -10.0, 0.0 };
+            if (t >= 0.9 && t <= 1.2) {
+                const double w = std::sin(3.14159265358979323846 * (t - 0.9) / 0.3);
+                f_ext[base_body].force = Vec3<double> { 28.0 * w, -18.0 * w, 0.0 };
             }
 
             constrained_step<double>(model, ws, contacts, q.data(), v.data(), tau.data(), dt,
                 settings, q_next.data(), v_next.data(), lam.data(), nullptr, nullptr, f_ext.data());
             q.swap(q_next);
             v.swap(v_next);
+            // --8<-- [end:step]
             min_z = std::min(min_z, q[6]);
 
             if (step % 5 == 0) {

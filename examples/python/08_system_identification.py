@@ -60,6 +60,7 @@ def main():
     # Solve linear least-squares normal equations for theta = [damping (7), friction (7), payload (1)]
     k = 2 * n_act + 1
     t0 = time.perf_counter()
+    # --8<-- [start:identify]
     JTJ = np.zeros((k, k), dtype=np.float64)
     JTr = np.zeros(k, dtype=np.float64)
     for s in range(args.samples):
@@ -74,6 +75,7 @@ def main():
         JTr += Phi.T @ r0
 
     theta = np.linalg.solve(JTJ + 1e-9 * np.eye(k), -JTr)
+    # --8<-- [end:identify]
     elapsed_ms = (time.perf_counter() - t0) * 1e3
 
     damp_rel = float(np.linalg.norm(theta[:n_act] - true_damp[:n_act]) / np.linalg.norm(true_damp[:n_act]))

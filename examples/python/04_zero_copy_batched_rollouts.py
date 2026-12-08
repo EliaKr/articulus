@@ -39,6 +39,7 @@ def converted():
     return x[:, :nq].copy(), x[:, nq:].copy()
 
 
+# --8<-- [start:zero_copy]
 # ---- 2. read in place: separate C-contiguous float64 arrays, the layout the library uses itself.
 def in_place():
     q, v = q0.copy(), v0.copy()
@@ -56,6 +57,7 @@ def fused():
     for _ in range(args.steps):
         q, v = batch.step(ws, q, v, -kd * v, dt)
     return q, v
+# --8<-- [end:zero_copy]
 
 
 report = Report()

@@ -81,6 +81,7 @@ def main():
     if use_cuda:
         torch.cuda.synchronize()
     t0 = time.perf_counter()
+    # --8<-- [start:identify]
     with torch.no_grad():
         tau_nom = at.rnea(nominal, qs, vs, accs, workspace=ws_nom)
         J_ee = at.frame_jacobian(nominal, qs, ee, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, workspace=ws_nom)
@@ -93,6 +94,7 @@ def main():
         JTJ = torch.einsum("sji,sjl->il", Phi, Phi) + 1e-9 * torch.eye(k, device=device, dtype=dtype)
         JTr = torch.einsum("sji,sj->i", Phi, r0)
         theta = torch.linalg.solve(JTJ, -JTr).cpu().numpy()
+    # --8<-- [end:identify]
     if use_cuda:
         torch.cuda.synchronize()
     elapsed_ms = (time.perf_counter() - t0) * 1e3

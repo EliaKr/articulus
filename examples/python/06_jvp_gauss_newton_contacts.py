@@ -22,10 +22,23 @@ def standing_go2(model):
     for leg in ("FL", "FR", "RL", "RR"):
         q[common.coordinate_of(model, f"{leg}_thigh")] = 0.75
         q[common.coordinate_of(model, f"{leg}_calf")] = -1.50
+    _, frames = arti.forward_frame_kinematics(model, q)
+    q[6] -= float(frames[model.frame_index("FL_foot")][2, 3])
     return q
 
 
-def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, dt, mu, with_jvp):
+def static_equilibrium_torques(model, q, feet):
+    z = np.zeros(model.nv, dtype=np.float64)
+    g = np.asarray(arti.rnea(model, q, z, z), dtype=np.float64)
+    J = np.vstack([
+        np.asarray(arti.frame_jacobian(model, q, model.frame_index(f), arti.ReferenceFrame.LOCAL_WORLD_ALIGNED))[3:6, :]
+        for f in feet
+    ])
+    lam0, *_ = np.linalg.lstsq(J[:, :6].T, g[:6], rcond=None)
+    return g[6:] - J[:, 6:].T @ lam0
+
+
+def rollout_gn(model, ws, contacts, settings, q0, v0, q_ref, tau_eq, base_ref, f_ext, params, dt, mu, with_jvp):
     B = q0.shape[0]
     steps = f_ext.shape[0]
     nv = v0.shape[1]
@@ -55,10 +68,18 @@ def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, d
     JTJ = np.zeros((k, k), dtype=np.float64) if with_jvp else None
     JTr = np.zeros(k, dtype=np.float64) if with_jvp else None
 
+    thigh_j = [common.coordinate_of(model, f"{l}_thigh") - 7 for l in ("FL", "FR", "RL", "RR")]
+    calf_j = [common.coordinate_of(model, f"{l}_calf") - 7 for l in ("FL", "FR", "RL", "RR")]
+
     for t in range(steps):
+        q_ref_t = q_ref.copy()
+        sq = 0.16 * (np.sin(np.pi * t / steps) ** 2)
+        q_ref_t[:, [7 + j for j in thigh_j]] += sq
+        q_ref_t[:, [7 + j for j in calf_j]] -= 2.0 * sq
         base_err = arti.manifold.se3_log6(base_ref, q[:, :7])  # (B, 6)
         u = (
-            kp * (q_ref[:, 7:] - q[:, 7:])
+            tau_eq[None, :]
+            + kp * (q_ref_t[:, 7:] - q[:, 7:])
             - kd * v[:, 6:]
             + base_err[:, 0:1] * k_base[0]
             + base_err[:, 1:2] * k_base[1]
@@ -90,7 +111,7 @@ def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, d
             )
             # Direct parameter derivatives along unit tangent j
             idx = np.arange(nj)
-            du[:, idx, idx] += dkp[None, :] * (q_ref[:, 7:] - q[:, 7:])
+            du[:, idx, idx] += dkp[None, :] * (q_ref_t[:, 7:] - q[:, 7:])
             du[:, nj + idx, idx] -= dkd[None, :] * v[:, 6:]
             du[:, 2 * nj + 0, :] += base_err[:, 0:1]
             du[:, 2 * nj + 1, :] += base_err[:, 1:2]
@@ -101,10 +122,12 @@ def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, d
             dtau[:, :, 6:] = sech2[:, None, :] * du
             dtau_flat = np.ascontiguousarray(dtau.reshape(B * k, nv))
 
+            # --8<-- [start:jvp_step]
             q_next, v_next, lam, dq_next, dv_next, dlam, _ = arti.batch.constrained_step_jvp(
                 ws, contacts, q, v, tau, dq, dv, dtau_flat, dt,
                 settings=settings, external_forces=f_ext[t], tangent_group=k,
             )
+            # --8<-- [end:jvp_step]
 
         next_err = arti.manifold.se3_log6(base_ref, q_next[:, :7])
         lam3 = lam.reshape(B, nfeet, 3)
@@ -113,7 +136,7 @@ def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, d
         slip_excess = np.maximum(0.0, tang - mu * norm)
         peak_slip = max(peak_slip, float((tang > mu * norm).mean()))
 
-        r = np.concatenate([5.0 * next_err, 0.5 * v_next[:, :6], 0.02 * tau[:, 6:], 0.15 * slip_excess], axis=1)
+        r = np.concatenate([5.0 * next_err, 0.5 * v_next[:, :6], 0.02 * (tau[:, 6:] - tau_eq[None, :]), 0.35 * slip_excess], axis=1)
         total_cost += 0.5 * float(np.sum(r * r)) * scale
 
         if with_jvp:
@@ -127,7 +150,7 @@ def rollout_gn(ws, contacts, settings, q0, v0, q_ref, base_ref, f_ext, params, d
             active = (tang > mu * norm)[:, None, :]
             dtang = (lam3[:, None, :, 0] * dlam4[..., 0] + lam3[:, None, :, 1] * dlam4[..., 1]) / tang[:, None, :]
             dnorm = np.where((lam3[..., 2] > 0.0)[:, None, :], dlam4[..., 2], 0.0)
-            dr[:, :, 12 + nj:] = np.where(active, 0.15 * (dtang - mu * dnorm), 0.0)
+            dr[:, :, 12 + nj:] = np.where(active, 0.35 * (dtang - mu * dnorm), 0.0)
 
             JTJ += np.einsum("bkm,bjm->kj", dr, dr) * scale
             JTr += np.einsum("bkm,bm->k", dr, r) * scale
@@ -158,6 +181,7 @@ def main():
     ws = arti.batch.BatchWorkspace(model, args.batch, threads=args.threads)
 
     q_stand = standing_go2(model)
+    tau_eq = static_equilibrium_torques(model, q_stand, feet)
     q0 = np.ascontiguousarray(np.repeat(q_stand[None], args.batch, axis=0))
     v0 = np.zeros((args.batch, model.nv), dtype=np.float64)
     base_ref = np.ascontiguousarray(q0[:, :7].copy())
@@ -166,39 +190,40 @@ def main():
     f_ext = np.zeros((args.steps, args.batch, model.num_bodies, 6), dtype=np.float64)
     t0, t1 = max(2, args.steps // 4), max(5, args.steps // 2)
     base_body = model.body_index("base")
-    f_ext[t0:t1, :, base_body, 3] = rng.uniform(-25.0, 25.0, size=(args.batch,))
-    f_ext[t0:t1, :, base_body, 4] = rng.uniform(-25.0, 25.0, size=(args.batch,))
+    f_ext[t0:t1, :, base_body, 3] = rng.uniform(-45.0, 45.0, size=(args.batch,))
+    f_ext[t0:t1, :, base_body, 4] = rng.uniform(-45.0, 45.0, size=(args.batch,))
 
     nj = model.nv - 6
-    params = np.concatenate([np.full(nj, np.log(20.0)), np.full(nj, np.log(1.5)), np.zeros(6)])
-    mu = 0.4
+    params = np.concatenate([np.full(nj, np.log(8.0)), np.full(nj, np.log(0.5)), np.zeros(6)])
+    mu = 0.6
 
     print(f"06. JVP Gauss-Newton through contacts (Python SIMD, B={args.batch}, T={args.steps})")
     report = common.Report()
 
-    _, _, _, JTr0 = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext[:10], params, args.dt, mu, True)
+    _, _, _, JTr0 = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext[:10], params, args.dt, mu, True)
     eps = 1e-6
     fd = np.zeros_like(params)
     for j in range(params.size):
         dp = np.zeros_like(params)
         dp[j] = eps
-        cp, *_ = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext[:10], params + dp, args.dt, mu, False)
-        cm, *_ = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext[:10], params - dp, args.dt, mu, False)
+        cp, *_ = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext[:10], params + dp, args.dt, mu, False)
+        cm, *_ = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext[:10], params - dp, args.dt, mu, False)
         fd[j] = (cp - cm) / (2.0 * eps)
     rel_err = float(np.linalg.norm(JTr0 - fd) / max(float(np.linalg.norm(fd)), 1e-12))
     report.check(rel_err < 1e-4, f"JVP gradient matches finite difference (rel err = {rel_err:.2e})")
 
     t_start = time.perf_counter()
     damping = 1e-2
-    init_cost, init_slip, _, _ = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext, params, args.dt, mu, False)
+    init_cost, init_slip, _, _ = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext, params, args.dt, mu, False)
     cost = init_cost
     print(f"iter 0: cost = {cost:.4f}, peak_slip = {init_slip * 100:.1f}%")
+    # --8<-- [start:lm_step]
     eye = np.eye(params.size)
     for it in range(1, args.iters + 1):
-        _, _, JTJ, JTr = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext, params, args.dt, mu, True)
+        _, _, JTJ, JTr = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext, params, args.dt, mu, True)
         step = np.linalg.solve(JTJ + damping * (np.diag(np.diag(JTJ)) + eye), -JTr)
         cand = params + step
-        cand_cost, cand_slip, _, _ = rollout_gn(ws, contacts, settings, q0, v0, q0, base_ref, f_ext, cand, args.dt, mu, False)
+        cand_cost, cand_slip, _, _ = rollout_gn(model, ws, contacts, settings, q0, v0, q0, tau_eq, base_ref, f_ext, cand, args.dt, mu, False)
         if cand_cost < cost:
             params, cost = cand, cand_cost
             damping = max(damping * 0.3, 1e-6)
@@ -206,6 +231,7 @@ def main():
         else:
             damping = min(damping * 5.0, 1e4)
             print(f"iter {it}: cost = {cost:.4f} (rejected, damping -> {damping:.1e})")
+    # --8<-- [end:lm_step]
     elapsed_ms = (time.perf_counter() - t_start) * 1e3
     reduction = (init_cost - cost) / max(init_cost, 1e-12)
     report.check(reduction > 0.25, f"LM reduced objective by {reduction * 100:.1f}% in {elapsed_ms:.1f} ms")

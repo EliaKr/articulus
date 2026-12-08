@@ -2,141 +2,111 @@
 
 [:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/01_inverse_kinematics.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/01_inverse_kinematics.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/01_inverse_kinematics.py){ .md-button }
 
-## The big picture
+**Robot:** Franka Emika Panda (`panda`, fixed base, $n_q = 8$, $n_v = 8$)
 
-Inverse kinematics is an optimization problem on a manifold: find `q` such that a frame reaches a
-target pose. The example solves it with the standard recipe — linearize the forward map with a
-Jacobian, solve a damped least-squares step in the tangent space, apply the step with `integrate`,
-repeat until the error is small — and the whole file is really just that loop, called once per
-target, with the targets themselves generated so that every one is guaranteed reachable (interpolated
-from a random nearby configuration, not placed adversarially).
+Move a robot's end-effector frame to a target $\mathrm{SE}(3)$ pose (or 3-D position) by damped Gauss–Newton / Newton–Raphson iteration on the configuration manifold. The C++ and Python versions solve targets sequentially on a Panda arm (with optional `--viewer` animation); the PyTorch version solves a batch of $B = 64$ targets in parallel on CPU or CUDA.
 
-## Walkthrough
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/01_ik.mp4" type="video/mp4">
+</video>
 
-The error is a proper tangent-space quantity, not a quaternion or matrix difference: position is a
-plain subtraction, orientation is the rotation vector that takes the current orientation to the
-target one:
+![Panda SE(3) inverse kinematics quadratic convergence](../assets/examples/01_ik_convergence-light.svg#only-light)
+![Panda SE(3) inverse kinematics quadratic convergence](../assets/examples/01_ik_convergence-dark.svg#only-dark)
 
-```cpp
-const Vec3<double> e_position = target.translation - pose.translation;
-const Vec3<double> e_rotation = (target.rotation * pose.rotation.inverse()).log();
-Vec e = position_only ? Vec { e_position.x, e_position.y, e_position.z }
-                      : Vec { e_rotation.x, e_rotation.y, e_rotation.z, e_position.x,
-                            e_position.y, e_position.z };
-```
+## Mathematical formulation
 
-> **`SO3::log()`** — the `SO(3)` logarithm: the rotation vector (axis times angle) that, exponentiated,
-> gives that rotation back. `target.rotation * pose.rotation.inverse()` is "the rotation that takes the
-> current orientation to the target one," and its logarithm is therefore a genuine 3-vector orientation error,
-> safe to feed into a least-squares solve the way a quaternion or matrix difference would not be.
+Let ${}^W\boldsymbol{T}_F(\boldsymbol{q}) = (\boldsymbol{R}(\boldsymbol{q}), \boldsymbol{p}(\boldsymbol{q})) \in \mathrm{SE}(3)$ be the current pose of frame $F$ and ${}^W\boldsymbol{T}^\star = (\boldsymbol{R}^\star, \boldsymbol{p}^\star)$ be the target pose.
 
-`frame_jacobian` in `LocalWorldAligned` coordinates matches that `[rotation; position]` layout (rows
-0-2 angular, 3-5 linear); the poses are already in the workspace from the kinematics call just
-before this, so the call only builds the support path, not a fresh forward pass:
+- **World-aligned residual** (used in C++ and Python with `ReferenceFrame::LocalWorldAligned`):
 
-```cpp
-frame_jacobian(model, workspace, frame, J.data(), ReferenceFrame::LocalWorldAligned);
-const int first_row = position_only ? 3 : 0;
-const auto entry = [&](int row, int column) { return J[6 * column + first_row + row]; };
-```
+$$
+\boldsymbol{e}_{\text{rot}} = \log_{\mathrm{SO}(3)}\!\left(\boldsymbol{R}^\star \boldsymbol{R}(\boldsymbol{q})^{\mathsf T}\right) \in \mathbb{R}^3, \qquad
+\boldsymbol{e}_{\text{pos}} = \boldsymbol{p}^\star - \boldsymbol{p}(\boldsymbol{q}) \in \mathbb{R}^3, \qquad
+\boldsymbol{e} = \begin{bmatrix}\boldsymbol{e}_{\text{rot}} \\ \boldsymbol{e}_{\text{pos}}\end{bmatrix} \in \mathbb{R}^6.
+$$
 
-> **`frame_jacobian(model, workspace, frame, J, reference_frame)`** (the overload without `q`) —
-> reads the body poses already cached in `workspace` from the `forward_frame_kinematics` call this
-> iteration already made, rather than recomputing them; the overload that does take `q` would redo
-> that work.
+  A small joint step $\Delta \boldsymbol{q} \in \mathbb{R}^{n_v}$ produces first-order frame twist $\boldsymbol{J}_F^{\text{LWA}}(\boldsymbol{q})\,\Delta\boldsymbol{q} \approx \boldsymbol{e}$, where the top three rows of $\boldsymbol{J}_F^{\text{LWA}}$ are angular velocity and the bottom three rows are linear velocity of the frame origin, both expressed in world-aligned axes.
 
-Linearizing the pose error around the current `q`, a step $\delta \boldsymbol{q}$ changes it by
-$\boldsymbol{e}(\boldsymbol{q}+\delta \boldsymbol{q})\approx \boldsymbol{e}(\boldsymbol{q}) - \boldsymbol{J}(\boldsymbol{q})\,\delta \boldsymbol{q}$ — so driving the error to zero in one Newton step means
-solving $\boldsymbol{J}\,\delta \boldsymbol{q} = \boldsymbol{e}$ for $\delta \boldsymbol{q}$. With more joints than error rows (`nv > rows` on most
-robots), this is underdetermined; among all solutions, the minimum-norm one is
-$\delta \boldsymbol{q} = \boldsymbol{J}^{\mathsf T}(\boldsymbol{J}\boldsymbol{J}^{\mathsf T})^{-1}\boldsymbol{e}$ (the Moore-Penrose pseudoinverse for a wide $\boldsymbol{J}$), and
-adding $\lambda^2 \boldsymbol{I}$ before inverting is the Levenberg-Marquardt damping that keeps the solve
-well-posed as $\boldsymbol{J}$ loses rank near a singularity, at the cost of no longer hitting the target in
-exactly one step. The code solves the `rows × rows` system $(\boldsymbol{J}\boldsymbol{J}^{\mathsf T}+\lambda^2\boldsymbol{I})\boldsymbol{y}=\boldsymbol{e}$ for $\boldsymbol{y}$
-first, then recovers $\delta \boldsymbol{q} = \boldsymbol{J}^{\mathsf T}\boldsymbol{y}$ — cheaper than forming or inverting anything
-`nv × nv`, and well-posed near a singularity by the same damping argument:
+- **Body-frame $\mathrm{SE}(3)$ logarithm** (used in PyTorch with `ReferenceFrame.LOCAL` and `at.log6`):
 
-```cpp
-std::vector<double> A(rows * rows, 0.0);
-for (int r = 0; r < rows; ++r) {
-    for (int c = 0; c < rows; ++c) {
-        for (int k = 0; k < nv; ++k) {
-            A[r * rows + c] += entry(r, k) * entry(c, k);
-        }
-    }
-    A[r * rows + r] += damping * damping;
-}
-const Vec y = solve_spd(A, e);
-for (int k = 0; k < nv; ++k) {
-    dq[k] = 0;
-    for (int r = 0; r < rows; ++r) {
-        dq[k] += entry(r, k) * y[r];
-    }
-}
-```
+$$
+\boldsymbol{e}_{\text{local}} = \log_{\mathrm{SE}(3)}\!\left({}^W\boldsymbol{T}_F(\boldsymbol{q})^{-1}\,{}^W\boldsymbol{T}^\star\right) \in \mathbb{R}^6, \qquad
+\boldsymbol{J}_F^{\text{LOCAL}}(\boldsymbol{q})\,\Delta\boldsymbol{q} \approx \boldsymbol{e}_{\text{local}}.
+$$
 
-> **`solve_spd(A, b)`** (example helper, `common.hpp`, not part of the library) — a Cholesky solve of
-> a symmetric positive-definite system; `A = J Jᵀ + λ²I` is SPD by construction (any `J Jᵀ` is
-> positive semi-definite, and `λ²I` with `λ > 0` makes it strictly positive-definite), which is what
-> makes this cheap solve valid in place of a general linear solve the library doesn't provide.
+- **Damped least-squares (Levenberg–Marquardt) update**: Because the arm can be redundant ($n_v > 6$) or near a kinematic singularity, we solve the $m \times m$ SPD normal system ($m = 6$ for full pose, $m = 3$ for position-only) with damping $\lambda > 0$:
 
-The step is bounded (a far target would otherwise overshoot the linearization this is all based on),
-then applied with `integrate` — never `q += dq` — and joint limits are clamped coordinate-wise:
+$$
+\Delta \boldsymbol{q} = \boldsymbol{J}^{\mathsf T}\!\left(\boldsymbol{J}\boldsymbol{J}^{\mathsf T} + \lambda^2 \boldsymbol{I}_m\right)^{-1}\!\boldsymbol{e}, \qquad
+\boldsymbol{q} \leftarrow \operatorname{clip}\!\left(\boldsymbol{q} \oplus \Delta\boldsymbol{q},\;\boldsymbol{q}_{\min},\;\boldsymbol{q}_{\max}\right).
+$$
 
-```cpp
-double largest = 0;
-for (const double x : dq) {
-    largest = std::max(largest, std::abs(x));
-}
-const double scale = largest > 0.5 ? 0.5 / largest : 1.0;
-for (double& x : dq) {
-    x *= scale;
-}
-integrate(model, q.data(), dq.data(), 1.0, q.data());
-for (int i = 0; i < model.nq(); ++i) {
-    q[i] = std::clamp(q[i], model.lower_q_limits()[i], model.upper_q_limits()[i]);
-}
-```
+  Solving the $6 \times 6$ system $\left(\boldsymbol{J}\boldsymbol{J}^{\mathsf T} + \lambda^2 \boldsymbol{I}\right)\boldsymbol{y} = \boldsymbol{e}$ and forming $\Delta\boldsymbol{q} = \boldsymbol{J}^{\mathsf T}\boldsymbol{y}$ is cheaper than solving the $n_v \times n_v$ system whenever $n_v > 6$ and yields the minimum-norm step in joint space.
 
-> **`integrate(model, q, v, dt, q_out)`** with `dt = 1.0` — applies the full computed step `dq` in
-> one call; the manifold-correct way to move `q`, as opposed to `q += dq`, which would be wrong for
-> any joint whose `nq != nv` (none on the panda used here, but the right habit regardless, since
-> `integrate` always applies, even where it happens to coincide with plain addition).
+## Library walkthrough
 
-Each target is the pose of the same frame at a nearby random configuration (interpolated 70% of the
-way from neutral), so solving from the neutral pose is a fair, always-reachable test rather than an
-adversarial one:
+### Key types and functions
 
-```cpp
-random_configuration(model, rng, q_random.data());
-interpolate(model, q_start.data(), q_random.data(), 0.7, q_goal.data());
-forward_frame_kinematics(model, scratch, q_goal.data(), no_bodies, frames.data());
-const SE3<double> goal = frames[frame];
-```
+| API | Role and signature |
+|---|---|
+| `Model<T>` / `arti.Model` | Immutable kinematic/dynamic tree loaded from URDF; exposes `nq()`, `nv()`, `num_frames()`, `frame_index(name)`, `lower_q_limits()`, `upper_q_limits()`. |
+| `Workspace<T>` / `arti.Workspace` | Reusable scratch buffer caching body poses so `frame_jacobian` does not recompute forward kinematics. |
+| `forward_frame_kinematics(model, ws, q, body_poses, frame_poses)` | Computes world poses ${}^W\boldsymbol{T}_B$ (pass `nullptr` if unneeded) and frame poses ${}^W\boldsymbol{T}_F$ for every frame, populating `ws`. In Python, returns `(body_poses, frame_poses)`. |
+| `frame_jacobian(model, ws, frame, J_out, ref)` | Builds the $6 \times n_v$ geometric Jacobian of `frame` from cached poses in `ws`. In C++, `J_out` is **column-major** (`J[6 * col + row]`, rows `0..2` angular, `3..5` linear); in Python/PyTorch it is `(6, nv)` / `(B, 6, nv)`. |
+| `SE3<T>` / `SO3<T>::log()` / `at.log6(target, pose)` | Lie-group pose representation and exact logarithmic map to $\mathbb{R}^3$ (rotation vector) or $\mathbb{R}^6$ (twist `[angular, linear]`). |
+| `integrate(model, q, dq, dt, q_out)` | Manifold exponential map $\boldsymbol{q} \oplus (\Delta t\,\Delta\boldsymbol{q})$ — adds scalar joints and integrates $\mathrm{SO}(3)$ / $\mathrm{SE}(3)$ joints cleanly on the manifold. |
+| `at.make_workspace(model, B, device)` | Allocates a persistent CPU/CUDA batch workspace for `at.frame_pose` and `at.frame_jacobian` across $B$ robots in parallel. |
 
-> **`interpolate(model, q1, q2, alpha, q_out)`** — the manifold-correct blend between two
-> configurations at fraction `alpha` (e.g. spherical interpolation for a quaternion, not a linear
-> blend of its four numbers); `alpha = 0.7` biases the target most of the way toward the random pose
-> while staying closer to it than a full step would.
+### Core iteration
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/01_inverse_kinematics.cpp:ik_step"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/01_inverse_kinematics.py:ik_step"
+    ```
+
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/01_inverse_kinematics.py:ik_step"
+    ```
+
+Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_jacobian(model, workspace, frame, ...)` *without* passing `q` again — reusing the body poses already stored in `workspace` so only the ancestor chain of `frame` is traversed.
+
+## Checks
+
+- **C++ / Python:** all targets reach $\|\boldsymbol{e}\| < 10^{-9}$ with fewer than 30 iterations on average (quadratic convergence near the solution).
+- **PyTorch:** all $B = 64$ parallel targets converge below $10^{-3}\,\text{m}$ position error and $10^{-3}\,\text{rad}$ rotation error.
 
 ## Options
 
-`--robot panda`, `--frame NAME` (default `panda_ee`), `--targets N`, `--position-only`, `--seed N`,
-`--viewer` (watches each target's iterations).
+- `--frame NAME` — target frame (default `panda_ee`)
+- `--targets N` — number of random reachable targets (default `5`, C++ / Python)
+- `--position-only` — solve the 3-row position system instead of full 6-D $\mathrm{SE}(3)$ pose (C++ / Python)
+- `--batch B`, `--iters K`, `--device auto|cpu|cuda` — batch size, iterations, and device (PyTorch)
+- `--viewer` — animate every IK iteration in the browser (C++ / Python)
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_01_inverse_kinematics --position-only --targets 3
-    ./articulus_example_01_inverse_kinematics --viewer
+    ./build/articulus_example_01_inverse_kinematics
+    ./build/articulus_example_01_inverse_kinematics --position-only
+    ./build/articulus_example_01_inverse_kinematics --viewer
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/01_inverse_kinematics.py --position-only --targets 3
+    python examples/python/01_inverse_kinematics.py
+    python examples/python/01_inverse_kinematics.py --position-only
     python examples/python/01_inverse_kinematics.py --viewer
     ```
 
@@ -145,6 +115,3 @@ const SE3<double> goal = frames[frame];
     ```sh
     python examples/pytorch/01_inverse_kinematics.py --batch 64
     ```
-
-`--position-only` drops to a 3-row Jacobian and usually converges in fewer iterations; with
-`--viewer`, each displayed frame is one Newton iteration, paced to 20/s.

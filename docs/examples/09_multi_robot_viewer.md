@@ -2,99 +2,81 @@
 
 [:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/09_multi_robot_viewer.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/09_multi_robot_viewer.py){ .md-button }
 
-## The big picture
+**Robots:** Unitree Go2 / A1 (`go2` default, floating base) + Franka Emika Panda (`panda`, fixed base) + geometric primitives (`box`, `cylinder`)
 
-Real use cases often need more than one robot in a scene — two robots at
-different placements, plus scene geometry that belongs to neither (a box, a cylinder) — so this
-example builds a `ViewerScene` with two models and two objects, animates each robot independently,
-and demonstrates batching several simultaneous pose updates into one WebSocket frame rather than
-sending them one at a time.
+Visualize multiple distinct robots (a floating-base Go2/A1 quadruped and a fixed-base Panda arm) together with independent geometric primitives (an animated box and a static cylinder) in a single browser-based 3-D scene, while exercising manifold configuration integration and joint-limit clamping.
 
-## Walkthrough
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/09_multi_robot.mp4" type="video/mp4">
+</video>
 
-A `ViewerScene` places each model at its own world pose and adds freestanding objects in their own
-local frames, independent of either robot:
+## Library walkthrough
 
-```cpp
-viz::ViewerScene scene;
-scene.models.push_back({ moving.name, moving.model,
-    viz::load_urdf_visual_geometry(moving.urdf_path, moving.model), moving_pose });
-scene.models.push_back({ "panda", arm.model,
-    viz::load_urdf_visual_geometry(arm.urdf_path, arm.model), arm_pose });
+### Key types and functions
 
-viz::VisualShape box;
-box.kind = viz::ShapeKind::Box;
-box.box_size = { 0.5, 0.5, 0.3 };
-scene.objects.push_back({ "box", box_pose, { box } });
-```
+| API | Role and signature |
+|---|---|
+| `viz::ViewerScene` / `arti.viz.ModelInstance` | Describes every robot instance in the scene: its `Model`, URDF visual or collision geometry (`load_urdf_visual_geometry` / `load_urdf_collision_geometry` or `collision=True`), display name, and initial world placement `SE3` / `4x4` matrix. |
+| `viz::VisualShape` / `arti.viz.SceneObject` | Adds standalone geometric primitives (`Box`, `Cylinder`, `Sphere`) with pose and RGBA color to `scene.objects` / `objects=[...]`. |
+| `viz::Viewer(scene, options)` / `arti.viz.Viewer(models, objects, port=...)` | Starts the embedded HTTP/WebSocket viewer server on `options.port` (default `8765`), exposes `url()` and `connected_clients()`, and `wait_until_loaded(timeout)` waits for browser meshes to finish loading. |
+| `viz::Viewer::Update` / `arti.viz.Update` | Batches multiple changes into one atomic frame: `.model(idx, q)` updates a robot's joint configuration, `.model_pose(idx, pose)` moves a robot's base placement, and `.object_pose(idx, pose)` moves a scene primitive. Send with `viewer->apply(update)`. |
+| `integrate` + `is_configuration_valid` | Integrates sinusoidal velocities on both robots' configuration manifolds (preserving unit quaternions on the floating-base quadruped) and verifies configuration validity (`is_configuration_valid(model, q, 1e-9)`). |
 
-> **`viz::ViewerScene`** — a list of `{name, model, visual geometry, world pose}` model entries plus
-> a list of `ViewerObject`s (primitive shapes with their own pose, unrelated to any model).
-> **`load_urdf_visual_geometry(urdf_path, model)`** — parses the URDF's visual meshes into the
-> viewer's geometry format, matched up with the already-loaded `model`'s body indices.
+### Scene construction
 
-Each robot gets its own velocity profile and its own `integrate` call — two independent applications
-of the same manifold retraction example 10 describes, each advancing its own `q` on its own model's
-manifold with its own joint-limit clamping. They do not share a workspace or a configuration, which
-is what makes it safe to animate two structurally different robots (a floating-base quadruped and a
-fixed-base arm) in the same loop — nothing about one robot's retraction depends on the other's:
+=== "C++"
 
-```cpp
-for (int i = 0; i < moving.model.nv(); ++i) {
-    moving_v[i] = 0.35 * std::cos(0.7 * t + 0.31 * i);
-}
-integrate(moving.model, moving_q.data(), moving_v.data(), dt, moving_q.data());
-integrate(arm.model, arm_q.data(), arm_v.data(), dt, arm_q.data());
-```
+    ```cpp
+    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:scene"
+    ```
 
-A model pose change, two model configuration updates, and an object pose change are staged into one
-`Update` and applied together — one WebSocket frame for a connected tab, not four separate ones:
+=== "Python"
 
-```cpp
-viz::Viewer::Update update;
-update.model_pose(1, arm_pose)
-    .model(0, moving_q)
-    .model(1, arm_q)
-    .object_pose(0, box_pose);
-viewer->apply(update);
-```
+    ```python
+    --8<-- "examples/python/09_multi_robot_viewer.py:scene"
+    ```
 
-> **`Viewer::Update`** — a builder that stages several scene changes (`model`, `model_pose`,
-> `object_pose`, each returning `*this` for chaining); **`Viewer::apply(update)`** sends them all as
-> one consistent frame, so a connected tab never renders a half-updated scene.
+### Atomic multi-entity frame updates
 
-The viewer-only code is guarded so the exact same two animations run headlessly when `--viewer` is
-not given — the check that matters (both final configurations are valid) does not depend on whether
-anyone is watching:
+=== "C++"
 
-```cpp
-#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
-    ...
-#else
-    if (viewer_enabled) {
-        throw std::runtime_error("this build has no viewer (configure with -DARTICULUS_BUILD_VIEWER=ON)");
-    }
-#endif
-```
+    ```cpp
+    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:update"
+    ```
+
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/09_multi_robot_viewer.py:update"
+    ```
+
+Without `--viewer`, the example runs the exact same 60 Hz manifold integration and limit-clamping loop headlessly, so it executes cleanly in CI environments without a browser or display.
+
+## Checks
+
+- Both `go2`/`a1` and `panda` configurations pass `is_configuration_valid(model, q, 1e-9)`.
+- All configuration coordinates remain finite over the full 10 s animation.
 
 ## Options
 
-`--robot go2|a1` (the moving quadruped; the panda is always the second model), `--seconds`,
-`--viewer`, `--collision`, `--port`, `--wait`.
+- `--robot go2|a1` — quadruped model paired with Panda (default `go2`)
+- `--seconds T` — animation duration (default `10.0`)
+- `--viewer` — launch the live browser viewer
+- `--collision` — render URDF collision geometry instead of visual meshes
+- `--port P`, `--wait W` — viewer HTTP port (default `8765`) and browser connection timeout in seconds (default `20.0`)
 
 ## Try it
 
 === "C++"
 
     ```sh
-    ./articulus_example_09_multi_robot_viewer --viewer --seconds 20
+    ./build/articulus_example_09_multi_robot_viewer
+    ./build/articulus_example_09_multi_robot_viewer --viewer --collision
     ```
 
 === "Python"
 
     ```sh
-    python examples/python/09_multi_robot_viewer.py --viewer --seconds 20
+    python examples/python/09_multi_robot_viewer.py
+    python examples/python/09_multi_robot_viewer.py --viewer --collision
     ```
-
-Watch the box and the arm's pose both drift sinusoidally while the quadruped and panda animate
-independently — a good way to confirm a scene's objects and models don't interfere with each other.

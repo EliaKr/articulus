@@ -1,78 +1,100 @@
-# 10. PyTorch: domain-randomized learning & manifolds
+# 10. PyTorch: domain-randomized learning
 
 [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/10_pytorch_domain_randomized_learning.py){ .md-button }
 
-PyTorch only: prints a message and exits 0 if PyTorch is not installed. Runs on the GPU when one is available; `--device cpu` forces the CPU.
+**Robots:** Franka Emika Panda (`panda`, fixed base, $B = 64$ domain-randomized batch) & Unitree Go2 (`go2`, floating base, `at.Configuration`)
 
-## The big picture
+End-to-end tour of `articulus.torch` for differentiable robotics learning on CPU or CUDA: per-robot **domain randomization** (masses, inertias, gravity, armature, damping, Coulomb friction) inside a single batched workspace, analytical **BPTT** reaching, selective robot resets with stale-graph protection, **JVP/VJP consistency**, and floating-base manifold differentiation through `at.Configuration`.
 
-Domain randomization and backpropagation through time meet here. A batch of Pandas, each with its own masses, gravity,
-armature, damping and friction, learns open-loop torques that bring the end effector to a target at rest. Every gradient
-comes from closed-form VJPs of the dynamics and kinematics; nothing is traced through the recursions.
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/10_dr_learning.mp4" type="video/mp4">
+</video>
 
-## Walkthrough
+*3×3 grid of domain-randomized Panda arms tinted by mass scale (cool blue = 0.8× light, warm orange = 1.2× heavy), each tracking a 3-D sinusoidal end-effector trajectory (moving green target sphere) while closing its gripper under the learned BPTT torques.*
 
-**A workspace of its own.** Per-robot parameters live in a workspace you make and pass to each call. The uploads take the
-batch first, and accept tensors or NumPy arrays:
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/10_dr_go2.mp4" type="video/mp4">
+</video>
 
-```python
-workspace = at.make_workspace(model, count, device=device)
-at.upload_inertias(workspace, mass, com, inertia_com)
-at.upload_gravity(workspace, gravity)
-at.upload_armature(workspace, armature)
-at.upload_damping(workspace, damping)
-at.upload_friction(workspace, friction, velocity_scale)
-```
+*3×3 grid of domain-randomized floating-base Unitree Go2 quadrupeds (cool blue = 0.8× light, warm orange = 1.2× heavy) with randomized masses, inertias, gravity, damping, and armature, performing synchronized squats and pose recovery through `at.Configuration` and `at.constrained_step`.*
 
-**The rollout.** Semi-implicit Euler under gravity compensation plus the learned torques, then a loss on the frame:
+![Domain-randomized BPTT reaching loss and worst-case end-effector error across 64 Pandas](../assets/examples/10_dr_learning-light.svg#only-light)
+![Domain-randomized BPTT reaching loss and worst-case end-effector error across 64 Pandas](../assets/examples/10_dr_learning-dark.svg#only-dark)
 
-```python
-gravity = at.rnea(model, q, zero, zero, workspace=workspace)
-v = v + dt * at.aba(model, q, v, gravity + step_torque, workspace=workspace)
-q = q + dt * v
-...
-_, position = at.frame_placement(model, q, frame, workspace=workspace)
-twist = at.frame_velocity(model, q, v, frame, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, workspace=workspace)
-```
+## Mathematical formulation
 
-`loss.backward()` then runs the analytical VJP of every step. The example first compares that gradient with a finite
-difference of the whole rollout, at random torques where the gradient is not close to zero.
+Each robot $b \in \{1, \dots, B\}$ ($B = 64$) in the batch has its own randomized physical parameters $\boldsymbol{\psi}_b = (\{m_{b,i}, \boldsymbol{c}_{b,i}, \boldsymbol{I}_{b,i}\}, \boldsymbol{g}_b, \boldsymbol{a}_b, \boldsymbol{d}_b, \boldsymbol{f}_{c,b})$ stored directly on the workspace without duplicating the `Model`. Under gravity-compensated semi-implicit Euler:
 
-**Reset some robots, after `backward`.** A workspace holds only the current parameters, so a graph built before an upload
-cannot be differentiated afterwards, and `backward` raises an error rather than returning wrong gradients. In this kind
-of loop, a robot that finishes early gets its new parameters with the next rollout:
+$$
+\boldsymbol{\tau}_{b,t}^{\text{grav}} = \operatorname{RNEA}(\boldsymbol{q}_{b,t}, \boldsymbol{0}, \boldsymbol{0};\,\boldsymbol{\psi}_b), \qquad
+\boldsymbol{v}_{b,t+1} = \boldsymbol{v}_{b,t} + \Delta t\,\operatorname{ABA}\!\left(\boldsymbol{q}_{b,t}, \boldsymbol{v}_{b,t}, \boldsymbol{\tau}_{b,t}^{\text{grav}} + \boldsymbol{u}_{b,t};\,\boldsymbol{\psi}_b\right), \qquad
+\boldsymbol{q}_{b,t+1} = \boldsymbol{q}_{b,t} + \Delta t\,\boldsymbol{v}_{b,t+1},
+$$
 
-```python
-randomize(workspace, model, len(finished), rng, robots=finished)
-```
+we minimize terminal end-effector position and spatial velocity error across all $B$ randomized robots:
 
-**The same values for all robots** belong on the model, with no per-robot memory and no workspace of your own:
+$$
+\mathcal{L}(\boldsymbol{u}) = \frac{1}{B}\sum_{b=1}^{B} \left( \|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{b,T}) - \boldsymbol{p}_b^\star\|_2^2 + 0.01\,\|\boldsymbol{\nu}_{\text{ee}}(\boldsymbol{q}_{b,T}, \boldsymbol{v}_{b,T})\|_2^2 \right).
+$$
 
-```python
-shared = model.with_armature(armature).with_damping(damping).with_friction(friction, 0.2)
-```
+For floating-base robots (demonstrated on Go2 in the second half of the script), the base pose lives on $\mathrm{SE}(3)$ rather than $\mathbb{R}^7$: parameterizing the base via $\boldsymbol{T}_b = \exp_{\mathrm{SE}(3)}(\boldsymbol{\xi})$ ($\boldsymbol{\xi} \in \mathbb{R}^6$) and computing residuals via $\log_{\mathrm{SE}(3)}(\boldsymbol{T}_{\text{foot}}, \boldsymbol{T}^\star)$ yields exact Lie-algebra gradients $\nabla_{\boldsymbol{\xi}} \mathcal{L}$ with no quaternion normalization drift.
 
-**Forward mode.** `torch.autograd.forward_ad` reaches the closed-form JVPs, and the example checks them against the VJP.
+The script also verifies the adjoint identity between forward-mode JVP and reverse-mode VJP:
 
-**A floating base.** A Go2's foot pose and center of mass go through `at.Configuration`, with a loss built from
-`at.log6`, on the same device as the rest of the example.
+$$
+\langle \boldsymbol{w},\; \mathrm{JVP}_f(\boldsymbol{x};\,\delta\boldsymbol{x}) \rangle = \langle \mathrm{VJP}_f(\boldsymbol{x};\,\boldsymbol{w}),\; \delta\boldsymbol{x} \rangle
+$$
 
-## What the checks mean
+for both `at.aba` and floating-base `at.center_of_mass` through `at.Configuration`.
 
-| Check | Why it matters |
+## Library walkthrough
+
+### Key types and functions
+
+| API | Role and signature |
 |---|---|
-| The rollout's gradient matches a finite difference | The VJPs compose correctly over the whole rollout, with every parameter in play |
-| Training reduces the loss | The gradients are useful, not just correct |
-| `backward` after an upload raises an error | A stale graph cannot return wrong gradients |
-| RNEA inverts ABA with the model's values | Armature, damping and friction agree between the two |
-| The JVP and the VJP agree | Forward and reverse mode are adjoints |
-| A foot's pose and the center of mass differentiate | `at.Configuration` works with the new operations |
+| `at.make_workspace(model, B, device)` | Allocates a persistent CPU/CUDA batch workspace holding per-robot parameter override buffers (`workspace.parameter_override_bytes`). |
+| `at.upload_inertias / upload_gravity / upload_armature / upload_damping / upload_friction` | Uploads per-robot physical parameters for all robots (`robots=None`) or a subset of indices (`robots=[0, 32]`, e.g., on environment reset). Modifying a workspace invalidates any live autograd graph that captured the previous parameters, raising a clear `RuntimeError` if `backward()` is called on a stale graph. |
+| `model.with_armature(...).with_damping(...).with_friction(...)` | When all robots share the same parameters, store them directly on the `Model` for zero per-robot override memory. |
+| `at.Configuration(model)` | Manifold container indexing body `1` with an `at.SE3` (floating base) and bodies `2..num_bodies-1` with joint tensors; accepted seamlessly by `at.frame_pose`, `at.center_of_mass`, `at.aba`, `at.rnea`, and `at.frame_jacobian`. |
+| `at.SE3.exp(xi)` & `at.log6(pose, target)` | Differentiable $\mathrm{SE}(3)$ exponential and logarithmic maps supporting both reverse-mode `backward()` and forward-mode `torch.autograd.forward_ad`. |
+
+### Per-robot domain randomization
+
+```python
+--8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:randomize"
+```
+
+### Differentiable gravity-compensated rollout
+
+```python
+--8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:rollout"
+```
+
+### Floating-base manifold differentiation (`at.Configuration`)
+
+```python
+--8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:manifold"
+```
+
+## Checks
+
+- Full-rollout analytical BPTT gradient matches a directional finite difference to $< 10^{-5}$.
+- Adam reduces the domain-randomized reaching loss by more than $20\times$.
+- Calling `backward()` after overwriting workspace parameters via `robots=[...]` raises a `RuntimeError` ("parameters changed").
+- `at.rnea` inverts `at.aba` to $< 10^{-9}$ with shared model armature/damping/friction.
+- Forward-mode JVP and reverse-mode VJP agree to $< 10^{-8}$ on both `at.aba` and floating-base `at.center_of_mass`.
+- `at.frame_jacobian` differentiates cleanly with respect to `q`.
 
 ## Options
 
-`--seed`, `--batch`, `--rollout-steps`, `--dt`, `--epochs`, `--lr`, `--device auto|cpu|cuda`.
+- `--batch B` — number of randomized robots (default `64`)
+- `--rollout-steps T`, `--dt DT`, `--epochs E`, `--lr LR` — horizon, timestep, Adam epochs, learning rate
+- `--device auto|cpu|cuda`, `--seed S` — execution device and RNG seed
 
 ## Try it
 
-- `--batch 2048 --device cpu`, then the same on the GPU, to compare backends at your scale.
-- Remove `randomize` and put the values on the model, to see the cost of per-robot parameters.
+```sh
+python examples/pytorch/10_pytorch_domain_randomized_learning.py --batch 64 --epochs 120
+python examples/pytorch/10_pytorch_domain_randomized_learning.py --device cpu --batch 16
+```
