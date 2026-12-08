@@ -39,6 +39,10 @@ namespace articulus
         {
             int failed_body { -1 };
 
+            explicit JointInertiaCheckContext(const DynamicsContext<T, HasMimic>& base) :
+                DynamicsContext<T, HasMimic>(base), failed_body(-1)
+            { }
+
             bool valid_joint_inertia(int body, T value) const
             {
                 return this->checked_joint_inertia(body, value);
@@ -58,8 +62,8 @@ namespace articulus
         int first_singular_joint(
             const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* tau, T* a)
         {
-            JointInertiaCheckContext<T, HasMimic> context { aba_context<HasMimic>(
-                model, workspace, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a) };
+            JointInertiaCheckContext<T, HasMimic> context(aba_context<HasMimic>(
+                model, workspace, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a));
             run_aba(context, model);
             return context.failed_body;
         }

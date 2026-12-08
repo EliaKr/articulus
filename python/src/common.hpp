@@ -2,12 +2,17 @@
 
 // Shared helpers of the nanobind bindings: model wrapper, array conversions and output handling.
 
+// Python.h (via nanobind) must be included before any standard library header so pyconfig.h's
+// _POSIX_C_SOURCE / _XOPEN_SOURCE definitions do not collide with glibc's <features.h>.
+// clang-format off
+#include <nanobind/nanobind.h>
+// clang-format on
+
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/vjp_workspace.hpp>
 #include <articulus/articulus.hpp>
 
-#include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>

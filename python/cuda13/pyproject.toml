@@ -43,10 +43,9 @@ ARTICULUS_BUILD_PYTHON = "ON"
 ARTICULUS_PYTHON_CUDA_PACKAGE = "articulus_cuda13"
 ARTICULUS_BUILD_CUDA = "ON"
 ARTICULUS_CUDA_STATIC_RUNTIME = "ON"   # no libcudart in the wheel: only the driver is needed
-# SASS for Ampere (A100; RTX 30 also runs on Ada), Hopper and Blackwell (RTX 50), and PTX for newer GPUs.
-# --compress-mode=size keeps the wheel under PyPI's 100 MiB file limit; --threads 0 compiles the
-# architectures of a file in parallel (constrained_dynamics.cu alone is ~8 min per architecture).
-CMAKE_CUDA_ARCHITECTURES = "80-real;86-real;90-real;120-real;120-virtual"
+# SASS for Ampere (RTX 30) and Blackwell (RTX 50), plus compute_80 PTX (JIT-cached by the driver on
+# A100, Ada, Hopper and newer GPUs) to keep the wheel under PyPI's 100 MiB file limit.
+CMAKE_CUDA_ARCHITECTURES = "86-real;120-real;80-virtual"
 CMAKE_CUDA_FLAGS = "--compress-mode=size --threads 0"
 ARTICULUS_INSTALL = "OFF"
 ARTICULUS_BUILD_TESTS = "OFF"
