@@ -180,7 +180,7 @@ Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [
   [13 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
   [Differentiation](https://lar.upatras.gr/articulus/differentiation/), [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
   [FAQ](https://lar.upatras.gr/articulus/faq/).
-- **Examples & benchmarks:** [23 guided examples](https://lar.upatras.gr/articulus/examples/) and the
+- **Examples & benchmarks:** [11 guided C++/Python/PyTorch examples](https://lar.upatras.gr/articulus/examples/) and the
   [benchmark report](https://lar.upatras.gr/articulus/benchmarks/).
 - **Course & PDFs:** [*Robot dynamics from scratch*](https://lar.upatras.gr/articulus/mathematics/) (12-lesson NumPy
   course), [Mathematics and Algorithms](https://lar.upatras.gr/articulus/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
