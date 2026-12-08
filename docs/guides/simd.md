@@ -24,6 +24,7 @@ robots are spread over worker threads. [Lesson 7](../tutorials/07-simd.md) is a 
     a = batch.aba(ws, Q, V, tau)
     M = batch.crba(ws, Q)                                          # (1024, nv, nv)
     J = batch.frame_jacobian(ws, Q, foot)                          # (1024, 6, nv)
+    J_feet = batch.frame_jacobian(ws, Q, feet)                     # (1024, len(feet), 6, nv) in one pass
     ```
 
 === "C++: Batch"

@@ -102,6 +102,8 @@ namespace articulus
         // The derivatives' scratch: seven nv-length vectors, and three of the set's size.
         std::vector<T> constraint_vectors;
         std::vector<T> constraint_values;
+        // Reusable scratch for scalar step / constrained_step (and their JVPs / VJPs).
+        std::vector<T> step_scratch;
         // The dense derivatives and the Delassus matrix: matrices of the model's and the set's
         // sizes, sized on first use.
         std::vector<T> constraint_dense;
@@ -225,6 +227,7 @@ namespace articulus
             constraint_step.resize(static_cast<std::size_t>(nv));
             constraint_base.resize(static_cast<std::size_t>(nv));
             constraint_vectors.resize(static_cast<std::size_t>(nv) * 7);
+            step_scratch.resize(static_cast<std::size_t>(nv) * 8);
             constraint_acceleration.resize(static_cast<std::size_t>(njoints));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
@@ -258,6 +261,14 @@ namespace articulus
 
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
         SpatialForce<T>* inverse_mass_matrix_fcrb_data() { return inverse_mass_matrix_fcrb.data(); }
+
+        T* step_storage(std::size_t count)
+        {
+            if (step_scratch.size() < count) {
+                step_scratch.resize(count);
+            }
+            return step_scratch.data();
+        }
 
         const int* inverse_mass_matrix_carry_slot_data() const
         {

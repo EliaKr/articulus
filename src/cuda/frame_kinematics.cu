@@ -1,6 +1,7 @@
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_vjp.hpp>
+#include <articulus/algorithm/detail/core/frame_kinematics_derivatives.hpp>
 
 #include <articulus/algorithm/detail/core/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/detail/core/frame_kinematics_vjp.hpp>
@@ -255,6 +256,35 @@ namespace articulus::cuda
             context.dq_input = dq;
             articulus::detail::algorithm_core::bodies_jacobian_columns(context, bodies, body_count,
                 chain_offsets, chain_bodies, model.nv, jacobian, jacobian_tangent, reference);
+        }
+
+        template <class T, bool HasMimic>
+        __global__ void frame_kinematics_derivatives_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const int* frames,
+            int frame_count, const int* support, int support_count, T* dv_dq, T* dv_dv, T* da_dq,
+            T* da_dv, T* da_da, T* velocity, T* acceleration, ReferenceFrame reference)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const bool need_accel = (da_dq != nullptr) || (da_dv != nullptr) || (da_da != nullptr)
+                || (acceleration != nullptr);
+            const bool need_vel
+                = (dv_dq != nullptr) || (dv_dv != nullptr) || (velocity != nullptr) || need_accel;
+            detail::KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_support_transforms(
+                kinematics, support, support_count);
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            articulus::detail::algorithm_core::frame_kinematics_derivatives_forward(
+                context, support, support_count, need_vel, need_accel);
+            context.frame_blocks = frame_count;
+            articulus::detail::algorithm_core::frame_kinematics_derivatives_primals(
+                context, frames, frame_count, velocity, acceleration, reference);
+            context.frame_blocks = frame_count * model.nv;
+            articulus::detail::algorithm_core::frame_kinematics_derivatives_columns(context, frames,
+                frame_count, model.nv, dv_dq, dv_dv, da_dq, da_dv, da_da, reference);
         }
 
         template <class T, bool HasMimic>
@@ -928,6 +958,86 @@ namespace articulus::cuda
     template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
         cudaStream_t);
+
+    template <class T>
+    void frame_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* dv_dq, T* dv_dv, T* velocity, ReferenceFrame reference,
+        cudaStream_t stream)
+    {
+        (void)model;
+        if (batch.batch_size() == 0 || frames.empty()) {
+            return;
+        }
+        const int fcount = static_cast<int>(frames.size());
+        const std::size_t bytes = static_cast<std::size_t>(batch.batch_size())
+            * static_cast<std::size_t>(fcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
+            * sizeof(T);
+        for (T* out : { dv_dq, dv_dv }) {
+            if (out != nullptr) {
+                detail::check(
+                    cudaMemsetAsync(out, 0, bytes, stream), "frame velocity derivatives zeroing");
+            }
+        }
+        const int* list = batch.frame_list_device(frames);
+        const int* support = list + fcount;
+        const int scount = batch.frame_support_count();
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel = mimic ? frame_kinematics_derivatives_kernel<T, true>
+                                  : frame_kinematics_derivatives_kernel<T, false>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((batch.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(batch.model_view(), batch.workspace_view(),
+            static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+            static_cast<const T*>(nullptr), list, fcount, support, scount, dv_dq, dv_dv,
+            static_cast<T*>(nullptr), static_cast<T*>(nullptr), static_cast<T*>(nullptr), velocity,
+            static_cast<T*>(nullptr), reference);
+        detail::check(cudaGetLastError(), "frame velocity derivatives kernel launch");
+    }
+
+    template <class T>
+    void frame_acceleration_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* da_dq, T* da_dv, T* da_da, T* acceleration,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+        (void)model;
+        if (batch.batch_size() == 0 || frames.empty()) {
+            return;
+        }
+        const int fcount = static_cast<int>(frames.size());
+        const std::size_t bytes = static_cast<std::size_t>(batch.batch_size())
+            * static_cast<std::size_t>(fcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
+            * sizeof(T);
+        for (T* out : { da_dq, da_dv, da_da }) {
+            if (out != nullptr) {
+                detail::check(cudaMemsetAsync(out, 0, bytes, stream),
+                    "frame acceleration derivatives zeroing");
+            }
+        }
+        const int* list = batch.frame_list_device(frames);
+        const int* support = list + fcount;
+        const int scount = batch.frame_support_count();
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel = mimic ? frame_kinematics_derivatives_kernel<T, true>
+                                  : frame_kinematics_derivatives_kernel<T, false>;
+        constexpr int block = 128;
+        const unsigned blocks = static_cast<unsigned>((batch.batch_size() + block - 1) / block);
+        kernel<<<blocks, block, 0, stream>>>(batch.model_view(), batch.workspace_view(),
+            static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+            static_cast<const T*>(batch.a_data()), list, fcount, support, scount,
+            static_cast<T*>(nullptr), static_cast<T*>(nullptr), da_dq, da_dv, da_da,
+            static_cast<T*>(nullptr), acceleration, reference);
+        detail::check(cudaGetLastError(), "frame acceleration derivatives kernel launch");
+    }
+
+    template void frame_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, float*, float*, ReferenceFrame, cudaStream_t);
+    template void frame_velocity_derivatives<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, double*, double*, ReferenceFrame, cudaStream_t);
+    template void frame_acceleration_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, float*, float*, float*, ReferenceFrame, cudaStream_t);
+    template void frame_acceleration_derivatives<double>(const DeviceModel<double>&, Batch<double>&,
+        const std::vector<int>&, double*, double*, double*, double*, ReferenceFrame, cudaStream_t);
+
     template void frame_kinematics_vjp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, const float*, const float*, const float*, ReferenceFrame,
         cudaStream_t);

@@ -214,6 +214,8 @@ pose = at.frame_pose(model, q, frames)                          # an SE3, (batch
 velocity = at.frame_velocity(model, q, v, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)
 pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)   # one pass
 J = at.frame_jacobian(model, q, frame)                          # (batch, 6, nv)
+J_feet = at.frame_jacobian(model, q, frames)                    # (batch, 2, 6, nv) in one pass
+J_bodies = at.body_jacobian(model, q, bodies)                   # (batch, len(bodies), 6, nv)
 com, vcom, acom = at.center_of_mass(model, q, v, a)             # (batch, 3) each
 Jcom = at.center_of_mass_jacobian(model, q)                     # (batch, 3, nv)
 ```

@@ -8,8 +8,10 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | Function | Dense | JVP | VJP | PyTorch | Notes |
 |---|:---:|:---:|:---:|:---:|---|
 | **Kinematics** | | | | | |
-| `frame_kinematics` (poses, velocities, accelerations of frames) | | ✓ | ✓ | ✓ | the dense derivative of a pose is the frame Jacobian |
-| `frame_jacobian`, `body_jacobian` | | ✓ | ✓ | ✓ | the derivative of the Jacobian, without the 3-index tensor |
+| `frame_kinematics` — pose `(q)` | ✓ | ✓ | ✓ | ✓ | dense: `frame_jacobian` (single or multiple frames) |
+| `frame_kinematics` — velocity `(q, v)` | ✓ | ✓ | ✓ | ✓ | dense: `frame_velocity_derivatives` in `LOCAL`, `LOCAL_WORLD_ALIGNED`, or `WORLD` |
+| `frame_kinematics` — acceleration `(q, v, a)` | ✓ | ✓ | ✓ | ✓ | dense: `frame_acceleration_derivatives` (spatial acceleration excluding gravity) |
+| `frame_jacobian`, `body_jacobian` | | ✓ | ✓ | ✓ | single or multiple frames/bodies; derivative of the Jacobian without the 3-index tensor |
 | `center_of_mass` | | ✓ | ✓ | ✓ | dense: `center_of_mass_jacobian`; JVP and VJP support position `(q)`, velocity `(q, v)`, and classical acceleration `(q, v, a)` on scalar, SIMD, CUDA and PyTorch |
 | `center_of_mass_jacobian` | | ✓ | ✓ | ✓ | |
 | **Dynamics** | | | | | |
@@ -33,7 +35,7 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | `constrained_aba` | ✓ | ✓ | ✓ | ✓ | implicit-function derivatives of the converged solution |
 | `impulse_dynamics` | ✓ | ✓ | ✓ | ✓ | |
 | **Simulation** | | | | | |
-| `step`, `constrained_step` (semi-implicit Euler) | | ✓ | ✓ | ✓ | batches only (SIMD, CUDA) |
+| `step`, `constrained_step` (semi-implicit Euler) | ✓ | ✓ | ✓ | ✓ | scalar, SIMD and CUDA; dense: `step_derivatives`, `constrained_step_derivatives` |
 | **Configuration operations** | | | | | |
 | `integrate`, `difference`, `interpolate` | ✓ | ✓ | ✓ | ✓ | block-diagonal over the joints; no workspace |
 

@@ -78,8 +78,10 @@ applies it in its own way.
 ## ABA: clusters
 
 ABA cannot just fold a mimic joint into its source: it eliminates one joint at a time, from the leaves up,
-and a mimic joint is not independent of its source. Articulus uses **constraint embedding** (Chignoli et
-al., 2024, for the special case of mimic joints):
+and a mimic joint is not independent of its source. Articulus uses **clustered dynamics / constraint
+embedding** (Chignoli, Adrian, Kim, and Wensing, 2024, *"A Propagation Perspective on Recursive Forward
+Dynamics for Systems with Kinematic Loops"*, [arXiv:2311.13732](https://arxiv.org/abs/2311.13732),
+specialized to mimic joints):
 
 - **A cluster** is a source joint and its mimic joints. Its acceleration, $\boldsymbol{y} = \ddot{q}_s$, is one unknown
   shared by all of them.

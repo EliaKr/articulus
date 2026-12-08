@@ -1,11 +1,14 @@
 #include <articulus/algorithm/cuda/aba.hpp>
+#include <articulus/algorithm/cuda/aba_derivatives.hpp>
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
 #include <articulus/algorithm/cuda/aba_vjp.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
+#include <articulus/algorithm/detail/core/step_derivatives.hpp>
 
 #include "detail/launch.hpp"
 
@@ -36,6 +39,7 @@ namespace articulus::cuda
             update_jvp_kernel_index,
             update_vjp_kernel_index,
             finish_kernel_index,
+            derivatives_kernel_index,
         };
 
         // v_next = v + dt a, then q_next = integrate(q, v_next, dt), for one robot.
@@ -169,6 +173,35 @@ namespace articulus::cuda
                 q_bar[entry] += dynamics_q_bar[entry];
                 v_bar[entry] += dynamics_v_bar[entry];
             }
+        }
+
+        template <class T>
+        __global__ void step_derivatives_kernel(ModelView<T> model, int batch_size, const T* q,
+            const T* v, const T* a, T dt, const T* da_dq, const T* da_dv, const T* da_dtau,
+            T* q_next, T* v_next, T* dq_next_dq, T* dq_next_dv, T* dq_next_dtau, T* dv_next_dq,
+            T* dv_next_dv, T* dv_next_dtau)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t r = static_cast<std::size_t>(robot);
+            const std::size_t nq = static_cast<std::size_t>(model.nq);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t nv2 = nv * nv;
+            articulus::detail::algorithm_core::step_compose_derivatives(model,
+                q != nullptr ? q + r * nq : nullptr, v + r * nv, a + r * nv, dt,
+                da_dq != nullptr ? da_dq + r * nv2 : nullptr,
+                da_dv != nullptr ? da_dv + r * nv2 : nullptr,
+                da_dtau != nullptr ? da_dtau + r * nv2 : nullptr,
+                q_next != nullptr ? q_next + r * nq : nullptr,
+                v_next != nullptr ? v_next + r * nv : nullptr,
+                dq_next_dq != nullptr ? dq_next_dq + r * nv2 : nullptr,
+                dq_next_dv != nullptr ? dq_next_dv + r * nv2 : nullptr,
+                dq_next_dtau != nullptr ? dq_next_dtau + r * nv2 : nullptr,
+                dv_next_dq != nullptr ? dv_next_dq + r * nv2 : nullptr,
+                dv_next_dv != nullptr ? dv_next_dv + r * nv2 : nullptr,
+                dv_next_dtau != nullptr ? dv_next_dtau + r * nv2 : nullptr);
         }
 
         template <class T> void validate_step(const DeviceModel<T>& model, Batch<T>& batch, T dt)
@@ -560,6 +593,55 @@ namespace articulus::cuda
 
     } // namespace detail
 
+    template <class T>
+    void step_derivatives(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
+        T* dq_next_dq, T* dq_next_dv, T* dq_next_dtau, T* dv_next_dq, T* dv_next_dv,
+        T* dv_next_dtau, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        aba_derivatives(model, batch, stream);
+        detail::launch_kernel(batch, step_derivatives_kernel<T>,
+            detail::StepAccess<T>::threads(batch, derivatives_kernel_index), stream,
+            "step derivatives kernel launch", model.view(), batch.batch_size(),
+            static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+            static_cast<const T*>(batch.a_data()), dt, static_cast<const T*>(batch.ddq_dq_device()),
+            static_cast<const T*>(batch.ddq_dv_device()),
+            static_cast<const T*>(batch.inverse_mass_matrix_device()), q_next, v_next, dq_next_dq,
+            dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv, dv_next_dtau);
+    }
+
+    template <class T>
+    void constrained_step_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda, T* dq_next_dq,
+        T* dq_next_dv, T* dq_next_dtau, T* dv_next_dq, T* dv_next_dv, T* dv_next_dtau,
+        T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        const bool need_q = (dq_next_dq != nullptr) || (dv_next_dq != nullptr);
+        const bool need_v = (dq_next_dv != nullptr) || (dv_next_dv != nullptr);
+        const bool need_tau = (dq_next_dtau != nullptr) || (dv_next_dtau != nullptr);
+        T* da_dq = need_q ? (dv_next_dq != nullptr ? dv_next_dq : batch.ddq_dq_device()) : nullptr;
+        T* da_dv = need_v ? (dv_next_dv != nullptr ? dv_next_dv : batch.ddq_dv_device()) : nullptr;
+        T* da_dtau = need_tau
+            ? (dv_next_dtau != nullptr ? dv_next_dtau : batch.inverse_mass_matrix_device())
+            : nullptr;
+        constrained_aba_derivatives(model, batch, settings, batch.a_data(), lambda, da_dq, da_dv,
+            da_dtau, dlambda_dq, dlambda_dv, dlambda_dtau, references, stream);
+        detail::launch_kernel(batch, step_derivatives_kernel<T>,
+            detail::StepAccess<T>::threads(batch, derivatives_kernel_index), stream,
+            "constrained step derivatives kernel launch", model.view(), batch.batch_size(),
+            static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+            static_cast<const T*>(batch.a_data()), dt, static_cast<const T*>(da_dq),
+            static_cast<const T*>(da_dv), static_cast<const T*>(da_dtau), q_next, v_next,
+            dq_next_dq, dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv, dv_next_dtau);
+    }
+
 #define ARTICULUS_CUDA_STEP_INSTANTIATE(T)                                                         \
     template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);              \
     template void step_jvp<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, cudaStream_t);  \
@@ -576,7 +658,12 @@ namespace articulus::cuda
         const T*, cudaStream_t);                                                                   \
     template void constrained_step_vjp<T>(const DeviceModel<T>&, Batch<T>&,                        \
         const ConstraintSettings<T>&, T, const T*, const T*, const T*, const T*, T*, T*, T*, T*,   \
-        const T*, cudaStream_t);
+        const T*, cudaStream_t);                                                                   \
+    template void step_derivatives<T>(                                                             \
+        const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, T*, T*, T*, T*, cudaStream_t);        \
+    template void constrained_step_derivatives<T>(const DeviceModel<T>&, Batch<T>&,                \
+        const ConstraintSettings<T>&, T, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, const T*, \
+        cudaStream_t);
     ARTICULUS_CUDA_STEP_INSTANTIATE(float)
     ARTICULUS_CUDA_STEP_INSTANTIATE(double)
 #undef ARTICULUS_CUDA_STEP_INSTANTIATE

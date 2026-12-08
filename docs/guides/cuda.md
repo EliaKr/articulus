@@ -250,6 +250,7 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
     ```python
     poses = cu.forward_kinematics(batch)                           # (robots, num_bodies, 4, 4)
     J = cu.body_jacobian(batch, body, arti.ReferenceFrame.WORLD)   # (robots, 6, nv)
+    J_feet = cu.frame_jacobian_cuda(batch, feet, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)  # (robots, len(feet), 6, nv)
     com, vcom, acom = cu.center_of_mass(batch, velocity=True, acceleration=True)   # (robots, 3) each
     pose, velocity, acceleration = cu.frame_kinematics_cuda(                       # CUDA tensors
         batch, feet, velocity=True, acceleration=True, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)

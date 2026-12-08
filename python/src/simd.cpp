@@ -27,6 +27,7 @@
 #include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
+#include <articulus/algorithm/simd/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
@@ -39,6 +40,7 @@
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/step.hpp>
+#include <articulus/algorithm/simd/step_derivatives.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -1256,6 +1258,65 @@ namespace articulus_py
                 nb::kw_only(), "release_gil"_a = true,
                 "Several frames' Jacobians in `reference` in one support pass, (batch, frames, 6, "
                 "nv).");
+            sub.def(
+                "frame_velocity_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, const std::vector<int>& frames,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    FramesMatOut<T> dv_dq(b, frames.size(), 6, b.nv()),
+                        dv_dv(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_velocity_derivatives(b.model(), b.workspace, pq, pv,
+                            frames.data(), static_cast<int>(frames.size()), dv_dq.data(),
+                            dv_dv.data(), static_cast<T*>(nullptr), reference);
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "release_gil"_a = true,
+                "Dense velocity derivatives (dV/dq, dV/dv) of several frames, each (batch, frames, "
+                "6, nv).");
+            sub.def(
+                "frame_acceleration_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, int frame,
+                    ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    MatOut<T> da_dq(b, 6, b.nv(), false), da_dv(b, 6, b.nv(), false),
+                        da_da(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_acceleration_derivatives(b.model(), b.workspace, pq, pv, pa,
+                            frame, da_dq.data(), da_dv.data(), da_da.data(),
+                            static_cast<T*>(nullptr), reference);
+                    });
+                    return nb::make_tuple(da_dq.object, da_dv.object, da_da.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "frame"_a,
+                "reference"_a = ReferenceFrame::Local, nb::kw_only(), "release_gil"_a = true,
+                "Dense acceleration derivatives (dA/dq, dA/dv, dA/da) of a frame, each (batch, 6, "
+                "nv).");
+            sub.def(
+                "frame_acceleration_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
+                    const std::vector<int>& frames, ReferenceFrame reference, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    FramesMatOut<T> da_dq(b, frames.size(), 6, b.nv()),
+                        da_dv(b, frames.size(), 6, b.nv()), da_da(b, frames.size(), 6, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_acceleration_derivatives(b.model(), b.workspace, pq, pv, pa,
+                            frames.data(), static_cast<int>(frames.size()), da_dq.data(),
+                            da_dv.data(), da_da.data(), static_cast<T*>(nullptr), reference);
+                    });
+                    return nb::make_tuple(da_dq.object, da_dv.object, da_da.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "frames"_a,
+                "reference"_a = ReferenceFrame::Local, nb::kw_only(), "release_gil"_a = true,
+                "Dense acceleration derivatives (dA/dq, dA/dv, dA/da) of several frames, each "
+                "(batch, frames, 6, nv).");
             sub.def(
                 "frame_jacobian_vjp",
                 [](B& b, const In2<T>& q, int frame, const JacobianIn<T>& jacobian_bar,
@@ -3894,6 +3955,71 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda, "
                 "result): matrices (batch, rows, nv).");
+            sub.def(
+                "step_derivatives",
+                [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(tau, b.robots(), b.nv(), "tau");
+                    const T* wrenches = wrench_data(b, external_forces);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    const std::size_t n = b.nv();
+                    MatOut<T> dq_dq(b, n, n, true), dq_dv(b, n, n, true), dq_dtau(b, n, n, true),
+                        dv_dq(b, n, n, true), dv_dv(b, n, n, true), dv_dtau(b, n, n, true);
+                    VecOut<T> q_next(b, b.nq()), v_next(b, n);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::step_derivatives(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), dt, wrenches, contact ? &contact.forces : nullptr,
+                            q_next.data(), v_next.data(), dq_dq.data(), dq_dv.data(),
+                            dq_dtau.data(), dv_dq.data(), dv_dv.data(), dv_dtau.data());
+                    });
+                    return nb::make_tuple(dq_dq.object, dq_dv.object, dq_dtau.object, dv_dq.object,
+                        dv_dv.object, dv_dtau.object, q_next.object, v_next.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "release_gil"_a = true,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "q_next, v_next): dense (batch, nv, nv) Jacobians of step.");
+            sub.def(
+                "constrained_step_derivatives",
+                [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& v, const In2<T>& tau, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& references,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    require_shape(q, b.robots(), b.nq(), "q");
+                    require_shape(v, b.robots(), b.nv(), "v");
+                    require_shape(tau, b.robots(), b.nv(), "tau");
+                    const auto s = constraint_settings<T>(settings);
+                    const T* r = refs(b, contacts, references);
+                    const T* wrenches = wrench_data(b, external_forces);
+                    const std::size_t n = b.nv(), rows = rows_of(contacts);
+                    MatOut<T> dq_dq(b, n, n, true), dq_dv(b, n, n, true), dq_dtau(b, n, n, true),
+                        dv_dq(b, n, n, true), dv_dv(b, n, n, true), dv_dtau(b, n, n, true),
+                        dl_dq(b, rows, n, true), dl_dv(b, rows, n, true), dl_dtau(b, rows, n, true);
+                    VecOut<T> q_next(b, b.nq()), v_next(b, n), lambda(b, rows);
+                    articulus::ConstraintResult<T> result;
+                    run_native(b.mutex, release_gil, [&] {
+                        result = simd::constrained_step_derivatives(b.model(), b.workspace,
+                            contacts, q.data(), v.data(), tau.data(), dt, s, q_next.data(),
+                            v_next.data(), lambda.data(), dq_dq.data(), dq_dv.data(),
+                            dq_dtau.data(), dv_dq.data(), dv_dv.data(), dv_dtau.data(),
+                            dl_dq.data(), dl_dv.data(), dl_dtau.data(), r, wrenches);
+                    });
+                    return nb::make_tuple(dq_dq.object, dq_dv.object, dq_dtau.object, dv_dq.object,
+                        dv_dv.object, dv_dtau.object, dl_dq.object, dl_dv.object, dl_dtau.object,
+                        q_next.object, v_next.object, lambda.object, PyConstraintResult(result));
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                "settings"_a = none, "references"_a = none, "external_forces"_a = none,
+                "release_gil"_a = true,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "dlambda/dq, dlambda/dv, dlambda/dtau, q_next, v_next, lambda, result): dense "
+                "Jacobians of constrained_step.");
             sub.def(
                 "impulse_dynamics_derivatives",
                 [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,

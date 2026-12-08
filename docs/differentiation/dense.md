@@ -14,6 +14,9 @@ pulled in by `articulus.hpp`:
     dtau_dq, dtau_dv = arti.rnea_derivatives(model, q, v, a)                    # (nv, nv) each
     da_dq, da_dv, da_dtau, a = arti.aba_derivatives(model, q, v, tau)           # da_dtau == M^-1
     Minv = arti.inverse_mass_matrix(model, q)                                   # (nv, nv)
+    dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q_next, v_next = arti.step_derivatives(
+        model, q, v, tau, dt
+    )                                                                           # (nv, nv) each
     ```
 
 === "C++"

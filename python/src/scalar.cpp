@@ -21,6 +21,7 @@
 #include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
 #include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/energy_vjp.hpp>
+#include <articulus/algorithm/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
@@ -32,6 +33,10 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 
 #include <random>
 
@@ -1272,6 +1277,69 @@ namespace articulus_py
                 "model"_a, "q"_a, "frames"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none,
                 "Several frames' (frames, 6, nv) Jacobians in `reference` in one support pass.");
+            m.def(
+                "frame_velocity_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const std::vector<int>& frames,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    const std::size_t count = frames.size(), cols = nv(h);
+                    Owned<T> dv_dq(count * cols * 6), dv_dv(count * cols * 6);
+                    articulus::frame_velocity_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), frames.data(), static_cast<int>(count), dv_dq.data(),
+                        dv_dv.data(), static_cast<T*>(nullptr), reference);
+                    return nb::make_tuple(make_strided3(dv_dq, count, 6, cols,
+                                              static_cast<std::int64_t>(cols * 6), 1, 6),
+                        make_strided3(
+                            dv_dv, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense velocity derivatives (dV/dq, dV/dv) of several frames, each (frames, 6, "
+                "nv).");
+            m.def(
+                "frame_acceleration_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, int frame,
+                    ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    const std::size_t cols = nv(h);
+                    Owned<T> da_dq(cols * 6), da_dv(cols * 6), da_da(cols * 6);
+                    articulus::frame_acceleration_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), a.data(), frame, da_dq.data(), da_dv.data(),
+                        da_da.data(), static_cast<T*>(nullptr), reference);
+                    return nb::make_tuple(make_matrix(da_dq, 6, cols, true),
+                        make_matrix(da_dv, 6, cols, true), make_matrix(da_da, 6, cols, true));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "frame"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense acceleration derivatives (dA/dq, dA/dv, dA/da) of a frame, each (6, nv).");
+            m.def(
+                "frame_acceleration_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
+                    const std::vector<int>& frames, ReferenceFrame reference, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(a, nv(h), "a");
+                    const std::size_t count = frames.size(), cols = nv(h);
+                    Owned<T> da_dq(count * cols * 6), da_dv(count * cols * 6),
+                        da_da(count * cols * 6);
+                    articulus::frame_acceleration_derivatives(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), a.data(), frames.data(), static_cast<int>(count),
+                        da_dq.data(), da_dv.data(), da_da.data(), static_cast<T*>(nullptr),
+                        reference);
+                    return nb::make_tuple(make_strided3(da_dq, count, 6, cols,
+                                              static_cast<std::int64_t>(cols * 6), 1, 6),
+                        make_strided3(
+                            da_dv, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6),
+                        make_strided3(
+                            da_da, count, 6, cols, static_cast<std::int64_t>(cols * 6), 1, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "frames"_a, "reference"_a = ReferenceFrame::Local,
+                nb::kw_only(), "workspace"_a = none,
+                "Dense acceleration derivatives (dA/dq, dA/dv, dA/da) of several frames, each "
+                "(frames, 6, nv).");
             m.def(
                 "frame_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace,
@@ -3121,6 +3189,372 @@ namespace articulus_py
                 "workspace"_a = none,
                 "The Delassus matrix Jc M^-1 Jc^T + damping I, (force_dimension, "
                 "force_dimension), in the contacts' coordinates.");
+            m.def(
+                "step",
+                [=](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, T dt,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), nv(h));
+                    articulus::step(h.model, pick_workspace(h, workspace), q.data(), v.data(),
+                        tau.data(), dt, wrenches.data, contact ? &contact.forces : nullptr,
+                        q_next.data, v_next.data);
+                    return nb::make_tuple(q_next.object, v_next.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(), "external_forces"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "(q_next, v_next): one semi-implicit Euler step, v_next = v + dt * aba(q, v, tau), "
+                "q_next = integrate(q, v_next, dt).");
+            m.def(
+                "step_jvp",
+                [=](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
+                    const In1<T>& dq, const In1<T>& dv, const In1<T>& dtau, T dt,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In2<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dtau, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require_shape(external_force_tangents, bodies(h), 6, "external_force_tangents");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    const ExternalForces<T> wrench_tangents(h, external_force_tangents);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), nv(h));
+                    auto dq_next = vector_output<T>(nb::none(), nv(h));
+                    auto dv_next = vector_output<T>(nb::none(), nv(h));
+                    articulus::step_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), tau.data(), dq.data(),
+                        dv.data(), dtau.data(), dt, wrenches.data, wrench_tangents.data,
+                        contact ? &contact.forces : nullptr, q_next.data, v_next.data, dq_next.data,
+                        dv_next.data);
+                    return nb::make_tuple(
+                        q_next.object, v_next.object, dq_next.object, dv_next.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
+                "(q_next, v_next, dq_next, dv_next): step and its tangent along (dq, dv, dtau).");
+            m.def(
+                "step_jvp",
+                [=](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
+                    const In2<T>& dq, const In2<T>& dv, const In2<T>& dtau, T dt,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In3<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    const std::size_t count = dq.shape(0);
+                    require(count >= 1, "step_jvp tangent group must have at least 1 direction");
+                    require_shape(dq, count, nv(h), "dq");
+                    require_shape(dv, count, nv(h), "dv");
+                    require_shape(dtau, count, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    if (external_force_tangents) {
+                        require(external_force_tangents->shape(0) == count
+                                && external_force_tangents->shape(1) == bodies(h)
+                                && external_force_tangents->shape(2) == 6,
+                            "external_force_tangents must have shape (count, num_bodies, 6)");
+                    }
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1, count);
+                    const auto group
+                        = articulus::TangentGroup<T>(static_cast<int>(count))
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_dtau(dtau.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), nv(h));
+                    auto dq_next = matrix_output<T>(nb::none(), count, nv(h));
+                    auto dv_next = matrix_output<T>(nb::none(), count, nv(h));
+                    articulus::step_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), tau.data(), group, dt,
+                        wrenches.data, contact ? &contact.forces : nullptr, q_next.data,
+                        v_next.data, dq_next.data, dv_next.data);
+                    return nb::make_tuple(
+                        q_next.object, v_next.object, dq_next.object, dv_next.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
+                "Multi-tangent step_jvp for (count, nv) tangent arrays.");
+            m.def(
+                "step_vjp",
+                [=](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, T dt,
+                    const In1<T>& v_next, const std::optional<In1<T>>& q_next_bar,
+                    const std::optional<In1<T>>& v_next_bar,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(v_next, nv(h), "v_next");
+                    require_size(q_next_bar, nv(h), "q_next_bar");
+                    require_size(v_next_bar, nv(h), "v_next_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto tau_bar = vector_output<T>(nb::none(), nv(h));
+                    nb::object force_bar = nb::none();
+                    if (contact) {
+                        auto fb = vector_output<T>(
+                            nb::none(), static_cast<std::size_t>(contacts->force_dimension()));
+                        contact.forces.cotangents = fb.data;
+                        force_bar = fb.object;
+                    }
+                    articulus::step_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), tau.data(), dt, v_next.data(),
+                        q_next_bar ? q_next_bar->data() : nullptr,
+                        v_next_bar ? v_next_bar->data() : nullptr, wrenches.data,
+                        contact ? &contact.forces : nullptr, q_bar.data, v_bar.data, tau_bar.data);
+                    if (contact) {
+                        return nb::make_tuple(
+                            q_bar.object, v_bar.object, tau_bar.object, force_bar);
+                    }
+                    return nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
+                "q_next_bar"_a = none, "v_next_bar"_a = none, "external_forces"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "(q_bar, v_bar, tau_bar[, contact_force_bar]): cotangents of step's inputs.");
+            m.def(
+                "step_derivatives",
+                [=](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, T dt,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    const std::size_t n = nv(h);
+                    auto dq_dq = matrix_output<T>(nb::none(), n, n);
+                    auto dq_dv = matrix_output<T>(nb::none(), n, n);
+                    auto dq_dtau = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dq = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dv = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dtau = matrix_output<T>(nb::none(), n, n);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), n);
+                    articulus::step_derivatives(h.model, pick_workspace(h, workspace),
+                        pick_derivatives(h, workspace), q.data(), v.data(), tau.data(), dt,
+                        wrenches.data, contact ? &contact.forces : nullptr, q_next.data,
+                        v_next.data, dq_dq.data, dq_dv.data, dq_dtau.data, dv_dq.data, dv_dv.data,
+                        dv_dtau.data);
+                    return nb::make_tuple(dq_dq.object, dq_dv.object, dq_dtau.object, dv_dq.object,
+                        dv_dv.object, dv_dtau.object, q_next.object, v_next.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(), "external_forces"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "q_next, v_next): dense (nv, nv) Jacobians of step.");
+            m.def(
+                "constrained_step",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* applied,
+                    const std::optional<In1<T>>& applied_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> app(applied, applied_forces, std::optional<In1<T>> { }, 1);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    const auto result = articulus::constrained_step(h.model,
+                        pick_workspace(h, workspace), contacts, q.data(), v.data(), tau.data(), dt,
+                        s, q_next.data, v_next.data, lambda.data, refs(contacts, references),
+                        app ? &app.forces : nullptr, wrenches.data);
+                    return nb::make_tuple(
+                        q_next.object, v_next.object, lambda.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
+                "workspace"_a = none,
+                "(q_next, v_next, lambda, result): one semi-implicit Euler step of "
+                "constrained_aba.");
+            m.def(
+                "constrained_step_jvp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const In1<T>& dq, const In1<T>& dv,
+                    const In1<T>& dtau, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In2<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* applied,
+                    const std::optional<In1<T>>& applied_forces,
+                    const std::optional<In1<T>>& applied_force_tangents, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(dq, nv(h), "dq");
+                    require_size(dv, nv(h), "dv");
+                    require_size(dtau, nv(h), "dtau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    require_shape(external_force_tangents, bodies(h), 6, "external_force_tangents");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    const ExternalForces<T> wrench_tangents(h, external_force_tangents);
+                    ContactArguments<T> app(applied, applied_forces, applied_force_tangents, 1);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    auto dq_next = vector_output<T>(nb::none(), nv(h));
+                    auto dv_next = vector_output<T>(nb::none(), nv(h));
+                    auto dlambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    const auto result = articulus::constrained_step_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), contacts, q.data(),
+                        v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), dt, s, q_next.data,
+                        v_next.data, lambda.data, dq_next.data, dv_next.data, dlambda.data,
+                        refs(contacts, references), app ? &app.forces : nullptr, wrenches.data,
+                        wrench_tangents.data);
+                    return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                        dq_next.object, dv_next.object, dlambda.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a,
+                nb::kw_only(), "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none, "applied"_a = none,
+                "applied_forces"_a = none, "applied_force_tangents"_a = none, "workspace"_a = none,
+                "(q_next, v_next, lambda, dq_next, dv_next, dlambda, result): constrained_step "
+                "and its tangent.");
+            m.def(
+                "constrained_step_vjp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, T dt, const In1<T>& v_next,
+                    const std::optional<In1<T>>& q_next_bar,
+                    const std::optional<In1<T>>& v_next_bar,
+                    const std::optional<In1<T>>& lambda_bar, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* applied,
+                    const std::optional<In1<T>>& applied_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_size(v_next, nv(h), "v_next");
+                    require_size(q_next_bar, nv(h), "q_next_bar");
+                    require_size(v_next_bar, nv(h), "v_next_bar");
+                    require_size(lambda_bar, rows_of(contacts), "lambda_bar");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    ContactArguments<T> app(applied, applied_forces, std::optional<In1<T>> { }, 1);
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto tau_bar = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    nb::object app_bar = nb::none();
+                    if (app) {
+                        auto ab = vector_output<T>(
+                            nb::none(), static_cast<std::size_t>(applied->force_dimension()));
+                        app.forces.cotangents = ab.data;
+                        app_bar = ab.object;
+                    }
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    const auto result
+                        = articulus::constrained_step_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), contacts, q.data(), v.data(), tau.data(), dt,
+                            v_next.data(), q_next_bar ? q_next_bar->data() : nullptr,
+                            v_next_bar ? v_next_bar->data() : nullptr,
+                            lambda_bar ? lambda_bar->data() : nullptr, s, lambda.data, q_bar.data,
+                            v_bar.data, tau_bar.data, refs(contacts, references),
+                            app ? &app.forces : nullptr, wrenches.data);
+                    if (app) {
+                        return nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
+                            lambda.object, app_bar, PyConstraintResult(result));
+                    }
+                    return nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object, lambda.object,
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
+                "q_next_bar"_a = none, "v_next_bar"_a = none, "lambda_bar"_a = none,
+                "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
+                "workspace"_a = none,
+                "(q_bar, v_bar, tau_bar, lambda[, applied_force_bar], result): cotangents of "
+                "constrained_step.");
+            m.def(
+                "constrained_step_derivatives",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    require_size(q, nq(h), "q");
+                    require_size(v, nv(h), "v");
+                    require_size(tau, nv(h), "tau");
+                    require_shape(external_forces, bodies(h), 6, "external_forces");
+                    const ExternalForces<T> wrenches(h, external_forces);
+                    const std::size_t n = nv(h), rows = rows_of(contacts);
+                    auto dq_dq = matrix_output<T>(nb::none(), n, n);
+                    auto dq_dv = matrix_output<T>(nb::none(), n, n);
+                    auto dq_dtau = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dq = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dv = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dtau = matrix_output<T>(nb::none(), n, n);
+                    auto dl_dq = matrix_output<T>(nb::none(), rows, n);
+                    auto dl_dv = matrix_output<T>(nb::none(), rows, n);
+                    auto dl_dtau = matrix_output<T>(nb::none(), rows, n);
+                    auto q_next = vector_output<T>(nb::none(), nq(h));
+                    auto v_next = vector_output<T>(nb::none(), n);
+                    auto lambda = vector_output<T>(nb::none(), rows);
+                    const auto result = articulus::constrained_step_derivatives(h.model,
+                        pick_workspace(h, workspace), pick_derivatives(h, workspace),
+                        pick_jvp(h, workspace), contacts, q.data(), v.data(), tau.data(), dt,
+                        constraint_settings<T>(settings), q_next.data, v_next.data, lambda.data,
+                        dq_dq.data, dq_dv.data, dq_dtau.data, dv_dq.data, dv_dv.data, dv_dtau.data,
+                        dl_dq.data, dl_dv.data, dl_dtau.data, refs(contacts, references),
+                        wrenches.data);
+                    return nb::make_tuple(dq_dq.object, dq_dv.object, dq_dtau.object, dv_dq.object,
+                        dv_dv.object, dv_dtau.object, dl_dq.object, dl_dv.object, dl_dtau.object,
+                        q_next.object, v_next.object, lambda.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                "settings"_a = none, "references"_a = none, "external_forces"_a = none,
+                "workspace"_a = none,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "dlambda/dq, dlambda/dv, dlambda/dtau, q_next, v_next, lambda, result): dense "
+                "Jacobians of constrained_step.");
         }
 
     } // namespace

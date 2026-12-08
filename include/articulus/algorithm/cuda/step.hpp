@@ -101,6 +101,30 @@ namespace articulus::cuda
         const T* v_next_bar, const T* lambda_bar, T* lambda, T* q_bar, T* v_bar, T* tau_bar,
         const T* references = nullptr, cudaStream_t stream = nullptr);
 
+    // clang-format off
+    /**
+     * @brief Dense Jacobians of `step` in `(q, v, tau)` per robot (`(batch, nv, nv)` row-major);
+     * any output pointer may be null.
+     */
+    // clang-format on
+    template <class T>
+    void step_derivatives(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
+        T* dq_next_dq, T* dq_next_dv, T* dq_next_dtau, T* dv_next_dq, T* dv_next_dv,
+        T* dv_next_dtau, cudaStream_t stream = nullptr);
+
+    // clang-format off
+    /**
+     * @brief Dense Jacobians of `constrained_step` in `(q, v, tau)` per robot (`(batch, nv, nv)`
+     * and `(batch, force_dimension, nv)` row-major); any output pointer may be null.
+     */
+    // clang-format on
+    template <class T>
+    void constrained_step_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda, T* dq_next_dq,
+        T* dq_next_dv, T* dq_next_dtau, T* dv_next_dq, T* dv_next_dv, T* dv_next_dtau,
+        T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr,
+        cudaStream_t stream = nullptr);
+
 #define ARTICULUS_CUDA_STEP_EXTERN(T)                                                              \
     extern template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);       \
     extern template void step_jvp<T>(                                                              \
@@ -118,7 +142,12 @@ namespace articulus::cuda
         const T*, cudaStream_t);                                                                   \
     extern template void constrained_step_vjp<T>(const DeviceModel<T>&, Batch<T>&,                 \
         const ConstraintSettings<T>&, T, const T*, const T*, const T*, const T*, T*, T*, T*, T*,   \
-        const T*, cudaStream_t);
+        const T*, cudaStream_t);                                                                   \
+    extern template void step_derivatives<T>(                                                      \
+        const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, T*, T*, T*, T*, cudaStream_t);        \
+    extern template void constrained_step_derivatives<T>(const DeviceModel<T>&, Batch<T>&,         \
+        const ConstraintSettings<T>&, T, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, T*, const T*, \
+        cudaStream_t);
     ARTICULUS_CUDA_STEP_EXTERN(float)
     ARTICULUS_CUDA_STEP_EXTERN(double)
 #undef ARTICULUS_CUDA_STEP_EXTERN

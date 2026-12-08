@@ -86,12 +86,14 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
 
     ```python
     J = arti.frame_jacobian(model, q, foot, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)   # (6, nv)
+    J_feet = arti.frame_jacobian(model, q, feet, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)  # (len(feet), 6, nv)
     J_body = arti.body_jacobian(model, q, body)                                        # LOCAL by default
+    J_bodies = arti.body_jacobian(model, q, bodies)                                    # (len(bodies), 6, nv)
     dJ = arti.frame_jacobian_time_derivative(model, q, v, foot, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)
 
-    ws = arti.Workspace(model)                       # several targets at one q
+    ws = arti.Workspace(model)                       # reuse cached poses/columns across separate calls
     arti.compute_jacobians(model, q, workspace=ws)
-    J_feet = [arti.frame_jacobian(model, f, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, workspace=ws) for f in feet]
+    J_feet_cached = [arti.frame_jacobian(model, f, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, workspace=ws) for f in feet]
     ```
 
 === "C++"
@@ -109,7 +111,8 @@ and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md)
     ```
 
 - **Layout:** 6 x `nv`, rows `(angular, linear)`. C++ stores it column-major; Python returns a `(6, nv)`
-  array.
+  array for one frame/body, or `(count, 6, nv)` when passed a list of frame/body indices (sharing one
+  kinematic traversal across all targets; same for `frame_jacobian_jvp`/`_vjp` and `body_jacobian_jvp`/`_vjp`).
 - **$\boldsymbol{J} \boldsymbol{v}$** is the body's or frame's velocity, and $\boldsymbol{J} \boldsymbol{a} + \dot{\boldsymbol{J}} \boldsymbol{v}$ its acceleration, in the same reference.
 - **With `q`**, a call computes only the target's path to the root. **Without `q`**, it reads the poses
   already in the workspace.

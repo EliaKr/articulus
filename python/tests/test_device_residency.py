@@ -345,6 +345,10 @@ def _batch_calls(model, contacts, frames):
         "step_jvp_cuda": lambda b: cu.step_jvp_cuda(b, 0.01),
         "step_vjp_cuda": lambda b: cu.step_vjp_cuda(
             b, 0.01, cu.step_cuda(b, 0.01)[1], q_next_bar=a_bar, v_next_bar=a_bar),
+        "step_derivatives_cuda": lambda b: cu.step_derivatives_cuda(b, 0.01),
+        "constrained_step_derivatives_cuda": lambda b: cu.constrained_step_derivatives_cuda(b, 0.01),
+        "frame_velocity_derivatives_cuda": lambda b: cu.frame_velocity_derivatives_cuda(b, frames),
+        "frame_acceleration_derivatives_cuda": lambda b: cu.frame_acceleration_derivatives_cuda(b, frames),
         "contact_force_bar_cuda": lambda b: (cu.aba_vjp_cuda(b), b.contact_force_bar_cuda()),
     })
     # integrate, difference, interpolate and their derivatives: configurations of the model.

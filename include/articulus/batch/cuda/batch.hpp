@@ -2288,7 +2288,7 @@ namespace articulus::cuda
         }
 
         /// Scratch arrays a binding can use for one call, `scratch_slots` of them.
-        static constexpr int scratch_slots = 12;
+        static constexpr int scratch_slots = 16;
 
         /**
          * @brief Scratch device array `slot` with room for `count` values, for one call at a time
@@ -2862,7 +2862,7 @@ namespace articulus::cuda
         int automatic_crba_staged_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         // The step kernels (src/cuda/step.cu): update, its tangent and cotangent, and the finish.
-        int automatic_step_threads_[4] { };
+        int automatic_step_threads_[5] { };
         // The kept-factor ABA and its VJP (algorithm/cuda/detail/aba_factors.hpp), and their
         // block-scratch robots per block (as block_scratch_aba_robots_, [kernel][shared]).
         int automatic_aba_factor_threads_[2][2] { }; // [forward, VJP][per-robot, shared]

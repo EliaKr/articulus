@@ -1,6 +1,7 @@
 # Simulation steps
 
-A step advances every robot of a batch by one semi-implicit Euler step, with its JVP and VJP:
+A step advances one robot (scalar CPU) or a batch of robots (SIMD, CUDA) by one semi-implicit Euler step,
+with its JVP, VJP, and dense Jacobians:
 
 $$
 \boldsymbol{v}' = \boldsymbol{v} + \Delta t\, \boldsymbol{a}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau}), \qquad \boldsymbol{q}' = \mathrm{integrate}(\boldsymbol{q}, \boldsymbol{v}', \Delta t)
@@ -8,12 +9,28 @@ $$
 
 - **`step`** takes `a` from `aba`, with optional given contact forces and body wrenches.
 - **`constrained_step`** takes `a` from `constrained_aba`, and returns the contact forces too.
+- **Every backend:** scalar (`articulus.step`, `articulus/algorithm/step.hpp`, `step_jvp.hpp`, `step_vjp.hpp`,
+  `step_derivatives.hpp`), SIMD (`articulus.batch`, `algorithm/simd/step.hpp`, `step_derivatives.hpp`),
+  and CUDA (`articulus.cuda`, `algorithm/cuda/step.hpp`).
 - **Every joint** integrates on its own group: the floating base on SE(3).
 - **Tangents and cotangents of `q`** are in the layout of `v`, as for `aba_vjp`.
 
 ## A step
 
-=== "Python"
+=== "Python (scalar)"
+
+    ```python
+    import articulus as arti
+
+    q_next, v_next = arti.step(model, q, v, tau, dt)                          # (nq,), (nv,)
+    q_next, v_next, dq_next, dv_next = arti.step_jvp(model, q, v, tau, dq, dv, dtau, dt)
+    q_bar, v_bar, tau_bar = arti.step_vjp(model, q, v, tau, dt, v_next, q_next_bar=qb, v_next_bar=vb)
+    dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q_next, v_next = arti.step_derivatives(
+        model, q, v, tau, dt
+    )
+    ```
+
+=== "Python (batch)"
 
     ```python
     import articulus.batch as B
@@ -23,6 +40,9 @@ $$
                             contacts=contacts, contact_forces=forces)
     q_next, v_next, dq_next, dv_next = B.step_jvp(ws, q, v, tau, dq, dv, dtau, dt)
     q_bar, v_bar, tau_bar = B.step_vjp(ws, q, v, tau, dt, v_next, q_next_bar=qb, v_next_bar=vb)
+    dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q_next, v_next = B.step_derivatives(
+        ws, q, v, tau, dt
+    )
     ```
 
 === "C++"
@@ -74,8 +94,9 @@ $$
 
 ## On CUDA
 
-- **Functions:** `cuda::step`, `step_jvp`, `step_vjp`, `constrained_step`, `constrained_step_jvp` and
-  `constrained_step_vjp` (Python: `cu.step_cuda(batch, dt)` and the others, on CUDA tensors, with `out=`).
+- **Functions:** `cuda::step`, `step_jvp`, `step_vjp`, `step_derivatives`, `constrained_step`,
+  `constrained_step_jvp`, `constrained_step_vjp`, and `constrained_step_derivatives` (Python:
+  `cu.step_cuda(batch, dt)` / `cu.step_derivatives_cuda(batch, dt)` and host-NumPy `cu.step_derivatives(batch, dt)`).
 - **Inputs:** they run on the batch's uploaded state, tangents, body wrenches and contact set.
 - **Outputs:** device arrays of yours, in the batch layout. They may be the batch's own `q_data()` and
   `v_data()`, to step in place.

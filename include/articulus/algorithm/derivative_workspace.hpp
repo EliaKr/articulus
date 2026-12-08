@@ -67,6 +67,8 @@ namespace articulus
         // 6 x nv arrays.
         std::vector<T> tree_vectors;
         std::vector<T> tree_frames;
+        // step_derivatives() / constrained_step_derivatives() scratch when dv_next_* is null.
+        std::vector<T> step_da_scratch;
 
         explicit DerivativeWorkspace(const Model<T>& model) :
             njoints(model.num_bodies()),
@@ -99,6 +101,14 @@ namespace articulus
         SpatialMotion<T>* coord_c0_data() { return coord_c0.data(); }
         SpatialMotion<T>* coord_dv_data() { return coord_dv.data(); }
         SpatialMotion<T>* coord_e_data() { return coord_e.data(); }
+
+        T* step_storage(std::size_t count)
+        {
+            if (step_da_scratch.size() < count) {
+                step_da_scratch.resize(count);
+            }
+            return step_da_scratch.data();
+        }
 
         DerivativeWorkspace(const DerivativeWorkspace&) = delete;
         DerivativeWorkspace& operator=(const DerivativeWorkspace&) = delete;

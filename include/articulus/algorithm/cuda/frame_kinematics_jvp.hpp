@@ -146,6 +146,24 @@ namespace articulus::cuda
         const std::vector<int>&, float*, float*, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, double*, double*, ReferenceFrame, cudaStream_t);
+    /** @brief Dense derivatives of frame spatial velocity in `(q, v)` for one or more frames.
+     * Output matrices use `((robot * frame_count + f) * nv + col) * 6 + component`, zeroed by the
+     * call.
+     */
+    template <class T>
+    void frame_velocity_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* dv_dq, T* dv_dv, T* velocity, ReferenceFrame reference,
+        cudaStream_t stream);
+
+    /** @brief Dense derivatives of frame spatial acceleration in `(q, v, a)` for one or more
+     * frames. Output matrices use `((robot * frame_count + f) * nv + col) * 6 + component`, zeroed
+     * by the call.
+     */
+    template <class T>
+    void frame_acceleration_derivatives(const DeviceModel<T>& model, Batch<T>& batch,
+        const std::vector<int>& frames, T* da_dq, T* da_dv, T* da_da, T* acceleration,
+        ReferenceFrame reference, cudaStream_t stream);
+
     extern template void frame_kinematics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, float*, float*, float*, float*, float*, float*, ReferenceFrame,
         cudaStream_t);
@@ -177,6 +195,18 @@ namespace articulus::cuda
         cudaStream_t);
     extern template void body_jacobian_jvp<double>(const DeviceModel<double>&, Batch<double>&,
         const std::vector<int>&, const TangentGroup<double>&, double*, double*, ReferenceFrame,
+        cudaStream_t);
+
+    extern template void frame_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,
+        const std::vector<int>&, float*, float*, float*, ReferenceFrame, cudaStream_t);
+    extern template void frame_velocity_derivatives<double>(const DeviceModel<double>&,
+        Batch<double>&, const std::vector<int>&, double*, double*, double*, ReferenceFrame,
+        cudaStream_t);
+    extern template void frame_acceleration_derivatives<float>(const DeviceModel<float>&,
+        Batch<float>&, const std::vector<int>&, float*, float*, float*, float*, ReferenceFrame,
+        cudaStream_t);
+    extern template void frame_acceleration_derivatives<double>(const DeviceModel<double>&,
+        Batch<double>&, const std::vector<int>&, double*, double*, double*, double*, ReferenceFrame,
         cudaStream_t);
 
 } // namespace articulus::cuda

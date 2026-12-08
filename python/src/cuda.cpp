@@ -419,6 +419,14 @@ namespace articulus_py
                 nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { batch, rows }, d.owner));
         }
 
+        template <class T, template <class> class Buffer>
+        nb::object matrices_by_batch(
+            Buffer<T>& d, std::size_t batch, std::size_t rows, std::size_t cols)
+        {
+            return nb::cast(
+                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols }, d.owner));
+        }
+
         // A fresh (batch, dims) CUDA tensor, allocated by calling back into torch.empty rather
         // than cudaMalloc directly: a raw cudaMalloc'd buffer wrapped as a tensor would bypass
         // PyTorch's own caching allocator, so PyTorch would have no record of which stream last
@@ -3803,6 +3811,71 @@ namespace articulus_py
                 "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda): CUDA "
                 "(batch, nv * nv) and (batch, force_dimension * nv) row-major matrices.");
             m.def(
+                "step_derivatives_cuda",
+                [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t nq = b.nq(), n = b.nv();
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 8, b.robots(), b.model.device_id, to_stream(stream));
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    T* matrices[6];
+                    for (int k = 0; k < 6; ++k) {
+                        matrices[k] = direct.output(static_cast<std::size_t>(k), k, n * n);
+                    }
+                    T* q_next = direct.output(6, 6, nq);
+                    T* v_next = direct.output(7, 7, n);
+                    cu::step_derivatives(b.model.device, b.batch, dt, q_next, v_next, matrices[0],
+                        matrices[1], matrices[2], matrices[3], matrices[4], matrices[5],
+                        cuda_stream);
+                    nb::list result;
+                    for (int k = 0; k < 8; ++k) {
+                        result.append(direct.result(static_cast<std::size_t>(k)));
+                    }
+                    return nb::tuple(result);
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "q_next, v_next): CUDA dense step Jacobians, each (batch, nv * nv) row-major.");
+            m.def(
+                "constrained_step_derivatives_cuda",
+                [=](B& b, T dt, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), nq = b.nq(), n = b.nv();
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const auto lock = b.lock_call();
+                    const Outputs<T> outputs(
+                        out, 12, b.robots(), b.model.device_id, to_stream(stream));
+                    DirectArrays<T> direct(b, outputs, cuda_stream);
+                    const T* refs = direct.references(0, references);
+                    T* matrices[9];
+                    for (int k = 0; k < 9; ++k) {
+                        matrices[k] = direct.output(
+                            static_cast<std::size_t>(k), 1 + k, (k < 6 ? n : rows) * n);
+                    }
+                    T* q_next = direct.output(9, 10, nq);
+                    T* v_next = direct.output(10, 11, n);
+                    T* lambda = direct.output(11, 12, rows);
+                    cu::constrained_step_derivatives(b.model.device, b.batch,
+                        constraint_settings<T>(settings), dt, q_next, v_next, lambda, matrices[0],
+                        matrices[1], matrices[2], matrices[3], matrices[4], matrices[5],
+                        matrices[6], matrices[7], matrices[8], refs, cuda_stream);
+                    nb::list result;
+                    for (int k = 0; k < 12; ++k) {
+                        result.append(direct.result(static_cast<std::size_t>(k)));
+                    }
+                    return nb::tuple(result);
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "dlambda/dq, dlambda/dv, dlambda/dtau, q_next, v_next, lambda): CUDA dense "
+                "constrained_step Jacobians.");
+            m.def(
                 "impulse_dynamics_cuda",
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
@@ -4195,6 +4268,55 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "A frame's Jacobian in `reference` and its tangent along the uploaded dq, each "
                 "(batch, nv * 6) with columns contiguous.");
+            const auto frame_vel_derivs_impl = [](B& b, const std::vector<int>& frames,
+                                                   ReferenceFrame reference, std::uintptr_t stream,
+                                                   nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, to_stream(stream));
+                const std::size_t fcount = frames.size(), dims = fcount * b.nv() * 6;
+                nb::object dv_dq = outputs.tensor(0, dims);
+                nb::object dv_dv = outputs.tensor(1, dims);
+                cu::frame_velocity_derivatives(b.model.device, b.batch, frames,
+                    cuda_tensor_data<T>(dv_dq), cuda_tensor_data<T>(dv_dv),
+                    static_cast<T*>(nullptr), reference, cuda_stream);
+                return nb::make_tuple(dv_dq, dv_dv);
+            };
+            m.def("frame_velocity_derivatives_cuda", frame_vel_derivs_impl, "batch"_a, "frames"_a,
+                nb::kw_only(), "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dV/dq, dV/dv): CUDA dense multi-frame velocity derivatives.");
+            const auto frame_acc_derivs_impl = [](B& b, const std::vector<int>& frames,
+                                                   ReferenceFrame reference, std::uintptr_t stream,
+                                                   nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, to_stream(stream));
+                const std::size_t fcount = frames.size(), dims = fcount * b.nv() * 6;
+                nb::object da_dq = outputs.tensor(0, dims);
+                nb::object da_dv = outputs.tensor(1, dims);
+                nb::object da_da = outputs.tensor(2, dims);
+                cu::frame_acceleration_derivatives(b.model.device, b.batch, frames,
+                    cuda_tensor_data<T>(da_dq), cuda_tensor_data<T>(da_dv),
+                    cuda_tensor_data<T>(da_da), static_cast<T*>(nullptr), reference, cuda_stream);
+                return nb::make_tuple(da_dq, da_dv, da_da);
+            };
+            m.def("frame_acceleration_derivatives_cuda", frame_acc_derivs_impl, "batch"_a,
+                "frames"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(dA/dq, dA/dv, dA/da): CUDA dense frame acceleration derivatives.");
+            m.def(
+                "frame_acceleration_derivatives_cuda",
+                [=](B& b, int frame, ReferenceFrame reference, std::uintptr_t stream,
+                    nb::handle out) {
+                    return frame_acc_derivs_impl(
+                        b, std::vector<int> { frame }, reference, stream, out);
+                },
+                "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(dA/dq, dA/dv, dA/da): CUDA dense frame acceleration derivatives for one frame.");
             m.def(
                 "frame_jacobian_jvp_cuda",
                 [=](DM& model, nb::handle q, nb::handle dq, int frame, ReferenceFrame reference,
@@ -9057,6 +9179,194 @@ namespace articulus_py
                 },
                 "batch"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
                 "(q_next, v_next, dq_next, dv_next) of semi-implicit Euler step.");
+            m.def(
+                "step_derivatives",
+                [=](B& b, T dt, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t robots = b.robots(), nq = b.nq(), nv = b.nv(), nv2 = nv * nv;
+                    T* dq_dq = b.batch.scratch_device(0, robots * nv2);
+                    T* dq_dv = b.batch.scratch_device(1, robots * nv2);
+                    T* dq_dtau = b.batch.scratch_device(2, robots * nv2);
+                    T* dv_dq = b.batch.scratch_device(3, robots * nv2);
+                    T* dv_dv = b.batch.scratch_device(4, robots * nv2);
+                    T* dv_dtau = b.batch.scratch_device(5, robots * nv2);
+                    T* q_next = b.batch.scratch_device(6, robots * nq);
+                    T* v_next = b.batch.scratch_device(7, robots * nv);
+                    launch(b, release, [&] {
+                        cu::step_derivatives(b.model.device, b.batch, dt, q_next, v_next, dq_dq,
+                            dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, nullptr);
+                    });
+                    Owned<T> dq_dq_h = download_device(b, dq_dq, robots * nv2, release);
+                    Owned<T> dq_dv_h = download_device(b, dq_dv, robots * nv2, release);
+                    Owned<T> dq_dtau_h = download_device(b, dq_dtau, robots * nv2, release);
+                    Owned<T> dv_dq_h = download_device(b, dv_dq, robots * nv2, release);
+                    Owned<T> dv_dv_h = download_device(b, dv_dv, robots * nv2, release);
+                    Owned<T> dv_dtau_h = download_device(b, dv_dtau, robots * nv2, release);
+                    Owned<T> qn_h = download_device(b, q_next, robots * nq, release);
+                    Owned<T> vn_h = download_device(b, v_next, robots * nv, release);
+                    return nb::make_tuple(matrices_by_batch(dq_dq_h, robots, nv, nv),
+                        matrices_by_batch(dq_dv_h, robots, nv, nv),
+                        matrices_by_batch(dq_dtau_h, robots, nv, nv),
+                        matrices_by_batch(dv_dq_h, robots, nv, nv),
+                        matrices_by_batch(dv_dv_h, robots, nv, nv),
+                        matrices_by_batch(dv_dtau_h, robots, nv, nv),
+                        rows_by_batch(qn_h, nq, robots), rows_by_batch(vn_h, nv, robots));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "q_next, v_next): host NumPy dense Jacobians of step.");
+            m.def(
+                "constrained_step_derivatives",
+                [=](B& b, T dt, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& references, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t robots = b.robots(), rows = contact_dimension(b), nq = b.nq(),
+                                      nv = b.nv(), nv2 = nv * nv, rnv = rows * nv;
+                    T* refs = upload_optional_bar(b, 0, references,
+                        static_cast<std::size_t>(b.batch.contact_count()) * 7,
+                        "references must be (batch, 7 * contacts)");
+                    T* dq_dq = b.batch.scratch_device(1, robots * nv2);
+                    T* dq_dv = b.batch.scratch_device(2, robots * nv2);
+                    T* dq_dtau = b.batch.scratch_device(3, robots * nv2);
+                    T* dv_dq = b.batch.scratch_device(4, robots * nv2);
+                    T* dv_dv = b.batch.scratch_device(5, robots * nv2);
+                    T* dv_dtau = b.batch.scratch_device(6, robots * nv2);
+                    T* dl_dq = b.batch.scratch_device(7, robots * rnv);
+                    T* dl_dv = b.batch.scratch_device(8, robots * rnv);
+                    T* dl_dtau = b.batch.scratch_device(9, robots * rnv);
+                    T* q_next = b.batch.scratch_device(10, robots * nq);
+                    T* v_next = b.batch.scratch_device(11, robots * nv);
+                    T* lambda = b.batch.scratch_device(12, robots * rows);
+                    launch(b, release, [&] {
+                        cu::constrained_step_derivatives(b.model.device, b.batch,
+                            constraint_settings<T>(settings), dt, q_next, v_next, lambda, dq_dq,
+                            dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, dl_dq, dl_dv, dl_dtau, refs,
+                            nullptr);
+                    });
+                    Owned<T> dq_dq_h = download_device(b, dq_dq, robots * nv2, release);
+                    Owned<T> dq_dv_h = download_device(b, dq_dv, robots * nv2, release);
+                    Owned<T> dq_dtau_h = download_device(b, dq_dtau, robots * nv2, release);
+                    Owned<T> dv_dq_h = download_device(b, dv_dq, robots * nv2, release);
+                    Owned<T> dv_dv_h = download_device(b, dv_dv, robots * nv2, release);
+                    Owned<T> dv_dtau_h = download_device(b, dv_dtau, robots * nv2, release);
+                    Owned<T> dl_dq_h = download_device(b, dl_dq, robots * rnv, release);
+                    Owned<T> dl_dv_h = download_device(b, dl_dv, robots * rnv, release);
+                    Owned<T> dl_dtau_h = download_device(b, dl_dtau, robots * rnv, release);
+                    Owned<T> qn_h = download_device(b, q_next, robots * nq, release);
+                    Owned<T> vn_h = download_device(b, v_next, robots * nv, release);
+                    Owned<T> lam_h = download_device(b, lambda, robots * rows, release);
+                    return nb::make_tuple(matrices_by_batch(dq_dq_h, robots, nv, nv),
+                        matrices_by_batch(dq_dv_h, robots, nv, nv),
+                        matrices_by_batch(dq_dtau_h, robots, nv, nv),
+                        matrices_by_batch(dv_dq_h, robots, nv, nv),
+                        matrices_by_batch(dv_dv_h, robots, nv, nv),
+                        matrices_by_batch(dv_dtau_h, robots, nv, nv),
+                        matrices_by_batch(dl_dq_h, robots, rows, nv),
+                        matrices_by_batch(dl_dv_h, robots, rows, nv),
+                        matrices_by_batch(dl_dtau_h, robots, rows, nv),
+                        rows_by_batch(qn_h, nq, robots), rows_by_batch(vn_h, nv, robots),
+                        rows_by_batch(lam_h, rows, robots));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "release_gil"_a = true,
+                "(dq_next/dq, dq_next/dv, dq_next/dtau, dv_next/dq, dv_next/dv, dv_next/dtau, "
+                "dlambda/dq, dlambda/dv, dlambda/dtau, q_next, v_next, lambda): host NumPy dense "
+                "Jacobians of constrained_step.");
+            const auto frame_vel_derivs_host
+                = [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release,
+                      bool single) {
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const std::size_t robots = b.robots(), fcount = frames.size(), nv = b.nv(),
+                                        dims = fcount * nv * 6;
+                      T* dv_dq = b.batch.scratch_device(0, robots * dims);
+                      T* dv_dv = b.batch.scratch_device(1, robots * dims);
+                      launch(b, release, [&] {
+                          cu::frame_velocity_derivatives(b.model.device, b.batch, frames, dv_dq,
+                              dv_dv, static_cast<T*>(nullptr), reference, nullptr);
+                      });
+                      Owned<T> dq_h = download_device(b, dv_dq, robots * dims, release);
+                      Owned<T> dv_h = download_device(b, dv_dv, robots * dims, release);
+                      if (single) {
+                          const std::int64_t rstride = static_cast<std::int64_t>(nv * 6);
+                          return nb::make_tuple(make_strided3(dq_h, robots, 6, nv, rstride, 1, 6),
+                              make_strided3(dv_h, robots, 6, nv, rstride, 1, 6));
+                      }
+                      const std::int64_t fstride = static_cast<std::int64_t>(nv * 6);
+                      const std::int64_t rstride = static_cast<std::int64_t>(fcount) * fstride;
+                      auto to_4d = [&](Owned<T>& buf) {
+                          const std::size_t shape[4] = { robots, fcount, 6, nv };
+                          const std::int64_t strides[4] = { rstride, fstride, 1, 6 };
+                          return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(
+                              buf.data(), 4, shape, buf.owner, strides));
+                      };
+                      return nb::make_tuple(to_4d(dq_h), to_4d(dv_h));
+                  };
+            m.def(
+                "frame_velocity_derivatives",
+                [=](B& b, int frame, ReferenceFrame reference, bool release) {
+                    return frame_vel_derivs_host(
+                        b, std::vector<int> { frame }, reference, release, true);
+                },
+                "batch"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "release_gil"_a = true,
+                "(dV/dq, dV/dv): host NumPy dense frame velocity derivatives.");
+            m.def(
+                "frame_velocity_derivatives",
+                [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release) {
+                    return frame_vel_derivs_host(b, frames, reference, release, false);
+                },
+                "batch"_a, "frames"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "release_gil"_a = true,
+                "(dV/dq, dV/dv): host NumPy dense multi-frame velocity derivatives.");
+            const auto frame_acc_derivs_host
+                = [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release,
+                      bool single) {
+                      const DeviceGuard device_guard(b.model.device_id);
+                      const std::size_t robots = b.robots(), fcount = frames.size(), nv = b.nv(),
+                                        dims = fcount * nv * 6;
+                      T* da_dq = b.batch.scratch_device(0, robots * dims);
+                      T* da_dv = b.batch.scratch_device(1, robots * dims);
+                      T* da_da = b.batch.scratch_device(2, robots * dims);
+                      launch(b, release, [&] {
+                          cu::frame_acceleration_derivatives(b.model.device, b.batch, frames, da_dq,
+                              da_dv, da_da, static_cast<T*>(nullptr), reference, nullptr);
+                      });
+                      Owned<T> dq_h = download_device(b, da_dq, robots * dims, release);
+                      Owned<T> dv_h = download_device(b, da_dv, robots * dims, release);
+                      Owned<T> da_h = download_device(b, da_da, robots * dims, release);
+                      if (single) {
+                          const std::int64_t rstride = static_cast<std::int64_t>(nv * 6);
+                          return nb::make_tuple(make_strided3(dq_h, robots, 6, nv, rstride, 1, 6),
+                              make_strided3(dv_h, robots, 6, nv, rstride, 1, 6),
+                              make_strided3(da_h, robots, 6, nv, rstride, 1, 6));
+                      }
+                      const std::int64_t fstride = static_cast<std::int64_t>(nv * 6);
+                      const std::int64_t rstride = static_cast<std::int64_t>(fcount) * fstride;
+                      auto to_4d = [&](Owned<T>& buf) {
+                          const std::size_t shape[4] = { robots, fcount, 6, nv };
+                          const std::int64_t strides[4] = { rstride, fstride, 1, 6 };
+                          return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(
+                              buf.data(), 4, shape, buf.owner, strides));
+                      };
+                      return nb::make_tuple(to_4d(dq_h), to_4d(dv_h), to_4d(da_h));
+                  };
+            m.def(
+                "frame_acceleration_derivatives",
+                [=](B& b, int frame, ReferenceFrame reference, bool release) {
+                    return frame_acc_derivs_host(
+                        b, std::vector<int> { frame }, reference, release, true);
+                },
+                "batch"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "release_gil"_a = true,
+                "(dA/dq, dA/dv, dA/da): host NumPy dense frame acceleration derivatives.");
+            m.def(
+                "frame_acceleration_derivatives",
+                [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release) {
+                    return frame_acc_derivs_host(b, frames, reference, release, false);
+                },
+                "batch"_a, "frames"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
+                "release_gil"_a = true,
+                "(dA/dq, dA/dv, dA/da): host NumPy dense multi-frame acceleration derivatives.");
             m.def(
                 "constrained_step_jvp",
                 [=](B& b, T dt, const PyConstraintSettings* settings,
