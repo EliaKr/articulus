@@ -103,7 +103,7 @@ PyTorch guards a compiled function on what it saw. With Articulus, it recompiles
 ## How much faster
 
 A 20-step BPTT rollout of Go2 (floating base, float64), forward and backward, on the CPU of the benchmark
-machine with PyTorch's default threads ([example 23](../examples/23_pytorch_compile.md)):
+machine with PyTorch's default threads ([example 11](../examples/11_pytorch_compile_and_cuda_graphs.md)):
 
 | | 1 robot | 64 robots |
 |---|---|---|
@@ -119,5 +119,5 @@ machine with PyTorch's default threads ([example 23](../examples/23_pytorch_comp
   float32, where the launches dominate.
 - **Compiling takes seconds** (about 5 s for this rollout), once per shape and model.
 
-[Example 23](../examples/23_pytorch_compile.md) measures this on your machine, and checks the compiled values
+[Example 11](../examples/11_pytorch_compile_and_cuda_graphs.md) measures this on your machine, and checks the compiled values
 and gradients against eager mode.

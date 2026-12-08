@@ -115,7 +115,7 @@ eager 7.55 ms, compiled 4.61 ms per forward and backward
 
 - [Compiling with `torch.compile`](../guides/torch-compile.md) in the guides: how it works, backends,
   recompilation, debugging, and what is not supported.
-- [Example 23](../examples/23_pytorch_compile.md): a compiled rollout of a floating-base robot, timed against
+- [Example 11](../examples/11_pytorch_compile_and_cuda_graphs.md): a compiled / CUDA-graphed rollout of a floating-base robot, timed against
   eager mode, `at.step` and CUDA backends.
 
 ## Where to go from here
@@ -126,6 +126,6 @@ You have seen the whole library at a glance. From here:
 - [Differentiation](../differentiation/index.md): every derivative, and how to use them in learning and
   optimization.
 - [Examples](../examples/index.md): twenty-three complete programs, from inverse kinematics to whole-body
-  control and policy training. [Example 18](../examples/18_pytorch_randomized_reaching.md) trains with
+  control and policy training. [Example 10](../examples/10_pytorch_domain_randomized_learning.md) trains with
   per-robot parameters.
 - [FAQ](../faq.md).

@@ -27,10 +27,10 @@ a.square().sum().backward()       # q.grad, tau.grad
 - **The same code runs on the GPU** with CUDA tensors ([CUDA](#cuda)).
 - **A floating base** (or any `so3`, `se2`, `se3` joint) needs `q` as an `at.Configuration`
   ([Differentiable dynamics](#differentiable-dynamics-pytorch)).
-- **Examples:** [15](../examples/15_pytorch_se3.md) fits SE(3) poses, [16](../examples/16_pytorch_policy_training.md)
-  trains a policy through `aba`, [17](../examples/17_pytorch_cuda_dynamics.md) checks the CUDA path,
-  [18](../examples/18_pytorch_randomized_reaching.md) trains on randomized robots, and
-  [19](../examples/19_pytorch_cuda_graphs.md) uses CUDA graphs.
+- **Examples:** [06](../examples/06_jvp_gauss_newton_contacts.md) runs constant-memory forward-mode Gauss–Newton through contacts,
+  [07](../examples/07_vjp_contact_policy_friction.md) trains a contact policy with friction-cone penalties,
+  [10](../examples/10_pytorch_domain_randomized_learning.md) trains on randomized robots, and
+  [11](../examples/11_pytorch_compile_and_cuda_graphs.md) uses `torch.compile` and CUDA graphs.
 
 ## Differentiable SE(3) poses (PyTorch)
 
@@ -358,7 +358,7 @@ call copies.
   every kernel with no Python, autograd or launch overhead.
 - **A device-to-device copy** is one kernel launch plus the array's bandwidth: cheap at large batches,
   dominated by the launch at small ones, and captured in a CUDA graph like the rest.
-- **Measured:** [example 22](../examples/22_pytorch_zero_copy.md) checks with PyTorch's allocator that
+- **Measured:** [example 04](../examples/04_zero_copy_batched_rollouts.md) checks with PyTorch's allocator that
   contiguous inputs and `out=` allocate nothing on CUDA, and what slices cost.
 
 ## `out=`

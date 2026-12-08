@@ -740,13 +740,13 @@ if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_UR
     endforeach()
     if(ARTICULUS_BUILD_TESTS)
         # The variants of the examples that the default run does not exercise.
-        if(TARGET articulus_example_03_floating_base_simulation)
-            add_test(NAME articulus_example_03_floating_base_simulation_ground
-                COMMAND articulus_example_03_floating_base_simulation --support ground)
+        if(TARGET articulus_example_01_inverse_kinematics)
+            add_test(NAME articulus_example_01_inverse_kinematics_position_only
+                COMMAND articulus_example_01_inverse_kinematics --position-only --targets 3)
         endif()
-        if(TARGET articulus_example_04_inverse_kinematics)
-            add_test(NAME articulus_example_04_inverse_kinematics_position_only
-                COMMAND articulus_example_04_inverse_kinematics --position-only --targets 3)
+        if(TARGET articulus_example_03_contact_simulation)
+            add_test(NAME articulus_example_03_contact_simulation_recursive
+                COMMAND articulus_example_03_contact_simulation --solver recursive)
         endif()
     endif()
 endif()

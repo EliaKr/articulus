@@ -72,7 +72,7 @@ that move independently:
 - **Models** are numbered in the order you give them, **objects** too. An update names them by index.
 - **An update** carries any mix of model configurations, model placements (`model_pose`) and object poses.
   The browser applies it as one change.
-- [Viewer](../guides/viewer.md) lists every shape and option, and [example 11](../examples/11_multi_robot_viewer.md)
+- [Viewer](../guides/viewer.md) lists every shape and option, and [example 09](../examples/09_multi_robot_viewer.md)
   is a complete program.
 
 ## Next

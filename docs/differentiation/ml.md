@@ -76,11 +76,7 @@ function with the cotangent your framework hands you. On batches, `articulus.bat
 
 ## Examples
 
-- [15: SE(3) poses](../examples/15_pytorch_se3.md): fit poses with Adam on manifold residuals.
-- [16: policy training](../examples/16_pytorch_policy_training.md): train a policy through an unrolled
-  rollout.
-- [17: CUDA dynamics](../examples/17_pytorch_cuda_dynamics.md): the same ops on CUDA tensors.
-- [18: randomized reaching](../examples/18_pytorch_randomized_reaching.md): backpropagation through
-  time with per-robot parameters.
-- [19: CUDA graphs](../examples/19_pytorch_cuda_graphs.md): rollouts and training steps captured as
-  graphs.
+- [06: JVP Gauss–Newton through contacts](../examples/06_jvp_gauss_newton_contacts.md): constant-memory forward-mode LM controller tuning.
+- [07: VJP contact policy + friction cones](../examples/07_vjp_contact_policy_friction.md): BPTT through rigid contacts with exact $\bar{\boldsymbol{\lambda}}_t$.
+- [10: domain-randomized learning](../examples/10_pytorch_domain_randomized_learning.md): backpropagation through time with per-robot parameters and manifold configurations.
+- [11: `torch.compile` & `at.cuda_graph`](../examples/11_pytorch_compile_and_cuda_graphs.md): rollouts and training steps captured as CUDA graphs or compiled with zero graph breaks.

@@ -38,7 +38,7 @@ loss after training: 2.61e-03
 ```
 
 The same pattern trains a neural-network policy: replace the constant `tau` by the output of an
-`nn.Module` evaluated at each step ([example 16](../examples/16_pytorch_policy_training.md)).
+`nn.Module` evaluated at each step ([example 07](../examples/07_vjp_contact_policy_friction.md)).
 
 ## On the GPU
 
@@ -81,7 +81,7 @@ between GPU buffers either.
 - In a loop that is not differentiated, `out=` writes into your tensor instead. `aba` and `rnea` then
   allocate nothing at all.
 - At small batches, the cost is launching the kernels. `at.cuda_graph` captures a loop once and
-  replays it ([PyTorch guide](../guides/pytorch.md#cuda-graphs), [example 19](../examples/19_pytorch_cuda_graphs.md)).
+  replays it ([PyTorch guide](../guides/pytorch.md#cuda-graphs), [example 11](../examples/11_pytorch_compile_and_cuda_graphs.md)).
 
 === "Python"
 
@@ -91,7 +91,7 @@ between GPU buffers either.
 
 ## Next
 
-- [Example 22](../examples/22_pytorch_zero_copy.md): a control loop with and without copies, timed.
+- [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
 - [Lesson 10](10-viewer.md): the viewer.
 - [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`
   and CUDA graphs.

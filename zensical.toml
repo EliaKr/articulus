@@ -118,40 +118,22 @@ nav = [
   ] },
   { "Examples" = [
     "examples/index.md",
-    { "Single robot" = [
-      "examples/01_basics.md",
-      "examples/02_fixed_base_simulation.md",
-      "examples/03_floating_base_simulation.md",
-      "examples/04_inverse_kinematics.md",
-      "examples/05_inverse_dynamics_control.md",
-      "examples/06_gravity_compensation.md",
-      "examples/07_floating_base_control.md",
+    { "Kinematics, Control & Simulation" = [
+      "examples/01_inverse_kinematics.md",
+      "examples/02_inverse_dynamics_control.md",
+      "examples/03_contact_simulation.md",
+      "examples/04_zero_copy_batched_rollouts.md",
+      "examples/09_multi_robot_viewer.md",
     ] },
-    { "Batches" = [
-      "examples/08_simd_batch.md",
-      "examples/09_cuda_batch.md",
-      "examples/20_zero_copy_simd.md",
-      "examples/21_zero_copy_cuda.md",
+    { "Optimization, Differentiation & SysID" = [
+      "examples/05_trajectory_optimization.md",
+      "examples/06_jvp_gauss_newton_contacts.md",
+      "examples/07_vjp_contact_policy_friction.md",
+      "examples/08_system_identification.md",
     ] },
-    { "Viewer" = [
-      "examples/10_visualize_robot.md",
-      "examples/11_multi_robot_viewer.md",
-    ] },
-    { "Derivatives" = [
-      "examples/12_dynamics_derivatives.md",
-      "examples/13_directional_derivatives_jvp.md",
-      "examples/14_cotangents_vjp.md",
-    ] },
-    { "PyTorch" = [
-      "examples/15_pytorch_se3.md",
-      "examples/16_pytorch_policy_training.md",
-      "examples/17_pytorch_cuda_dynamics.md",
-      "examples/18_pytorch_randomized_reaching.md",
-      "examples/19_pytorch_cuda_graphs.md",
-      "examples/22_pytorch_zero_copy.md",
-      "examples/23_pytorch_compile.md",
-     "examples/24_jvp_gauss_newton_contacts.md",
-     "examples/25_vjp_contact_policy_friction.md",
+    { "PyTorch Power Features" = [
+      "examples/10_pytorch_domain_randomized_learning.md",
+      "examples/11_pytorch_compile_and_cuda_graphs.md",
     ] },
   ] },
   { "Benchmarks" = [

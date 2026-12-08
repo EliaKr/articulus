@@ -34,10 +34,9 @@ The scalar C++ calls use a reusable `VjpWorkspace`. SIMD and CUDA use their batc
 [coverage](coverage.md) for the supported operations.
 
 For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md#the-gradient-of-a-loss),
-[14: cotangents](../examples/14_cotangents_vjp.md),
-[18: randomized reaching](../examples/18_pytorch_randomized_reaching.md), and
-[25: contact policy learning with friction-cone penalties](../examples/25_vjp_contact_policy_friction.md)
-(BPTT through `constrained_step` with exact $\bar{\boldsymbol{\lambda}}$, in both C++ and Python).
+[07: contact policy learning with friction-cone penalties](../examples/07_vjp_contact_policy_friction.md)
+(BPTT through `constrained_step` with exact $\bar{\boldsymbol{\lambda}}$, in C++, Python, and PyTorch), and
+[10: domain-randomized learning](../examples/10_pytorch_domain_randomized_learning.md).
 For measured GPU VRAM and runtime of matrix-free VJP against dense Jacobians and `frax` (JAX AD), see
 [Autodiff memory & JVP vs VJP](../benchmarks/ad_memory.md#vjp-vs-dense-vs-frax)
 (reproducible via `scripts/benchmarks/ad_memory_benchmark.py`).

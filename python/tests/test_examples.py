@@ -13,75 +13,60 @@ import pytest
 import articulus as arti
 
 EXAMPLES = pathlib.Path(__file__).resolve().parents[2] / "examples" / "python"
+PYTORCH_EXAMPLES = pathlib.Path(__file__).resolve().parents[2] / "examples" / "pytorch"
 pytestmark = pytest.mark.skipif(
     not EXAMPLES.exists() or not arti.has_urdf, reason="the examples or the URDF loader are not available")
 
 CASES = [
-    ["01_basics.py"],
-    ["02_fixed_base_simulation.py"],
-    ["03_floating_base_simulation.py", "--support", "gantry"],
-    ["03_floating_base_simulation.py", "--support", "ground"],
-    ["04_inverse_kinematics.py"],
-    ["04_inverse_kinematics.py", "--position-only", "--targets", "3"],
-    ["05_inverse_dynamics_control.py"],
-    ["06_gravity_compensation.py"],
-    ["07_floating_base_control.py"],
-    ["03_floating_base_simulation.py", "--robot", "a1", "--support", "ground"],
-    ["07_floating_base_control.py", "--robot", "a1"],
-    ["01_basics.py", "--robot", "talos"],
-    ["08_simd_batch.py"],
-    ["08_simd_batch.py", "--robot", "panda", "--threads", "2", "--robots", "100"],   # a batch that is not a multiple of the SIMD width
-    ["09_cuda_batch.py"],
-    ["10_visualize_robot.py"],
-    ["10_visualize_robot.py", "--robot", "panda"],
-    ["11_multi_robot_viewer.py", "--seconds", "0.5"],
-    ["12_dynamics_derivatives.py"],
-    ["13_directional_derivatives_jvp.py"],
-    ["13_directional_derivatives_jvp.py", "--robot", "a1"],
-    ["14_cotangents_vjp.py"],
-    ["15_pytorch_se3.py"],
-    ["16_pytorch_policy_training.py"],
-    ["17_pytorch_cuda_dynamics.py"],
-    ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16"],
-    ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16", "--device", "cpu"],
-    ["19_pytorch_cuda_graphs.py", "--steps", "20", "--repetitions", "2"],
-    ["20_zero_copy_simd.py", "--robots", "100", "--threads", "2", "--steps", "10", "--repetitions", "1"],
-    ["21_zero_copy_cuda.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
-    ["22_pytorch_zero_copy.py", "--robots", "256", "--steps", "10", "--repetitions", "1"],
-    ["23_pytorch_compile.py", "--robots", "8", "--steps", "5", "--repetitions", "1"],
+    ("python", ["01_inverse_kinematics.py"]),
+    ("python", ["01_inverse_kinematics.py", "--position-only", "--targets", "3"]),
+    ("python", ["02_inverse_dynamics_control.py"]),
+    ("python", ["03_contact_simulation.py", "--seconds", "0.5"]),
+    ("python", ["03_contact_simulation.py", "--solver", "recursive", "--seconds", "0.5"]),
+    ("python", ["04_zero_copy_batched_rollouts.py", "--robots", "100", "--threads", "2", "--steps", "10", "--repetitions", "1"]),
+    ("python", ["05_trajectory_optimization.py"]),
+    ("python", ["06_jvp_gauss_newton_contacts.py", "--batch", "4", "--steps", "15", "--iters", "4"]),
+    ("python", ["07_vjp_contact_policy_friction.py", "--batch", "4", "--steps", "15", "--epochs", "15"]),
+    ("python", ["08_system_identification.py"]),
+    ("python", ["09_multi_robot_viewer.py", "--seconds", "0.5"]),
+    ("pytorch", ["01_inverse_kinematics.py", "--batch", "16"]),
+    ("pytorch", ["03_contact_simulation.py", "--batch", "4", "--seconds", "0.5"]),
+    ("pytorch", ["04_zero_copy_batched_rollouts.py", "--robots", "256", "--steps", "10", "--repetitions", "1"]),
+    ("pytorch", ["05_trajectory_optimization.py", "--batch", "4"]),
+    ("pytorch", ["06_jvp_gauss_newton_contacts.py", "--batch", "4", "--steps", "15", "--iters", "4"]),
+    ("pytorch", ["07_vjp_contact_policy_friction.py", "--batch", "4", "--steps", "15", "--epochs", "15"]),
+    ("pytorch", ["08_system_identification.py"]),
+    ("pytorch", ["10_pytorch_domain_randomized_learning.py", "--epochs", "60", "--batch", "16"]),
+    ("pytorch", ["10_pytorch_domain_randomized_learning.py", "--epochs", "60", "--batch", "16", "--device", "cpu"]),
+    ("pytorch", ["11_pytorch_compile_and_cuda_graphs.py", "--steps", "20", "--repetitions", "2"]),
 ]
 
 
-def run(arguments, timeout=120):
+def run(arguments, timeout=120, suite="python"):
     environment = dict(os.environ)
     # Make the examples import the same articulus package as this test run.
     package_root = str(pathlib.Path(arti.__file__).resolve().parents[1])
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, [package_root, environment.get("PYTHONPATH")]))
-    return subprocess.run([sys.executable, *arguments], cwd=EXAMPLES, env=environment, capture_output=True,
+    cwd = PYTORCH_EXAMPLES if suite == "pytorch" else EXAMPLES
+    return subprocess.run([sys.executable, *arguments], cwd=cwd, env=environment, capture_output=True,
                           text=True, timeout=timeout)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: " ".join(case))
-def test_example_passes_its_own_checks(case):
-    result = run(case)
+@pytest.mark.parametrize("suite,case", CASES, ids=lambda item: item if isinstance(item, str) else " ".join(item))
+def test_example_passes_its_own_checks(suite, case):
+    result = run(case, suite=suite)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "all checks passed" in result.stdout or (
-        case == ["09_cuda_batch.py"] and "no CUDA build or device available: skipping" in result.stdout
+        suite == "pytorch" and "PyTorch is not installed" in result.stdout
     ) or (
-        case[0] in ("15_pytorch_se3.py", "16_pytorch_policy_training.py", "17_pytorch_cuda_dynamics.py",
-                    "18_pytorch_randomized_reaching.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py",
-                    "22_pytorch_zero_copy.py", "23_pytorch_compile.py")
-        and "PyTorch is not installed" in result.stdout
-    ) or (
-        case[0] in ("17_pytorch_cuda_dynamics.py", "19_pytorch_cuda_graphs.py", "21_zero_copy_cuda.py")
-        and "no CUDA build or device available" in result.stdout
+        suite == "pytorch" and "no CUDA build or device available" in result.stdout
     )
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
 def test_viewer_runs_in_real_time_without_a_browser():
     start = time.monotonic()
-    result = run(["02_fixed_base_simulation.py", "--viewer", "--wait", "0", "--seconds", "1", "--port", "0"])
+    result = run(["03_contact_simulation.py", "--viewer", "--wait", "0", "--seconds", "1", "--port", "0"])
     elapsed = time.monotonic() - start
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Viewer: open http://" in result.stdout
@@ -275,5 +260,5 @@ def test_viewer_waits_until_a_tab_reports_its_meshes_loaded(go2_path):
 
 
 def test_an_example_rejects_robots_it_was_not_written_for():
-    result = run(["02_fixed_base_simulation.py", "--robot", "go2"])
+    result = run(["02_inverse_dynamics_control.py", "--robot", "go2"])
     assert result.returncode != 0 and "invalid choice" in result.stderr

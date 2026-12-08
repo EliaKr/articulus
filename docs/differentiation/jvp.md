@@ -69,10 +69,9 @@ inertias, and factorizations once per robot and reuses them across all $k$ tange
 - **Small batches on CPU SIMD:** When `packed_batch_size` is smaller than the thread count, the
   SIMD backend parallelizes across `(pack, tangent)` pairs to keep all cores busy.
 
-For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md),
-[13: directional derivatives](../examples/13_directional_derivatives_jvp.md), and
-[24: constant-memory Gauss–Newton through contacts](../examples/24_jvp_gauss_newton_contacts.md)
-(forward-mode LM with `TangentGroup` / `at.tangent_group(k)` and zero autograd tape, in both C++ and Python).
+For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md) and
+[06: constant-memory Gauss–Newton through contacts](../examples/06_jvp_gauss_newton_contacts.md)
+(forward-mode LM with `TangentGroup` / `at.tangent_group(k)` and zero autograd tape, in C++, Python, and PyTorch).
 For measured JVP vs VJP speed and VRAM across horizons and tangent counts, see
 [Autodiff memory & JVP vs VJP](../benchmarks/ad_memory.md#jvp-vs-vjp)
 (reproducible via `scripts/benchmarks/jvp_vs_vjp_benchmark.py`).

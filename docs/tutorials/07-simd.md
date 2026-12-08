@@ -136,6 +136,6 @@ The derivatives, JVPs and VJPs have the same batch versions, with one direction 
 
 ## Next
 
-- [Example 20](../examples/20_zero_copy_simd.md): a control loop with and without copies, timed.
+- [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
 - [Lesson 8](08-cuda.md): the same on a GPU.
 - [SIMD batches](../guides/simd.md): threads, memory, frames, and every batched algorithm.

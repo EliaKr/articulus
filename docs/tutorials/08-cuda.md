@@ -113,7 +113,7 @@ bound batch does the same with its arrays:
 
 ## Next
 
-- [Example 21](../examples/21_zero_copy_cuda.md): a control loop with and without copies, timed.
+- [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
 - [Lesson 9](09-pytorch.md): PyTorch.
 - [CUDA batches](../guides/cuda.md): streams, CUDA graphs, launch configuration, and every function.
 - [FAQ: CPU, SIMD or CUDA?](../faq.md#which-backend-should-i-use)

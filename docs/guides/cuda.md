@@ -128,7 +128,7 @@ Copies between host and device usually cost more than the algorithms. From most 
   contacts, constrained dynamics and steps write into device arrays you pass.
 - **Copy out:** `download_*` into host vectors, which synchronizes.
 
-[Example 21](../examples/21_zero_copy_cuda.md) runs one control loop with host round trips, device copies, the
+[Example 04](../examples/04_zero_copy_batched_rollouts.md) runs one control loop with host round trips, device copies, the
 batch's own arrays and bound arrays, in C++ and Python, and times them.
 
 ### Tensors in, tensors out
