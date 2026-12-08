@@ -150,6 +150,8 @@ nav = [
       "examples/19_pytorch_cuda_graphs.md",
       "examples/22_pytorch_zero_copy.md",
       "examples/23_pytorch_compile.md",
+     "examples/24_jvp_gauss_newton_contacts.md",
+     "examples/25_vjp_contact_policy_friction.md",
     ] },
   ] },
   { "Benchmarks" = [
@@ -160,6 +162,7 @@ nav = [
     "benchmarks/overhead.md",
     "benchmarks/scaling.md",
     "benchmarks/parameters.md",
+    "benchmarks/ad_memory.md",
     "benchmarks/running.md",
   ] },
   { "FAQ" = "faq.md" },

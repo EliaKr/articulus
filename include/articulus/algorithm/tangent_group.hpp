@@ -15,6 +15,7 @@
  */
 // clang-format on
 
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 
@@ -106,6 +107,26 @@ namespace articulus
         {
             d_contact_forces = value;
             return *this;
+        }
+
+        const T* dq_at(int tangent, int stride) const
+        {
+            return dq != nullptr ? dq + static_cast<std::size_t>(tangent) * stride : nullptr;
+        }
+
+        const T* dv_at(int tangent, int stride) const
+        {
+            return dv != nullptr ? dv + static_cast<std::size_t>(tangent) * stride : nullptr;
+        }
+
+        const T* da_at(int tangent, int stride) const
+        {
+            return da != nullptr ? da + static_cast<std::size_t>(tangent) * stride : nullptr;
+        }
+
+        const T* dtau_at(int tangent, int stride) const
+        {
+            return dtau != nullptr ? dtau + static_cast<std::size_t>(tangent) * stride : nullptr;
         }
     };
 

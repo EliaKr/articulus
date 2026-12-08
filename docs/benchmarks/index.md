@@ -20,7 +20,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## At a glance
 
-The fastest scheme of every library on each value row, one model; every table is in [Individual algorithms](algorithms.md), the whole problems in [Whole problems](problems.md) and what Python adds in [Python and PyTorch overhead](overhead.md).
+The fastest scheme of every library on each value row, one model; every table is in [Individual algorithms](algorithms.md), the whole problems in [Whole problems](problems.md), autodiff GPU memory and JVP-vs-VJP scaling in [Autodiff memory & JVP vs VJP](ad_memory.md), and what Python adds in [Python and PyTorch overhead](overhead.md).
 
 <!-- bench:begin headline -->
 G1 (floating), neutral pose, compute: the fastest scheme of each library and surface, ns per robot (the scheme in parentheses; GPU columns in either precision).
