@@ -95,12 +95,13 @@ stay inside the friction cone.
 ## Options
 
 - `--batch` (default `8`): number of domain-randomized robots trained in parallel.
+- `--threads` (C++ only, default `0` = auto): worker threads across the batch.
 - `--steps` (default `30`): BPTT rollout horizon $T$.
 - `--epochs` (default `25`): Adam optimization steps.
 - `--dt` (default `0.005`): simulation time step [s].
 - `--mu` (default `0.25`): Coulomb friction coefficient $\mu$.
 - `--seed` (default `0`): RNG seed for domain randomization and policy initialization.
-- `--device auto|cpu|cuda` (default `auto`): execution backend.
+- `--device auto|cpu|cuda` / `--no-cuda-graph` (Python only): execution backend; on CUDA, `at.cuda_graph` captures the BPTT step by default.
 
 ## Try it
 

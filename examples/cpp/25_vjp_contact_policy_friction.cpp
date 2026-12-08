@@ -11,6 +11,7 @@
 #include <articulus/algorithm/step.hpp>
 #include <articulus/algorithm/step_vjp.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace articulus;
@@ -299,14 +301,87 @@ namespace
         return out;
     }
 
+    RolloutStats rollout_bptt_batch(const std::vector<Model<double>>& models,
+        const ContactSet<double>& contacts, const ConstraintSettings<double>& settings,
+        const Policy& policy, const Vec& q0, const Vec& v0, const Vec& q_stand,
+        const std::vector<Vec3<double>>& target_com, int steps, double dt, double mu, double w_slip,
+        bool compute_grad, int num_threads)
+    {
+        const int B = static_cast<int>(models.size());
+        const int np = policy.num_params();
+        const int workers = std::max(1, std::min(num_threads, B));
+
+        std::vector<RolloutStats> partials(workers);
+        auto run_slice = [&](int tid) {
+            const int begin = (B * tid) / workers;
+            const int end = (B * (tid + 1)) / workers;
+            Workspace<double> ws(models[0]);
+            VjpWorkspace<double> vjp(models[0]);
+            RolloutStats acc;
+            if (compute_grad) {
+                acc.grad.assign(np, 0.0);
+            }
+            for (int b = begin; b < end; ++b) {
+                const RolloutStats st = rollout_bptt(models[b], contacts, settings, ws, vjp, policy,
+                    q0, v0, q_stand, target_com, steps, dt, mu, w_slip, compute_grad);
+                acc.loss += st.loss;
+                acc.com_rmse += st.com_rmse * st.com_rmse;
+                acc.slip_rate += st.slip_rate;
+                if (compute_grad) {
+                    for (int i = 0; i < np; ++i) {
+                        acc.grad[i] += st.grad[i];
+                    }
+                }
+            }
+            partials[tid] = std::move(acc);
+        };
+
+        if (workers == 1) {
+            run_slice(0);
+        } else {
+            std::vector<std::thread> pool;
+            pool.reserve(workers - 1);
+            for (int tid = 1; tid < workers; ++tid) {
+                pool.emplace_back(run_slice, tid);
+            }
+            run_slice(0);
+            for (auto& th : pool) {
+                th.join();
+            }
+        }
+
+        RolloutStats total;
+        const double inv_b = 1.0 / static_cast<double>(B);
+        double com_mse = 0.0;
+        if (compute_grad) {
+            total.grad.assign(np, 0.0);
+        }
+        for (const auto& p : partials) {
+            total.loss += p.loss * inv_b;
+            com_mse += p.com_rmse * inv_b;
+            total.slip_rate += p.slip_rate * inv_b;
+            if (compute_grad) {
+                for (int i = 0; i < np; ++i) {
+                    total.grad[i] += p.grad[i] * inv_b;
+                }
+            }
+        }
+        total.com_rmse = std::sqrt(com_mse);
+        return total;
+    }
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 25_vjp_contact_policy_friction [--steps 30] [--epochs 25] [--dt 0.005] [--mu "
-            "0.25] [--seed 0]");
+            "Usage: 25_vjp_contact_policy_friction [--batch 8] [--threads 0] [--steps 30] "
+            "[--epochs 25] [--dt 0.005] [--mu 0.25] [--seed 0]");
+        const int batch = std::max(1, args.integer("batch", 8));
+        const int req_threads = args.integer("threads", 0);
+        const int hw = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+        const int num_threads = req_threads > 0 ? req_threads : std::min(hw, batch);
         const int steps = args.integer("steps", 30);
         const int epochs = args.integer("epochs", 25);
         const double dt = args.number("dt", 0.005);
@@ -318,6 +393,16 @@ int main(int argc, char** argv)
         const Model<double>& model = robot.model;
         const int nv = model.nv();
         const int nj = nv - 6;
+
+        // Per-robot gravity domain randomization
+        std::mt19937_64 dr_rng(static_cast<std::uint64_t>(seed));
+        std::uniform_real_distribution<double> g_dist(-0.2, 0.2);
+        std::vector<Model<double>> models;
+        models.reserve(batch);
+        for (int b = 0; b < batch; ++b) {
+            models.push_back(model.with_gravity(
+                Vec3<double> { g_dist(dr_rng), g_dist(dr_rng), -9.81 + g_dist(dr_rng) }));
+        }
 
         std::vector<Contact> foot_contacts;
         for (const char* foot : { "FL_foot", "FR_foot", "RL_foot", "RR_foot" }) {
@@ -331,8 +416,6 @@ int main(int argc, char** argv)
         settings.Kd = 20.0;
 
         Workspace<double> ws(model);
-        VjpWorkspace<double> vjp(model);
-
         const Vec q0 = standing_go2(model);
         const Vec v0(nv, 0.0);
         Vec3<double> com0;
@@ -346,7 +429,8 @@ int main(int argc, char** argv)
             target_com[t] = Vec3<double> { com0.x, com0.y + 0.06 * wave, com0.z - 0.03 * wave };
         }
 
-        std::printf("25. VJP contact policy + friction cone (C++, T=%d, mu=%.2f)\n", steps, mu);
+        std::printf("25. VJP contact policy + friction cone (C++, B=%d, %dT, T=%d, mu=%.2f)\n",
+            batch, num_threads, steps, mu);
         Report report;
 
         // 1. Directional BPTT gradient check (including dL/dlambda!) vs central finite differences
@@ -361,8 +445,8 @@ int main(int argc, char** argv)
             pol.load(theta);
 
             const int fd_steps = std::min(6, steps);
-            const RolloutStats st = rollout_bptt(model, contacts, settings, ws, vjp, pol, q0, v0,
-                q0, target_com, fd_steps, dt, mu, 1e-2, true);
+            const RolloutStats st = rollout_bptt_batch(models, contacts, settings, pol, q0, v0, q0,
+                target_com, fd_steps, dt, mu, 1e-2, true, num_threads);
 
             std::normal_distribution<double> norm_d(0.0, 1.0);
             Vec dir(pol.num_params());
@@ -384,12 +468,12 @@ int main(int argc, char** argv)
                 tm[i] -= eps * dir[i];
             }
             pol.load(tp);
-            const double lp = rollout_bptt(model, contacts, settings, ws, vjp, pol, q0, v0, q0,
-                target_com, fd_steps, dt, mu, 1e-2, false)
+            const double lp = rollout_bptt_batch(models, contacts, settings, pol, q0, v0, q0,
+                target_com, fd_steps, dt, mu, 1e-2, false, num_threads)
                                   .loss;
             pol.load(tm);
-            const double lm = rollout_bptt(model, contacts, settings, ws, vjp, pol, q0, v0, q0,
-                target_com, fd_steps, dt, mu, 1e-2, false)
+            const double lm = rollout_bptt_batch(models, contacts, settings, pol, q0, v0, q0,
+                target_com, fd_steps, dt, mu, 1e-2, false, num_threads)
                                   .loss;
             const double fd = (lp - lm) / (2.0 * eps);
             const double rel_err = std::abs(analytic - fd) / std::max(std::abs(fd), 1e-12);
@@ -406,15 +490,15 @@ int main(int argc, char** argv)
         const double lr = 3e-2, beta1 = 0.9, beta2 = 0.999, eps_a = 1e-8;
 
         const auto wall0 = std::chrono::steady_clock::now();
-        const RolloutStats init = rollout_bptt(model, contacts, settings, ws, vjp, policy, q0, v0,
-            q0, target_com, steps, dt, mu, 1e-3, false);
+        const RolloutStats init = rollout_bptt_batch(models, contacts, settings, policy, q0, v0, q0,
+            target_com, steps, dt, mu, 1e-3, false, num_threads);
         std::printf("epoch  0: loss = %.5f, com_rmse = %.2f cm, slip = %.1f%%\n", init.loss,
             init.com_rmse * 100.0, init.slip_rate * 100.0);
 
         double final_loss = init.loss;
         for (int ep = 1; ep <= epochs; ++ep) {
-            const RolloutStats st = rollout_bptt(model, contacts, settings, ws, vjp, policy, q0, v0,
-                q0, target_com, steps, dt, mu, 1e-3, true);
+            const RolloutStats st = rollout_bptt_batch(models, contacts, settings, policy, q0, v0,
+                q0, target_com, steps, dt, mu, 1e-3, true, num_threads);
             final_loss = st.loss;
             const double bc1 = 1.0 - std::pow(beta1, ep);
             const double bc2 = 1.0 - std::pow(beta2, ep);

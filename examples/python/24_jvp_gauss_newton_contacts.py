@@ -4,6 +4,8 @@ Tunes a standing balance controller on a floating-base Go2 with four point conta
 external pushes using `torch.autograd.forward_ad` and `articulus.torch.tangent_group(k)`. All k
 parameter tangents share one contact factorization per robot per step, and J^T J / J^T r are
 accumulated on the fly with zero autograd tape (constant memory regardless of horizon length).
+On CUDA, the entire T-step JVP rollout is captured once via `at.cuda_graph` to eliminate Python
+and kernel-launch overhead.
 """
 from __future__ import annotations
 
@@ -37,7 +39,6 @@ def standing_go2(model):
 def build_push_schedule(B, steps, num_bodies, base_body, device, dtype, rng):
     """Per-step external body wrenches: lateral pushes on the base."""
     f_ext = torch.zeros(steps, B, num_bodies, 6, device=device, dtype=dtype)
-    # Apply a smooth push pulse in the middle of the rollout, different per robot
     t0, t1 = max(2, steps // 4), max(5, steps // 2)
     fx = torch.tensor(rng.uniform(-25.0, 25.0, size=(B,)), device=device, dtype=dtype)
     fy = torch.tensor(rng.uniform(-25.0, 25.0, size=(B,)), device=device, dtype=dtype)
@@ -46,32 +47,25 @@ def build_push_schedule(B, steps, num_bodies, base_body, device, dtype, rng):
     return f_ext
 
 
-def rollout_gn(model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, params, dt, mu,
-               with_jvp=True):
-    """Run T-step constrained rollout; when with_jvp=True, accumulate (cost, J^T J, J^T r) in
-    forward mode with zero autograd tape using `at.tangent_group(k)`."""
+def make_rollout_fns(model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, k, dt, mu):
+    """Build pure-tensor primal and JVP rollout functions suitable for `at.cuda_graph` capture."""
     B = q0.shape[0]
-    k = params.numel()
     steps = f_ext.shape[0]
     nv = model.nv
     nj = nv - 6
-    device, dtype = params.device, params.dtype
+    device, dtype = q0.device, q0.dtype
+    scale = 1.0 / (B * steps)
 
-    def controller(q_cfg, v, p):
-        # p = [log_kp (nj), log_kd (nj), K_base (6)]
-        kp = torch.exp(p[:nj]).clamp(1.0, 250.0)
-        kd = torch.exp(p[nj:2 * nj]).clamp(0.1, 30.0)
-        k_base = p[2 * nj:2 * nj + 6]
-        base_pose, q_joints = q_cfg.blocks()
-        v_joints = v[:, 6:]
-        base_err = at.log6(base_ref, base_pose)  # (N, 6)
-        # Distribute base posture correction across thigh/hip joints + joint PD
-        tau_j = kp * (q_ref[:, 7:] - q_joints) - kd * v_joints
-        tau_j = tau_j + base_err[:, 0:1] * k_base[0] + base_err[:, 1:2] * k_base[1]
-        tau_j = tau_j + base_err[:, 3:4] * k_base[3] + base_err[:, 4:5] * k_base[4]
-        tau_j = torch.tanh(tau_j / 35.0) * 35.0
-        zeros_base = torch.zeros(v.shape[0], 6, device=device, dtype=dtype)
-        return torch.cat([zeros_base, tau_j], dim=1)
+    # Pre-expanded constant tensors for tangent_group(k)
+    q0_g = q0.repeat_interleave(k, dim=0)
+    v0_g = v0.repeat_interleave(k, dim=0)
+    q_ref_g = q_ref.repeat_interleave(k, dim=0)
+    base_ref_g = at.SE3.from_value(base_ref.value.repeat_interleave(k, dim=0))
+    p_tangent = torch.eye(k, device=device, dtype=dtype).repeat(B, 1)
+    zeros_base_primal = torch.zeros(B, 6, device=device, dtype=dtype)
+    zeros_base_jvp = torch.zeros(B * k, 6, device=device, dtype=dtype)
+    zero_dq_j = torch.zeros(B * k, nj, device=device, dtype=dtype)
+    zero_dv = torch.zeros(B * k, nv, device=device, dtype=dtype)
 
     def step_residual(q_cfg, v, tau, lam, ref_base):
         base_pose, _ = q_cfg.blocks()
@@ -84,81 +78,82 @@ def rollout_gn(model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, pa
         slip = torch.relu(tang - mu * norm) * 0.15
         return torch.cat([base_err, vel_err, eff, slip], dim=1)
 
-    if not with_jvp:
+    def primal_rollout(params):
         with torch.no_grad():
+            kp = torch.exp(params[:nj]).clamp(1.0, 250.0)
+            kd = torch.exp(params[nj:2 * nj]).clamp(0.1, 30.0)
+            k_base = params[2 * nj:2 * nj + 6]
             q_cfg = at.Configuration.from_blocks(
-                model, at.SE3.from_value(q0[:, :7].clone()), q0[:, 7:].clone()
+                model, at.SE3.from_value(q0[:, :7]), q0[:, 7:]
             )
-            v = v0.clone()
-            total_cost = 0.0
-            max_slip = 0.0
+            v = v0
+            total_cost = torch.zeros((), device=device, dtype=dtype)
+            max_slip = torch.zeros((), device=device, dtype=dtype)
             for t in range(steps):
-                tau = controller(q_cfg, v, params)
+                base_pose, q_joints = q_cfg.blocks()
+                base_err = at.log6(base_ref, base_pose)
+                tau_j = kp * (q_ref[:, 7:] - q_joints) - kd * v[:, 6:]
+                tau_j = tau_j + base_err[:, 0:1] * k_base[0] + base_err[:, 1:2] * k_base[1]
+                tau_j = tau_j + base_err[:, 3:4] * k_base[3] + base_err[:, 4:5] * k_base[4]
+                tau_j = torch.tanh(tau_j / 35.0) * 35.0
+                tau = torch.cat([zeros_base_primal, tau_j], dim=1)
                 q_cfg, v, lam = at.constrained_step(
                     model, contacts, q_cfg, v, tau, dt, settings=settings,
-                    external_forces=f_ext[t], workspace=ws)
+                    external_forces=f_ext[t], workspace=ws,
+                )
                 r = step_residual(q_cfg, v, tau, lam, base_ref)
-                total_cost += 0.5 * float((r * r).sum().item()) / (B * steps)
+                total_cost = total_cost + 0.5 * (r * r).sum() * scale
                 lam3 = lam.view(B, -1, 3)
                 tang = torch.sqrt(lam3[..., 0] ** 2 + lam3[..., 1] ** 2 + 1e-8)
                 norm = lam3[..., 2].clamp(min=0.0)
-                slip_frac = float((tang > mu * norm).float().mean().item())
-                max_slip = max(max_slip, slip_frac)
+                slip_frac = (tang > mu * norm).to(dtype).mean()
+                max_slip = torch.maximum(max_slip, slip_frac)
         return total_cost, max_slip
 
-    JTJ = torch.zeros(k, k, device=device, dtype=dtype)
-    JTr = torch.zeros(k, device=device, dtype=dtype)
-    total_cost = 0.0
-    scale = 1.0 / (B * steps)
+    def jvp_rollout(params):
+        JTJ = torch.zeros(k, k, device=device, dtype=dtype)
+        JTr = torch.zeros(k, device=device, dtype=dtype)
+        total_cost = torch.zeros((), device=device, dtype=dtype)
+        p_primal = params.unsqueeze(0).repeat(B * k, 1)
 
-    # Repeat primal tensors k times for tangent_group(k): robot b's k tangents sit at b*k..b*k+k-1
-    q0_g = q0.repeat_interleave(k, dim=0)
-    v0_g = v0.repeat_interleave(k, dim=0)
-    q_ref_g = q_ref.repeat_interleave(k, dim=0)
-    base_ref_g = at.SE3.from_value(base_ref.value.repeat_interleave(k, dim=0))
-    eye = torch.eye(k, device=device, dtype=dtype)
-    # Parameter tangent for row (b*k + j) is unit vector e_j
-    p_primal = params.unsqueeze(0).repeat(B * k, 1)
-    p_tangent = eye.repeat(B, 1)
+        with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):
+            q_d = at.Configuration.from_blocks(
+                model,
+                at.SE3.from_value(q0_g[:, :7]),
+                fwad.make_dual(q0_g[:, 7:], zero_dq_j),
+            )
+            v_d = fwad.make_dual(v0_g, zero_dv)
+            p_d = fwad.make_dual(p_primal, p_tangent)
 
-    with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):
-        q_d = at.Configuration.from_blocks(
-            model,
-            at.SE3.from_value(q0_g[:, :7]),
-            fwad.make_dual(q0_g[:, 7:], torch.zeros(B * k, nj, device=device, dtype=dtype)),
-        )
-        v_d = fwad.make_dual(v0_g, torch.zeros(B * k, nv, device=device, dtype=dtype))
-        p_d = fwad.make_dual(p_primal, p_tangent)
+            for t in range(steps):
+                kp = torch.exp(p_d[:, :nj]).clamp(1.0, 250.0)
+                kd = torch.exp(p_d[:, nj:2 * nj]).clamp(0.1, 30.0)
+                k_base = p_d[:, 2 * nj:2 * nj + 6]
+                base_pose, q_joints = q_d.blocks()
+                base_err = at.log6(base_ref_g, base_pose)
+                tau_j = kp * (q_ref_g[:, 7:] - q_joints) - kd * v_d[:, 6:]
+                tau_j = tau_j + base_err[:, 0:1] * k_base[:, 0:1] + base_err[:, 1:2] * k_base[:, 1:2]
+                tau_j = tau_j + base_err[:, 3:4] * k_base[:, 3:4] + base_err[:, 4:5] * k_base[:, 4:5]
+                tau_j = torch.tanh(tau_j / 35.0) * 35.0
+                tau_d = torch.cat([zeros_base_jvp, tau_j], dim=1)
 
-        for t in range(steps):
-            kp = torch.exp(p_d[:, :nj]).clamp(1.0, 250.0)
-            kd = torch.exp(p_d[:, nj:2 * nj]).clamp(0.1, 30.0)
-            k_base = p_d[:, 2 * nj:2 * nj + 6]
-            base_pose, q_joints = q_d.blocks()
-            v_joints = v_d[:, 6:]
-            base_err = at.log6(base_ref_g, base_pose)
-            tau_j = kp * (q_ref_g[:, 7:] - q_joints) - kd * v_joints
-            tau_j = tau_j + base_err[:, 0:1] * k_base[:, 0:1] + base_err[:, 1:2] * k_base[:, 1:2]
-            tau_j = tau_j + base_err[:, 3:4] * k_base[:, 3:4] + base_err[:, 4:5] * k_base[:, 4:5]
-            tau_j = torch.tanh(tau_j / 35.0) * 35.0
-            zeros_base = torch.zeros(B * k, 6, device=device, dtype=dtype)
-            tau_d = torch.cat([zeros_base, tau_j], dim=1)
+                q_d, v_d, lam_d = at.constrained_step(
+                    model, contacts, q_d, v_d, tau_d, dt, settings=settings,
+                    external_forces=f_ext[t].repeat_interleave(k, dim=0), workspace=ws,
+                )
 
-            f_t = f_ext[t].repeat_interleave(k, dim=0)
-            q_d, v_d, lam_d = at.constrained_step(
-                model, contacts, q_d, v_d, tau_d, dt, settings=settings,
-                external_forces=f_t, workspace=ws)
+                r_d = step_residual(q_d, v_d, tau_d, lam_d, base_ref_g)
+                r_all, dr_all = fwad.unpack_dual(r_d)
+                m = r_all.shape[1]
+                r = r_all.view(B, k, m)[:, 0, :]       # (B, m)
+                dr = dr_all.view(B, k, m)              # (B, k, m)
+                total_cost = total_cost + 0.5 * (r * r).sum() * scale
+                JTJ = JTJ + torch.einsum("bkm,bjm->kj", dr, dr) * scale
+                JTr = JTr + torch.einsum("bkm,bm->k", dr, r) * scale
 
-            r_d = step_residual(q_d, v_d, tau_d, lam_d, base_ref_g)
-            r_all, dr_all = fwad.unpack_dual(r_d)
-            m = r_all.shape[1]
-            r = r_all.view(B, k, m)[:, 0, :]       # (B, m)
-            dr = dr_all.view(B, k, m)              # (B, k, m)
-            total_cost += 0.5 * float((r * r).sum().item()) * scale
-            JTJ += torch.einsum("bkm,bjm->kj", dr, dr) * scale
-            JTr += torch.einsum("bkm,bm->k", dr, r) * scale
+        return total_cost, JTJ, JTr
 
-    return total_cost, JTJ, JTr
+    return primal_rollout, jvp_rollout
 
 
 def main():
@@ -169,11 +164,13 @@ def main():
     parser.add_argument("--dt", type=float, default=0.005)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--no-cuda-graph", action="store_true", help="disable at.cuda_graph on CUDA")
     args = parser.parse_args()
 
     use_cuda = args.device == "cuda" or (
         args.device == "auto" and torch.cuda.is_available() and arti.cuda is not None
     )
+    use_graph = use_cuda and not args.no_cuda_graph
     device = torch.device("cuda" if use_cuda else "cpu")
     dtype = torch.float64
     rng = np.random.default_rng(args.seed)
@@ -201,48 +198,54 @@ def main():
         torch.full((nj,), np.log(1.5), device=device, dtype=dtype),
         torch.zeros(6, device=device, dtype=dtype),
     ])
+    k = params.numel()
     mu = 0.4
 
-    print(f"24. JVP Gauss-Newton through contacts ({device})")
+    mode = "cuda + cuda_graph" if use_graph else str(device)
+    print(f"24. JVP Gauss-Newton through contacts ({mode}, B={args.batch}, T={args.steps})")
     report = common.Report()
 
     # 1. Verify J^T r against finite differences on a short rollout
-    cost0, JTJ0, JTr0 = rollout_gn(
-        model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext[:10], params, args.dt, mu, True
+    fd_primal, fd_jvp = make_rollout_fns(
+        model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext[:10], k, args.dt, mu
     )
+    _, _, JTr0 = fd_jvp(params)
     eps = 1e-6
     fd_grad = torch.zeros_like(params)
-    for j in range(params.numel()):
+    for j in range(k):
         dp = torch.zeros_like(params)
         dp[j] = eps
-        cp, _ = rollout_gn(
-            model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext[:10], params + dp, args.dt, mu, False
-        )
-        cm, _ = rollout_gn(
-            model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext[:10], params - dp, args.dt, mu, False
-        )
+        cp, _ = fd_primal(params + dp)
+        cm, _ = fd_primal(params - dp)
         fd_grad[j] = (cp - cm) / (2.0 * eps)
     rel_err = float((JTr0 - fd_grad).norm().item() / max(float(fd_grad.norm().item()), 1e-12))
     report.check(rel_err < 1e-4, f"JVP gradient matches finite difference (rel err = {rel_err:.2e})")
 
-    # 2. Run Levenberg-Marquardt
+    # 2. Capture CUDA graphs (when on CUDA) and run Levenberg-Marquardt
+    primal_fn, jvp_fn = make_rollout_fns(
+        model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, k, args.dt, mu
+    )
+    if use_graph:
+        primal_run = at.cuda_graph(primal_fn, params)
+        jvp_run = at.cuda_graph(jvp_fn, params)
+    else:
+        primal_run, jvp_run = primal_fn, jvp_fn
+
+    if use_cuda:
+        torch.cuda.synchronize()
     t_start = time.perf_counter()
     damping = 1e-2
-    init_cost, init_slip = rollout_gn(
-        model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, params, args.dt, mu, False
-    )
+    init_cost_t, init_slip_t = primal_run(params)
+    init_cost, init_slip = float(init_cost_t.item()), float(init_slip_t.item())
     cost = init_cost
     print(f"iter 0: cost = {cost:.4f}, peak_slip = {init_slip * 100:.1f}%")
-    eye = torch.eye(params.numel(), device=device, dtype=dtype)
+    eye = torch.eye(k, device=device, dtype=dtype)
     for it in range(1, args.iters + 1):
-        c, JTJ, JTr = rollout_gn(
-            model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, params, args.dt, mu, True
-        )
+        _, JTJ, JTr = jvp_run(params)
         step = torch.linalg.solve(JTJ + damping * (torch.diag(torch.diag(JTJ)) + eye), -JTr)
         cand = params + step
-        cand_cost, cand_slip = rollout_gn(
-            model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, cand, args.dt, mu, False
-        )
+        cand_cost_t, cand_slip_t = primal_run(cand)
+        cand_cost, cand_slip = float(cand_cost_t.item()), float(cand_slip_t.item())
         if cand_cost < cost:
             params, cost = cand, cand_cost
             damping = max(damping * 0.3, 1e-6)
@@ -250,19 +253,26 @@ def main():
         else:
             damping = min(damping * 5.0, 1e4)
             print(f"iter {it}: cost = {cost:.4f} (rejected, damping -> {damping:.1e})")
+    if use_cuda:
+        torch.cuda.synchronize()
     elapsed = time.perf_counter() - t_start
     reduction = (init_cost - cost) / max(init_cost, 1e-12)
     report.check(reduction > 0.25, f"LM reduced objective by {reduction * 100:.1f}% in {elapsed:.2f}s")
 
     # 3. Constant-memory horizon check on CUDA (no autograd tape!)
     if use_cuda:
+        base_short = torch.cuda.memory_allocated(device)
         torch.cuda.reset_peak_memory_stats(device)
-        rollout_gn(model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_ext, params, args.dt, mu, True)
-        mem_short = torch.cuda.max_memory_allocated(device) / (1024 * 1024)
+        jvp_fn(params)
+        mem_short = (torch.cuda.max_memory_allocated(device) - base_short) / (1024 * 1024)
         f_long = torch.cat([f_ext, f_ext, f_ext, f_ext], dim=0)
+        _, jvp_long = make_rollout_fns(
+            model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_long, k, args.dt, mu
+        )
+        base_long = torch.cuda.memory_allocated(device)
         torch.cuda.reset_peak_memory_stats(device)
-        rollout_gn(model, contacts, settings, ws, q0, v0, q_ref, base_ref, f_long, params, args.dt, mu, True)
-        mem_long = torch.cuda.max_memory_allocated(device) / (1024 * 1024)
+        jvp_long(params)
+        mem_long = (torch.cuda.max_memory_allocated(device) - base_long) / (1024 * 1024)
         ratio = mem_long / max(mem_short, 1e-6)
         report.check(
             ratio < 1.25,

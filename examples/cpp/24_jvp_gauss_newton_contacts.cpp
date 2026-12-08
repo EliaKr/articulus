@@ -9,6 +9,7 @@
 #include <articulus/algorithm/step.hpp>
 #include <articulus/algorithm/step_jvp.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace articulus;
@@ -291,13 +293,91 @@ namespace
         return out;
     }
 
+    RolloutResult rollout_gn_batch(const Model<double>& model, const ContactSet<double>& contacts,
+        const ConstraintSettings<double>& settings, const Vec& q0, const Vec& v0, const Vec& q_ref,
+        const SE3<double>& base_ref,
+        const std::vector<std::vector<std::vector<SpatialForce<double>>>>& f_ext_batch,
+        const Vec& params, int steps, double dt, double mu, bool with_jvp, int num_threads)
+    {
+        const int B = static_cast<int>(f_ext_batch.size());
+        const int k = static_cast<int>(params.size());
+        const int workers = std::max(1, std::min(num_threads, B));
+
+        std::vector<RolloutResult> partials(workers);
+        auto run_slice = [&](int tid) {
+            const int begin = (B * tid) / workers;
+            const int end = (B * (tid + 1)) / workers;
+            Workspace<double> ws(model);
+            JvpWorkspace<double> jvp(model);
+            RolloutResult acc;
+            if (with_jvp) {
+                acc.JTJ.assign(k * k, 0.0);
+                acc.JTr.assign(k, 0.0);
+            }
+            for (int b = begin; b < end; ++b) {
+                const RolloutResult r = rollout_gn(model, contacts, settings, ws, jvp, q0, v0,
+                    q_ref, base_ref, f_ext_batch[b], params, steps, dt, mu, with_jvp);
+                acc.cost += r.cost;
+                acc.peak_slip = std::max(acc.peak_slip, r.peak_slip);
+                if (with_jvp) {
+                    for (int i = 0; i < k * k; ++i) {
+                        acc.JTJ[i] += r.JTJ[i];
+                    }
+                    for (int i = 0; i < k; ++i) {
+                        acc.JTr[i] += r.JTr[i];
+                    }
+                }
+            }
+            partials[tid] = std::move(acc);
+        };
+
+        if (workers == 1) {
+            run_slice(0);
+        } else {
+            std::vector<std::thread> pool;
+            pool.reserve(workers - 1);
+            for (int tid = 1; tid < workers; ++tid) {
+                pool.emplace_back(run_slice, tid);
+            }
+            run_slice(0);
+            for (auto& th : pool) {
+                th.join();
+            }
+        }
+
+        RolloutResult total;
+        const double inv_b = 1.0 / static_cast<double>(B);
+        if (with_jvp) {
+            total.JTJ.assign(k * k, 0.0);
+            total.JTr.assign(k, 0.0);
+        }
+        for (const auto& p : partials) {
+            total.cost += p.cost * inv_b;
+            total.peak_slip = std::max(total.peak_slip, p.peak_slip);
+            if (with_jvp) {
+                for (int i = 0; i < k * k; ++i) {
+                    total.JTJ[i] += p.JTJ[i] * inv_b;
+                }
+                for (int i = 0; i < k; ++i) {
+                    total.JTr[i] += p.JTr[i] * inv_b;
+                }
+            }
+        }
+        return total;
+    }
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 24_jvp_gauss_newton_contacts [--steps 30] [--iters 8] [--dt 0.005] [--seed 0]");
+            "Usage: 24_jvp_gauss_newton_contacts [--batch 8] [--threads 0] [--steps 30] [--iters "
+            "8] [--dt 0.005] [--seed 0]");
+        const int batch = std::max(1, args.integer("batch", 8));
+        const int req_threads = args.integer("threads", 0);
+        const int hw = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+        const int num_threads = req_threads > 0 ? req_threads : std::min(hw, batch);
         const int steps = args.integer("steps", 30);
         const int iters = args.integer("iters", 8);
         const double dt = args.number("dt", 0.005);
@@ -320,25 +400,25 @@ int main(int argc, char** argv)
         settings.Kp = 100.0;
         settings.Kd = 20.0;
 
-        Workspace<double> ws(model);
-        JvpWorkspace<double> jvp(model);
-
         const Vec q0 = standing_go2(model);
         const Vec v0(nv, 0.0);
         const SE3<double> base_ref = base_pose_of(q0.data());
 
-        // External lateral push pulse on the floating base
+        // Per-robot external lateral push pulses on the floating base
         std::mt19937_64 rng(static_cast<std::uint64_t>(seed));
         std::uniform_real_distribution<double> push_dist(-25.0, 25.0);
-        const double fx = push_dist(rng);
-        const double fy = push_dist(rng);
         const int base_body = model.body_index("base");
-        std::vector<std::vector<SpatialForce<double>>> f_ext(
-            steps, std::vector<SpatialForce<double>>(model.num_bodies()));
+        std::vector<std::vector<std::vector<SpatialForce<double>>>> f_ext_batch(batch,
+            std::vector<std::vector<SpatialForce<double>>>(
+                steps, std::vector<SpatialForce<double>>(model.num_bodies())));
         const int t0 = std::max(2, steps / 4);
         const int t1 = std::max(5, steps / 2);
-        for (int t = t0; t < t1; ++t) {
-            f_ext[t][base_body].force = Vec3<double> { fx, fy, 0.0 };
+        for (int b = 0; b < batch; ++b) {
+            const double fx = push_dist(rng);
+            const double fy = push_dist(rng);
+            for (int t = t0; t < t1; ++t) {
+                f_ext_batch[b][t][base_body].force = Vec3<double> { fx, fy, 0.0 };
+            }
         }
 
         const int k = 2 * nj + 6;
@@ -349,24 +429,25 @@ int main(int argc, char** argv)
         }
         const double mu = 0.4;
 
-        std::printf("24. JVP Gauss-Newton through contacts (C++, k=%d, T=%d)\n", k, steps);
+        std::printf("24. JVP Gauss-Newton through contacts (C++, B=%d, %dT, k=%d, T=%d)\n", batch,
+            num_threads, k, steps);
         Report report;
 
         // 1. Verify J^T r against central finite differences on a 10-step rollout
         const int fd_steps = std::min(10, steps);
-        const RolloutResult res0 = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0,
-            base_ref, f_ext, params, fd_steps, dt, mu, true);
+        const RolloutResult res0 = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
+            f_ext_batch, params, fd_steps, dt, mu, true, num_threads);
         const double eps = 1e-6;
         double err_sq = 0.0, fd_sq = 0.0;
         for (int j = 0; j < k; ++j) {
             Vec pp = params, pm = params;
             pp[j] += eps;
             pm[j] -= eps;
-            const double cp = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0, base_ref,
-                f_ext, pp, fd_steps, dt, mu, false)
+            const double cp = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
+                f_ext_batch, pp, fd_steps, dt, mu, false, num_threads)
                                   .cost;
-            const double cm = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0, base_ref,
-                f_ext, pm, fd_steps, dt, mu, false)
+            const double cm = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
+                f_ext_batch, pm, fd_steps, dt, mu, false, num_threads)
                                   .cost;
             const double fd = (cp - cm) / (2.0 * eps);
             const double diff = res0.JTr[j] - fd;
@@ -380,14 +461,14 @@ int main(int argc, char** argv)
         // 2. Run Levenberg-Marquardt
         const auto wall0 = std::chrono::steady_clock::now();
         double damping = 1e-2;
-        const RolloutResult init = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0,
-            base_ref, f_ext, params, steps, dt, mu, false);
+        const RolloutResult init = rollout_gn_batch(model, contacts, settings, q0, v0, q0, base_ref,
+            f_ext_batch, params, steps, dt, mu, false, num_threads);
         double cost = init.cost;
         std::printf("iter 0: cost = %.4f, peak_slip = %.1f%%\n", cost, init.peak_slip * 100.0);
 
         for (int it = 1; it <= iters; ++it) {
-            const RolloutResult gn = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0,
-                base_ref, f_ext, params, steps, dt, mu, true);
+            const RolloutResult gn = rollout_gn_batch(model, contacts, settings, q0, v0, q0,
+                base_ref, f_ext_batch, params, steps, dt, mu, true, num_threads);
             std::vector<double> A = gn.JTJ;
             std::vector<double> rhs(k);
             for (int i = 0; i < k; ++i) {
@@ -402,8 +483,8 @@ int main(int argc, char** argv)
                     cand[i] += step[i];
                 }
             }
-            const RolloutResult trial = rollout_gn(model, contacts, settings, ws, jvp, q0, v0, q0,
-                base_ref, f_ext, cand, steps, dt, mu, false);
+            const RolloutResult trial = rollout_gn_batch(model, contacts, settings, q0, v0, q0,
+                base_ref, f_ext_batch, cand, steps, dt, mu, false, num_threads);
             if (ok && trial.cost < cost) {
                 params = cand;
                 cost = trial.cost;

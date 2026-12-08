@@ -138,11 +138,12 @@ step is retried.
 ## Options
 
 - `--batch` (default `8`): number of parallel robots with distinct randomized lateral pushes.
+- `--threads` (C++ only, default `0` = auto): worker threads across the batch.
 - `--steps` (default `30`): rollout horizon $T$.
 - `--iters` (default `8`): Levenberg–Marquardt iterations.
 - `--dt` (default `0.005`): simulation time step [s].
 - `--seed` (default `0`): RNG seed for the push disturbances.
-- `--device auto|cpu|cuda` (default `auto`): execution backend.
+- `--device auto|cpu|cuda` / `--no-cuda-graph` (Python only): execution backend; on CUDA, `at.cuda_graph` captures the rollout by default.
 
 ## Try it
 

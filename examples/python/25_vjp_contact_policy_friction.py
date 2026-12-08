@@ -4,6 +4,7 @@ Trains a neural torque policy on a floating-base Go2 standing on four point cont
 domain randomization (`upload_inertias`, `upload_gravity`). Because `at.constrained_step` provides
 exact gradients with respect to the contact forces lambda_t, adding a Coulomb friction-cone penalty
 directly to the loss cuts slip violations dramatically while preserving CoM tracking.
+On CUDA, the full BPTT forward+backward pass is captured once via `at.cuda_graph`.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import common
 
 try:
     import torch
-    import torch.nn as nn
+    import torch.nn.functional as F
     import articulus.torch as at
 except ImportError:
     print("PyTorch is not installed; skipping example 25.")
@@ -34,20 +35,20 @@ def standing_go2(model):
     return q
 
 
-class TorquePolicy(nn.Module):
-    def __init__(self, nv: int, hidden: int = 32):
-        super().__init__()
-        nj = nv - 6
-        self.net = nn.Sequential(
-            nn.Linear(nj + nv + 3, hidden),
-            nn.Tanh(),
-            nn.Linear(hidden, nj),
-        )
-        nn.init.zeros_(self.net[-1].weight)
-        nn.init.zeros_(self.net[-1].bias)
+def init_policy_weights(nv: int, hidden: int, device, dtype):
+    nj = nv - 6
+    in_dim = nj + nv + 3
+    lim = 1.0 / np.sqrt(in_dim)
+    w1 = torch.empty(hidden, in_dim, device=device, dtype=dtype).uniform_(-lim, lim)
+    b1 = torch.empty(hidden, device=device, dtype=dtype).uniform_(-lim, lim)
+    w2 = torch.zeros(nj, hidden, device=device, dtype=dtype)
+    b2 = torch.zeros(nj, device=device, dtype=dtype)
+    return [w1, b1, w2, b2]
 
-    def forward(self, q_joints, v, com_err):
-        return 25.0 * torch.tanh(self.net(torch.cat([q_joints, v, com_err], dim=1)) / 25.0)
+
+def policy_forward(w1, b1, w2, b2, q_joints, v, com_err):
+    h = torch.tanh(F.linear(torch.cat([q_joints, v, com_err], dim=1), w1, b1))
+    return 25.0 * torch.tanh(F.linear(h, w2, b2) / 25.0)
 
 
 def randomize_workspace(ws, model, B, rng, device, dtype):
@@ -69,38 +70,51 @@ def randomize_workspace(ws, model, B, rng, device, dtype):
     at.upload_gravity(ws, gravity)
 
 
-def rollout_loss(model, contacts, settings, ws, policy, q0, v0, q_stand_t, target_com, dt, mu, w_slip):
+def make_bptt_fn(model, contacts, settings, ws, q0, v0, q_stand_t, target_com, dt, mu, w_slip):
     B = q0.shape[0]
     steps = target_com.shape[0]
     device, dtype = q0.device, q0.dtype
-    q_cfg = at.Configuration.from_blocks(model, at.SE3.from_value(q0[:, :7]), q0[:, 7:])
-    v = v0
-    com_loss = torch.zeros((), device=device, dtype=dtype)
-    slip_loss = torch.zeros((), device=device, dtype=dtype)
-    slip_rate = 0.0
     zeros_base = torch.zeros(B, 6, device=device, dtype=dtype)
 
-    for t in range(steps):
-        com = at.center_of_mass(model, q_cfg, workspace=ws)
-        com_err = target_com[t] - com
-        _, q_joints = q_cfg.blocks()
-        tau_pd = 35.0 * (q_stand_t[:, 7:] - q_joints) - 2.0 * v[:, 6:]
-        tau_j = tau_pd + policy(q_joints - q_stand_t[:, 7:], v, com_err)
-        tau = torch.cat([zeros_base, tau_j], dim=1)
-        q_cfg, v, lam = at.constrained_step(
-            model, contacts, q_cfg, v, tau, dt, settings=settings, workspace=ws
-        )
-        com_next = at.center_of_mass(model, q_cfg, workspace=ws)
-        com_loss = com_loss + (com_next - target_com[t]).pow(2).mean()
-        lam3 = lam.view(B, -1, 3)
-        tang = torch.sqrt(lam3[..., 0] ** 2 + lam3[..., 1] ** 2 + 1e-8)
-        norm = lam3[..., 2].clamp(min=0.0)
-        excess = torch.relu(tang - mu * norm)
-        slip_loss = slip_loss + excess.pow(2).mean()
-        slip_rate += float((tang > mu * norm).float().mean().item()) / steps
+    def rollout_loss(w1, b1, w2, b2):
+        q_cfg = at.Configuration.from_blocks(model, at.SE3.from_value(q0[:, :7]), q0[:, 7:])
+        v = v0
+        com_loss = torch.zeros((), device=device, dtype=dtype)
+        slip_loss = torch.zeros((), device=device, dtype=dtype)
+        slip_rate = torch.zeros((), device=device, dtype=dtype)
 
-    total = com_loss / steps + w_slip * (slip_loss / steps)
-    return total, float(torch.sqrt(com_loss / steps).item()), slip_rate
+        for t in range(steps):
+            com = at.center_of_mass(model, q_cfg, workspace=ws)
+            com_err = target_com[t] - com
+            _, q_joints = q_cfg.blocks()
+            tau_pd = 35.0 * (q_stand_t[:, 7:] - q_joints) - 2.0 * v[:, 6:]
+            tau_j = tau_pd + policy_forward(w1, b1, w2, b2, q_joints - q_stand_t[:, 7:], v, com_err)
+            tau = torch.cat([zeros_base, tau_j], dim=1)
+            q_cfg, v, lam = at.constrained_step(
+                model, contacts, q_cfg, v, tau, dt, settings=settings, workspace=ws
+            )
+            com_next = at.center_of_mass(model, q_cfg, workspace=ws)
+            com_loss = com_loss + (com_next - target_com[t]).pow(2).mean()
+            lam3 = lam.view(B, -1, 3)
+            tang = torch.sqrt(lam3[..., 0] ** 2 + lam3[..., 1] ** 2 + 1e-8)
+            norm = lam3[..., 2].clamp(min=0.0)
+            excess = torch.relu(tang - mu * norm)
+            slip_loss = slip_loss + excess.pow(2).mean()
+            slip_rate = slip_rate + (tang > mu * norm).to(dtype).mean() / steps
+
+        total = com_loss / steps + w_slip * (slip_loss / steps)
+        return total, torch.sqrt(com_loss / steps), slip_rate
+
+    def bptt_step(w1, b1, w2, b2):
+        w1 = w1.detach().requires_grad_(True)
+        b1 = b1.detach().requires_grad_(True)
+        w2 = w2.detach().requires_grad_(True)
+        b2 = b2.detach().requires_grad_(True)
+        total, com_rmse, slip_rate = rollout_loss(w1, b1, w2, b2)
+        gw1, gb1, gw2, gb2 = torch.autograd.grad(total, (w1, b1, w2, b2))
+        return total.detach(), com_rmse.detach(), slip_rate.detach(), gw1, gb1, gw2, gb2
+
+    return rollout_loss, bptt_step
 
 
 def main():
@@ -112,11 +126,13 @@ def main():
     parser.add_argument("--mu", type=float, default=0.25)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--no-cuda-graph", action="store_true", help="disable at.cuda_graph on CUDA")
     args = parser.parse_args()
 
     use_cuda = args.device == "cuda" or (
         args.device == "auto" and torch.cuda.is_available() and arti.cuda is not None
     )
+    use_graph = use_cuda and not args.no_cuda_graph
     device = torch.device("cuda" if use_cuda else "cpu")
     dtype = torch.float64
     rng = np.random.default_rng(args.seed)
@@ -137,70 +153,68 @@ def main():
     v0 = torch.zeros(args.batch, model.nv, device=device, dtype=dtype)
     q0_cfg = at.Configuration.from_blocks(model, at.SE3.from_value(q0[:, :7]), q0[:, 7:])
     com0 = at.center_of_mass(model, q0_cfg, workspace=ws).detach()
-    # Lateral + vertical CoM sway target
     t_grid = torch.linspace(0.0, 1.0, args.steps, device=device, dtype=dtype)
     target_com = com0.unsqueeze(0).repeat(args.steps, 1, 1)
     target_com[:, :, 1] += 0.06 * torch.sin(np.pi * t_grid)[:, None]
     target_com[:, :, 2] -= 0.03 * torch.sin(np.pi * t_grid)[:, None]
 
-    print(f"25. VJP contact policy + friction cone ({device})")
+    mode = "cuda + cuda_graph" if use_graph else str(device)
+    print(f"25. VJP contact policy + friction cone ({mode}, B={args.batch}, T={args.steps})")
     report = common.Report()
 
     # 1. Verify BPTT gradient (including dL/dlambda!) via directional finite difference
-    policy = TorquePolicy(model.nv).to(device=device, dtype=dtype)
-    with torch.no_grad():
-        for p in policy.parameters():
-            p.uniform_(-0.1, 0.1)
-    loss, _, _ = rollout_loss(
-        model, contacts, settings, ws, policy, q0, v0, q0, target_com[:6], args.dt, args.mu, 1e-2
+    fd_loss_fn, fd_bptt_fn = make_bptt_fn(
+        model, contacts, settings, ws, q0, v0, q0, target_com[:6], args.dt, args.mu, 1e-2
     )
-    loss.backward()
-    params_list = list(policy.parameters())
-    dirs = [torch.randn_like(p) for p in params_list]
+    fd_weights = [w.uniform_(-0.1, 0.1) for w in init_policy_weights(model.nv, 32, device, dtype)]
+    _, _, _, *grads = fd_bptt_fn(*fd_weights)
+    dirs = [torch.randn_like(p) for p in fd_weights]
     dir_norm = torch.sqrt(sum((d * d).sum() for d in dirs))
     dirs = [d / dir_norm for d in dirs]
-    analytic = float(sum((p.grad * d).sum() for p, d in zip(params_list, dirs)).item())
+    analytic = float(sum((g * d).sum() for g, d in zip(grads, dirs)).item())
     eps = 1e-7
     with torch.no_grad():
-        orig = [p.clone() for p in params_list]
-        for p, o, d in zip(params_list, orig, dirs):
-            p.copy_(o + eps * d)
-        lp, _, _ = rollout_loss(
-            model, contacts, settings, ws, policy, q0, v0, q0, target_com[:6], args.dt, args.mu, 1e-2
-        )
-        for p, o, d in zip(params_list, orig, dirs):
-            p.copy_(o - eps * d)
-        lm, _, _ = rollout_loss(
-            model, contacts, settings, ws, policy, q0, v0, q0, target_com[:6], args.dt, args.mu, 1e-2
-        )
-        for p, o in zip(params_list, orig):
-            p.copy_(o)
+        lp, _, _ = fd_loss_fn(*[p + eps * d for p, d in zip(fd_weights, dirs)])
+        lm, _, _ = fd_loss_fn(*[p - eps * d for p, d in zip(fd_weights, dirs)])
     fd = float((lp - lm).item()) / (2.0 * eps)
     rel_err = abs(analytic - fd) / max(abs(fd), 1e-12)
     report.check(rel_err < 1e-4, f"BPTT gradient w/ contact-force penalty matches FD (rel err = {rel_err:.2e})")
 
-    # 2. Train policy with friction-cone penalty
+    # 2. Capture CUDA graph (when on CUDA) and train policy with Adam
     torch.manual_seed(args.seed)
-    policy = TorquePolicy(model.nv).to(device=device, dtype=dtype)
-    opt = torch.optim.Adam(policy.parameters(), lr=3e-2)
-    t0 = time.perf_counter()
+    weights = [p.requires_grad_(True) for p in init_policy_weights(model.nv, 32, device, dtype)]
+    opt = torch.optim.Adam(weights, lr=3e-2)
+    loss_fn, bptt_fn = make_bptt_fn(
+        model, contacts, settings, ws, q0, v0, q0, target_com, args.dt, args.mu, 1e-3
+    )
+    bptt_run = at.cuda_graph(bptt_fn, *weights) if use_graph else bptt_fn
+
     with torch.no_grad():
-        init_loss_t, init_com, init_slip = rollout_loss(
-            model, contacts, settings, ws, policy, q0, v0, q0, target_com, args.dt, args.mu, 1e-3
-        )
+        init_loss_t, init_com_t, init_slip_t = loss_fn(*weights)
     init_loss = float(init_loss_t.item())
-    print(f"epoch  0: loss = {init_loss:.5f}, com_rmse = {init_com * 100:.2f} cm, slip = {init_slip * 100:.1f}%")
+    print(
+        f"epoch  0: loss = {init_loss:.5f}, com_rmse = {float(init_com_t.item()) * 100:.2f} cm, "
+        f"slip = {float(init_slip_t.item()) * 100:.1f}%"
+    )
+
+    if use_cuda:
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
     final_loss = init_loss
     for ep in range(1, args.epochs + 1):
         opt.zero_grad()
-        loss, com_rmse, slip = rollout_loss(
-            model, contacts, settings, ws, policy, q0, v0, q0, target_com, args.dt, args.mu, 1e-3
-        )
-        loss.backward()
+        loss_t, com_t, slip_t, *grads = bptt_run(*weights)
+        for p, g in zip(weights, grads):
+            p.grad = g
         opt.step()
-        final_loss = float(loss.item())
+        final_loss = float(loss_t.item())
         if ep in (1, args.epochs // 2, args.epochs):
-            print(f"epoch {ep:2d}: loss = {final_loss:.5f}, com_rmse = {com_rmse * 100:.2f} cm, slip = {slip * 100:.1f}%")
+            print(
+                f"epoch {ep:2d}: loss = {final_loss:.5f}, com_rmse = {float(com_t.item()) * 100:.2f} cm, "
+                f"slip = {float(slip_t.item()) * 100:.1f}%"
+            )
+    if use_cuda:
+        torch.cuda.synchronize()
     elapsed = time.perf_counter() - t0
     report.check(
         final_loss < 0.7 * init_loss,
