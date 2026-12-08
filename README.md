@@ -1,7 +1,11 @@
 # Articulus Dynamics
 
 <p align="center">
-  <img src="docs/assets/articulus_logo.png" alt="Articulus Dynamics" width="760">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/articulus_logo_dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/articulus_logo.png">
+    <img src="docs/assets/articulus_logo.png" alt="Articulus Dynamics" width="760">
+  </picture>
 </p>
 
 <p align="center">

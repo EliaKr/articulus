@@ -67,12 +67,6 @@
   width: min(560px, 90%);
 }
 
-[data-md-color-scheme="slate"] .articulus-hero-logo {
-  background: #f5f5f5;
-  border-radius: 12px;
-  padding: 0.6rem 1rem;
-}
-
 .articulus-hero p strong {
   font-size: 1.15em;
 }

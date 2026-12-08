@@ -7,7 +7,8 @@ hide:
 
 <div class="articulus-hero" markdown>
 
-![Articulus Dynamics](assets/articulus_logo.png){ .articulus-hero-logo }
+![Articulus Dynamics](assets/articulus_logo.png#only-light){ .articulus-hero-logo }
+![Articulus Dynamics](assets/articulus_logo_dark.png#only-dark){ .articulus-hero-logo }
 
 **Rigid-body kinematics and dynamics, with analytical derivatives, for one robot, a SIMD batch, or
 thousands of robots on the GPU.**
