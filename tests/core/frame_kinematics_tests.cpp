@@ -339,8 +339,8 @@ namespace articulus_test::frame_kinematics
                     J.data(), dJ.data(), reference);
                 articulus::body_jacobian(
                     model, workspace, point.q.data(), body, expected.data(), reference);
-                articulus::body_jacobian_time_derivative(model, workspace, point.q.data(),
-                    dq.data(), body, rate.data(), reference);
+                articulus::body_jacobian_time_derivative(
+                    model, workspace, point.q.data(), dq.data(), body, rate.data(), reference);
                 std::vector<double> direction(n), q(point.q.size()), plus(n * 6), minus(n * 6);
                 for (std::size_t i = 0; i < n; ++i) {
                     direction[i] = step * dq[i];
@@ -380,9 +380,8 @@ namespace articulus_test::frame_kinematics
         const std::vector<int> bodies { model.num_bodies() - 1, model.num_bodies() / 2, 0 };
         const std::size_t count = bodies.size();
         const std::size_t stride = n * 6;
-        for (const auto reference :
-            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
-                articulus::ReferenceFrame::World }) {
+        for (const auto reference : { articulus::ReferenceFrame::Local,
+                 articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
             std::vector<double> J(count * stride), dJ(count * stride);
             articulus::body_jacobian_jvp(model, workspace, point.q.data(), dq.data(), bodies.data(),
                 static_cast<int>(count), J.data(), dJ.data(), reference);
@@ -393,8 +392,8 @@ namespace articulus_test::frame_kinematics
                 for (std::size_t i = 0; i < stride; ++i) {
                     expect_near(
                         J[b * stride + i], single_J[i], tolerance, "multi-body J matches single");
-                    expect_near(
-                        dJ[b * stride + i], single_dJ[i], tolerance, "multi-body dJ matches single");
+                    expect_near(dJ[b * stride + i], single_dJ[i], tolerance,
+                        "multi-body dJ matches single");
                 }
             }
             const std::vector<double> bar = random_vector(count * stride, 4);

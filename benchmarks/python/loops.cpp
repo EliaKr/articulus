@@ -376,7 +376,8 @@ namespace
                     articulus::compute_jacobians(model, k.workspace, pq + r * nq);
                     T* columns = k.scratch.data();
                     for (std::size_t f = 0; f < count; ++f) {
-                        articulus::frame_jacobian(model, k.workspace, frames[f], columns, reference);
+                        articulus::frame_jacobian(
+                            model, k.workspace, frames[f], columns, reference);
                         T* out = jacobian.data + (r * count + f) * 6 * nv;
                         for (std::size_t row = 0; row < 6; ++row) {
                             for (std::size_t col = 0; col < nv; ++col) {
@@ -387,8 +388,7 @@ namespace
                 });
                 return nb::make_tuple(pose.object, jacobian.object);
             },
-            "workspace"_a, "q"_a, "frames"_a,
-            "reference"_a = articulus::ReferenceFrame::Local,
+            "workspace"_a, "q"_a, "frames"_a, "reference"_a = articulus::ReferenceFrame::Local,
             "(pose (batch, frames, 12), Jacobians (batch, frames, 6, nv) in `reference`), from "
             "one forward-kinematics pass per robot.");
         m.def(
@@ -441,8 +441,8 @@ namespace
                 Output<T> q_bar({ robots, nv });
                 w.run([&](int r, Worker<T>& k) {
                     articulus::frame_jacobian_vjp(w.model(r), k.workspace, pq + r * nq,
-                        frames.data(), static_cast<int>(count),
-                        columns.data() + r * count * 6 * nv, q_bar.data + r * nv, reference);
+                        frames.data(), static_cast<int>(count), columns.data() + r * count * 6 * nv,
+                        q_bar.data + r * nv, reference);
                 });
                 return q_bar.object;
             },

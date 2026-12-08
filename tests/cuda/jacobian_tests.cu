@@ -213,9 +213,8 @@ namespace
             articulus::cuda::body_jacobian_time_derivative(
                 device_model, batch, body_list, dev_multi_b, reference);
             articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA multi-body dJ sync");
-            articulus::cuda::detail::check(
-                cudaMemcpy(got_b.data(), dev_multi_b, body_total * sizeof(T),
-                    cudaMemcpyDeviceToHost),
+            articulus::cuda::detail::check(cudaMemcpy(got_b.data(), dev_multi_b,
+                                               body_total * sizeof(T), cudaMemcpyDeviceToHost),
                 "download multi-body dJ");
             for (int robot = 0; robot < batch_size; ++robot) {
                 const auto r = static_cast<std::size_t>(robot);
@@ -236,11 +235,9 @@ namespace
                 std::vector<T> got_f(frame_total);
                 articulus::cuda::frame_jacobian_time_derivative(
                     device_model, batch, frame_list, dev_multi_f, reference);
-                articulus::cuda::detail::check(
-                    cudaDeviceSynchronize(), "CUDA multi-frame dJ sync");
-                articulus::cuda::detail::check(
-                    cudaMemcpy(got_f.data(), dev_multi_f, frame_total * sizeof(T),
-                        cudaMemcpyDeviceToHost),
+                articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA multi-frame dJ sync");
+                articulus::cuda::detail::check(cudaMemcpy(got_f.data(), dev_multi_f,
+                                                   frame_total * sizeof(T), cudaMemcpyDeviceToHost),
                     "download multi-frame dJ");
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);

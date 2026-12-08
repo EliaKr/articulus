@@ -670,12 +670,11 @@ namespace articulus_test::scalar_constrained
     {
         Model<double> model;
         model.add_root();
-        const articulus::SpatialInertia<double> inertia {
-            1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1
-        };
-        const int link0 = model.add_body("link0", 0,
-            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-            articulus::SE3<double>::identity(), inertia);
+        const articulus::SpatialInertia<double> inertia { 1.0, { 0.5, 0.0, 0.0 },
+            articulus::Mat3<double>::identity() * 0.1 };
+        const int link0
+            = model.add_body("link0", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+                articulus::SE3<double>::identity(), inertia);
         model.add_frame("tip", link0,
             articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
         return model.with_gravity({ 0.0, 0.0, gravity_z });
@@ -687,12 +686,11 @@ namespace articulus_test::scalar_constrained
     {
         Model<double> model;
         model.add_root();
-        const articulus::SpatialInertia<double> inertia {
-            1.2, { 0.4, 0.05, -0.02 }, articulus::Mat3<double>::identity() * 0.15
-        };
-        const int link0 = model.add_body("link0", 0,
-            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-            articulus::SE3<double>::identity(), inertia);
+        const articulus::SpatialInertia<double> inertia { 1.2, { 0.4, 0.05, -0.02 },
+            articulus::Mat3<double>::identity() * 0.15 };
+        const int link0
+            = model.add_body("link0", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+                articulus::SE3<double>::identity(), inertia);
         const int link1 = model.add_body("link1", link0,
             articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
             articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.8, 0.1, 0.0 } },
@@ -746,8 +744,7 @@ namespace articulus_test::scalar_constrained
             v_consistent.data(), f.tau.data(), dq.data(), dv_consistent.data(), dtau.data(),
             settings, a.data(), lambda.data(), da.data(), dlambda.data());
         expect(primal.residual < 1e-10, label + " consistent primal converges");
-        const double fd_step
-            = settings.solver == articulus::ConstraintSolver::Direct ? 1e-6 : 1e-5;
+        const double fd_step = settings.solver == articulus::ConstraintSolver::Direct ? 1e-6 : 1e-5;
         expect_tangent_matches_differences(
             f.model,
             [&](const Vector& q, const std::vector<Vector>& inputs) {
@@ -912,7 +909,8 @@ namespace articulus_test::scalar_constrained
         const Model<double> arm = one_dof_arm(-9.81);
         const int tip = arm.frame_index("tip");
         for (const auto& [name, contact] : std::vector<std::pair<std::string, articulus::Contact>> {
-                 { "1dof_point_lwa", { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+                 { "1dof_point_lwa",
+                     { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
                  { "1dof_point_world", { tip, ContactKind::Point, ReferenceFrame::World } },
                  { "1dof_wrench_lwa",
                      { tip, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned } },

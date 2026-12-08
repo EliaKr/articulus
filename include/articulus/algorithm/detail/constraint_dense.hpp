@@ -835,8 +835,7 @@ namespace articulus::detail
     // u = M^-1 J_f^T G_f^+ (T^T lambda), length n (satisfies J_f u = P_f lambda_f = lambda_f for
     // frame-local minimum-norm forces). Uses `direct.dense.solve.r` as m-entry scratch.
     template <class T>
-    ARTICULUS_HD void direct_multiplier_lift(
-        ConstraintDirect<T>& direct, const T* lambda, T* u)
+    ARTICULUS_HD void direct_multiplier_lift(ConstraintDirect<T>& direct, const T* lambda, T* u)
     {
         auto& dense = direct.dense;
         if (dense.solve.failed || direct.m == 0) {
@@ -849,8 +848,7 @@ namespace articulus::detail
         for (int c = 0; c < direct.m; ++c) {
             alpha[c] = lambda[c];
         }
-        constraint_frame_map(
-            dense.set, dense.frames, ConstraintMap::force_from_coordinates, alpha);
+        constraint_frame_map(dense.set, dense.frames, ConstraintMap::force_from_coordinates, alpha);
         dense.solve.pseudo_solve(alpha, 1);
         for (int i = 0; i < direct.n; ++i) {
             T value { };

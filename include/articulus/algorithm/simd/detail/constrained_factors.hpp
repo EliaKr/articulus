@@ -176,7 +176,8 @@ namespace articulus::simd::detail
         if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
             auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
             bool has_eta = false;
-            project_cotangents(model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
+            project_cotangents(
+                model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
             run(d.extra);
             if (has_eta) {
                 add_redundant_vjp_from_batch(
@@ -481,7 +482,8 @@ namespace articulus::simd::detail
         const std::size_t dense_size = articulus::detail::constraint_dense_size<T>(nv, m, count);
         const std::size_t stride = dense_size + 2 * N + 2 * K;
         T* scalar_scratch
-            = workspace.constraint_dense(static_cast<std::size_t>(workspace.thread_count()) * stride)
+            = workspace
+                  .constraint_dense(static_cast<std::size_t>(workspace.thread_count()) * stride)
                   .data();
         const ModelView<T> mview = model.view();
         const ContactSetView<T> cview = set.view();
@@ -500,8 +502,8 @@ namespace articulus::simd::detail
             T* u = eta + K;
             for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
                 const std::size_t robot = static_cast<std::size_t>(base + lane);
-                auto direct = load_direct_robot_from_factors(
-                    kept, mview, cview, settings, pack, lane, own);
+                auto direct
+                    = load_direct_robot_from_factors(kept, mview, cview, settings, pack, lane, own);
                 if (!articulus::detail::direct_singular(direct)) {
                     continue;
                 }

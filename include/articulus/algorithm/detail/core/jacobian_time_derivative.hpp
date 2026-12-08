@@ -131,7 +131,8 @@ namespace articulus::detail::algorithm_core
                 velocity = world_body_velocity(context, current);
             }
             for (int column = 0; column < dimension; ++column) {
-                context.add_jacobian(output, column_offset + context.velocity_index(current) + column,
+                context.add_jacobian(output,
+                    column_offset + context.velocity_index(current) + column,
                     column_rate(current, column, velocity));
             }
             if constexpr (context_supports_mimic<Context>::value) {

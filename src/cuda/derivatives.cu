@@ -299,13 +299,13 @@ namespace articulus::cuda
         DeviceCacheInfo current_device_cache_info()
         {
             static constexpr int max_cached_devices = 32;
-            static DeviceCacheInfo cache[max_cached_devices] {};
+            static DeviceCacheInfo cache[max_cached_devices] { };
             int device = 0;
             detail::check(cudaGetDevice(&device), "cudaGetDevice");
             if (device >= 0 && device < max_cached_devices && cache[device].sm_count > 0) {
                 return cache[device];
             }
-            DeviceCacheInfo info {};
+            DeviceCacheInfo info { };
             detail::check(cudaDeviceGetAttribute(&info.l2_bytes, cudaDevAttrL2CacheSize, device),
                 "cudaDeviceGetAttribute L2 cache size");
             detail::check(
@@ -345,8 +345,8 @@ namespace articulus::cuda
             }
             const std::size_t target_bytes = (static_cast<std::size_t>(info.l2_bytes) * 110) / 100;
             // At least ~2/3 warp per SM (1024 on 48 SMs), never starving the GPU.
-            const int min_chunk = std::max(detail::warp_size,
-                detail::round_up_to_warp(info.sm_count * 21));
+            const int min_chunk
+                = std::max(detail::warp_size, detail::round_up_to_warp(info.sm_count * 21));
             const std::size_t l2_fit_robots = target_bytes / bytes_per_robot;
             // If even the minimum SM-saturating chunk does not fit in L2, chunking cannot avoid
             // DRAM spills and only adds launch overhead / wave imbalance.
@@ -359,7 +359,8 @@ namespace articulus::cuda
                 return batch_size;
             }
             const int chunks = (batch_size + max_chunk - 1) / max_chunk;
-            return std::min(batch_size, detail::round_up_to_warp((batch_size + chunks - 1) / chunks));
+            return std::min(
+                batch_size, detail::round_up_to_warp((batch_size + chunks - 1) / chunks));
         }
 
         // Slice a ModelView for robots [offset, offset + chunk) by shifting per-robot parameter
@@ -516,7 +517,8 @@ namespace articulus::cuda
             if (with_mass_matrix) {
                 launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, false, true>,
                     batch.automatic_rnea_derivatives_mass_threads_, stream,
-                    "RNEA derivatives with mass kernel launch", slice_model_view(full_model, offset),
+                    "RNEA derivatives with mass kernel launch",
+                    slice_model_view(full_model, offset),
                     slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
                     batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage_dq, stage_dv,
                     stage_m);

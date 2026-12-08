@@ -68,14 +68,12 @@ namespace articulus::cuda
     inline void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& bodies, T* output, cudaStream_t stream)
     {
-        body_jacobian_time_derivative(
-            model, batch, bodies, output, ReferenceFrame::Local, stream);
+        body_jacobian_time_derivative(model, batch, bodies, output, ReferenceFrame::Local, stream);
     }
 
     template <class T>
     inline void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
-        const std::vector<int>& bodies, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+        const std::vector<int>& bodies, T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
         body_jacobian_time_derivative(model, batch, bodies, output, reference, nullptr);
     }
@@ -92,14 +90,12 @@ namespace articulus::cuda
     inline void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& frames, T* output, cudaStream_t stream)
     {
-        frame_jacobian_time_derivative(
-            model, batch, frames, output, ReferenceFrame::Local, stream);
+        frame_jacobian_time_derivative(model, batch, frames, output, ReferenceFrame::Local, stream);
     }
 
     template <class T>
     inline void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch,
-        const std::vector<int>& frames, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+        const std::vector<int>& frames, T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
         frame_jacobian_time_derivative(model, batch, frames, output, reference, nullptr);
     }

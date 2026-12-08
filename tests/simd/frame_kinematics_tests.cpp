@@ -200,8 +200,7 @@ namespace articulus_test::simd_frame_kinematics
         }
     }
 
-    template <class T, int Width>
-    void test_multi_body_jacobian(const articulus::Model<T>& original)
+    template <class T, int Width> void test_multi_body_jacobian(const articulus::Model<T>& original)
     {
         const articulus::Model<T> model = with_frames(original);
         constexpr int batch = 7;
@@ -222,9 +221,8 @@ namespace articulus_test::simd_frame_kinematics
                 expect_near(x[i], y[i], tolerance_of<T>(), name);
             }
         };
-        for (const auto reference :
-            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
-                articulus::ReferenceFrame::World }) {
+        for (const auto reference : { articulus::ReferenceFrame::Local,
+                 articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
             std::vector<T> expected_J(bar.size()), expected_dJ(bar.size()),
                 expected_q_bar(nv * batch);
             for (int robot = 0; robot < batch; ++robot) {

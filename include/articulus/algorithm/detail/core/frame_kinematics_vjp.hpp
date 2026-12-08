@@ -58,9 +58,9 @@ namespace articulus::detail::algorithm_core
                 }
                 continue;
             }
-            SpatialForce<value_type> twist_bar
-                = (pose_bar != nullptr) ? context.load_frame_force(pose_bar, index)
-                                        : SpatialForce<value_type> { };
+            SpatialForce<value_type> twist_bar = (pose_bar != nullptr)
+                ? context.load_frame_force(pose_bar, index)
+                : SpatialForce<value_type> { };
             if (velocity_bar != nullptr || acceleration_bar != nullptr) {
                 const auto world = frame_world_pose(context, frame);
                 if (velocity_bar != nullptr) {
@@ -161,8 +161,8 @@ namespace articulus::detail::algorithm_core
                 const int body = support[index];
                 const int dimension = context.vjp_dimension(body);
                 for (int column = 0; column < dimension; ++column) {
-                    context.accumulate_q_bar(body, column,
-                        motion_force_dot(context.joint_subspace(body, column), w));
+                    context.accumulate_q_bar(
+                        body, column, motion_force_dot(context.joint_subspace(body, column), w));
                 }
                 if (index > 0) {
                     w = context.xup(body).apply_force_to_parent(w);

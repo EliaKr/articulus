@@ -62,7 +62,8 @@ namespace articulus
         }
 
         // For rank-deficient contacts, add the null-space derivative
-        // T_c^-T (I - P_f) (d(J_f u)/dq - (d T_c^T / dq) lambda*) into row-major m x n `dlambda_dq`.
+        // T_c^-T (I - P_f) (d(J_f u)/dq - (d T_c^T / dq) lambda*) into row-major m x n
+        // `dlambda_dq`.
         template <class T>
         void add_redundant_multiplier_derivatives(ConstraintDirect<T>& direct,
             const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,

@@ -794,9 +794,8 @@ namespace articulus_test::simd_constrained
     {
         articulus::Model<double> dmodel;
         dmodel.add_root();
-        const articulus::SpatialInertia<double> inertia {
-            1.2, { 0.4, 0.05, -0.02 }, articulus::Mat3<double>::identity() * 0.15
-        };
+        const articulus::SpatialInertia<double> inertia { 1.2, { 0.4, 0.05, -0.02 },
+            articulus::Mat3<double>::identity() * 0.15 };
         const int link0 = dmodel.add_body("link0", 0,
             articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
             articulus::SE3<double>::identity(), inertia);
@@ -848,9 +847,9 @@ namespace articulus_test::simd_constrained
             const auto exp_imp = oracle(models, c, moving, references);
             const auto got_imp = batched(model, ws, c, moving, references);
             Results<T> exp_sub, got_sub;
-            for (const char* key : { "v_plus", "impulse", "ijvp_v", "ijvp_i", "ijvp_dv", "ijvp_di",
-                     "ivjp_v", "ivjp_i", "ivjp_q", "ivjp_vbar", "id_v", "id_i", "dvp_dq", "dvp_dv",
-                     "di_dq", "di_dv" }) {
+            for (const char* key :
+                { "v_plus", "impulse", "ijvp_v", "ijvp_i", "ijvp_dv", "ijvp_di", "ivjp_v", "ivjp_i",
+                    "ivjp_q", "ivjp_vbar", "id_v", "id_i", "dvp_dq", "dvp_dv", "di_dq", "di_dv" }) {
                 exp_sub[key] = exp_imp.at(key);
                 got_sub[key] = got_imp.at(key);
             }
@@ -874,13 +873,11 @@ namespace articulus_test::simd_constrained
         check_kept_factors(fmodel, fws, fc, rec_s, tol, "moving redundant");
         const ConstraintSettings<T> refine_s
             = settings_of<T>(false, articulus::ConstraintSolver::Direct);
-        check_direct_kept_and_solution(
-            fmodel, fws, fc, refine_s, tol, "moving redundant refine");
+        check_direct_kept_and_solution(fmodel, fws, fc, refine_s, tol, "moving redundant refine");
         ConstraintSettings<T> pseudo_s { };
         pseudo_s.solver = articulus::ConstraintSolver::Direct;
         pseudo_s.mu = T(0);
-        check_direct_kept_and_solution(
-            fmodel, fws, fc, pseudo_s, tol, "moving redundant pseudo");
+        check_direct_kept_and_solution(fmodel, fws, fc, pseudo_s, tol, "moving redundant pseudo");
     }
 
     // Lanes whose joint-space inertia is not positive definite (with validation) come out NaN in

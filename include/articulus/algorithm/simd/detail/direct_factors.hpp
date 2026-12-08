@@ -208,8 +208,8 @@ namespace articulus::simd::detail
                 }
             }
             if (scratch.solve.refine || scratch.solve.pseudo) {
-                const T* g_src = kept.g_tail_group(pack)
-                    + static_cast<std::size_t>(lane) * kept.tri_entries;
+                const T* g_src
+                    = kept.g_tail_group(pack) + static_cast<std::size_t>(lane) * kept.tri_entries;
                 std::size_t k = 0;
                 for (int i = 0; i < m; ++i) {
                     for (int j = 0; j <= i; ++j) {

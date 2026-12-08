@@ -283,9 +283,8 @@ namespace
         batch.upload_state(state);
         batch.upload_dq(in.dq);
         articulus::Workspace<T> scalar(model);
-        for (const auto reference :
-            { articulus::ReferenceFrame::Local, articulus::ReferenceFrame::LocalWorldAligned,
-                articulus::ReferenceFrame::World }) {
+        for (const auto reference : { articulus::ReferenceFrame::Local,
+                 articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
             std::vector<T> expected_J(entries), expected_dJ(entries),
                 expected_q_bar(nv * batch_size);
             for (int robot = 0; robot < batch_size; ++robot) {
@@ -321,9 +320,8 @@ namespace
                 device_model, batch, bodies, device_bar.data, reference, nullptr);
             const std::vector<T> J_host = J.download(), dJ_host = dJ.download();
             std::vector<T> q_bar(expected_q_bar.size());
-            articulus::cuda::detail::check(
-                cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(), q_bar.size() * sizeof(T),
-                    cudaMemcpyDeviceToHost),
+            articulus::cuda::detail::check(cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
+                                               q_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
                 "download");
             for (std::size_t i = 0; i < entries; ++i) {
                 expect_near(
@@ -342,9 +340,8 @@ namespace
                 static_cast<T*>(nullptr), reference, nullptr);
             articulus::cuda::body_jacobian_vjp(
                 device_model, batch, empty, static_cast<const T*>(nullptr), reference, nullptr);
-            articulus::cuda::detail::check(
-                cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(), q_bar.size() * sizeof(T),
-                    cudaMemcpyDeviceToHost),
+            articulus::cuda::detail::check(cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
+                                               q_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
                 "download empty");
             for (std::size_t i = 0; i < q_bar.size(); ++i) {
                 expect_near(q_bar[i], T(0), tolerance_of<T>(), "empty device multi-body VJP");

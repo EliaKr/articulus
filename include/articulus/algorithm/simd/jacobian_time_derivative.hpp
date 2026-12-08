@@ -75,12 +75,9 @@ namespace articulus::simd
         void bodies_jacobian_derivative_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const int* bodies, int body_count, T* output, ReferenceFrame reference)
         {
-            const std::array<TileOutput<T>, 1> outputs {
-                { { output,
-                    static_cast<std::size_t>(body_count) * 6
-                        * static_cast<std::size_t>(model.nv()),
-                    TileStart::overwrite } }
-            };
+            const std::array<TileOutput<T>, 1> outputs { { { output,
+                static_cast<std::size_t>(body_count) * 6 * static_cast<std::size_t>(model.nv()),
+                TileStart::overwrite } } };
             for_each_output_tile(
                 workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
                     JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,
@@ -108,12 +105,9 @@ namespace articulus::simd
         void frames_jacobian_derivative_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const int* frames, int frame_count, T* output, ReferenceFrame reference)
         {
-            const std::array<TileOutput<T>, 1> outputs {
-                { { output,
-                    static_cast<std::size_t>(frame_count) * 6
-                        * static_cast<std::size_t>(model.nv()),
-                    TileStart::overwrite } }
-            };
+            const std::array<TileOutput<T>, 1> outputs { { { output,
+                static_cast<std::size_t>(frame_count) * 6 * static_cast<std::size_t>(model.nv()),
+                TileStart::overwrite } } };
             for_each_output_tile(
                 workspace, outputs, [&](int packed_robot, int, const OutputTile<T, 1>& tile) {
                     JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,

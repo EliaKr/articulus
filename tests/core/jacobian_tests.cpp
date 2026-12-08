@@ -264,7 +264,8 @@ namespace articulus_test::scalar_jacobian
             }
 
             // Multi-body and multi-frame time derivatives match single-target calls across all
-            // reference frames, both from (q, v) and from cached velocities, and handle empty lists.
+            // reference frames, both from (q, v) and from cached velocities, and handle empty
+            // lists.
             std::vector<int> body_list;
             for (int b = 0; b < model.num_bodies(); ++b) {
                 body_list.push_back(b);

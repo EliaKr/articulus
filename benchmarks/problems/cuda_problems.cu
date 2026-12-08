@@ -804,9 +804,8 @@ namespace
 
     template <class T, int kBlockThreads>
     __global__ void ik_backward_step_kernel(int robots, int n_sites, int nv, const T* pose,
-        const T* local_all, const T* L_all, const T* step_all, const T* dq_all,
-        const T* dq_bar_all, const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all,
-        T* pose_bar_all)
+        const T* local_all, const T* L_all, const T* step_all, const T* dq_all, const T* dq_bar_all,
+        const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all, T* pose_bar_all)
     {
         const int r = static_cast<int>(blockIdx.x);
         if (r >= robots) {
@@ -1125,9 +1124,8 @@ namespace
 
     template <class T>
     __global__ void ik_backward_step_small_kernel(int robots, int nv, const T* pose,
-        const T* local_all, const T* L_all, const T* step_all, const T* dq_all,
-        const T* dq_bar_all, const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all,
-        T* pose_bar_all)
+        const T* local_all, const T* L_all, const T* step_all, const T* dq_all, const T* dq_bar_all,
+        const T* target_r, T* target_p_bar, T* target_r_bar, T* local_bar_all, T* pose_bar_all)
     {
         const int r = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
         if (r >= robots) {

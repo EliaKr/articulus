@@ -234,7 +234,8 @@ namespace articulus::cuda
             }
         }
 #endif
-        targets_jacobian_derivative_launch<T, false>(model, batch, bodies, output, reference, stream);
+        targets_jacobian_derivative_launch<T, false>(
+            model, batch, bodies, output, reference, stream);
     }
 
     template <class T>
@@ -250,7 +251,8 @@ namespace articulus::cuda
             }
         }
 #endif
-        targets_jacobian_derivative_launch<T, true>(model, batch, frames, output, reference, stream);
+        targets_jacobian_derivative_launch<T, true>(
+            model, batch, frames, output, reference, stream);
     }
 
     template <class T>

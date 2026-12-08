@@ -133,8 +133,8 @@ namespace articulus::simd
         {
             const ModelView<T> view = model.view();
             return articulus::detail::algorithm_core::build_body_support(
-                bodies, body_count, model.num_bodies(),
-                [&](int body) { return view.parent[body]; }, workspace.frame_support());
+                bodies, body_count, model.num_bodies(), [&](int body) { return view.parent[body]; },
+                workspace.frame_support());
         }
 
         template <class T, int Width>

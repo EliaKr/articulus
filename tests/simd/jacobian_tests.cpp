@@ -376,8 +376,8 @@ namespace articulus_test::simd_jacobian
                     expected_multi.data(), reference);
                 for (std::size_t i = 0; i < expected_multi.size(); ++i) {
                     const std::size_t at = r * expected_multi.size() + i;
-                    expect_near(multi_b[at], expected_multi[i], tolerance,
-                        name + " SIMD multi-body dJ");
+                    expect_near(
+                        multi_b[at], expected_multi[i], tolerance, name + " SIMD multi-body dJ");
                     expect_near(multi_b_cached[at], expected_multi[i], tolerance,
                         name + " SIMD cached multi-body dJ");
                 }
