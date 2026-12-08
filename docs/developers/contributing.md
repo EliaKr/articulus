@@ -92,8 +92,3 @@ Before merging a change, answer these questions in the review description:
 9. Are singular, empty, zero-DoF, and null-for-empty cases covered?
 10. Were API comments, the site pages (guides, concepts, tutorials and their programs), and the developer pages updated where the
     behavior is visible to developers?
-
-The best Articulus changes leave the next contributor with fewer assumptions
-to reconstruct: the equation is in the shared core, the storage choice is
-documented, the optimization has a reason, and the test demonstrates the
-contract.
