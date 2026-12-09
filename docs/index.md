@@ -25,7 +25,7 @@ thousands of robots on the GPU.**
     import numpy as np
     import articulus as arti
 
-    model = arti.load_urdf("go2.urdf", free_floating_base=True)
+    model = arti.load_urdf("panda.urdf", constrain_mimic_joints=True)
     q = arti.random_configuration(model, seed=0)
     v, tau = np.zeros(model.nv), np.zeros(model.nv)
 
@@ -42,8 +42,8 @@ thousands of robots on the GPU.**
     #include <vector>
 
     articulus::urdf::UrdfOptions options;
-    options.free_floating_base = true;
-    const auto model = articulus::urdf::load_file("go2.urdf", options);
+    options.constrain_mimic_joints = true;
+    const auto model = articulus::urdf::load_file("panda.urdf", options);
     std::mt19937_64 rng(0);
     std::vector<double> q(model.nq()), v(model.nv(), 0.0), tau(model.nv(), 0.0);
     std::vector<double> a(model.nv()), a_out(model.nv()), tau_bar(model.nv()), q_bar(model.nv()), v_bar(model.nv());
@@ -60,18 +60,17 @@ thousands of robots on the GPU.**
 === "PyTorch"
 
     ```python
-    import numpy as np
     import torch
     import articulus as arti
     import articulus.torch as at
 
     model = arti.load_urdf("panda.urdf", constrain_mimic_joints=True)
-    q = torch.tensor(np.stack([arti.random_configuration(model, seed=i) for i in range(64)]))
-    v = torch.zeros(64, model.nv, dtype=torch.float64)
-    tau = torch.zeros(64, model.nv, dtype=torch.float64, requires_grad=True)
+    q = torch.tensor(arti.random_configuration(model, seed=0)).unsqueeze(0).requires_grad_()
+    v = torch.zeros(1, model.nv, dtype=torch.float64, requires_grad=True)
+    tau = torch.zeros(1, model.nv, dtype=torch.float64, requires_grad=True)
 
-    a = at.aba(model, q, v, tau)        # (batch, nv) tensors, CPU or CUDA
-    a.square().sum().backward()         # gradients from the analytical VJPs
+    a = at.aba(model, q, v, tau)                  # forward dynamics, (batch, nv) on CPU or CUDA
+    (0.5 * a.square().sum()).backward()           # gradient of |a|^2 / 2 via analytical VJP
     ```
 
 <div class="grid cards" markdown>
@@ -131,12 +130,73 @@ thousands of robots on the GPU.**
 
 </div>
 
-## See it
+## See it in action
 
-![Go2, the Panda arm, a box and a cylinder in the Articulus viewer](assets/viewer/multi-robot.webp)
+<div class="grid cards" markdown>
 
-The [browser viewer](guides/viewer.md) shows one robot or a whole scene, from C++ or Python, while your
-program runs.
+-   **Humanoid push-recovery (VJP + friction cones)**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/07_vjp_g1.mp4" type="video/mp4">
+    </video>
+
+    Causal closed-loop SE(3) MLP on Unitree G1 differentiating through the 6-D ground-reaction wrench.
+
+    [:octicons-arrow-right-24: Example 07](examples/07_vjp_contact_policy_friction.md)
+
+-   **Quadruped balance through contacts (JVP)**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/06_jvp_go2.mp4" type="video/mp4">
+    </video>
+
+    Forward-mode multi-tangent JVP Gauss–Newton on Unitree Go2 with $O(1)$ horizon memory.
+
+    [:octicons-arrow-right-24: Example 06](examples/06_jvp_gauss_newton_contacts.md)
+
+-   **Trajectory optimization (dense derivatives)**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/05_trajopt.mp4" type="video/mp4">
+    </video>
+
+    Direct shooting on Franka Panda tracking a 3-D sinusoidal path with analytical dense Jacobians.
+
+    [:octicons-arrow-right-24: Example 05](examples/05_trajectory_optimization.md)
+
+-   **SE(3) inverse kinematics**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/01_ik.mp4" type="video/mp4">
+    </video>
+
+    Damped Gauss–Newton on the configuration manifold solving end-effector poses on Franka Panda.
+
+    [:octicons-arrow-right-24: Example 01](examples/01_inverse_kinematics.md)
+
+-   **Domain-randomized Go2 batch (PyTorch)**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/10_dr_go2.mp4" type="video/mp4">
+    </video>
+
+    Batched floating-base quadrupeds with randomized masses, inertias, and gravity trained end-to-end.
+
+    [:octicons-arrow-right-24: Example 10](examples/10_pytorch_domain_randomized_learning.md)
+
+-   **Inverse-dynamics control (RNEA)**
+
+    <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
+      <source src="assets/examples/02_id_control.mp4" type="video/mp4">
+    </video>
+
+    Computed-torque RNEA tracking vs plain joint PD on Franka Panda under an unmodelled 1 kg payload.
+
+    [:octicons-arrow-right-24: Example 02](examples/02_inverse_dynamics_control.md)
+
+</div>
+
+All clips are recorded directly from the built-in [browser viewer](guides/viewer.md), which streams one robot or a whole scene from C++ or Python while your program runs.
 
 ## Where to start
 
