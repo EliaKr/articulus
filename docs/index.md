@@ -174,7 +174,7 @@ thousands of robots on the GPU.**
 
     [:octicons-arrow-right-24: Example 01](examples/01_inverse_kinematics.md)
 
--   **Domain-randomized Go2 batch (PyTorch)**
+-   **Domain-randomized Go2 batch**
 
     <video autoplay loop muted playsinline style="width:100%; border-radius:6px; display:block; margin:0.5rem 0;">
       <source src="assets/examples/10_dr_go2.mp4" type="video/mp4">

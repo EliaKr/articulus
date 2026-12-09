@@ -26,30 +26,65 @@ corresponding acceleration block has the same $n_v$ entries.
 \subsection{Attribution and prior work}
 \label{sec:attribution}
 
-Articulus builds on established rigid-body dynamics algorithms and develops
-explicit analytical algorithms for their derivative products. This document
-derives both in one consistent notation. The spatial-vector
-formulation is Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b},
+Articulus builds on established rigid-body dynamics algorithms, adapts several
+more recent formulations to its local-frame and multi-backend architecture, and
+develops explicit analytical algorithms for matrix-free derivative products.
+This document derives the foundations and extensions in one consistent notation.
+
+\paragraph{Direct implementations of published algorithms.}
+The spatial-vector formulation is
+Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b},
 building on the spatial operator algebra of~\cite{rodriguez1991,jain2011}.
 Inverse dynamics is the recursive Newton--Euler algorithm~\cite{luh1980},
 forward dynamics is the articulated-body algorithm~\cite{featherstone1983},
-and the joint-space mass matrix is the composite-rigid-body
-algorithm~\cite{walker1982}. The direct inverse mass matrix and the dense analytical
-derivatives build on~\cite{carpentier2018minv,carpentier2018,singh2022}. Analytical
-adjoints of articulated dynamics also have prior work: Qiao et al.~\cite{qiao2021}
-derive reverse recursions for the articulated-body algorithm and its spatial
-operators. The
-manifold and Lie-group material rests on the treatments
-in~\cite{sola2018,barfoot2017,murray1994,lynch2017}.
+the joint-space mass matrix is the composite-rigid-body
+algorithm~\cite{walker1982}, geometric Jacobians follow~\cite{whitney1969,orin1984,murray1994},
+and centroidal momentum and the centroidal momentum matrix follow~\cite{orin2013}.
+The direct inverse mass matrix implements~\cite{carpentier2018minv} (rooted in
+sparse $L\transpose D L$ factorization~\cite{featherstone2005}), and the dense
+analytical RNEA derivatives follow~\cite{carpentier2018,singh2022}. The manifold,
+Lie-group, and geometric-integration primitives rest
+on~\cite{sola2018,barfoot2014,barfoot2017,murray1994,lynch2017,crouch1993,munthekaas1998,iserles2000}.
+
+\paragraph{Adaptations of prior work.}
+Several components start from published formulations and adapt their structure
+for single-pass reuse, matrix-free contraction, or affine specialization:
+\begin{itemize}[leftmargin=1.5em]
+  \item Dense ABA derivatives use the implicit-function relation
+  of~\cite{carpentier2018}, fused into a single pass that reuses primal ABA's
+  $(U,D)$ factors for $\boldsymbol{M}^{-1}$ and applies a sparsity-aware
+  ancestor/subtree contraction.
+  \item Forward kinematics, velocity, acceleration, contact, and centroidal
+  dense derivatives adapt the analytical derivative framework of
+  Pinocchio~\cite{carpentier2019}, while matrix-free Jacobian JVPs and VJPs
+  contract the kinematic Hessians~\cite{singh2024} in $O(\text{depth})$ without
+  materializing 3rd-order tensors.
+  \item Analytical adjoints of articulated dynamics and differentiable
+  semi-implicit stepping also appear in Qiao et al.~\cite{qiao2021}, who derive
+  reverse recursions for the articulated-body algorithm and its spatial
+  operators; Articulus derives its RNEA pullback directly by inner-product
+  pairing with its local-frame RNEA-JVP.
+  \item Constrained dynamics, impulse dynamics, and their dense KKT derivatives
+  adapt the proximal-sparse KKT framework of~\cite{carpentier2021} and sparse
+  tree factorization~\cite{featherstone2005,featherstone2008}.
+  \item The skew-symmetric Coriolis matrix adapts the $O(Nd)$ CRBA-like
+  composite pass of~\cite{echeandia2021}.
+  \item Mimic joints are the affine (constant-$\boldsymbol{G}$) special case of
+  reduced-coordinate and constraint-embedded closed-chain models: reduced mimic
+  dynamics adapts~\cite{kumar2017}, clustered mimic ABA and clustered
+  $\boldsymbol{M}_r^{-1}$ adapt the body-clustering framework
+  of~\cite{kumar2022,chignoli2024} with lowest-common-ancestor (LCA)
+  open-variable elimination, and dense mimic derivatives correspond to the
+  constant-$\boldsymbol{G}$ special case of constraint-embedding
+  derivatives~\cite{volpi2026}.
+\end{itemize}
 
 Results from these foundations are restated to fix conventions (frame
 directions, ordering, sign of a lever arm, tangent convention) and to make the
-derivations self-contained. Citations identify the particular results being
-used; the derivative-product algorithms developed from them are described
-below. Citations appear at the point of
-use, and the complete list is at the end of the document in two parts: the
-scientific literature and the software and code that Articulus builds on, tests
-against, or documents itself with.
+derivations self-contained. Citations appear at the point of use, and the
+complete list is at the end of the document in two parts: the scientific
+literature and the software and code that Articulus builds on, tests against,
+or documents itself with.
 
 Articulus is one of several libraries for these algorithms. Pinocchio~\cite{carpentier2019,pinocchio}
 is the closest in scope, with implementations of the foundational dynamics
@@ -68,31 +103,48 @@ comparisons with Pinocchio, GRiD, Bard~\cite{bard} and frax~\cite{frax}.
 \label{sec:contribution}
 
 Articulus' central algorithmic contribution is a unified family of
-\emph{matrix-free analytical derivative products}. A requested tangent or
-cotangent is propagated directly through spatial tree recursions. The
-derivations give explicit local rules, traversal orders, and intermediate
-quantities for each product, making JVPs and VJPs computational primitives
-alongside the underlying dynamics algorithms.
+\emph{matrix-free analytical derivative products}---JVPs, multi-tangent JVPs,
+and VJPs---derived as first-class $O(N_b)$ spatial tree recursions alongside the
+primal algorithms, without assembling dense derivative matrices or retaining a
+generic automatic-differentiation tape:
 
-For ordinary trees with bounded joint dimension, the RNEA and ABA products
-in Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} require $O(N_b)$ work and
-storage for one direction or output cotangent. They avoid assembling a dense
-derivative matrix or retaining a generic differentiation trace. The ABA
-products combine the RNEA differential or adjoint with a solve using the
-articulated-body mass factorization; the same factorization also supports the
-inverse-mass products of Section~\ref{sec:mass-products}.
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Factorization-reusing implicit-function ABA JVP and VJP}
+  (Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}): rather than reversing
+  through ABA's articulated-inertia Schur complements as in~\cite{qiao2021},
+  Articulus pairs an $O(N_b)$ RNEA-JVP or RNEA-VJP evaluated at $\boldsymbol{a}^*$
+  with a matrix-free $O(N_b)$ mass solve that directly reuses the primal ABA
+  $(U_i, D_i)$ factors. The same factorization-reuse pattern extends to
+  inverse-mass products (Section~\ref{sec:mass-products}) and to mimic-cluster
+  ABA-JVP/VJP via RHS-only bordered elimination of the cached cluster factors
+  (Section~\ref{sec:guide-mimic-jvp}).
+  \item \textbf{Multi-tangent JVP propagation}: propagates $K$
+  tangent directions simultaneously across kinematics, Jacobians, RNEA, ABA,
+  nonlinear effects, gravity, Coriolis, centroidal dynamics, contacts,
+  constrained dynamics, and simulation steps while sharing a single primal tree
+  pass.
+  \item \textbf{Matrix-free KKT JVPs and VJPs for constrained and impulse
+  dynamics} (Section~\ref{sec:constrained-derivatives}): propagates tangents and
+  cotangents through the converged saddle-point KKT system independently of any
+  proximal penalty $\mu$ by reusing the primal solver's factors, including exact
+  $\SE(3)$ Baumgarte log-error derivatives and redundant-contact nullspace
+  projection.
+  \item \textbf{Unified $O(N_b)$ matrix-free products and derivatives for
+  secondary quantities} (Sections~\ref{sec:mass-products}
+  and~\ref{sec:quantity-derivatives}): exploits the bilinear structure
+  $\dot{\boldsymbol{A}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x} =
+  \partial_{\boldsymbol{q}}(\boldsymbol{A}_G(\boldsymbol{q})\boldsymbol{x})[\boldsymbol{w}]$
+  so all four centroidal products and all eight centroidal JVPs/VJPs share one
+  $O(N_b)$ pass without assembling $\boldsymbol{A}_G$, $\dot{\boldsymbol{A}}_G$,
+  or $\partial\boldsymbol{A}_G/\partial\boldsymbol{q}$; provides $O(N_b)$ VJPs of
+  $\boldsymbol{M}\boldsymbol{x}$ and $\boldsymbol{M}^{-1}\boldsymbol{x}$,
+  matrix-free $\boldsymbol{C}\boldsymbol{x}$ and $\boldsymbol{C}\transpose\boldsymbol{x}$
+  with their JVPs/VJPs, and a direct $O(N_b)$ floating-base kinetic-energy
+  gradient $\partial T/\partial\boldsymbol{q}$.
+\end{enumerate}
 
-The construction extends across configuration operations, kinematics,
-Jacobian products, center-of-mass quantities, Coriolis and centroidal
-quantities, and constrained and mimic dynamics
-(Sections~\ref{sec:configuration-derivatives}, \ref{sec:kinematics-derivatives},
-\ref{sec:quantity-derivatives}, \ref{sec:constrained-derivatives},
-and~\ref{sec:guide-mimic-jvp}). These extensions preserve the same tangent and
-cotangent conventions and reuse the relevant tree structure and
-factorizations. Their costs retain the dependence on contact count and
-mimic-cluster size derived in those sections.
-
-The innovation lies in these concrete product algorithms, their reuse of
-the dynamics structure, and their consistent treatment across the supported
-robot quantities. The companion implementation guide explains their common
-execution on scalar CPU, SIMD, and CUDA backends.
+These recursions preserve one consistent set of frame, tangent, and cotangent
+conventions across the supported robot quantities; contact count and
+mimic-cluster size add the costs derived in their respective sections. The
+companion implementation guide explains their shared execution on scalar CPU,
+SIMD, and CUDA backends.
