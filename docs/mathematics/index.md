@@ -68,7 +68,9 @@ are listed before their children. It deliberately uses ordinary arrays, explicit
 matrix operations that you can inspect.
 
 Articulus also handles floating bases, more joint types, contacts, mimic joints, and several execution
-backends. The [coverage map](coverage.md) connects this course to those features.
+backends. The [coverage map](coverage.md) connects this course to those features, and
+[Algorithms and references](algorithms.md) lists every primal, dense-derivative, JVP, and VJP algorithm
+with its literature references and how each relates to prior work.
 The [mathematics PDF](../articulus_math.pdf) is the advanced reference for full derivations and scope;
 the website lessons are written independently. For using the library's API, start with the
 [API tutorials](../tutorials/index.md).

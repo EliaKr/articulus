@@ -115,6 +115,7 @@ nav = [
     ] },
     "mathematics/extending.md",
     "mathematics/coverage.md",
+    "mathematics/algorithms.md",
   ] },
   { "Examples" = [
     "examples/index.md",

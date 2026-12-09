@@ -50,8 +50,9 @@ described in their respective guides.
 
 These developments build on established dynamics and differentiation principles. Analytical adjoints
 of articulated dynamics also appear in [Qiao et al. (2021)](https://proceedings.mlr.press/v139/qiao21a.html).
-The [mathematics guide](../articulus_math.pdf) distinguishes these foundations from Articulus's
-derivative-product algorithms and derives the recursions in detail.
+See [Algorithms and references](../mathematics/algorithms.md) for the full table of primal, dense, JVP,
+and VJP algorithms with their literature references, and the
+[mathematics guide](../articulus_math.pdf) for the complete derivations.
 
 ## Why matrix-free products matter
 
