@@ -65,7 +65,7 @@ The code blocks below run continuously when copied in order.
 The "bar" names are the convention of reverse mode: `tau_bar` is a weight on the output, and `q_bar`,
 `v_bar`, `a_bar` are the matching weights on the inputs.
 
-## They are each other's transpose
+## The adjoint identity
 
 === "Python"
 

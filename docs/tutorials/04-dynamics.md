@@ -39,12 +39,19 @@ compute for you ([Contacts](../guides/contacts.md), [lesson 11](11-contacts.md))
 
 ## Inverse and forward dynamics
 
-- **RNEA** (inverse dynamics) computes the forces $\boldsymbol{\tau}$ that produce given accelerations: what a
-  controller needs.
-- **ABA** (forward dynamics) computes the accelerations $\boldsymbol{a}$ that given forces produce: what a simulator
-  needs.
+- **RNEA** (inverse dynamics) solves for the generalized forces $\boldsymbol{\tau}$ that produce given accelerations $\boldsymbol{a}$ (what a controller needs):
 
-Both run in time linear in the number of bodies, without ever forming $\boldsymbol{M}$.
+$$
+\boldsymbol{\tau} = \boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) - \sum_{B} \boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T} \boldsymbol{\mathcal{F}}_B
+$$
+
+- **ABA** (forward dynamics) solves for the accelerations $\boldsymbol{a}$ produced by given forces $\boldsymbol{\tau}$ (what a simulator needs):
+
+$$
+\boldsymbol{a} = \boldsymbol{M}(\boldsymbol{q})^{-1}\!\left(\boldsymbol{\tau} - \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) + \sum_{B} \boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T} \boldsymbol{\mathcal{F}}_B\right)
+$$
+
+Neither algorithm forms $\boldsymbol{M}(\boldsymbol{q})$. Assembling the dense mass matrix costs $O(n_v^2)$, and solving $\boldsymbol{M}\boldsymbol{a} = \boldsymbol{\tau} - \boldsymbol{h}$ by factorizing it costs $O(n_v^3)$. Because a robot is a kinematic tree, RNEA and ABA exploit the tree structure directly through spatial recursions in $O(n)$ time (linear in the number of bodies) — only call `crba` or `inverse_mass_matrix` when you actually need the matrix itself.
 
 === "Python"
 
@@ -100,6 +107,10 @@ enter the equation through $\boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}
 ## A first simulation
 
 ABA and `integrate` are all a simulator needs. With no torques and nothing to stand on, Go2 falls:
+
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/tutorials/04_free_fall.mp4" type="video/mp4">
+</video>
 
 === "Python"
 

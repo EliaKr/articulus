@@ -25,6 +25,12 @@ The code blocks below run continuously when copied in order.
 
 ## The derivatives of RNEA
 
+Differentiating $\boldsymbol{\tau} = \operatorname{RNEA}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a})$ gives the first-order variation
+
+$$
+\delta\boldsymbol{\tau} = \frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{q}}\,\delta\boldsymbol{q} + \frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{v}}\,\delta\boldsymbol{v} + \underbrace{\frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{a}}}_{\boldsymbol{M}(\boldsymbol{q})}\,\delta\boldsymbol{a}
+$$
+
 === "Python"
 
     ```python
@@ -59,6 +65,20 @@ finite-difference check moves `q` with `integrate`:
     ```
 
 ## The derivatives of ABA
+
+Differentiating $\boldsymbol{a} = \operatorname{ABA}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau})$ gives
+
+$$
+\delta\boldsymbol{a} = \frac{\partial\boldsymbol{a}}{\partial\boldsymbol{q}}\,\delta\boldsymbol{q} + \frac{\partial\boldsymbol{a}}{\partial\boldsymbol{v}}\,\delta\boldsymbol{v} + \frac{\partial\boldsymbol{a}}{\partial\boldsymbol{\tau}}\,\delta\boldsymbol{\tau}
+$$
+
+Because $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) = \boldsymbol{\tau}$, implicit differentiation relates the ABA and RNEA derivatives directly:
+
+$$
+\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{q}} = -\boldsymbol{M}(\boldsymbol{q})^{-1}\frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{q}}, \qquad
+\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{v}} = -\boldsymbol{M}(\boldsymbol{q})^{-1}\frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{v}}, \qquad
+\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{\tau}} = \boldsymbol{M}(\boldsymbol{q})^{-1}
+$$
 
 === "Python"
 
@@ -105,10 +125,29 @@ $$
 
 ## Linearizing a simulation step
 
-Model-predictive control linearizes the dynamics around a trajectory: $\delta\boldsymbol{x}_{k+1} \approx \boldsymbol{A}\,\delta\boldsymbol{x}_k + \boldsymbol{B}\,\delta\boldsymbol{u}_k$.
-For one semi-implicit Euler step, with the state $\boldsymbol{x} = (\boldsymbol{q}, \boldsymbol{v})$ (the `q` part in the tangent layout) and
-the control $\boldsymbol{u} = \boldsymbol{\tau}$, the chain rule over the ABA derivatives and the derivatives of `integrate` gives
-$\boldsymbol{A}$ and $\boldsymbol{B}$ exactly:
+Model-predictive control linearizes the dynamics around a trajectory: $\delta\boldsymbol{x}_{k+1} \approx \boldsymbol{A}\,\delta\boldsymbol{x}_k + \boldsymbol{B}\,\delta\boldsymbol{u}_k$, with state $\boldsymbol{x} = (\boldsymbol{q}, \boldsymbol{v})$ (the $\boldsymbol{q}$ perturbation in the tangent layout) and control $\boldsymbol{u} = \boldsymbol{\tau}$. One semi-implicit Euler step is
+
+$$
+\boldsymbol{v}_{k+1} = \boldsymbol{v}_k + \Delta t\,\boldsymbol{a}(\boldsymbol{q}_k, \boldsymbol{v}_k, \boldsymbol{\tau}_k), \qquad
+\boldsymbol{q}_{k+1} = \operatorname{integrate}(\boldsymbol{q}_k, \boldsymbol{v}_{k+1}, \Delta t)
+$$
+
+Writing the partial derivatives of $\boldsymbol{v}_{k+1}$ and `integrate` as
+
+$$
+\boldsymbol{F}_q = \Delta t\,\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{q}}, \qquad
+\boldsymbol{F}_v = \boldsymbol{I} + \Delta t\,\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{v}}, \qquad
+\boldsymbol{F}_u = \Delta t\,\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{\tau}}, \qquad
+\boldsymbol{D}_q = \frac{\partial\boldsymbol{q}_{k+1}}{\partial\boldsymbol{q}_k}, \qquad
+\boldsymbol{D}_v = \frac{\partial\boldsymbol{q}_{k+1}}{\partial\boldsymbol{v}_{k+1}}
+$$
+
+the chain rule gives $\boldsymbol{A}$ and $\boldsymbol{B}$ in block form:
+
+$$
+\boldsymbol{A} = \begin{bmatrix} \boldsymbol{D}_q + \boldsymbol{D}_v \boldsymbol{F}_q & \boldsymbol{D}_v \boldsymbol{F}_v \\ \boldsymbol{F}_q & \boldsymbol{F}_v \end{bmatrix}, \qquad
+\boldsymbol{B} = \begin{bmatrix} \boldsymbol{D}_v \boldsymbol{F}_u \\ \boldsymbol{F}_u \end{bmatrix}
+$$
 
 === "Python"
 
