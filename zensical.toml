@@ -95,27 +95,30 @@ nav = [
   ] },
   { "Mathematics" = [
     "mathematics/index.md",
-    "mathematics/notation.md",
-    { "The first robot" = [
-      "mathematics/first-robot.md",
-      "mathematics/kinematics.md",
-      "mathematics/jacobians.md",
-    ] },
-    { "Tree algorithms" = [
-      "mathematics/spatial.md",
-      "mathematics/model.md",
-      "mathematics/rnea.md",
-      "mathematics/mass-matrix-products.md",
-      "mathematics/aba.md",
-    ] },
-    { "Derivatives and learning" = [
-      "mathematics/jvp.md",
-      "mathematics/vjp.md",
-      "mathematics/simulation-and-learning.md",
-    ] },
-    "mathematics/extending.md",
-    "mathematics/coverage.md",
     "mathematics/algorithms.md",
+    { "Robot dynamics from scratch" = [
+      "mathematics/course.md",
+      "mathematics/notation.md",
+      { "The first robot" = [
+        "mathematics/first-robot.md",
+        "mathematics/kinematics.md",
+        "mathematics/jacobians.md",
+      ] },
+      { "Tree algorithms" = [
+        "mathematics/spatial.md",
+        "mathematics/model.md",
+        "mathematics/rnea.md",
+        "mathematics/mass-matrix-products.md",
+        "mathematics/aba.md",
+      ] },
+      { "Derivatives and learning" = [
+        "mathematics/jvp.md",
+        "mathematics/vjp.md",
+        "mathematics/simulation-and-learning.md",
+      ] },
+      "mathematics/extending.md",
+      "mathematics/coverage.md",
+    ] },
   ] },
   { "Examples" = [
     "examples/index.md",

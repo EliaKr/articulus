@@ -95,6 +95,14 @@
   }
 }
 
+/* Explicit 2-column card grids (e.g. 2x2 overview sections). */
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards.grid-2,
+  .md-typeset .grid.cards.grid-2 > ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* The link back to the laboratory's site (javascripts/lar-button.js). */
 .lar-button {
   flex-shrink: 0;

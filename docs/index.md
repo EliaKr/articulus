@@ -205,7 +205,7 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 | New to Articulus | [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md) and the [Tutorials](tutorials/index.md) |
 | Looking for something specific | The [Guides](guides/index.md) and the [FAQ](faq.md) |
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
-| Understanding the algorithms and their derivatives | [Robot dynamics from scratch](mathematics/index.md) and [Algorithms & references](mathematics/algorithms.md) |
+| Understanding the algorithms and their derivatives | [Mathematics](mathematics/index.md) ([Algorithms & references](mathematics/algorithms.md), [course](mathematics/course.md)) |
 | Complete programs | [Examples](examples/index.md) |
 | The API | [Python API](reference/python/index.md) and [C++ API](reference/index.md) references |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |

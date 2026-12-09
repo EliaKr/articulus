@@ -83,4 +83,4 @@ An actual small input change is $\varepsilon\,d\boldsymbol{q}$. Its predicted ou
 $\varepsilon\,\delta \boldsymbol{y}$. A bar instead tells us how to turn an output change into a scalar loss change:
 $\delta L=\bar{\boldsymbol{y}}^{\mathsf T}\delta \boldsymbol{y}$. Lessons [9](jvp.md) and [10](vjp.md) develop this distinction.
 
-[Return to the course →](index.md)
+[Return to the course →](course.md)

@@ -2,7 +2,7 @@
 
 Two documents ship with the code and are kept in sync with it:
 
-The [Robot dynamics from scratch course](../mathematics/index.md) teaches readers to implement the basic algorithms
+The [Robot dynamics from scratch course](../mathematics/course.md) teaches readers to implement the basic algorithms
 in Python/NumPy. It is written independently of the advanced PDF; the
 [coverage map](../mathematics/coverage.md) connects the lessons to the full reference.
 

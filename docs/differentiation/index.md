@@ -97,5 +97,5 @@ Jacobian ([ML pipelines](ml.md)).
 - [Configuration operations](configuration.md): `integrate`, `difference`, `interpolate`.
 - [ML pipelines](ml.md): PyTorch, batches with randomized parameters, CUDA graphs.
 
-For a gradual implementation course, follow [Robot dynamics from scratch](../mathematics/index.md).
+For a gradual implementation course, follow [Robot dynamics from scratch](../mathematics/course.md).
 The [Mathematics and algorithms PDF](../articulus_math.pdf) is the advanced reference.
