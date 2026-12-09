@@ -4,8 +4,8 @@
 \begin{ataglance}
 \textbf{Goal.} Integrate, difference, and interpolate configurations on the product manifold, with one shared tangent convention.
 
-\textbf{Picture.} The configuration $\boldsymbol{q}$ lives on a curved space; a tangent vector $\delta$ is a small step in the body frame. \code{integrate} follows the
-step, \code{difference} finds the step between two configurations, and \code{interpolate} walks along the step by a fraction.
+\textbf{Picture.} The configuration $\boldsymbol{q}$ lies on a product manifold, and a tangent vector $\delta$ represents a local displacement in the body frame. \code{integrate} applies that
+displacement, \code{difference} recovers the displacement between two configurations, and \code{interpolate} applies a fractional multiple of it.
 
 \textbf{Derived in.} Math.~Section~\ref{math:sec:manifolds}; below, the identities that tie the three operations together.
 
@@ -54,13 +54,13 @@ derivatives. Changing it in only one operation would silently rotate the
 meaning of Jacobian and derivative columns.
 
 
-\begin{derivbox}{Derivation: the three operations are consistent}
+\begin{derivbox}{Consistency of the three configuration operations}
 Let $\boldsymbol{q}_+=\boldsymbol{q}\,\Exp(\delta)$, $\Delta=\log(q_1^{-1}q_2)$ and $\boldsymbol{q}(\boldsymbol{\alpha})=q_1\Exp(\boldsymbol{\alpha}\Delta)$, as in Math.~equations~\eqref{math:eq:right-integration}--\eqref{math:eq:interpolation}.
 
 \textbf{Step 1: integration undoes difference.} $q_1\Exp(\Delta)=q_1\Exp\bigl(\log(q_1^{-1}q_2)\bigr)=q_1\,q_1^{-1}q_2=q_2$, because $\Exp$ and $\log$ are inverse
 on the principal branch. So $\operatorname{integrate}(q_1,\operatorname{difference}(q_1,q_2))=q_2$.
 
-\textbf{Step 2: difference of nothing is nothing.} $\operatorname{difference}(\boldsymbol{q},\boldsymbol{q})=\log(\boldsymbol{q}^{-1}\boldsymbol{q})=\log(\mathrm{id})=0$.
+\textbf{Step 2: zero self-difference.} $\operatorname{difference}(\boldsymbol{q},\boldsymbol{q})=\log(\boldsymbol{q}^{-1}\boldsymbol{q})=\log(\mathrm{id})=0$.
 
 \textbf{Step 3: interpolation endpoints.} $\boldsymbol{q}(0)=q_1\Exp(0)=q_1$ and $\boldsymbol{q}(1)=q_1\Exp(\Delta)=q_2$ by Step~1.
 
@@ -122,7 +122,7 @@ of~\cite{muller1959,marsaglia1972}; see~\cite{shoemake1992} for uniform random r
 \subsubsection{Validity}
 
 Configuration validity checks finite scalar coordinates and limits, principal
-angle ranges, and quaternion normalization. It does not confuse the
-configuration dimension $n_q$ with the tangent dimension $n_v$. In particular,
+angle ranges, and quaternion normalization, keeping the configuration
+dimension $n_q$ distinct from the tangent dimension $n_v$. In particular,
 the four quaternion coefficients are checked as one unit quaternion while
 the corresponding velocity and acceleration have three entries.

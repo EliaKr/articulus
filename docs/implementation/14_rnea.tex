@@ -4,9 +4,9 @@
 \begin{ataglance}
 \textbf{Goal.} Inverse dynamics with one forward and one backward pass and no world poses.
 
-\textbf{Picture.} Forward: propagate motion. Backward: each body reports the wrench needed
-to move it and everything below it; the parent receives it through the force transform and
-each joint keeps only its component along $\boldsymbol{\mathcal{S}}$.
+\textbf{Picture.} Forward: propagate motion. Backward: each body accumulates the wrench
+needed to move itself and its subtree, propagates that wrench to its parent through the
+force transform, and projects it onto $\boldsymbol{\mathcal{S}}$ to obtain the joint torque.
 
 \textbf{Derived in.} Math.~Sections~\ref{math:sec:rnea-derivation-newton-euler}--\ref{math:sec:rnea-derivation-gravity}
 (spatial Newton--Euler, tree balance and $\boldsymbol{\tau}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{f}$, gravity as a base acceleration).
@@ -38,9 +38,9 @@ The scalar wrapper performs the following sequence:
   \item write the generalized $\boldsymbol{\tau}$ array.
 \end{enumerate}
 
-The dynamics-only preparation is crucial. RNEA needs local spatial transforms,
-not world poses. Computing all poses first would be correct but adds rotation,
-translation, and cache writes that never enter the force recursion.
+RNEA needs only local spatial transforms rather than world poses. Computing
+full body poses first would produce the same result, but would add rotations,
+translations, and cache writes that never enter the force recursion.
 
 \begin{lstlisting}
 forward_velocities(context);
@@ -132,9 +132,9 @@ f     = h - f_external;
 tau   = dot(S, f);
 \end{lstlisting}
 
-The displayed code is pseudocode, not a promise about member names. Its
-purpose is to show the operation graph: fixed-size vector operations, one
-joint scalar, one inertia application, and one force accumulation. The
+The listing is pseudocode illustrating the operation graph---fixed-size vector
+operations, one joint scalar, one inertia application, and one force
+accumulation---rather than exact member names. The
 ``\code{Ad}'' spelling in the listing is the code-friendly form of
 $ \Ad{{}^{C}\!\boldsymbol{T}_P}$; similarly, \code{E\_C\_from\_P} and
 \code{r\_P\_from\_C} correspond to $ {}^{C}\!\boldsymbol{R}_P$ and

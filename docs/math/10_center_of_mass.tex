@@ -29,11 +29,6 @@ acceleration recursions, and the spatial motion cross product.
   $\dot{\boldsymbol{J}}^{T}_k=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}^{T}_k$.
   \item The universe (body~0) is fixed and carries no mass here.
 \end{enumerate}
-
-\textbf{Typical mistakes.} Using the spatial acceleration where the classical one is meant;
-dropping the $\boldsymbol{\omega}\times\dot{\boldsymbol{h}}$ term of $\dot{\boldsymbol{J}}_{\mathrm{com}}$; expressing a local
-$\dot{\boldsymbol{J}}$ with the world-origin target velocity instead of the velocity at the target origin;
-counting mass welded to the fixed universe.
 \end{ataglance}
 
 \subsection{Total mass and the center-of-mass state}
@@ -95,8 +90,8 @@ where
 are the subtree mass and moment. Both accumulate in one backward pass,
 $m_{\pi(i)}\mathrel{+}=m_i$ and $\boldsymbol{h}_{\pi(i)}\mathrel{+}=\boldsymbol{h}_i$ (after each body has been
 initialized with its own $m_i\boldsymbol{x}_i$), so the whole Jacobian costs $O(N_b+n_v)$ with no
-per-column tree walk. A joint off the path to a body does not move it, which is why the
-subtree sums appear and not path sums.
+per-column tree walk. Because a joint moves only the bodies in its own subtree,
+the formula involves subtree sums rather than support-path sums.
 
 \paragraph{Mimic joints.} A mimic body $m$ moves whenever its source $s$ does, with
 $\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$. Its column is computed exactly as above, scaled by $\kappa$ and

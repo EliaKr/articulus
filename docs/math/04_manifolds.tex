@@ -36,10 +36,9 @@ The logarithm is the principal angle
   \log \boldsymbol{R}(\theta)=\operatorname{atan2}(\sin\theta,\cos\theta)
   \in[-\pi,\pi].
 \end{equation}
-This is why a continuous rotation can integrate indefinitely while storing a
-bounded representative: after each update its stored angle is replaced by the
-principal representative. The physical rotation is unchanged by adding any
-integer multiple of $2\pi$.
+Consequently, a continuous rotation can be integrated indefinitely while
+storing a bounded principal representative, since adding any integer multiple
+of $2\pi$ leaves the physical rotation unchanged.
 
 \subsection{$\SO(3)$ and Rodrigues' formula}
 
@@ -105,8 +104,7 @@ conversion is
 \end{bmatrix}.
 \end{equation}
 
-The reason Articulus uses both representations is computational, not
-conceptual:
+Both representations are used for computational efficiency:
 
 \begin{itemize}
   \item $\boldsymbol{q}$ is compact and natural for configuration storage, integration,
@@ -149,9 +147,9 @@ where the input is stored as quaternions.
 
 \subsection{The $\SO(3)$ Jacobians}
 
-The exponential map is nonlinear. A small change in a tangent vector does not
-simply add in a fixed coordinate basis. The left and right Jacobians of
-$\SO(3)$ are treated in~\cite{barfoot2017,sola2018,bloesch2016}. The left Jacobian $\boldsymbol{J}_l(\boldsymbol{\phi})$ is
+Because the exponential map is nonlinear, small perturbations to a tangent
+vector do not compose additively in a fixed basis. The left and right Jacobians
+of $\SO(3)$ are treated in~\cite{barfoot2017,sola2018,bloesch2016}. The left Jacobian $\boldsymbol{J}_l(\boldsymbol{\phi})$ is
 \begin{equation}
   \boldsymbol{J}_l(\boldsymbol{\phi})=\boldsymbol{I}_3+B(\theta)\boldsymbol{K}+C(\theta)\boldsymbol{K}^2,
   \qquad
@@ -197,7 +195,7 @@ $\theta^2$ ($\boldsymbol{K}^2$ or $\boldsymbol{w}\boldsymbol{w}\transpose$), so 
 of order $\epsilon$. Measured against a long-double reference, these functions
 stay within about $3\epsilon$ for every angle in $(0,\pi]$.
 
-\subsection{Derivation of the $\SO(3)$ exponential and its Jacobians}
+\subsection{The $\SO(3)$ exponential and its Jacobians}
 \label{sec:so3-derivation}
 
 \paragraph{Rodrigues' formula.} With $\boldsymbol{K}=\skewmat{\boldsymbol{\phi}}$ and $\theta=\norm{\boldsymbol{\phi}}$,
@@ -333,8 +331,8 @@ The exponential is
   =\left(\Exp_{\SO(3)}(\boldsymbol{\phi}),\;\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}\right).
   \label{eq:se3-exp}
 \end{equation}
-The translation is not simply $\boldsymbol{\rho}$. During a finite rotation, a body-fixed
-translation sweeps an arc; $\boldsymbol{J}_l$ accounts for that coupling.
+During a finite rotation, a body-fixed translation sweeps an arc rather than a
+straight line, and $\boldsymbol{J}_l$ accounts for this coupling.
 
 For $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$, first compute $\boldsymbol{\phi}=\log(\boldsymbol{R})$. Then
 \begin{equation}
@@ -360,7 +358,7 @@ near zero, and away from zero the stable equivalent form is
   \beta&=\frac{1}{\theta^2}-\frac{\sin\theta}{2\theta(1-\cos\theta)}.
 \end{align}
 
-\subsection{Derivation of the $\SE(3)$ exponential and its Jacobians}
+\subsection{The $\SE(3)$ exponential and its Jacobians}
 \label{sec:se3-derivation}
 
 \paragraph{Exponential.} Represent the twist $\boldsymbol{\mathcal{X}}=(\boldsymbol{\phi},\boldsymbol{\rho})$ by the $4\times4$ matrix
@@ -403,12 +401,13 @@ the first-order BCH term. Equation~\eqref{eq:se3-Q} and the block structure agre
 numerical quadrature of the defining integral to machine precision. The same
 closed form of $\boldsymbol{Q}$ appears in~\cite{barfoot2014} (see also~\cite{barfoot2017}).
 
-\paragraph{Where they are used.} The library's operations only need the $3\times3$
-$\boldsymbol{J}_l(\boldsymbol{\phi})$ and $\boldsymbol{J}_l(\boldsymbol{\phi})^{-1}$ (in $\Exp_{\SE(3)}$ and $\log_{\SE(3)}$); the $6\times6$
-Jacobian above is the exact linearization of $\Exp$ and is what one needs to differentiate
-manifold operations (composition, difference, interpolation) with respect to their
-arguments, for instance to verify them by finite differences on the manifold
-or to build optimizers on $\SE(3)$.
+\paragraph{Where they are used.} The exponential and logarithm maps
+$\Exp_{\SE(3)}$ and $\log_{\SE(3)}$ require only the $3\times3$ matrices
+$\boldsymbol{J}_l(\boldsymbol{\phi})$ and $\boldsymbol{J}_l(\boldsymbol{\phi})^{-1}$. The full $6\times6$
+Jacobian above provides the exact linearization of $\Exp$ needed when
+differentiating manifold operations (composition, difference, and interpolation)
+with respect to their arguments, for example in manifold finite-difference
+checks or optimization on $\SE(3)$.
 
 \paragraph{Right Jacobian, matrix-free.} Composing, inverting, and differentiating through a pose
 (Section~\ref{sec:se3-differentiation}) need $\boldsymbol{J}_r^{\SE(3)}(\boldsymbol{\mathcal{X}})=\boldsymbol{J}_l^{\SE(3)}(-\boldsymbol{\mathcal{X}})$ applied to a
@@ -439,16 +438,17 @@ Then, for any vector $\boldsymbol{u}$,
 so that $\boldsymbol{J}_r^{\SE(3)}(\boldsymbol{\mathcal{X}})(\delta\boldsymbol{\phi},\delta\boldsymbol{\rho})=\bigl(\boldsymbol{J}_r(\boldsymbol{\phi})\delta\boldsymbol{\phi},\ \boldsymbol{J}_r(\boldsymbol{\phi})[\delta\boldsymbol{\rho}-
 \boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{\rho})\delta\boldsymbol{\phi}]\bigr)$; its transpose action swaps the roles of $\boldsymbol{\phi}$ and $\boldsymbol{r}$ in the
 last two terms of equation~\eqref{eq:se3-right-jacobian-correction} and negates the cross-product
-term. This is algebraically the same $\boldsymbol{Q}_r$ as equation~\eqref{eq:se3-Q} at $-\boldsymbol{\mathcal{X}}$, just regrouped
-around $D,\dot{D}$ instead of the direct $\theta$-series, so it shares its coefficients with
-$\boldsymbol{J}_l(\boldsymbol{\phi})^{-1}$ and never needs a cross-product matrix.
+term. Algebraically, this expression is equivalent to equation~\eqref{eq:se3-Q}
+evaluated at $-\boldsymbol{\mathcal{X}}$, reorganized in terms of $D$ and $\dot{D}$ so
+that it reuses the coefficients of $\boldsymbol{J}_l(\boldsymbol{\phi})^{-1}$ without
+forming cross-product matrices.
 
-\paragraph{The logarithm's own right Jacobian.} Differentiating $\log_{\SE(3)}$ at a pose
-$\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$ needs $\boldsymbol{J}_r^{\log}(\boldsymbol{T})$, defined by $\log(\boldsymbol{T}\,\Exp(\delta))\approx\log(\boldsymbol{T})+\boldsymbol{J}_r^{\log}(\boldsymbol{T})\,
-\delta$, which equals $\bigl[\boldsymbol{J}_r^{\SE(3)}(\log \boldsymbol{T})\bigr]^{-1}$ but is evaluated by its own closed
+\paragraph{Right Jacobian of the logarithm.} Differentiating $\log_{\SE(3)}$ at a pose
+$\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$ requires $\boldsymbol{J}_r^{\log}(\boldsymbol{T})$, defined by $\log(\boldsymbol{T}\,\Exp(\delta))\approx\log(\boldsymbol{T})+\boldsymbol{J}_r^{\log}(\boldsymbol{T})\,
+\delta$. Although this equals $\bigl[\boldsymbol{J}_r^{\SE(3)}(\log \boldsymbol{T})\bigr]^{-1}$, it is evaluated directly in closed
 form rather than by inverting equation~\eqref{eq:se3-right-jacobian}. With $\boldsymbol{w}=\log \boldsymbol{R}$ and $\boldsymbol{Q}_r$
-from equation~\eqref{eq:se3-right-jacobian-correction} evaluated at $(\boldsymbol{w},\boldsymbol{r})$ --- $\boldsymbol{r}$ now $\boldsymbol{T}$'s own
-translation, in place of $\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$ ---
+from equation~\eqref{eq:se3-right-jacobian-correction} evaluated at $(\boldsymbol{w},\boldsymbol{r})$ (where $\boldsymbol{r}$ is the
+translation of $\boldsymbol{T}$, replacing $\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$),
 \begin{equation}
   \boldsymbol{J}_r^{\log}(\boldsymbol{T})(\delta\boldsymbol{\phi},\delta\boldsymbol{\rho})
   =\Bigl(\boldsymbol{J}_r(\boldsymbol{w})^{-1}\delta\boldsymbol{\phi},\ \boldsymbol{J}_r(\boldsymbol{w})^{-1}\delta\boldsymbol{\rho}+\boldsymbol{Q}_r(\boldsymbol{w},\boldsymbol{r})\bigl[\boldsymbol{J}_r(\boldsymbol{w})^{-1}\delta\boldsymbol{\phi}\bigr]\Bigr),

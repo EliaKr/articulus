@@ -54,11 +54,11 @@ the dense forward-dynamics Jacobians:
 This is the full-matrix counterpart of Section~\ref{sec:aba-jvp}'s matrix-free formula
 $\delta\boldsymbol{a}=\boldsymbol{M}^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})$, evaluated across all $n_v$
 input columns at once.
-The evaluation point matters: $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ depends on $\boldsymbol{a}$
-(through $\boldsymbol{c}_{0,k}$), so it must be evaluated at the \emph{ABA-consistent}
-acceleration $\boldsymbol{a}^*$ for the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, not at an arbitrary $\boldsymbol{a}$. That is
-why the fused algorithm runs ABA first and \emph{keeps} the body velocities and
-accelerations it produces.
+Because $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ depends on $\boldsymbol{a}$
+through $\boldsymbol{c}_{0,k}$, it must be evaluated at the \emph{ABA-consistent}
+acceleration $\boldsymbol{a}^*$ for the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$. Accordingly,
+the fused algorithm runs ABA first and retains the resulting body velocities and
+accelerations.
 
 Calling ABA, RNEA derivatives and the inverse mass matrix separately is correct but
 repeats the forward kinematics and, above all, the articulated-inertia backward pass
@@ -74,8 +74,8 @@ fused algorithm therefore runs
   \item the Minv passes, \emph{consuming} the kept $\boldsymbol{\mathcal{U}},\boldsymbol{D}$ (no second backward pass);
   \item the chain rule~\eqref{eq:guide-aba-chain}.
 \end{enumerate}
-Fusion changes only \emph{which quantities are recomputed}, never their values; every
-reused quantity has an identical definition in the separate algorithms.
+Fusion eliminates redundant recomputation while leaving every intermediate value unchanged,
+since each reused quantity has the exact same definition as in the separate algorithms.
 
 \paragraph{The chain-rule product.}
 $-\boldsymbol{M}^{-1}\,\partial\boldsymbol{\tau}/\partial \boldsymbol{x}$ is a dense-looking $n_v^3$ product, but both factors

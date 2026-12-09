@@ -1,6 +1,8 @@
 \section{Global conventions}
 \label{sec:conventions}
 
+\subsection{Notation}
+
 \input{common/notation.tex}
 
 \subsection{Vectors, matrices, and the cross-product matrix}
@@ -116,55 +118,62 @@ with angular components and then linear components.
 
 \subsection{Two pictures of the conventions}
 
-\paragraph{A robot tree and its coordinate choices.}
-
 \begin{figure}[H]
   \centering
   \begin{tikzpicture}[
       >=Latex,
-      body/.style={circle,draw,minimum size=8mm,inner sep=0pt,fill=blue!5},
-      root/.style={circle,draw,minimum size=8mm,inner sep=0pt,fill=gray!12},
-      frame/.style={rectangle,draw,rounded corners=2pt,minimum width=19mm,
-                    minimum height=7mm,inner sep=2pt,fill=orange!12},
+      body/.style={circle,draw=blue!65!black,thick,minimum size=8.5mm,inner sep=0pt,fill=blue!6},
+      branchbody/.style={circle,draw=gray!70!black,thick,minimum size=8.5mm,inner sep=0pt,fill=gray!10},
+      root/.style={circle,draw=gray!60!black,thick,minimum size=8.5mm,inner sep=0pt,fill=gray!16},
+      frame/.style={rectangle,draw=orange!80!black,thick,rounded corners=2.5pt,minimum width=19mm,
+                    minimum height=7mm,inner sep=3pt,fill=orange!12},
       treeedge/.style={-,very thick,blue!70!black},
       branch/.style={-,thick,gray!65},
       frameedge/.style={-,thick,dashed,orange!80!black},
-      box/.style={rounded corners=3pt,draw,align=center,minimum width=47mm,
-                  minimum height=14mm,inner sep=4pt},
+      box/.style={rounded corners=3pt,draw=gray!60!black,thick,align=center,minimum width=54mm,
+                  minimum height=17mm,inner sep=6pt},
       map/.style={->,very thick,blue!70!black},
       every node/.style={font=\small}]
-    \node[align=center,font=\bfseries] at (-2.2,1.55)
-      {mechanical topology};
-    \node[root] (world) at (-4.0,0.75) {$0$};
-    \node[body] (base) at (-2.7,-0.05) {base};
-    \node[body] (link1) at (-1.7,-1.05) {$1$};
-    \node[body] (link2) at (-0.6,-2.05) {$2$};
-    \node[body] (branch) at (-0.35,-0.95) {$3$};
-    \node[frame] (tool) at (0.25,-3.15) {tool frame};
-    \draw[treeedge] (world)--(base);
-    \draw[treeedge] (base)--(link1);
-    \draw[treeedge] (link1)--(link2);
-    \draw[branch] (base)--(branch);
-    \draw[frameedge] (link2)--(tool);
-    \node[align=center,text width=43mm] at (-2.2,-3.55)
-      {\scriptsize $0$: universe/root; blue: support path;\\
-       gray: another branch; orange: frame, not body};
 
-    \node[align=center,font=\bfseries] at (3.45,1.55)
-      {two configuration descriptions};
-    \node[box,fill=gray!10] (maximal) at (3.45,0.70)
-      {maximal coordinates\\
+    % Left panel: mechanical topology
+    \node[align=center,font=\bfseries] at (-3.1,2.25)
+      {Mechanical topology};
+    \node[root]       (world)  at (-4.9, 1.25) {$0$};
+    \node[body]       (base)   at (-3.5, 0.35) {\footnotesize base};
+    \node[body]       (link1)  at (-4.4,-0.80) {$1$};
+    \node[body]       (link2)  at (-3.5,-1.95) {$2$};
+    \node[branchbody] (branch) at (-1.8,-0.65) {$3$};
+    \node[frame]      (tool)   at (-1.8,-2.85) {tool frame};
+
+    \draw[treeedge]  (world) -- (base);
+    \draw[treeedge]  (base)  -- (link1);
+    \draw[treeedge]  (link1) -- (link2);
+    \draw[branch]    (base)  -- (branch);
+    \draw[frameedge] (link2) -- (tool);
+
+    \node[align=left,anchor=north,font=\scriptsize,text=gray!30!black] at (-3.1,-3.45) {%
+      $0$: universe (root) \quad $\color{blue!70!black}\bullet$ support path\\
+      $\color{gray!70!black}\bullet$ other branch \qquad\; $\color{orange!80!black}\blacksquare$ frame (0 DoF)};
+
+    % Subtle divider between panels
+    \draw[gray!35,dashed] (-0.25,2.45) -- (-0.25,-4.15);
+
+    % Right panel: two configuration descriptions
+    \node[align=center,font=\bfseries] at (3.35,2.25)
+      {Two configuration descriptions};
+    \node[box,fill=gray!8] (maximal) at (3.35,0.85)
+      {\textbf{Maximal coordinates}\\[2pt]
        \scriptsize independent body poses\\
        $(\boldsymbol{r}_1,\boldsymbol{R}_1),(\boldsymbol{r}_2,\boldsymbol{R}_2),(\boldsymbol{r}_3,\boldsymbol{R}_3)$};
-    \node[box,fill=blue!8] (generalized) at (3.45,-2.00)
-      {generalized coordinates\\
+    \node[box,draw=blue!65!black,fill=blue!6] (generalized) at (3.35,-2.35)
+      {\textbf{Generalized coordinates}\\[2pt]
        \scriptsize independent joint values\\
        $\boldsymbol{q}=(\boldsymbol{q}_{\mathrm{base}},q_1,q_2,\ldots)$\\
-       \scriptsize constraints by construction};
+       \scriptsize constraints satisfied by construction};
     \draw[map] (generalized.north) --
-      node[right=5pt,align=center,fill=white,draw=blue!50!black,
-           rounded corners=1pt,inner sep=2pt]
-      {\small joint maps\\and FK}
+      node[right=7pt,align=center,fill=white,draw=blue!55!black,
+           rounded corners=2pt,inner sep=4pt,font=\footnotesize]
+      {joint maps\\and FK}
       (maximal.south);
   \end{tikzpicture}
   \caption{A robot model is a rooted body--joint tree. Maximal coordinates
@@ -174,36 +183,175 @@ with angular components and then linear components.
   \label{fig:robot-tree-coordinates}
 \end{figure}
 
-\paragraph{Pose direction and frame origins.}
-
 \begin{figure}[H]
   \centering
-    \begin{tikzpicture}[
+  \begin{tikzpicture}[
       >=Latex,
       axis/.style={->,very thick},
-      translation/.style={->,dashed,gray!70!black},
-      pose/.style={->,thick,blue!70!black},
+      translation/.style={->,thick,dashed,gray!65!black},
+      pose/.style={->,very thick,blue!70!black},
       every node/.style={font=\small}]
     \coordinate (P) at (0,0);
-    \coordinate (C) at (4.1,1.25);
-    \draw[axis,red] (P) -- ++(1.1,0) node[below] {$\boldsymbol{x}_P$};
-    \draw[axis,green!55!black] (P) -- ++(0,1.1) node[left] {$\boldsymbol{y}_P$};
-    \draw[axis,red] (C) -- ++(0.95,0.45) node[right] {$\boldsymbol{x}_C$};
-    \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$\boldsymbol{y}_C$};
-    \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
-    \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
-    \draw[translation] (P) -- (C);
-    \draw[pose] (C) to[bend left=18]
-      node[midway,above=8pt]
-        {$ {}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$} (P);
-    \node[gray!70!black,align=center] at (2.5,-0.38)
-      {$ {}^{P}\!\boldsymbol{t}_C$ (in $P$)};
-    \node[align=center] at (2,-1.0)
-      {$ {}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!\boldsymbol{t}_C$\\
-       child coordinates $\longrightarrow$ parent coordinates};
+    \coordinate (C) at (5.4,1.75);
+
+    % Parent frame P
+    \draw[axis,red!80!black]   (P) -- ++(1.35,0)    node[below=2pt] {$\boldsymbol{x}_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.35)    node[left=2pt]  {$\boldsymbol{y}_P$};
+    \fill (P) circle (2.2pt) node[below left=2pt] {$O_P$};
+
+    % Child frame C
+    \draw[axis,red!80!black]   (C) -- ++(1.15,0.52) node[right=2pt] {$\boldsymbol{x}_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.46,1.18) node[above=2pt] {$\boldsymbol{y}_C$};
+    \fill (C) circle (2.2pt) node[below right=2pt] {$O_C$};
+
+    % Translation vector from O_P to O_C
+    \draw[translation] (P) -- node[midway,sloped,below=4pt,gray!45!black]
+      {${}^{P}\!\boldsymbol{t}_C$ (in $P$)} (C);
+
+    % Pose mapping arc cleanly above the dashed translation vector
+    \draw[pose] (C) to[bend right=28]
+      node[midway,above=5pt,blue!70!black]
+        {${}^{P}\!\boldsymbol{T}_C=({}^{P}\!\boldsymbol{R}_C,{}^{P}\!\boldsymbol{t}_C)$} (P);
+
+    % Coordinate transformation formula cleanly centered below
+    \node[align=center] at (2.7,-1.05)
+      {${}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!\boldsymbol{t}_C$\\[2pt]
+       \footnotesize child coordinates $\longrightarrow$ parent coordinates};
   \end{tikzpicture}
-  \caption{Articulus pose direction. The translation is the child origin
-  expressed in the parent axes; it is not a displacement expressed in the
-  child axes.}
+  \caption{Articulus pose direction. The translation vector ${}^{P}\!\boldsymbol{t}_C$
+  represents the child origin expressed in the parent frame's axes.}
   \label{fig:pose-direction}
 \end{figure}
+
+\subsection{The running example: a planar two-link arm}
+\label{sec:running-example}
+
+All worked examples across the kinematics, dynamics, and derivative chapters use the same planar
+two-link arm (Figure~\ref{fig:running-example}). With $N_b=2$ moving bodies and $n_q=n_v=2$, it is
+small enough to trace every pass by hand yet rich enough to exercise every mechanism of the library:
+a non-identity parent--child transform, rotating body axes, lever-arm velocity shifts, gravitational
+and Coriolis/centrifugal coupling between links, off-diagonal mass-matrix coupling, articulated
+inertia reduction in ABA, and nonzero configuration/velocity derivatives in RNEA, ABA, JVPs, and VJPs.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    >=Latex,
+    scale=3.0,
+    worldaxis/.style={->,thick,gray!55},
+    frameaxis/.style={->,very thick},
+    jointpin/.style={circle,draw=gray!30!black,thick,fill=white,minimum size=5.5pt,inner sep=0pt},
+    com/.style={circle,draw=gray!25!black,thick,fill=orange!80!black,minimum size=4pt,inner sep=0pt},
+    every node/.style={font=\small}]
+
+  % Subtle world axes
+  \draw[worldaxis] (-0.32,0) -- (1.85,0) node[right,gray!30!black] {$\boldsymbol{x}_W$};
+  \draw[worldaxis] (0,-0.30) -- (0,1.35) node[above,gray!30!black] {$\boldsymbol{y}_W$};
+
+  % Grounded base mount under joint 1
+  \fill[gray!18] (-0.11,-0.16) rectangle (0.11,-0.06);
+  \draw[gray!50!black,thick] (-0.14,-0.06) -- (0.14,-0.06);
+  \foreach \x in {-0.10,-0.05,0.0,0.05,0.10} {
+    \draw[gray!55!black,thin] (\x,-0.06) -- (\x-0.04,-0.15);
+  }
+
+  % Link 1 (capsule bar from (0,0) to (1,0))
+  \draw[line width=8pt,line cap=round,blue!65!black] (0,0) -- (1,0);
+  \draw[line width=6.2pt,line cap=round,blue!12]     (0,0) -- (1,0);
+
+  % Link 2 (capsule bar from (1,0) to (1,1))
+  \draw[line width=8pt,line cap=round,orange!80!black] (1,0) -- (1,1);
+  \draw[line width=6.2pt,line cap=round,orange!16]     (1,0) -- (1,1);
+
+  % Dashed extension of link 1 for q_2 angle
+  \draw[densely dashed,gray!65] (1,0) -- (1.52,0);
+  \draw[->,thick,gray!35!black] (1.34,0) arc (0:90:0.34);
+  \node[gray!20!black] at (1.52,0.26) {$q_2 = \tfrac{\pi}{2}$};
+
+  % Body 2 local axes (RGB convention matching Figures 2 and 4)
+  \draw[frameaxis,red!80!black]   (1,0) -- (1,0.30) node[left=3pt] {$\boldsymbol{x}_2$};
+  \draw[frameaxis,green!55!black] (1,0) -- (0.72,0) node[below=4pt] {$\boldsymbol{y}_2$};
+
+  % Revolute joint pins & tip marker
+  \node[jointpin] (j1) at (0,0) {};
+  \fill[gray!30!black] (0,0) circle (0.6pt);
+  \node[left=5pt] at (-0.08,-0.10) {$O$ (joint 1, $q_1=0$)};
+
+  \node[jointpin] (j2) at (1,0) {};
+  \fill[gray!30!black] (1,0) circle (0.6pt);
+  \node[below=6pt] at (1,0) {joint 2};
+
+  \fill[orange!80!black] (1,1) circle (1.5pt);
+  \node[above right=2pt] at (1,1) {tip $T$ $(1,1)$};
+
+  % Centers of mass
+  \node[com] (c1) at (0.5,0) {};
+  \node[above=5pt,blue!65!black,font=\footnotesize] at (0.45,0) {link 1 ($\boldsymbol{c}_1$)};
+
+  \node[com] (c2) at (1,0.5) {};
+  \node[right=5pt,orange!75!black,font=\footnotesize] at (1,0.5) {link 2 ($\boldsymbol{c}_2$)};
+
+  % Length dimension under link 1
+  \draw[<->,thin,gray!55!black] (0,-0.22) -- (1,-0.22)
+    node[midway,below=1pt,font=\footnotesize,gray!35!black] {$\ell = 1$};
+
+  % Gravity vector on the right
+  \draw[->,very thick,gray!40!black] (1.72,0.95) -- (1.72,0.55)
+    node[midway,right=3pt,gray!25!black] {$\boldsymbol{g}$};
+\end{tikzpicture}
+\caption{The running example at the configuration $\boldsymbol{q}=(0,\pi/2)$. Both joint axes
+point out of the page ($\boldsymbol{z}$), orange markers indicate link centers of mass
+$\boldsymbol{c}_1,\boldsymbol{c}_2$, and link~2's body axes align with
+$\boldsymbol{x}_2 = +\boldsymbol{y}_W$ and $\boldsymbol{y}_2 = -\boldsymbol{x}_W$.}
+\label{fig:running-example}
+\end{figure}
+
+\paragraph{Model parameters.} The kinematic tree has universe root $0$, body~$1$ (link~1, $\pi(1)=0$),
+body~$2$ (link~2, $\pi(2)=1$), and a fixed tip frame $T$ attached to body~$2$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.22\linewidth}p{0.42\linewidth}p{0.30\linewidth}@{}}
+\toprule
+Quantity & Value & Comment\\
+\midrule
+joints & two revolute joints about $\boldsymbol{z}$ & $\boldsymbol{\mathcal{S}}_1=\boldsymbol{\mathcal{S}}_2=(0,0,1,0,0,0)\transpose$\\
+tree placements & ${}^{0}\!\boldsymbol{T}_{1'}=\boldsymbol{I}$, ${}^{1}\!\boldsymbol{T}_{2'}=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & link length $\ell=1$\\
+mass, center of mass & $m_1=m_2=1$, $\boldsymbol{c}_1=\boldsymbol{c}_2=(\tfrac{1}{2},0,0)\transpose$ & uniform rod in each body frame\\
+inertia about the COM & $\boldsymbol{I}_{C,1}=\boldsymbol{I}_{C,2}=\operatorname{diag}(0,0,\tfrac{1}{12})$ & planar thin rod ($m\ell^2/12$)\\
+gravity & $\boldsymbol{g}=(0,-9.81,0)\transpose$ & directed along $-\boldsymbol{y}_W$\\
+tip frame $T$ & fixed on body~2 at ${}^{2}\!\boldsymbol{T}_T=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & axes parallel to body~2\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Body-frame spatial inertia.} Both links share the same constant spatial inertia matrix in
+their own body frames. By the parallel-axis theorem (Section~\ref{sec:spatial},
+equation~\eqref{eq:spatial-inertia-matrix}), the rotational inertia of one link about its joint origin is
+$I_{O,zz} = I_{C,zz} + m c_x^2 = \tfrac{1}{12} + 1\cdot(\tfrac{1}{2})^2 = \tfrac{1}{3}$, and the
+first mass moment is $m\boldsymbol{c}=(\tfrac{1}{2},0,0)\transpose$. For planar motion in the
+$(x,y)$-plane ($\omega_x=\omega_y=v_z=0$), the active entries of $\boldsymbol{\mathcal{I}}_1=\boldsymbol{\mathcal{I}}_2$
+act on $(\omega_z,\nu_x,\nu_y)\transpose$ as
+\begin{equation}
+  \boldsymbol{\mathcal{I}}_{\mathrm{planar}}
+  = \begin{bmatrix}
+      \tfrac{1}{3} & 0 & \tfrac{1}{2}\\
+      0 & 1 & 0\\
+      \tfrac{1}{2} & 0 & 1
+    \end{bmatrix},
+  \label{eq:running-example-inertia}
+\end{equation}
+which will be reused directly in the RNEA, CRBA, ABA, and inverse-mass-matrix worked examples.
+
+\paragraph{Reference geometry at $\boldsymbol{q}=(0,\pi/2)$.} Throughout the worked examples we
+evaluate the arm at the right-angle configuration $\boldsymbol{q}=(0,\pi/2)$ shown in
+Figure~\ref{fig:running-example}. At this configuration, link~1 lies horizontally along $+\boldsymbol{x}_W$
+with ${}^{W}\!\boldsymbol{R}_1=\boldsymbol{I}_3$, while link~2 points vertically along $+\boldsymbol{y}_W$
+with ${}^{W}\!\boldsymbol{R}_2=\boldsymbol{R}_z(\pi/2)$:
+\begin{itemize}[leftmargin=1.5em]
+  \item \emph{Origins and tip:} joint~$1$ at $(0,0,0)$, joint~$2$ at $(1,0,0)$, and tip frame $T$ at $(1,1,0)$ in world coordinates.
+  \item \emph{Centers of mass:} link~$1$ COM at $(\tfrac{1}{2},0,0)$, link~$2$ COM at $(1,\tfrac{1}{2},0)$, and whole-arm COM at $(\tfrac{3}{4},\tfrac{1}{4},0)$.
+  \item \emph{Local transforms:} $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ is computed explicitly in Section~\ref{sec:xup-derivation}.
+\end{itemize}
+Having these geometric values fixed in advance lets each subsequent worked example focus directly on
+the mechanics and derivatives of its algorithm.

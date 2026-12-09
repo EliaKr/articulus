@@ -8,7 +8,8 @@
 ABA already solves that problem in $O(N_b)$; the inverse-mass-matrix algorithm runs it for all $n_v$ unit
 torques at once and shares the tree work. A unit torque on one body pushes its own subtree first (a
 leaves-to-root pass computes that), and then the \emph{ancestors' resulting motion} feeds back (a
-root-to-leaves pass). The feedback couples bodies that $\boldsymbol{M}$ leaves uncoupled, which is why $\boldsymbol{M}^{-1}$ has fill-in.
+root-to-leaves pass). This feedback couples bodies that are decoupled in
+$\boldsymbol{M}$, producing fill-in in $\boldsymbol{M}^{-1}$.
 
 \textbf{Key rules.} Reuse ABA's position-only backward pass ($\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$, factor); $\boldsymbol{M}^{-1}$ is symmetric (upper triangle
 computed, lower mirrored); zero-DoF bodies pass their parent's acceleration state through unchanged; expect sibling
@@ -32,7 +33,7 @@ and external terms set to zero. The inverse-mass-matrix algorithm evaluates that
 for all $n_v$ unit vectors at once, organized so the tree work is shared across
 columns.
 
-\subsection{Derivation}
+\subsection{Formulation}
 
 Fix a column $\boldsymbol{c}$ (a coordinate of body $b(\boldsymbol{c})$) and set $\boldsymbol{\tau}=\boldsymbol{e}_c$, $\boldsymbol{v}=0$,
 $\boldsymbol{g}=0$, $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}=0$. Then $\boldsymbol{\mathcal{C}}_i=0$ for every body, and the ABA equations
@@ -64,7 +65,7 @@ strictly below $i$,
 \end{equation}
 and for $\boldsymbol{c}$ a coordinate of $i$ itself $\boldsymbol{G}_i^{(c)}=0$ so
 $(\boldsymbol{M}^{-1})^{\downarrow}_{ic}=\boldsymbol{D}_i^{-1}\boldsymbol{e}_c$, the corresponding column of $\boldsymbol{D}_i^{-1}$.
-Then body $i$ hands $\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ to its parent.
+Body $i$ then transmits $\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ to its parent.
 All of this is a leaves-to-root pass whose per-column state is one force per
 (subtree body, column): $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ six-vectors.
 
@@ -78,7 +79,7 @@ acceleration $\boldsymbol{\mathcal{A}}^{(c)}_{\pi(i)}$ for each column, which is
 recursion $\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}} \boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}(\boldsymbol{M}^{-1})_{ic}$.
 
 
-\subsection{Derivation: the three passes, step by step}
+\subsection{The three passes, step by step}
 \label{sec:minv-derivation-steps}
 
 \begin{derivbox}{Setting}
@@ -90,7 +91,7 @@ Section~\ref{sec:aba-derivation}; the only source term is $\boldsymbol{\tau}$.
 \textbf{Step 1: backward pass with a unit torque.} Let $\boldsymbol{G}_i$ be the bias force of body $i$ \emph{before} its own
 joint is eliminated (for a leaf it is $0$). The joint of body $i$ has
 $\boldsymbol{u}_i=\boldsymbol{\tau}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i$, where $\boldsymbol{\tau}_i=\boldsymbol{e}_c|_{\text{own coordinates}}$ is nonzero only if $\boldsymbol{c}$ is one of
-$i$'s coordinates. Eliminating the joint (Step~3 of Section~\ref{sec:aba-derivation}) hands
+$i$'s coordinates. Eliminating the joint (Step~3 of Section~\ref{sec:aba-derivation}) transmits
 $\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ to the parent, and the parent's pre-elimination force is
 $\boldsymbol{G}_{\pi(i)}=\sum_{j\in\operatorname{children}(\pi(i))}(\Ad{{}^{j}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_j^r$.
 
@@ -127,8 +128,8 @@ equation~\eqref{eq:guide-minv-fwd}: only dot products and additions.
 lower-numbered body and mirroring halves the work.
 
 \textbf{Step 7: why fill-in appears.} In Step~4 the acceleration $\boldsymbol{\mathcal{A}}^{(c)}_{\pi(i)}$ is nonzero for every body below a moved ancestor, whichever branch
-$\boldsymbol{c}$ came from. So the entry $(\boldsymbol{M}^{-1})_{ic}$ is generally nonzero for any pair sharing an actuated ancestor, even when
-$\boldsymbol{M}_{ic}=0$: physically, pushing one link accelerates the parent, which drags along every sibling.
+$\boldsymbol{c}$ came from. Consequently, $(\boldsymbol{M}^{-1})_{ic}$ is generally nonzero for any pair sharing an actuated ancestor, even when
+$\boldsymbol{M}_{ic}=0$: accelerating one link accelerates the shared ancestor, which in turn accelerates every sibling branch.
 \end{derivbox}
 
 \subsection{World-frame form and the three passes}
@@ -162,9 +163,9 @@ $\boldsymbol{\mathcal{U}}_i\transpose(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{
 The result is symmetric, so only the upper triangle is computed: every unordered
 pair is handled from the lower-numbered body (its columns start at $\boldsymbol{v}_i$, so pass~3
 sweeps columns $\boldsymbol{v}_i,\dots,n_v-1$), and the lower triangle is mirrored at the end.
-Bodies with no joint above them ($\pi(i)=$ universe) start with $\boldsymbol{P}=0$; zero-DoF
-bodies (fixed links kept as bodies) simply pass their parent's state $\boldsymbol{P}$ through
-unchanged, which matters because their children read it.
+Bodies attached directly to the universe ($\pi(i)=$ universe) start with
+$\boldsymbol{P}=0$; zero-DoF bodies (retained fixed links) propagate their
+parent's $\boldsymbol{P}$ unchanged so that their descendants receive it.
 
 \subsection{Structure, fill-in, and cost}
 
@@ -173,9 +174,10 @@ Unlike $\boldsymbol{M}$, whose nonzeros are the ancestor--descendant pairs
 forward correction couples every pair of bodies that share a common ancestor
 \emph{joint}. Two sibling subtrees hanging off an actuated body are coupled
 through that body's motion even though $\boldsymbol{M}$ is exactly zero between them. Only
-bodies in different subtrees of the (fixed) universe are exactly decoupled. This
-is why $\boldsymbol{P}^{(c)}_i$ is needed for all $N_b\times n_v$ body-column pairs: keeping only
-ancestor pairs would silently drop the sibling corrections.
+bodies in different subtrees of the (fixed) universe are exactly decoupled.
+Consequently, $\boldsymbol{P}^{(c)}_i$ must be tracked for all $N_b\times n_v$
+body-column pairs; restricting it to ancestor pairs would omit the sibling
+couplings.
 
 The cost is $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ for pass~2 and
 $O\bigl(\sum_i d_i(n_v-v_i)\bigr)\le O(N_bn_v)$ six-term dot products for pass~3
@@ -216,7 +218,7 @@ $\boldsymbol{D}_1=\tfrac{4}{3}$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ as before (
 world-frame form performs the same arithmetic without the transforms.
 
 \textbf{Column $\boldsymbol{c}=2$ ($\boldsymbol{\tau}=\boldsymbol{e}_2$).} Body~2: $\boldsymbol{G}_2=0$, $\boldsymbol{u}_2=1$, $(\boldsymbol{M}^{-1})^{\downarrow}_{22}=\boldsymbol{D}_2^{-1}=3$, and
-$\boldsymbol{\mathcal{B}}_2^r=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{u}_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Hand it to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$:
+$\boldsymbol{\mathcal{B}}_2^r=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{u}_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Transporting this wrench to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$ gives
 force $\boldsymbol{E}\transpose(0,\tfrac{3}{2},0)=(-\tfrac{3}{2},0,0)$, moment $(0,0,1)+(1,0,0)\times(-\tfrac{3}{2},0,0)=(0,0,1)$, so
 $\boldsymbol{G}_1=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $\boldsymbol{u}_1=0-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{G}_1=-1$, and since no ancestor moves,
 $(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}\boldsymbol{u}_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\boldsymbol{\mathcal{S}}(-\tfrac{3}{4})$, so

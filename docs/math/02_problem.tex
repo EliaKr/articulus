@@ -1,20 +1,19 @@
 \section{The robotics problem in plain language}
 \label{sec:plain-language}
 
-Before introducing rotations, spatial vectors, or Lie groups, it helps to
-state the problem that the library is solving. A robot is a collection of
-rigid links connected by joints. The joints constrain how one link can move
-relative to its parent. A robot configuration says where all of its joints
-are; it does not, by itself, say how the robot is moving.
+Before introducing rotations, spatial vectors, and Lie groups, we summarize the
+underlying mechanics problem. A robot consists of rigid links connected by
+joints that constrain each link's motion relative to its parent. Its
+configuration specifies the state of every joint, whereas its instantaneous
+motion is represented separately by generalized velocities.
 
 \subsection{The robot as a rooted tree}
 
-The mechanical topology is a directed graph with a particularly useful
-restriction: in the ordinary articulated-robot case, every body has exactly
-one parent and there are no cycles. That makes the graph a rooted tree. The
-artificial universe body is the root. A directed edge from parent body $P$ to
-child body $C$ represents the joint and fixed placement that determine how
-$\boldsymbol{C}$ can move relative to $P$.
+In the ordinary articulated-robot case, the mechanical topology is a rooted
+directed tree: every body except the artificial universe root has a unique
+parent, and there are no cycles. Each directed edge from parent body $P$ to
+child body $C$ encodes the joint and fixed placement that govern the motion of
+$\boldsymbol{C}$ relative to $P$.
 
 It is useful to keep three objects separate:
 
@@ -30,11 +29,11 @@ Frame & named coordinate system rigidly attached to a body & no\\
 \end{tabular}
 \end{center}
 
-Branches are normal: a torso can have two legs and two arms. A target body's
-\emph{support path} is the unique sequence of bodies from the root to that
-target. A target Jacobian or frame query depends on that path, while a full
-tree algorithm visits every branch. This is the structural reason that some
-queries can be cheaper than a full-tree update.
+Branching topologies are standard: a torso, for example, may support two legs
+and two arms. A target body's \emph{support path} is the unique sequence of
+bodies from the root to that target. Because a target Jacobian or frame query
+depends only on this path rather than on the full tree, path-restricted queries
+can be evaluated at lower cost than full-tree passes.
 
 Fixed joints are still edges in the input topology but contribute no motion
 subspace and no entries to $\boldsymbol{q}$, $\boldsymbol{v}$, or $\boldsymbol{a}$. Articulus can either retain those
@@ -70,8 +69,8 @@ The generalized force or effort is written $\boldsymbol{\tau}$. For an ordinary 
 joint, the familiar picture is $\boldsymbol{q}$ as an angle or distance, $\boldsymbol{v}=\dot{\boldsymbol{q}}$,
 $\boldsymbol{a}=\ddot{\boldsymbol{q}}$, and $\boldsymbol{\tau}$ as a torque or force. For a rotation represented by
 a quaternion, $\boldsymbol{q}$ has four stored coefficients but $\boldsymbol{v}$ and $\boldsymbol{a}$ still have
-three angular components. This is why configuration and tangent vectors are
-kept conceptually separate throughout the document.
+three angular components. Configuration and tangent vectors are therefore treated as distinct spaces
+throughout this document.
 
 \subsection{Maximal and generalized coordinates}
 
@@ -118,9 +117,9 @@ Generalized & minimal independent joint state; efficient tree algorithms & prima
 \end{tabular}
 \end{center}
 
-This distinction is conceptual even when an implementation stores temporary
-six-vectors for every body. Those spatial body quantities are derived cache
-values. They do not turn the model into a maximal-coordinate formulation.
+Even when an implementation caches temporary six-vectors for each body, those
+spatial quantities remain derived intermediate values rather than independent
+maximal coordinates.
 
 \subsection{The main computations}
 
@@ -144,42 +143,42 @@ Analytical derivatives & $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}$ (or $\bo
 \end{tabular}
 \end{center}
 
-The first three are kinematics: they describe motion and geometry without
-solving for the forces that cause the motion. The last two are dynamics. They
-use mass, inertia, gravity, and external forces in addition to the kinematic
-state.
+The first three computations are kinematic, describing geometry and motion
+independently of forces, whereas the dynamics computations incorporate mass,
+inertia, gravity, and external forces alongside the kinematic state.
 
 \subsection{What RNEA, ABA, and CRBA mean}
 
-\emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}~\cite{luh1980,featherstone2008}. It is
-an inverse-dynamics algorithm. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{a}$, it first walks from
+\emph{RNEA}, the \emph{recursive Newton--Euler algorithm}~\cite{luh1980,featherstone2008},
+solves inverse dynamics. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{a}$, it first walks from
 the root toward the leaves to compute each body's motion and acceleration.
 It then walks from the leaves back toward the root, accumulating the forces
 and moments that each child transmits to its parent. Projecting the resulting
 body wrench onto each joint's motion directions produces $\boldsymbol{\tau}$.
 
-\emph{ABA} is short for the \emph{articulated-body algorithm}~\cite{featherstone1983,featherstone2008}. It is a
-forward-dynamics algorithm. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{\tau}$, it computes $\boldsymbol{a}$ by
+\emph{ABA}, the \emph{articulated-body algorithm}~\cite{featherstone1983,featherstone2008},
+solves forward dynamics. Given $\boldsymbol{q}$, $\boldsymbol{v}$, and $\boldsymbol{\tau}$, it computes $\boldsymbol{a}$ by
 eliminating the unknown joint accelerations through the tree. It combines
 each body's inertia with the inertias of its descendants, removes the
 motion allowed by a joint, and then makes a forward pass to recover the
 accelerations. ABA does not explicitly construct or invert the full joint
 mass matrix.
 
-\emph{CRBA} is short for the \emph{composite rigid-body algorithm}~\cite{walker1982,featherstone2008}. Unlike
-RNEA and ABA it takes only $\boldsymbol{q}$: it computes the joint-space mass matrix
-$\boldsymbol{M}(\boldsymbol{q})$ itself, rather than using it implicitly the way ABA does. It combines
+\emph{CRBA}, the \emph{composite rigid-body algorithm}~\cite{walker1982,featherstone2008},
+takes only $\boldsymbol{q}$ and computes the joint-space mass matrix
+$\boldsymbol{M}(\boldsymbol{q})$ explicitly rather than implicitly as in ABA. It combines
 each body's inertia with its descendants' into a composite inertia (a leaves-to-root
 pass with no elimination), then, for every body, carries that composite
 inertia's action on the joint's own motion directions up to the root one
 joint at a time, writing one row/column pair of $\boldsymbol{M}$ at every step.
 
-The word \emph{recursive} refers to the tree structure, not to a recursive
-function call requirement. The recursive formulation makes the cost of inverse
-dynamics linear in the number of bodies~\cite{luh1980,hollerbach1980}. A parent value is available before its children
-in a forward pass; a child contribution is available before its parent in a
-backward pass. Articulus stores bodies in topological order and implements
-these passes with predictable loops.
+Here \emph{recursive} refers to the tree-structured data dependencies rather
+than recursive function calls; this formulation yields inverse dynamics whose
+cost scales linearly with the number of bodies~\cite{luh1980,hollerbach1980}. In
+a forward pass, each parent is evaluated before its children; in a backward
+pass, child contributions are accumulated before their parent is processed.
+Storing bodies in topological order allows Articulus to execute both passes as
+simple sequential loops.
 
 \subsection{A one-joint mental model}
 

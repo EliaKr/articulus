@@ -10,9 +10,9 @@ All numerical thresholds are derived from the scalar type $T$:
   \item $\sqrt{\epsilon_T}$ controls small-angle and finite-difference scales;
   \item near-$\pi$ tests use a multiple of $\epsilon_T$.
 \end{itemize}
-This matters because a threshold chosen for double precision may erase useful
-float information, while a threshold chosen for float may unnecessarily
-discard double precision. Background on floating-point error analysis is in~\cite{goldberg1991,higham2002}.
+A threshold tuned for double precision can truncate valid single-precision
+values, whereas one tuned for single precision can needlessly sacrifice
+double-precision accuracy. Background on floating-point error analysis is in~\cite{goldberg1991,higham2002}.
 
 \code{math::constants<T>} holds them: \code{small\_angle\_squared} is $\sqrt{\epsilon_T}$ and is compared with $\theta^2$, and
 \code{near\_pi\_squared} is $32\,\epsilon_T$ and is compared with the squared sine. The series and identities they select

@@ -8,8 +8,8 @@ derivatives of forward dynamics, in closed form.
 \textbf{Picture.} Move one joint coordinate by $\varepsilon$. Everything below that joint is rigidly displaced, and
 Newton--Euler is \emph{equivariant} under rigid displacements, so almost all of the change is just ``the same
 force, rotated''. Only a few \emph{defect} terms (per coordinate, not per body) remain, and after projecting on the
-joint axes the rigid parts cancel exactly. What is left is a handful of small matrix--vector products per coordinate and one
-dot product per entry.
+joint axes the rigid parts cancel exactly. Only a handful of small matrix--vector products per coordinate and one
+dot product per entry remain.
 
 \textbf{Derived in.} The next section, in four steps (rigid perturbations, velocity and acceleration, body force,
 the cancellation), using the world-frame recursions and the two Jacobi identities derived here, and followed
@@ -43,7 +43,7 @@ structural (RNEA is affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$; equa
 so it is not recomputed through a second sensitivity recursion.
 
 \paragraph{What ``$\partial/\partial \boldsymbol{q}$'' means.}
-$\boldsymbol{q}$ lives on a manifold, so the derivative is taken with respect to the tangent
+Because $\boldsymbol{q}$ lies on a manifold, the derivative is taken with respect to the tangent
 coordinate. Articulus uses the right (body-local) trivialization
 (equation~\eqref{eq:right-integration}): column $k$ of $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ is
 \begin{equation}
@@ -83,12 +83,12 @@ $b(k)$ is a strict descendant of $b(j)$. Then
 which is the world-frame form of the RNEA recursions
 (equations~\eqref{eq:velocity-recursion}, \eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}); the second formula is the acceleration recursion with
-the bias term $\boldsymbol{\mathcal{C}}=\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_J$ unrolled, and the third says that the joint effort
-is the subtree force projected on the joint's column (the world-frame version of
+the bias term $\boldsymbol{\mathcal{C}}=\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_J$ unrolled, and the third expresses the joint effort
+as the subtree force projected onto the joint's column (the world-frame version of
 the backward pass).
 
 
-\subsection{Derivation aids: the world-frame recursions and two identities}
+\subsection{World-frame recursions and two spatial identities}
 \label{sec:derivation-aids}
 
 \begin{derivbox}{World-frame recursions (from the dictionary)}
@@ -132,9 +132,9 @@ $\hat{\boldsymbol{x}}=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}_x}&\
   =\widehat{\boldsymbol{x}\times \boldsymbol{y}},
 \end{equation}
 using $\skewmat{\boldsymbol{a}}\skewmat{b}-\skewmat{b}\skewmat{\boldsymbol{a}}=\skewmat{\boldsymbol{a}\times b}$ and $\boldsymbol{\omega}_x\times \boldsymbol{\mathcal{V}}_y-\boldsymbol{\omega}_y\times \boldsymbol{\mathcal{V}}_x=\boldsymbol{\omega}_x\times \boldsymbol{\mathcal{V}}_y+\boldsymbol{\mathcal{V}}_x\times\boldsymbol{\omega}_y$
-(the linear part of $\boldsymbol{x}\times \boldsymbol{y}$). So the spatial cross product is the matrix commutator, and the commutator satisfies
+(the linear part of $\boldsymbol{x}\times \boldsymbol{y}$). Thus the spatial cross product is the matrix commutator, which satisfies
 $[\hat{\boldsymbol{x}},[\hat{\boldsymbol{y}},\hat{\boldsymbol{z}}]]=[[\hat{\boldsymbol{x}},\hat{\boldsymbol{y}}],\hat{\boldsymbol{z}}]+[\hat{\boldsymbol{y}},[\hat{\boldsymbol{x}},\hat{\boldsymbol{z}}]]$ by associativity of matrix
-multiplication. That proves the motion identity.
+multiplication, establishing the motion identity.
 
 \textbf{Force version.} Write $\mathrm{ad}_x=[\boldsymbol{x}]_\times$ (a $6\times6$ matrix) so that the first identity reads
 $\mathrm{ad}_{x\times y}=\mathrm{ad}_x\mathrm{ad}_y-\mathrm{ad}_y\mathrm{ad}_x$. Transposing,

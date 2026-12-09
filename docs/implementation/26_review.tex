@@ -29,7 +29,7 @@
     promises a complete matrix.
   \item Do not read a frame cache after a target-only query unless the selected
     entry is the only one promised current.
-  \item Do not assume Minv has the same sparsity as M; sibling fill-in is real.
+  \item Do not assume Minv has the same sparsity as M; coupling between sibling branches introduces fill-in.
 \end{enumerate}
 
 \subsection{Numerical traps}

@@ -14,8 +14,9 @@ Section~\ref{sec:se3-differentiation}.
 and~\ref{sec:se3-derivation}), and the composition and residual rules,
 equations~\eqref{eq:compose-jvp} and~\eqref{eq:log-jvp}.
 
-\textbf{Remember.} Every tangent and cotangent of a configuration lives in the joint's body tangent, in the layout
-of $\boldsymbol{v}$ ($n_v$ entries), never in the $n_q$ stored coordinates.
+\textbf{Remember.} Configuration tangents and cotangents always lie in the
+joint body tangent space (with the $n_v$ layout of $\boldsymbol{v}$) rather than
+in the $n_q$ stored coordinates.
 \end{ataglance}
 
 \subsection{Conventions}
@@ -24,8 +25,9 @@ A configuration $\boldsymbol{q}$ is perturbed by the right increment of equation
 $\boldsymbol{q}'=\boldsymbol{q}\Exp(\delta \boldsymbol{q})$, joint by joint, with $\delta \boldsymbol{q}\in\R^{n_v}$. Euclidean coordinates (revolute, prismatic, screw
 and cylindrical joints, and the planar translation parts) and the angle of $\SO(2)$ are abelian: every adjoint and
 right Jacobian below is the identity for them, and the three operations are affine. The non-trivial blocks are those
-of $\SO(3)$ (spherical joints), $\SE(2)$ (planar joints) and $\SE(3)$ (free flyers). Fixed and mimic joints own no
-coordinates and contribute no block, as in the values. Model parameters do not enter.
+of $\SO(3)$ (spherical joints), $\SE(2)$ (planar joints) and $\SE(3)$ (free
+flyers). Fixed and mimic joints introduce no independent coordinates and
+contribute no blocks. Model parameters do not enter.
 
 Write, per joint, $\boldsymbol{\mathcal{X}}=\boldsymbol{v}\,dt$ for the increment of $\operatorname{integrate}$ and
 \begin{equation}
@@ -51,8 +53,8 @@ by equation~\eqref{eq:compose-jvp} and the definition of $\boldsymbol{J}_r$ (equ
   \label{eq:integrate-derivatives}
 \end{equation}
 The dense blocks are $\partial \boldsymbol{q}'/\partial \boldsymbol{q}=\operatorname{Ad}_{\Exp(\boldsymbol{\mathcal{X}})^{-1}}$ and $\partial \boldsymbol{q}'/\partial \boldsymbol{v}=dt\,\boldsymbol{J}_r(\boldsymbol{\mathcal{X}})$;
-for a Euclidean joint they are $\boldsymbol{I}$ and $dt\,\boldsymbol{I}$. These are the per-joint maps the semi-implicit step already uses for
-its own derivatives.
+for a Euclidean joint they are $\boldsymbol{I}$ and $dt\,\boldsymbol{I}$. The same
+per-joint maps appear in the derivatives of the semi-implicit integration step.
 
 \subsection{Difference}
 
@@ -70,15 +72,17 @@ The dense blocks are
   \frac{\partial \boldsymbol{v}}{\partial \boldsymbol{q}_0}=-\boldsymbol{J}_r(d)^{-1}\operatorname{Ad}_{\boldsymbol{E}^{-1}}=-\boldsymbol{J}_l(d)^{-1} .
   \label{eq:difference-jacobians}
 \end{equation}
-At $\boldsymbol{q}_0=\boldsymbol{q}_1$ both are $\pm \boldsymbol{I}$. Only $\boldsymbol{J}_r(d)^{-1}$ is applied, never inverted: its closed forms are those of
-equations~\eqref{eq:so3-jacobian-inverse} and~\eqref{eq:se3-log-jacobian}.
+At $\boldsymbol{q}_0=\boldsymbol{q}_1$ both reduce to $\pm \boldsymbol{I}$. Rather
+than inverting a matrix, $\boldsymbol{J}_r(d)^{-1}$ is applied directly via the
+closed forms of equations~\eqref{eq:so3-jacobian-inverse} and~\eqref{eq:se3-log-jacobian}.
 
 \begin{caveatbox}{the cut locus}
 $\log$ is discontinuous where the rotation angle of $\boldsymbol{E}$ reaches $\pi$ (for $\SO(2)$, $\SO(3)$ and the rotation parts of
 $\SE(2)$, $\SE(3)$): there $\boldsymbol{v}$ jumps from $\theta$ to $\theta-2\pi$ along the axis, and the derivatives above are those
 of the branch that was returned. Near the cut locus $\boldsymbol{J}_r(d)^{-1}$ stays bounded, but a finite difference that crosses
-it does not agree with any derivative. A cost $\norm{\operatorname{difference}(\boldsymbol{q}_0,\boldsymbol{q}_1)}^2$ is continuous across it,
-not differentiable at it.
+it does not agree with any derivative. The squared distance
+$\norm{\operatorname{difference}(\boldsymbol{q}_0,\boldsymbol{q}_1)}^2$ is continuous
+across the cut locus, though not differentiable on it.
 \end{caveatbox}
 
 \subsection{Interpolate}

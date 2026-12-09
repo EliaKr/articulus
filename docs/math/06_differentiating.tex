@@ -118,9 +118,8 @@ and~\eqref{eq:gram-schmidt-jvp} work entirely with $\boldsymbol{r}_1,\boldsymbol
 quaternion.
 
 \emph{VJP.} Given a cotangent $\bar{\boldsymbol{\mathcal{X}}}=(\bar{\boldsymbol{\omega}},\bar{\boldsymbol{\nu}})$, reverse each step of
-equations~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-jvp} in turn. The
-$\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta \boldsymbol{r}_1,\delta
-\boldsymbol{r}_2,\delta \boldsymbol{r}_3)$, so its adjoint reads the coefficients directly off the dot products:
+equations~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-jvp} in turn. The $\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta \boldsymbol{r}_1,\delta
+\boldsymbol{r}_2,\delta \boldsymbol{r}_3)$, so its adjoint follows directly from the dot products:
 \begin{equation}
   \bar{\boldsymbol{t}}=\boldsymbol{R}\bar{\boldsymbol{\nu}},
   \qquad
@@ -151,8 +150,8 @@ gives
   \bar{\boldsymbol{a}}=\frac{\boldsymbol{P}_1\bar{\boldsymbol{r}}_1}{\norm{\boldsymbol{a}}}.
   \label{eq:gram-schmidt-vjp-final}
 \end{equation}
-Every step above is a projection, a scaling, or a cross product -- no $3\times3$ or $9\times6$
-Jacobian is ever built, matching the matrix-free discipline of the rest of this section.
+Every step above consists solely of projections, scalings, and cross products,
+without forming $3\times3$ or $9\times6$ Jacobian matrices.
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
 must satisfy the adjoint identity $\bar{\boldsymbol{y}}\transpose(\boldsymbol{J}\boldsymbol{v})=(\boldsymbol{J}\transpose\bar{\boldsymbol{y}})\transpose\boldsymbol{v}$.
@@ -180,11 +179,11 @@ must satisfy the adjoint identity $\bar{\boldsymbol{y}}\transpose(\boldsymbol{J}
 #        $\bar{\boldsymbol{r}}_1 \leftarrow \bar{\omega}_3\boldsymbol{r}_2 - \bar{\omega}_2\boldsymbol{r}_3 - (\boldsymbol{r}_1\transpose\boldsymbol{b})\bar{\boldsymbol{c}} - (\boldsymbol{r}_1\transpose\bar{\boldsymbol{c}})\boldsymbol{b}$,   $\bar{\boldsymbol{a}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{r}}_1 / \|\boldsymbol{a}\|$
 \end{lstlisting}
 
-\paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}
-$\SO(3)$ and $\SE(2)$ have the identical family of functions above (the right Jacobian of
-$\Exp$ and of $\log$, the adjoint and its transpose, and the JVPs and VJPs of composition,
-inversion, and action), obtained by two different low-risk routes
-rather than by repeating the derivation twice more.
+\paragraph{Derivatives on $\SO(3)$ and $\SE(2)$.}
+Both $\SO(3)$ and $\SE(2)$ support the same family of differential operations
+(right Jacobians of $\Exp$ and $\log$, the adjoint and its transpose, and the
+JVPs and VJPs of composition, inversion, and action), obtained directly from
+the $\SE(3)$ results rather than via separate derivations.
 
 $\SO(3)$'s are a direct simplification of $\SE(3)$'s with every translation term dropped: its
 right-Jacobian action is simply $\boldsymbol{J}_r(\boldsymbol{\phi})\delta\boldsymbol{\phi}$ (equation~\eqref{eq:so3-jacobian-definition}'s
@@ -195,10 +194,10 @@ translation term in equation~\eqref{eq:adjoint} either).
 $\SE(2)$'s are computed by embedding the planar pose and tangent as the $z$-axis-rotation,
 zero-$z$-translation subgroup of $\SE(3)$ --- $(\theta,\boldsymbol{\rho})\mapsto\bigl(\Exp((0,0,\theta)),
 (\rho_x,\rho_y,0)\bigr)$ for the pose, and the analogous embedding for tangents --- and calling
-$\SE(3)$'s already-validated functions, rather than re-deriving $\SE(2)$'s own Jacobian
-coefficients from scratch. This is exact, not an approximation: for $\boldsymbol{\phi}=(0,0,\theta)$ and
-$\boldsymbol{\rho}=(\rho_x,\rho_y,0)$, $\SE(3)$'s own $\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$ (equation~\eqref{eq:se3-exp}) works out,
-restricted to the $xy$ plane, to exactly
+$\SE(3)$'s already-validated functions, rather than re-deriving $\SE(2)$ Jacobian coefficients independently. This
+embedding is exact: for $\boldsymbol{\phi}=(0,0,\theta)$ and
+$\boldsymbol{\rho}=(\rho_x,\rho_y,0)$, evaluating $\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$
+from equation~\eqref{eq:se3-exp} and restricting to the $xy$ plane yields
 \begin{equation}
   \boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}
   =\bigl((1-C\theta^2)\rho_x-B\theta\rho_y,\ B\theta\rho_x+(1-C\theta^2)\rho_y,\ 0\bigr),

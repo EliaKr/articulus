@@ -15,9 +15,9 @@ measurement justifies it.
 
 \subsection{The core and its contexts}
 
-The internal \code{algorithm/detail/core} templates contain the tree recursions once. They are parameterized by a
-context, a small collection of accessors for model data and scratch values rather than a virtual interface. The context
-types are internal and are not part of the user-facing API.
+The internal \code{algorithm/detail/core} templates define each tree recursion once. Each template is parameterized by an
+internal context supplying direct accessors for model data and scratch values without virtual dispatch; these context
+types are not part of the user-facing API.
 
 \begin{center}
 \small
@@ -41,9 +41,9 @@ offsets and device/packed loads\\
 \end{tabular}
 \end{center}
 
-The scalar context binds these accessors to ordinary $T$ values. The SIMD context binds them to
-$\operatorname{Pack}(T,W)$ values, so one core operation acts on $W$ independent robots. The CUDA context binds them
-to device arrays and one environment index, so one CUDA thread executes the recursion for one robot. The public backend
+Each backend binds these accessors to its own representation: ordinary $T$ values on scalar,
+$\operatorname{Pack}(T,W)$ values on SIMD (so one core operation acts on $W$ independent robots), and
+device arrays indexed by environment on CUDA (so one thread executes the recursion for one robot). The public backend
 wrappers remain responsible for validation, packing, memory movement, synchronization, and scheduling. A correction to a
 transform, joint recursion, or ABA update is therefore made in the core and exercised by the parity tests of all
 three backends.
@@ -83,8 +83,8 @@ and likewise $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ with $n
 the memory of one body-local \code{SpatialForce<T>} per body and robot. This is the
 \code{(batch, dims)} layout of NumPy arrays and framework tensors, so bindings use them in place.
 The internal workspaces keep their own layouts: SIMD packs hold one coordinate of $W$ robots per
-register, and CUDA scratch is environment-fastest; only a pack's or a thread's loads and stores see
-the caller's arrays.
+register, and CUDA scratch is environment-fastest. Only a pack's or a thread's boundary loads and stores
+access the caller's arrays.
 
 \subsection{Where backends differ on purpose}
 
@@ -95,5 +95,5 @@ the caller's arrays.
   robot's outputs. The observable policy is the same (Section~\ref{sec:guide-aba}).
   \item \textbf{Scratch.} The scalar backend keeps derivative, JVP, and VJP scratch in separate workspaces; SIMD and
   CUDA allocate equivalent scratch lazily inside their workspace or batch (Section~\ref{sec:guide-workspace}).
-  \item \textbf{Mimic joints.} CUDA uses separate kernels for mimic models, so a mimic-free model pays nothing for them.
+  \item \textbf{Mimic joints.} CUDA uses separate kernels for mimic models, so mimic-free models incur no mimic-handling overhead.
 \end{itemize}

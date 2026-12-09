@@ -2,11 +2,11 @@
 \label{sec:scope}
 
 This document explains how Articulus implements the algorithms derived in the companion
-\emph{Articulus: Mathematics and Algorithms}. It does not derive the algorithms: when it needs an equation, it
-cites it as ``Math.'' followed by the section or equation number there. The only derivations here concern things that are
-not algorithms, such as how merging fixed joints preserves the physics. It is written for the moment when a
-new algorithm, joint type, backend, or optimization is being added, so that a change preserves the
-meaning of every quantity.
+\emph{Articulus: Mathematics and Algorithms}. Equations from that companion are cited as ``Math.''
+followed by the section or equation number, while derivations here are limited to
+implementation-specific identities such as how merging fixed joints preserves the physics. The
+guide is intended as a reference when adding a new algorithm, joint type, backend, or
+optimization, so that every change preserves the meaning of each quantity.
 
 \begin{center}
 \small
@@ -26,8 +26,8 @@ this document & design, code paths, caches, hot paths, failure behavior\\
 \end{center}
 
 Section~\ref{sec:equations-to-code} maps every algorithm to its code. Part~\ref{part:algorithms} then
-treats the algorithms one at a time, each covering its contract, call path, caches, hot paths, failure
-behavior, tests, and traps where they have something specific to say.
+treats the algorithms one at a time, covering each algorithm's contract, call path, caches, hot paths,
+failure behavior, tests, and notable pitfalls.
 
 \subsection{Dependencies}
 

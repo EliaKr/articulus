@@ -24,7 +24,7 @@ $\boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ for forward dyn
   \boldsymbol{q}^+=\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t\,).
   \label{eq:learning-primal-step}
 \end{equation}
-The order matters: integration uses the \emph{updated} velocity. For a
+Crucially, configuration integration uses the \emph{updated} velocity $\boldsymbol{v}^+$. For a
 group-valued joint, $\boldsymbol{q}^+=\boldsymbol{q}\Exp(\Delta t\,\boldsymbol{v}^+)$; Euclidean joints use addition.
 A constrained forward-dynamics solve can replace $F$; the same
 composition applies whenever this is the step's specified primal map.
@@ -101,8 +101,8 @@ and grouping coefficients yields
   \label{eq:learning-step-vjp}
 \end{equation}
 These equations are exactly $\boldsymbol{S}_x\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$ and
-$\boldsymbol{S}_u\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. The two additions prevent the common
-mistake of retaining only the paths through acceleration.
+$\boldsymbol{S}_u\transpose(\bar{\boldsymbol{q}}^+,\bar{\boldsymbol{v}}^+)$. The two additions ensure that the direct
+state paths are retained alongside the paths through acceleration.
 
 \begin{workedexample}{A one-dimensional free particle}
 For mass $m>0$, $a=u/m$, $v^+=v+\Delta t\,u/m$ and $q^+=q+\Delta t\,v+(\Delta t)^2u/m$.
@@ -214,8 +214,8 @@ costs $O(T(N_b+n_v))$ per direction or loss pullback, excluding policy and
 loss evaluation. Mimic cluster sizes and constrained-solver work must be
 accounted for separately; contact count and conditioning affect the latter.
 
-Matrix-free derivatives remove dense transition matrices, not the need
-for the primal trajectory. A backward pass needs the states and controls
+Matrix-free derivatives eliminate dense transition matrices while still requiring
+the primal trajectory. A backward pass needs the states and controls
 at which each local derivative is evaluated. Storing these costs
 $O(T(n_q+n_v))$ state scalars per robot plus controls and any retained
 intermediates. Recomputing each step's dynamics trades work for storage;
@@ -223,8 +223,8 @@ checkpointing also trades repeated trajectory segments for fewer saved
 states. Both choices must reproduce the same primal trajectory.
 
 For a single VJP, the required local primal quantities may be retained or
-recomputed. Reusing a mass factorization within that evaluation does not
-mean factors for every time step are retained across an entire rollout.
+recomputed. Reusing a mass factorization within a single step's evaluation does not
+require storing factors for every time step across an entire rollout.
 No universal backward/forward timing ratio follows from the algebra.
 
 \subsection{Step and rollout pseudocode}
@@ -268,6 +268,6 @@ feedback dependence. Use the same initial state, fixed parameters,
 constraint set, and solver accuracy in every comparison.
 
 For long horizons, unstable dynamics and large products of transition
-derivatives can amplify roundoff and produce large gradients. A locally
-correct derivative does not imply that every long-horizon optimization
+derivatives can amplify roundoff and produce large gradients. Local derivative
+accuracy alone is not sufficient to ensure that a long-horizon optimization
 problem is well conditioned.

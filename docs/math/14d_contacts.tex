@@ -11,8 +11,9 @@ for point forces and wrenches at frames, each in its frame's axes, in world axes
 the world origin.
 
 \textbf{Picture.} A contact is an external wrench at a frame. Its force, given in the contact's coordinates, is moved
-to the frame, then to its body, and the dynamics take it as they take any body wrench. The residual is the
-acceleration of the contact frame in the contact's coordinates.
+to the frame, then to its body, and enters the dynamics as an ordinary body
+wrench. The residual is the acceleration of the contact frame in the contact's
+coordinates.
 
 \textbf{You need.} The spatial algebra (Section~\ref{sec:spatial}), RNEA (Section~\ref{sec:rnea}), and the Jacobians
 (Section~\ref{sec:jacobians}).
@@ -65,10 +66,10 @@ $\boldsymbol{J}_c$ stacks one block per contact: the rows of the frame's Jacobia
 coordinates. For a wrench contact these are all six rows: local ($\boldsymbol{J}_f$), world-aligned ($\boldsymbol{E}\transpose$ on both halves)
 or world ($\boldsymbol{J}_W=\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{J}_f$). For a point contact they are the three linear rows: the velocity of the frame origin in
 the frame's axes or in world axes. The coordinates of~\eqref{eq:contact-frame-wrench} are the duals of these rows,
-$\boldsymbol{\lambda}\transpose \boldsymbol{J}_c\boldsymbol{v}=\boldsymbol{\lambda}_f\transpose \boldsymbol{\mathcal{V}}_f$ with $\boldsymbol{\mathcal{V}}_f=\boldsymbol{J}_f\boldsymbol{v}$ the frame's local twist, so the contact wrenches do the work of
-$\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$, as equation~\eqref{eq:contact-dynamics} says.
+$\boldsymbol{\lambda}\transpose \boldsymbol{J}_c\boldsymbol{v}=\boldsymbol{\lambda}_f\transpose \boldsymbol{\mathcal{V}}_f$ with $\boldsymbol{\mathcal{V}}_f=\boldsymbol{J}_f\boldsymbol{v}$ the frame's local twist, so the contact wrenches perform the virtual work of
+$\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$, as in equation~\eqref{eq:contact-dynamics}.
 
-$\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ needs no Jacobian. With $\boldsymbol{\mathcal{F}}_i$ the contact wrenches of body $i$ and of its subtree,
+Evaluating $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ does not require forming $\boldsymbol{J}_c$. With $\boldsymbol{\mathcal{F}}_i$ the contact wrenches of body $i$ and of its subtree,
 \begin{align}
   \boldsymbol{\mathcal{F}}_i&=\sum_{c:\,b(c)=i}\Ad{{}^f\boldsymbol{T}_b}\transpose\boldsymbol{\lambda}_f+\sum_{j:\,\pi(j)=i}\Ad{{}^j\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_j ,\notag\\
   (\boldsymbol{J}_c\transpose\boldsymbol{\lambda})_k&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)} ,
@@ -97,10 +98,9 @@ Five of these are exactly $\frac{d}{dt}(\boldsymbol{J}_c\boldsymbol{v})=\boldsym
 $\boldsymbol{E}\transpose\boldsymbol{\nu}$, whose derivative is $\boldsymbol{E}\transpose(\dot{\boldsymbol{\nu}}+\boldsymbol{\omega}\times\boldsymbol{\nu})=\boldsymbol{E}\transpose \boldsymbol{c}$. The angular part is
 $\boldsymbol{E}\transpose\boldsymbol{\omega}$, with derivative $\boldsymbol{E}\transpose\dot{\boldsymbol{\omega}}$, and $\dot{\boldsymbol{\omega}}=\boldsymbol{\mathcal{A}}_{\mathrm{ang}}$. The world twist is
 $\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{\mathcal{V}}$, whose derivative $\Ad{{}^W\boldsymbol{T}_f}(\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{V}})$ is $\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{\mathcal{A}}$. The local twist's derivative is $\boldsymbol{\mathcal{A}}$. The exception
-is a point contact in its frame's axes: $\boldsymbol{r}=\boldsymbol{c}$ there is the classical acceleration, which differs from
-$\frac{d}{dt}\boldsymbol{\nu}=\boldsymbol{a}_{\mathrm{lin}}$ by $\boldsymbol{\omega}\times\boldsymbol{\nu}=\boldsymbol{\omega}\times(\boldsymbol{J}_c\boldsymbol{v})$. The two agree whenever the contact point is
-at rest, which is the constraint the residual expresses, and $\boldsymbol{c}$ is the acceleration that point contacts are usually
-written in.
+is a point contact in its local frame, where $\boldsymbol{r}=\boldsymbol{c}$ is the classical acceleration and differs from
+$\frac{d}{dt}\boldsymbol{\nu}=\boldsymbol{a}_{\mathrm{lin}}$ by $\boldsymbol{\omega}\times\boldsymbol{\nu}=\boldsymbol{\omega}\times(\boldsymbol{J}_c\boldsymbol{v})$. Both expressions coincide whenever the contact point is
+at rest---the constraint represented by the residual---and $\boldsymbol{c}$ is the standard acceleration used for point contacts.
 
 \subsection{Contact pseudocode}
 

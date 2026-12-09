@@ -5,7 +5,7 @@
 
 The public headers are intentionally thin. They establish preconditions,
 invalidate or allocate the appropriate caches, and translate user-facing
-arrays into a context. The mathematical recursion lives below that boundary:
+arrays into a context. The mathematical recursion runs below that boundary:
 
 \begin{center}
 \begin{tikzpicture}[
@@ -60,10 +60,9 @@ frame index $\boldsymbol{f}$ & model & fixed coordinate systems attached to bodi
 \end{tabular}
 \end{center}
 
-The model precomputes the offsets and the parent tangent offset. This is not
-just a convenience. In a hot loop, recovering a parent block by walking or
-recomputing a variable-length prefix would add branches and loads to every
-body. A body loop should be able to read
+The model precomputes the offsets and the parent tangent offset so that hot
+loops avoid walking or recomputing a variable-length prefix, which would add
+branches and loads to every body. A body loop should be able to read
 \code{velocity\_index(body)}, \code{joint\_dimension(body)},
 \code{parent\_v\_index(body)}, and \code{parent\_dimension(body)} directly.
 
@@ -105,5 +104,5 @@ workspace per concurrent operation.
 This rule is particularly important for batch backends. A \code{Batch} owns
 device or packed state, but a target query can invalidate or overwrite the
 selected cache entry. Downloading a result does not make a later algorithm
-call safe to overlap with the original call; synchronization belongs at the
+call safe to overlap with the original call. Synchronization belongs at the
 backend boundary.

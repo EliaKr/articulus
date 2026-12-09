@@ -22,8 +22,8 @@ quantities to the parent unchanged.
 For $d=1$, $\boldsymbol{D}$ is a scalar. The implementation computes one reciprocal and a
 rank-one reduction. For $d>1$, $\boldsymbol{D}$ is a small joint-space matrix, at most the
 dimension supported by the joint model, and the implementation factors it with
-Cholesky. A fixed joint has $d=0$ and simply folds its articulated quantities
-to the parent. These are three semantic cases, not three algorithms:
+Cholesky. A fixed joint has $d=0$ and folds its articulated quantities
+directly to the parent. All three are cases of one recursion:
 \begin{equation}
   \boldsymbol{D}^{-1}\boldsymbol{u}=\begin{cases}
     \boldsymbol{u}/\boldsymbol{D},&d=1,\\
@@ -32,9 +32,9 @@ to the parent. These are three semantic cases, not three algorithms:
   \end{cases}
 \end{equation}
 
-The scalar path matters disproportionately. Most ordinary robot joints are
-one-DoF, so replacing it with a general dynamic matrix object adds loops,
-temporary storage, and factorization overhead to nearly every body. The small
+Specializing the scalar path has a large performance impact because most robot
+joints are one-DoF; handling them through a general dynamic matrix would add
+loops, temporary storage, and factorization overhead to nearly every body. The small
 matrix path remains available for spherical and free joints.
 
 \subsection{Backward and forward passes}
@@ -57,10 +57,10 @@ for (int body = 0; body < context.body_count(); ++body) {
 }
 \end{lstlisting}
 
-The forward pass must use the factors saved by the backward pass. Refactoring
-$\boldsymbol{D}$ during the forward pass is mathematically harmless but defeats one of the
-main benefits of ABA. The fused derivative algorithm depends on this same
-fact: it consumes articulated inertias and factors already produced by ABA.
+The forward pass reuses the factors saved by the backward pass; re-factoring
+$\boldsymbol{D}$ during the forward pass would duplicate work without changing the
+result. The fused derivative algorithm likewise reuses the articulated
+inertias and factors already produced by ABA.
 
 
 \subsection{Failure semantics}
@@ -73,8 +73,8 @@ on every call, so it is compiled out by default like every other per-call check 
 off, the result for a non-positive-definite model is unspecified). When enabled the policy
 is the same on every backend:
 \emph{a failed robot's whole output is NaN, never stale or partly written, and it
-never affects another robot of a batch}. The mechanism differs because the backends
-differ in what they can do:
+never affects another robot of a batch}. Each backend implements this policy
+according to its execution model:
 
 \begin{center}
 \small

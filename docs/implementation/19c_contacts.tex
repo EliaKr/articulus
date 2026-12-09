@@ -63,14 +63,14 @@ The dense term (Math.~equation~\eqref{math:eq:contact-dense}) uses the world-fra
 the frame's local columns are the world columns \code{world\_subspace(k)} moved by the frame's transform from the world,
 over the ancestor columns of its body, and the entries add through \code{add\_dtau\_dq\_entry}, which maps a mimic
 column onto its source on the scalar backend. The SIMD and CUDA backends run mimic derivatives on the tree layout and
-project, so there the entries add plainly.
+project afterwards, so their entries are accumulated directly.
 
 \subsection{The contact functions}
 
 \code{contact\_jacobian\_transpose\_matvec} is the leaves-to-root reduction of the contact wrenches,
 $\boldsymbol{y}_k=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)}$ (\code{core/contact\_kinematics.hpp}). Its JVP carries the wrenches' tangents with the transport
 term $(\boldsymbol{\mathcal{S}}_i\delta \boldsymbol{q}_i)\times^*\boldsymbol{\mathcal{F}}_i$, and its VJP broadcasts $\bar{\boldsymbol{\mathcal{F}}}$ from the root with
-\code{add\_transport\_cotangent}, then reads $\bar{\boldsymbol{\lambda}}$ off $\bar{\boldsymbol{\mathcal{F}}}_b$ as the dynamics do.
+\code{add\_transport\_cotangent}, and then extracts $\bar{\boldsymbol{\lambda}}$ from $\bar{\boldsymbol{\mathcal{F}}}_b$ as in the dynamics.
 \code{contact\_jacobian} writes row $\boldsymbol{r}$ as $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{e}_r$: the body wrench of a unit force, reduced from the
 contact's body to the root, through the context's \code{add\_contact\_jacobian\_entry}, which places the entry in the
 backend's layout and a mimic column onto its source. It needs no frame Jacobian and no $6\times n_v$ scratch, and the
@@ -99,17 +99,17 @@ the world transforms. Each \code{\_pass}/\code{\_impl} takes an optional \code{C
   \item \code{upload\_contact\_force\_tangent} gives the JVPs' tangents;
   \item the VJPs write $\bar{\boldsymbol{\lambda}}$ to \code{contact\_force\_bar\_device()}.
 \end{itemize}
-The set's arrays live on the device as a \code{ContactSetView} inside the workspace view, with the per-body scratch and the world transforms, which attaching a
-set allocates. Only the kernels of the RNEA and ABA families and of \code{nonlinear\_effects} attach them to their
-context (\code{detail::attach\_contacts}); \code{inverse\_mass\_matvec}, gravity and the Coriolis products reuse those
-cores and must not see contacts. Mimic derivatives run on the tree batch, which gets the set once and the forces on
-every call (\code{copy\_contacts\_to}, beside \code{copy\_external\_forces\_to}). The contact functions are one kernel per
+The set's arrays reside on the device as a \code{ContactSetView} inside the workspace view, alongside the per-body scratch and world transforms allocated when a
+set is attached. Only kernels of the RNEA and ABA families and \code{nonlinear\_effects} attach contacts to their
+context (\code{detail::attach\_contacts}); \code{inverse\_mass\_matvec}, gravity, and the Coriolis products reuse those
+cores without attaching contacts. Mimic derivatives run on the tree batch, which receives the set once and copies the forces on
+each call (\code{copy\_contacts\_to}, alongside \code{copy\_external\_forces\_to}). Each contact function is implemented as one kernel per
 operation (\code{src/cuda/contacts.cu}).
 
 \paragraph{Python and torch.} \code{arti.ContactSet} wraps the C++ set; the dynamics take \code{contacts=} and
-\code{contact\_forces=}, and the VJPs return $\bar{\boldsymbol{\lambda}}$ last when contacts are given. \code{articulus.torch} runs
-contact calls on CUDA batches of their own, one per set, so the plain dynamics' cached batches never carry a set; a
-caller's own \code{workspace=} gets the set for the call only.
+\code{contact\_forces=}, and the VJPs return $\bar{\boldsymbol{\lambda}}$ last when contacts are given. \code{articulus.torch} executes
+contact calls on dedicated CUDA batches, one per set, keeping the cached plain-dynamics batches free of contacts; a
+caller-supplied \code{workspace=} attaches the set for the duration of the call only.
 
 \subsection{Verification}
 

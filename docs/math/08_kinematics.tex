@@ -2,17 +2,18 @@
 \label{sec:fk}
 
 \begin{ataglance}
-\textbf{Goal.} From the configuration $\boldsymbol{q}$ compute where every body and frame
-is (poses); from $(\boldsymbol{q},\boldsymbol{v})$ how each moves (spatial velocities); from $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ how
-its motion changes (spatial accelerations).
+\textbf{Goal.} Compute the poses of all bodies and frames from $\boldsymbol{q}$,
+their spatial velocities from $(\boldsymbol{q},\boldsymbol{v})$, and their spatial
+accelerations from $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$.
 
 \textbf{Picture.} Forward kinematics is a chain of coordinate changes. Every body
 inherits the motion of its parent, transported to its own origin and axes, and
-adds the motion of its own joint. Angular velocities simply accumulate (after
-rotating them into the same axes); linear velocities also pick up \emph{lever-arm}
-terms $\boldsymbol{\omega}\times \boldsymbol{r}$ because the child origin sits away from the parent origin.
-Accelerations follow the same pattern plus one extra term, $\boldsymbol{c}=\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{S}} \boldsymbol{v}$, that
-accounts for the fact that the axes themselves are turning.
+adds the motion of its own joint. Angular velocities accumulate directly once
+rotated into common axes, whereas linear velocities acquire \emph{lever-arm}
+terms $\boldsymbol{\omega}\times \boldsymbol{r}$ from the offset between parent
+and child origins. Spatial accelerations follow the same recursion with an
+additional velocity-product term $\boldsymbol{c}=\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{S}} \boldsymbol{v}$
+arising from the rotation of the moving frame.
 
 \textbf{You need.} The local transforms $\Ad{\boldsymbol{T}_i}$ of the previous section,
 the motion cross product $\times$ (equation~\eqref{eq:motion-cross}), and the
@@ -26,12 +27,6 @@ running example (Section~\ref{sec:running-example}).
   \item Frames are one fixed transform away from their body: ${}^{F}\!\boldsymbol{\mathcal{V}}_F=\Ad{{}^{F}\!\boldsymbol{T}_B}{}^{B}\!\boldsymbol{\mathcal{V}}_B$, same for $\boldsymbol{\mathcal{A}}$.
   \item Outputs come in three conventions, local, local-world-aligned, and world; only the last moves the reference point.
 \end{enumerate}
-
-\textbf{Typical mistakes.} Adding the velocities of parent and child without
-transforming; dropping $\boldsymbol{\mathcal{C}}_i$; reading the linear part of a spatial acceleration
-as the classical acceleration of the point (it is not; see
-Section~\ref{sec:fk-derivations}); requesting a world-\emph{axes} quantity when
-a world-\emph{origin} quantity is needed.
 \end{ataglance}
 
 \subsection{Local recursion}
@@ -88,8 +83,8 @@ The frame velocity is simply the fixed-transform action
   {}^{F}\!\boldsymbol{\mathcal{V}}_F=\Ad{{}^{F}\!\boldsymbol{T}_B}{}^{B}\!\boldsymbol{\mathcal{V}}_B.
   \label{eq:frame-velocity}
 \end{equation}
-This shift changes the linear velocity to the frame origin; it is not just a
-rotation of the six-vector.
+Because $\Ad{{}^{F}\!\boldsymbol{T}_B}$ shifts the reference point to the frame
+origin in addition to rotating the axes, the linear velocity changes accordingly.
 
 \subsection{Acceleration recursion}
 
@@ -109,192 +104,82 @@ The frame acceleration is
   {}^{F}\!\boldsymbol{\mathcal{A}}_F=\Ad{{}^{F}\!\boldsymbol{T}_B}{}^{B}\!\boldsymbol{\mathcal{A}}_B.
   \label{eq:frame-acceleration}
 \end{equation}
-The fixed spatial transform already contains the origin shift. This is why
-frame acceleration cannot be obtained by rotating body acceleration alone.
+Because the fixed spatial transform includes the origin shift, frame
+acceleration requires the full spatial transform rather than a pure rotation of
+the body acceleration.
 
-\subsection{Derivations of the kinematic recursions}
+\subsection{Transform rates and classical acceleration}
 \label{sec:fk-derivations}
 
-This subsection derives each of the recursions above from first principles, in
-small steps.
+The motion and force transforms $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}$ and
+$(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose$ were established in Sections~\ref{sec:spatial}
+and~\ref{sec:xup-derivation}. Three remaining identities justify the velocity, acceleration, and
+output-frame formulas above.
 
-\begin{derivbox}{Derivation A: the motion transform (parent to child)}
-\textbf{Goal.} Given a motion $\boldsymbol{\mathcal{V}}_P=(\boldsymbol{\omega},\boldsymbol{\nu})$ written about the origin of frame
-$P$ in $P$'s axes, find the same physical motion written about the origin of
-frame $C$ in $C$'s axes.
-
-\textbf{Step 1: the angular part.} Angular velocity is a property of the rigid
-body, not of a point, so only the axes change: ${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$.
-
-\textbf{Step 2: the linear part.} $\boldsymbol{v}$ is the velocity of the body-fixed point at
-$P$'s origin. Let $\boldsymbol{r}={}^{P}\!\boldsymbol{r}_C$ be the position of $\boldsymbol{C}$'s origin relative to $P$'s
-origin, in $P$ axes. For a rigid body the velocity of another body-fixed point
-differs by the lever-arm term (equation~\eqref{eq:point-velocity}):
+\paragraph{Velocity recursion.} Differentiating ${}^{W}\!\boldsymbol{T}_i = {}^{W}\!\boldsymbol{T}_{\pi}\boldsymbol{G}$
+with $\boldsymbol{G} = {}^{\pi}\!\boldsymbol{T}_i = \boldsymbol{P}\,\boldsymbol{T}_i(\boldsymbol{q}_i)$
+gives
 \begin{equation}
-  \boldsymbol{v}_{\text{at }C}=\boldsymbol{v}+\boldsymbol{\omega}\times \boldsymbol{r}=\boldsymbol{v}-\boldsymbol{r}\times\boldsymbol{\omega} .
+  {}^{W}\!\boldsymbol{T}_i^{-1}\,{}^{W}\!\dot{\boldsymbol{T}}_i
+  = \boldsymbol{G}^{-1}\bigl({}^{W}\!\boldsymbol{T}_{\pi}^{-1}\,{}^{W}\!\dot{\boldsymbol{T}}_{\pi}\bigr)\boldsymbol{G}
+    + \boldsymbol{T}_i^{-1}\dot{\boldsymbol{T}}_i,
 \end{equation}
+since the fixed placement $\boldsymbol{P}$ is constant. Identifying the first term via
+equation~\eqref{eq:p2-conjugation} and the second as $\hat{\boldsymbol{\mathcal{S}}}_i\boldsymbol{v}_i$
+(Section~\ref{sec:subspace-derivation}) yields equation~\eqref{eq:velocity-recursion}:
+${}^{i}\!\boldsymbol{\mathcal{V}}_i = \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,{}^{\pi}\!\boldsymbol{\mathcal{V}}_{\pi} + \boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$.
 
-\textbf{Step 3: re-express the axes.} Rotate the result into $C$'s axes:
-${}^{C}\!\boldsymbol{v}={}^{C}\!\boldsymbol{R}_P\,(\boldsymbol{v}-\boldsymbol{r}\times\boldsymbol{\omega})$. Collecting Steps 1 and 3 in block form
-gives equation~\eqref{eq:motion-transform}:
+\paragraph{Time derivative of the motion transform and acceleration recursion.}
+Writing $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\bigl[\begin{smallmatrix}\boldsymbol{E}&0\\-\boldsymbol{E}\skewmat{\boldsymbol{r}}&\boldsymbol{E}\end{smallmatrix}\bigr]$
+with $\boldsymbol{E}={}^{i}\!\boldsymbol{R}_{\pi}={}^{\pi}\!\boldsymbol{R}_i\transpose$ and
+$\boldsymbol{r}={}^{\pi}\!\boldsymbol{r}_i$, the relative joint twist
+$\boldsymbol{\mathcal{V}}_J=(\boldsymbol{\omega}_J,\boldsymbol{\nu}_J)=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$
+satisfies $\dot{\boldsymbol{E}}=-\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}$ and
+$\dot{\boldsymbol{r}}=\boldsymbol{E}\transpose\boldsymbol{\nu}_J$. Using
+$\boldsymbol{E}\skewmat{\boldsymbol{E}\transpose\boldsymbol{\nu}_J}=\skewmat{\boldsymbol{\nu}_J}\boldsymbol{E}$,
+differentiating block by block gives
 \begin{equation}
-  \twist{{}^{C}\!\boldsymbol{\omega}}{{}^{C}\!\boldsymbol{v}}
-  =\begin{bmatrix}{}^{C}\!\boldsymbol{R}_P&0\\-{}^{C}\!\boldsymbol{R}_P\skewmat{\boldsymbol{r}}&{}^{C}\!\boldsymbol{R}_P\end{bmatrix}
-   \twist{\boldsymbol{\omega}}{\boldsymbol{v}}.
-\end{equation}
-\end{derivbox}
-
-\begin{derivbox}{Derivation B: the force transform (child to parent)}
-\textbf{Idea.} A wrench $\boldsymbol{\mathcal{F}}=(\boldsymbol{n},\boldsymbol{f})$ acting on the body must do the same power on any
-motion, whichever frame we describe both in. With $\boldsymbol{\mathcal{V}}_C=\Ad{{}^{C}\!\boldsymbol{T}_P}\boldsymbol{\mathcal{V}}_P$ and
-$\boldsymbol{\mathcal{F}}_P$ the wrench in $P$ coordinates,
-\begin{equation}
-  \boldsymbol{\mathcal{F}}_C\transpose \boldsymbol{\mathcal{V}}_C=\boldsymbol{\mathcal{F}}_C\transpose(\Ad{{}^{C}\!\boldsymbol{T}_P}\boldsymbol{\mathcal{V}}_P)=\bigl((\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose \boldsymbol{\mathcal{F}}_C\bigr)\transpose \boldsymbol{\mathcal{V}}_P
-  \;\stackrel{!}{=}\;\boldsymbol{\mathcal{F}}_P\transpose \boldsymbol{\mathcal{V}}_P\quad\text{for every }\boldsymbol{\mathcal{V}}_P.
-\end{equation}
-Since this must hold for every $\boldsymbol{\mathcal{V}}_P$, ${}^{P}\!\boldsymbol{\mathcal{F}}=(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}$,
-which is equation~\eqref{eq:force-transform}. Explicitly, the force is only
-rotated, $\boldsymbol{f}_P=\boldsymbol{R}\transpose \boldsymbol{f}_C$ with $\boldsymbol{R}={}^{C}\!\boldsymbol{R}_P$, while the moment picks up the
-moment of that force about the new origin, $\boldsymbol{n}_P=\boldsymbol{R}\transpose \boldsymbol{n}_C+\boldsymbol{r}\times \boldsymbol{f}_P$: this
-is the familiar rule for moving a moment to a different reference point.
-\end{derivbox}
-
-\begin{derivbox}{Derivation C: the velocity recursion from poses}
-\textbf{Step 1: the definition.} The spatial velocity ${}^{i}\!\boldsymbol{\mathcal{V}}_i$ of body $i$ is
-the body-frame twist of its world pose $\boldsymbol{T}_i$: $\hat{\boldsymbol{\mathcal{V}}}_i=\boldsymbol{T}_i^{-1}\dot{\boldsymbol{T}}_i$
-(equation~\eqref{eq:p2-body-twist}).
-
-\textbf{Step 2: differentiate the pose recursion.} With world pose $\boldsymbol{G}_i={}^{W}\boldsymbol{T}_i$, the recursion is $\boldsymbol{G}_i=\boldsymbol{G}_{\pi}\boldsymbol{G}$ and
-$\boldsymbol{G}={}^{\pi}\!\boldsymbol{T}_i=\boldsymbol{P}\,\boldsymbol{T}_i(\boldsymbol{q}_i)$ from equation~\eqref{eq:fk-pose-recursion},
-\begin{equation}
-  \dot{\boldsymbol{G}}_i=\dot{\boldsymbol{G}}_{\pi}\boldsymbol{G}+\boldsymbol{G}_{\pi}\dot{\boldsymbol{G}} .
-\end{equation}
-
-\textbf{Step 3: form $\boldsymbol{G}_i^{-1}\dot{\boldsymbol{G}}_i$.} Using $\boldsymbol{G}_i^{-1}=\boldsymbol{G}^{-1}\boldsymbol{G}_{\pi}^{-1}$,
-\begin{equation}
-  \boldsymbol{G}_i^{-1}\dot{\boldsymbol{G}}_i
-  =\boldsymbol{G}^{-1}\bigl(\boldsymbol{G}_{\pi}^{-1}\dot{\boldsymbol{G}}_{\pi}\bigr)\boldsymbol{G}+\boldsymbol{G}^{-1}\dot{\boldsymbol{G}}
-  =\boldsymbol{G}^{-1}\hat{\boldsymbol{\mathcal{V}}}_{\pi}\boldsymbol{G}+\boldsymbol{G}^{-1}\dot{\boldsymbol{G}} .
-\end{equation}
-
-\textbf{Step 4: identify the two terms.} By equation~\eqref{eq:p2-conjugation},
-$\boldsymbol{G}^{-1}\hat{\boldsymbol{\mathcal{V}}}_{\pi}\boldsymbol{G}$ is the hat of $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}$: the parent motion re-expressed in
-the child frame. The fixed placement $\boldsymbol{P}$ does not change in time, so
-$\boldsymbol{G}^{-1}\dot{\boldsymbol{G}}=\boldsymbol{T}_{J}^{-1}\dot{\boldsymbol{T}_{J}}$, which is the body twist of the joint pose, $\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$
-(Section~\ref{sec:subspace-derivation}). Taking the vee of both sides,
-\begin{equation}
-  {}^{i}\!\boldsymbol{\mathcal{V}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,{}^{\pi}\!\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i ,
-\end{equation}
-which is equation~\eqref{eq:velocity-recursion}. For the root, $\boldsymbol{G}_0$ is constant
-so $\boldsymbol{\mathcal{V}}_0=0$.
-\end{derivbox}
-
-\begin{derivbox}{Derivation D: derivative of the motion transform}
-\textbf{Claim.} If frame $i$ moves relative to frame $\pi$ with relative spatial
-velocity $\boldsymbol{\mathcal{V}}_J=(\boldsymbol{\omega}_J,\boldsymbol{v}_J)$ (expressed in frame $i$), then
-\begin{equation}
-  \frac{d}{dt}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=-[\boldsymbol{\mathcal{V}}_J]_\times\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}},
+  \frac{d}{dt}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}} = -[\boldsymbol{\mathcal{V}}_J]_\times\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}},
   \qquad
-  [\boldsymbol{\mathcal{V}}_J]_\times=\begin{bmatrix}\skewmat{\boldsymbol{\omega}_J}&0\\{}\skewmat{\boldsymbol{v}_J}&\skewmat{\boldsymbol{\omega}_J}\end{bmatrix}.
+  [\boldsymbol{\mathcal{V}}_J]_\times = \begin{bmatrix}\skewmat{\boldsymbol{\omega}_J}&0\\\skewmat{\boldsymbol{\nu}_J}&\skewmat{\boldsymbol{\omega}_J}\end{bmatrix}.
   \label{eq:p2-xdot}
 \end{equation}
-
-\textbf{Step 1: what changes.} Write $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\bigl[\begin{smallmatrix}\boldsymbol{E}&0\\-\boldsymbol{E}\skewmat{\boldsymbol{r}}&\boldsymbol{E}\end{smallmatrix}\bigr]$
-with $\boldsymbol{E}={}^{i}\!\boldsymbol{R}_{\pi}$ and $\boldsymbol{r}={}^{\pi}\!\boldsymbol{r}_i$. By equation~\eqref{eq:p2-body-twist}
-applied to the pose of $i$ relative to $\pi$: ${}^{\pi}\!\dot{\boldsymbol{R}}_i={}^{\pi}\!\boldsymbol{R}_i\skewmat{\boldsymbol{\omega}_J}$
-and $\dot{\boldsymbol{r}}={}^{\pi}\!\boldsymbol{R}_i\boldsymbol{v}_J$.
-
-\textbf{Step 2: derivative of $\boldsymbol{E}$.} Since $\boldsymbol{E}={}^{\pi}\!\boldsymbol{R}_i\transpose$,
-$\dot{\boldsymbol{E}}=\bigl({}^{\pi}\!\boldsymbol{R}_i\skewmat{\boldsymbol{\omega}_J}\bigr)\transpose
-=\skewmat{\boldsymbol{\omega}_J}\transpose \boldsymbol{E}=-\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}$.
-
-\textbf{Step 3: derivative of the lower-left block.}
+Differentiating $\boldsymbol{\mathcal{V}}_i = \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$
+with constant $\boldsymbol{\mathcal{S}}_i$ ($\dot{\boldsymbol{\mathcal{S}}}_i=0$) and applying~\eqref{eq:p2-xdot}
+gives
 \begin{equation}
-  \frac{d}{dt}(-\boldsymbol{E}\skewmat{\boldsymbol{r}})=-\dot{\boldsymbol{E}}\skewmat{\boldsymbol{r}}-\boldsymbol{E}\skewmat{\dot{\boldsymbol{r}}}
-  =\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}\skewmat{\boldsymbol{r}}-\boldsymbol{E}\skewmat{\boldsymbol{E}\transpose \boldsymbol{v}_J}.
+  \boldsymbol{\mathcal{A}}_i
+  = \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}
+    + \boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i
+    - (\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi})
+  = \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}
+    + \boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i
+    + \boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i),
 \end{equation}
-For a rotation $\boldsymbol{E}$ and any vector $\boldsymbol{w}$, $\boldsymbol{E}\skewmat{\boldsymbol{w}}\boldsymbol{E}\transpose=\skewmat{\boldsymbol{E}\boldsymbol{w}}$;
-with $\boldsymbol{w}=\boldsymbol{E}\transpose \boldsymbol{v}_J$ this gives $\boldsymbol{E}\skewmat{\boldsymbol{E}\transpose \boldsymbol{v}_J}=\skewmat{\boldsymbol{v}_J}\boldsymbol{E}$, so
-the lower-left block of $\dot{\Ad{\boldsymbol{T}}}$ is $\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}\skewmat{\boldsymbol{r}}-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}$.
+where the last equality uses antisymmetry and $(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)=0$,
+recovering equation~\eqref{eq:acceleration-recursion}. For a rigidly attached frame $F$ on body $B$,
+$\Ad{{}^{F}\!\boldsymbol{T}_B}$ is constant, so ${}^{F}\!\boldsymbol{\mathcal{A}}_F = \Ad{{}^{F}\!\boldsymbol{T}_B}\,{}^{B}\!\boldsymbol{\mathcal{A}}_B$
+with no Coriolis term.
 
-\textbf{Step 4: compare.} The lower-left block of $-[\boldsymbol{\mathcal{V}}_J]_\times\Ad{\boldsymbol{T}}$ is
-$-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}-\skewmat{\boldsymbol{\omega}_J}(-\boldsymbol{E}\skewmat{\boldsymbol{r}})=-\skewmat{\boldsymbol{v}_J}\boldsymbol{E}+\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}\skewmat{\boldsymbol{r}}$,
-identical to Step 3. The two diagonal blocks are $-\skewmat{\boldsymbol{\omega}_J}\boldsymbol{E}=\dot{\boldsymbol{E}}$,
-and the upper-right block is zero on both sides. $\square$
-\end{derivbox}
-
-\begin{derivbox}{Derivation E: the acceleration recursion}
-\textbf{Definition.} The \emph{spatial acceleration} is the time derivative of the
-coordinate vector of the spatial velocity in the moving frame,
-${}^{i}\!\boldsymbol{\mathcal{A}}_i:=\frac{d}{dt}\,{}^{i}\!\boldsymbol{\mathcal{V}}_i$. (This is not the classical acceleration;
-see the remark below.)
-
-\textbf{Step 1: differentiate the velocity recursion.} From
-$\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}} \boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ with $\Ad{\boldsymbol{T}}=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}$,
+\paragraph{Spatial versus classical acceleration and world conversions.}
+In a rotating frame with angular velocity $\boldsymbol{\omega}$, the inertial time derivative of a
+body-expressed vector $\boldsymbol{w}$ is $\dot{\boldsymbol{w}}+\boldsymbol{\omega}\times\boldsymbol{w}$.
+Applying this to the linear velocity $\boldsymbol{\nu}$ relates the classical acceleration of the
+body origin to the linear part $\boldsymbol{a}_{\mathrm{lin}}=\dot{\boldsymbol{\nu}}$ of the spatial
+acceleration:
 \begin{equation}
-  \boldsymbol{\mathcal{A}}_i=\dot{\Ad{\boldsymbol{T}}}\boldsymbol{\mathcal{V}}_{\pi}+\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i+\dot{\boldsymbol{\mathcal{S}}}_i\boldsymbol{v}_i .
+  \boldsymbol{a}_{\mathrm{cl}} = \boldsymbol{a}_{\mathrm{lin}} + \boldsymbol{\omega}\times\boldsymbol{\nu}.
 \end{equation}
-
-\textbf{Step 2: two terms vanish or simplify.} $\boldsymbol{\mathcal{S}}_i$ is constant in frame $i$
-(Section~\ref{sec:subspace-derivation}), so $\dot{\boldsymbol{\mathcal{S}}}_i=0$. For the first term use
-Derivation~D with $\boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$: $\dot{\Ad{\boldsymbol{T}}}\boldsymbol{\mathcal{V}}_{\pi}=-(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi})$.
-
-\textbf{Step 3: use antisymmetry.} The motion cross product is antisymmetric,
-$\boldsymbol{a}\times b=-b\times \boldsymbol{a}$, so $-(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi})=(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi})\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)$.
-Since also $(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)=0$, we may add it to complete
-$\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i=\boldsymbol{\mathcal{V}}_i$:
+Finally, applying~\eqref{eq:p2-xdot} to $\Ad{{}^{W}\!\boldsymbol{T}_i}=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}$
+gives $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_i}=\Ad{{}^{W}\!\boldsymbol{T}_i}[\boldsymbol{\mathcal{V}}_i]_\times$,
+and therefore
 \begin{equation}
-  (\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi})\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)=(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)=\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)=\boldsymbol{\mathcal{C}}_i .
+  \frac{d}{dt}\bigl(\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i\bigr)
+  = \Ad{{}^{W}\!\boldsymbol{T}_i}\bigl(\boldsymbol{\mathcal{V}}_i\times\boldsymbol{\mathcal{V}}_i + \boldsymbol{\mathcal{A}}_i\bigr)
+  = \Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i,
 \end{equation}
-
-\textbf{Step 4: result.}
-\begin{equation}
-  {}^{i}\!\boldsymbol{\mathcal{A}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,{}^{\pi}\!\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i+{}^{i}\!\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i,
-\end{equation}
-which is equation~\eqref{eq:acceleration-recursion}. The last term, $\boldsymbol{\mathcal{C}}_i$,
-exists because the axes of frame $i$ rotate relative to those of $\pi$: a constant
-vector in $\pi$ has time-varying coordinates in $i$.
-\end{derivbox}
-
-\begin{derivbox}{Derivation F: spatial versus classical acceleration, and why world conversions apply to $A$}
-\textbf{A lemma on rotating frames.} If a vector has body-frame components $\boldsymbol{w}(t)$
-and the body frame rotates with angular velocity $\boldsymbol{\omega}$ (body axes), then its
-components in a fixed frame are $\boldsymbol{R}\boldsymbol{w}$, and
-$\frac{d}{dt}(\boldsymbol{R}\boldsymbol{w})=\dot{\boldsymbol{R}}\boldsymbol{w}+\boldsymbol{R}\dot{\boldsymbol{w}}=\boldsymbol{R}(\skewmat{\boldsymbol{\omega}}\boldsymbol{w}+\dot{\boldsymbol{w}})$, because
-$\boldsymbol{R}\transpose\dot{\boldsymbol{R}}=\skewmat{\boldsymbol{\omega}}$. Thus the derivative \emph{as seen from an
-inertial frame} of a vector with body components $\boldsymbol{w}$ has body components
-$\dot{\boldsymbol{w}}+\boldsymbol{\omega}\times \boldsymbol{w}$.
-
-\textbf{Classical acceleration.} The classical acceleration of the point at the
-body origin is the inertial derivative of its velocity. The velocity has body
-components $\boldsymbol{v}$, so by the lemma the classical acceleration has body components
-$\boldsymbol{a}_{\mathrm{cl}}=\dot{\boldsymbol{v}}+\boldsymbol{\omega}\times \boldsymbol{v}$. The linear part of the spatial
-acceleration is only $\dot{\boldsymbol{v}}$. Hence
-\begin{equation}
-  \boldsymbol{a}_{\mathrm{cl}}=\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\omega}\times \boldsymbol{\nu} .
-\end{equation}
-
-\textbf{World conversions.} Let $\Ad{{}^{W}\!\boldsymbol{T}_i}$ map body-$i$ motion into the world
-frame. Since $\frac{d}{dt}(\Ad{\boldsymbol{T}}^{-1})=-\Ad{\boldsymbol{T}}^{-1}\dot{\Ad{\boldsymbol{T}}}\Ad{\boldsymbol{T}}^{-1}$, Derivation~D applied to
-$\Ad{{}^{i}\!\boldsymbol{T}_W}$ gives $\frac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_i}=\Ad{{}^{W}\!\boldsymbol{T}_i}[\boldsymbol{\mathcal{V}}_i]_\times$. Then
-\begin{equation}
-  \frac{d}{dt}\bigl(\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i\bigr)=\Ad{{}^{W}\!\boldsymbol{T}_i}\bigl(\boldsymbol{\mathcal{V}}_i\times \boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{A}}_i\bigr)=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i,
-\end{equation}
-because $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{V}}=0$. So the time derivative of the world-frame spatial velocity
-is obtained from the body-frame spatial acceleration by the \emph{same} motion
-transform as a velocity. That is why the conversions of the next subsection
-(rotate, and for world also shift the reference point) apply verbatim to
-accelerations.
-\end{derivbox}
-
-\begin{derivbox}{Derivation G: frame velocities and accelerations}
-A registered frame $F$ is rigidly fixed to body $B$ by a constant transform
-$\Ad{{}^{F}\!\boldsymbol{T}_B}$. Constant means its time derivative is zero, so differentiating
-${}^{F}\!\boldsymbol{\mathcal{V}}_F=\Ad{{}^{F}\!\boldsymbol{T}_B}{}^{B}\!\boldsymbol{\mathcal{V}}_B$ gives ${}^{F}\!\boldsymbol{\mathcal{A}}_F=\Ad{{}^{F}\!\boldsymbol{T}_B}{}^{B}\!\boldsymbol{\mathcal{A}}_B$ with no
-extra term. Note that $\Ad{{}^{F}\!\boldsymbol{T}_B}$ includes the lever-arm block
-$-\boldsymbol{E}\skewmat{\boldsymbol{r}}$: a frame away from the body origin has a different linear
-velocity and acceleration even though it shares the angular part.
-\end{derivbox}
+because $\boldsymbol{\mathcal{V}}_i\times\boldsymbol{\mathcal{V}}_i=0$. Thus body-frame spatial
+accelerations transform to world coordinates by the exact same motion transform as spatial velocities.
 
 \subsection{Local, local-world-aligned, and world outputs}
 
@@ -305,8 +190,8 @@ For a target with world rotation $ {}^{W}\!\boldsymbol{R}_T$, a local-world-alig
   =\twist{{}^{W}\!\boldsymbol{R}_T\,{}^{T}\!\boldsymbol{\omega}_T}{{}^{W}\!\boldsymbol{R}_T\,{}^{T}\!\boldsymbol{\nu}_T}.
   \label{eq:world-motion-output}
 \end{equation}
-The origin remains the target origin. the world convention instead moves
-the motion to the world origin. With $ {}^{W}\!t_T$ the target origin in
+The reference point remains the target origin. The world convention instead
+shifts the reference point to the world origin. With $ {}^{W}\!t_T$ the target origin in
 world coordinates, this adds a lever-arm term:
 \begin{equation}
   {}^{W}\!\boldsymbol{\mathcal{V}}_T^{\mathrm{origin}}
@@ -316,12 +201,11 @@ world coordinates, this adds a lever-arm term:
 \end{equation}
 The linear part is the velocity (or acceleration) of the target-fixed point that
 currently coincides with the world origin. The same formula applies to spatial
-accelerations because they transform as motion vectors. The three conventions
-correspond to the reference frames LOCAL, LOCAL\_WORLD\_ALIGNED, and WORLD of
-Pinocchio~\cite{carpentier2019,pinocchio}.
+accelerations because they transform as motion vectors. The three conventions correspond to the reference frames LOCAL, LOCAL\_WORLD\_ALIGNED, and WORLD of
+the Pinocchio library~\cite{carpentier2019,pinocchio}.
 
 
-\paragraph{Derivation of the three output conventions.} Let ${}^{W}\!\boldsymbol{R}_T$ and
+\paragraph{The three output conventions.} Let ${}^{W}\!\boldsymbol{R}_T$ and
 ${}^{W}\!t_T$ be the world pose of the target, and let
 $(\boldsymbol{\omega},\boldsymbol{\nu})$ be its local spatial motion (about the target origin, in target axes).
 \begin{enumerate}[leftmargin=2em]

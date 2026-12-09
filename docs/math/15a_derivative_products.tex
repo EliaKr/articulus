@@ -2,9 +2,9 @@
 \label{sec:derivative-products}
 
 The derivative of a robot algorithm is a linear map between perturbations.
-Its matrix representation is one way to use that map; propagating a direction
-or pulling back a loss differential are two others. This section fixes the
-meaning of those operations before deriving their tree recursions.
+Materializing its Jacobian matrix is one way to apply that map; propagating a
+tangent direction forward or pulling a loss differential backward are two others.
+This section defines those operations before deriving their tree recursions.
 
 \subsection{The differential and its coordinate convention}
 
@@ -23,9 +23,9 @@ For a group-valued output $Y$, its tangent is defined by
 $F(\boldsymbol{x}\oplus\varepsilon\delta \boldsymbol{x})=Y\Exp(\varepsilon\delta \boldsymbol{y})+O(\varepsilon^2)$;
 subtracting quaternion coefficients would define a different map.
 
-The output acceleration and velocity coordinates of the dynamics are the
-components returned in the joint tangent layout. Their variations are
-ordinary variations of those components. This convention determines the
+The velocity and acceleration outputs of the dynamics are represented as
+component vectors in the joint tangent layout, so their variations are
+ordinary Euclidean variations of those components. This convention fixes the
 meaning of every partial derivative used below.
 
 \subsection{One direction: the JVP}
@@ -37,14 +37,13 @@ $\delta \boldsymbol{y}=\boldsymbol{J}_F\delta \boldsymbol{x}$. For a composition
   \delta \boldsymbol{z}=\boldsymbol{J}_G\delta \boldsymbol{x},\qquad \delta \boldsymbol{y}=\boldsymbol{J}_H\delta \boldsymbol{z}.
   \label{eq:product-forward-chain}
 \end{equation}
-The direction travels in the same dependency order as the primal values.
-It is not necessary to construct either matrix in this equation: apply the
-local differentials as each intermediate value is computed.
+The tangent direction propagates in the same dependency order as the primal values.
+Neither matrix in this equation needs to be constructed: each local differential
+is applied as its intermediate value is computed.
 
 For example, $\boldsymbol{y}=\boldsymbol{A}(\boldsymbol{x})\boldsymbol{b}(\boldsymbol{x})$ has
-$\delta \boldsymbol{y}=(\delta \boldsymbol{A})\boldsymbol{b}+\boldsymbol{A}\delta \boldsymbol{b}$. The symbol $\delta \boldsymbol{A}$ can itself be a
-structured operation, such as the differential of a spatial transform.
-It does not imply that a three-index derivative of $\boldsymbol{A}$ has been stored.
+$\delta \boldsymbol{y}=(\delta \boldsymbol{A})\boldsymbol{b}+\boldsymbol{A}\delta \boldsymbol{b}$. The symbol $\delta \boldsymbol{A}$ can itself be a structured operator, such as the differential of a spatial transform,
+without storing a three-index derivative tensor of $\boldsymbol{A}$.
 
 \subsection{One loss differential: the VJP}
 
@@ -115,8 +114,8 @@ have $O(N_b)$ work and $O(N_b)$ intermediate storage. A full dense derivative
 has $O(n_v^2)$ output entries even if its construction exploits the tree.
 An individual JVP or VJP removes the need to construct and store that output.
 For a dense $r\times n_v$ quantity such as a Jacobian or a momentum map,
-the primal output and its cotangent still have their stated matrix size.
-Avoiding its derivative tensor does not remove the primal output.
+the primal output and its cotangent still have size $r\times n_v$:
+bypassing the derivative tensor still leaves the primal matrix to be stored and passed.
 
 There is no hardware-independent number of directions at which dense
 derivatives become preferable. Compare preparation plus $k$ product calls
@@ -126,9 +125,9 @@ pulls one output cotangent back to every input. Their usefulness depends on
 the quantities needed by the surrounding computation.
 
 Analytical first derivatives of a Jacobian or a time-varying momentum map
-can involve second derivatives of a more elementary pose or momentum
-function. This does not imply that the library supports differentiating
-its derivative operators again to arbitrary order.
+can involve second derivatives of an underlying pose or momentum
+function, but the library is limited to these fixed first-order operators
+rather than arbitrary higher-order differentiation.
 
 \subsection{Three complementary correctness checks}
 

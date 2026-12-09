@@ -32,11 +32,11 @@ body/frame $\dot{\boldsymbol{J}}$ in the three conventions\\
 \bottomrule
 \end{tabular}
 \end{center}
-The generic $\dot{\boldsymbol{J}}$ needs only the Jacobian context plus one accessor, \code{velocity(body)}; that is the
-\code{JacobianDerivativeContext}. The COM code adds the link \code{mass} and \code{center}, the cached
-\code{acceleration}, the subtree scratch and the $3\times n_v$ output hooks; that is the
-\code{CenterOfMassContext}, derived from the former. Each backend supplies both: the scalar ones sit over the
-\code{Workspace}, the SIMD ones over a pack's block, and the CUDA ones over each thread's block of the robot-major device arrays.
+The generic $\dot{\boldsymbol{J}}$ needs only the Jacobian context plus one accessor, \code{velocity(body)}, forming
+\code{JacobianDerivativeContext}. The COM code extends it into \code{CenterOfMassContext} by adding link
+\code{mass} and \code{center}, cached \code{acceleration}, subtree scratch, and $3\times n_v$ output hooks. Each
+backend supplies both contexts: scalar wraps \code{Workspace}, SIMD wraps a pack's block, and CUDA wraps each
+thread's slice of the robot-major device arrays.
 The scratch is three per-body arrays (subtree mass, subtree moment and its rate); nothing is allocated per call.
 
 \subsection{Pseudocode}
@@ -92,11 +92,13 @@ derivative additionally needs the body velocities (a workspace holding only pose
 world velocities are read from the velocity cache). A valid joint-Jacobian cache (\code{compute\_jacobians}) is
 reused by every algorithm here. \code{compute\_jacobians\_time\_derivative} adds a second per-joint cache with the
 column rates $\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$ (same layout as the Jacobian cache), built after the
-Jacobian cache; the core reads it when the context reports that it is valid
-and otherwise computes the cross product from the world velocity of the body, which is then not even formed when the
-cache is used. Both caches are invalidated together by every recomputation of
-the poses, velocities or accelerations. The rates are built from the velocities of the workspace, so a stale cache would
-silently return the rates of the previous velocities, which is why the tests recompute the velocities and compare. The COM position, velocity and acceleration always take the state and recompute the
+Jacobian cache; when the cache is valid, the core reads it directly and skips
+forming the body's world velocity, otherwise computing the cross product from
+that velocity. Both caches are invalidated together by every recomputation of
+the poses, velocities, or accelerations. Because the rates depend on the cached
+velocities, a stale cache would silently return rates for the previous
+velocities; the tests verify invalidation by recomputing the velocities and
+comparing. The COM position, velocity, and acceleration always take the state and recompute the
 kinematics (there is no cached-state variant). None of the passes caches its own result on the scalar and SIMD
 backends: the outputs are the caller's buffers.
 
@@ -112,13 +114,12 @@ accelerations only when the batch does not already hold them.
   \item \textbf{Total mass.} Sum the own masses in the initialization loop. Adding the accumulated subtree masses
   while walking the backward pass counts every body once per ancestor (it made $\boldsymbol{J}_{\mathrm{com}}$ too small by the
   depth factor and was caught by the first hand-checked test).
-  \item \textbf{Which velocity.} The local velocity at the target origin is \emph{not} the world-origin velocity
-  rotated to the target axes; use the transform of the world-origin velocity (Math.~equation~\eqref{math:eq:local-rate}), not a
-  rotation of its linear part.
+  \item \textbf{Which velocity.} The local velocity at the target origin is obtained by transforming the world-origin
+  velocity (Math.~equation~\eqref{math:eq:local-rate}), not merely rotating its linear part into the target axes.
   \item \textbf{Fixed bodies at the universe.} A body welded to the universe by fixed joints counts as mass here;
   merge fixed joints when comparing against a library that lumps it into the universe.
-  \item \textbf{Validation.} The \code{Model} overloads must check the workspace, the \code{ModelView} ones cannot;
-  a null optional output is an error at the level requested, not a request to skip it.
+  \item \textbf{Validation.} The \code{Model} overloads validate the workspace, whereas the \code{ModelView} overloads
+  cannot. Passing a null pointer for an output requested by the call is treated as an error rather than a request to skip it.
 \end{itemize}
 
 \subsection{Derivatives in the configuration}

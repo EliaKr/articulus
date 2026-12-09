@@ -14,7 +14,7 @@ target query leaves unrelated cache entries \emph{unavailable}, not stale.
 
 \subsection{The workspace and its companions}
 
-The workspace is reusable scratch, not a second model and not a persistent
+The workspace holds reusable scratch rather than model metadata or persistent
 simulation state. On the scalar backend, \code{Workspace} is the main object and three
 companions hold what most callers never need: \code{DerivativeWorkspace} for the analytical
 derivatives, \code{JvpWorkspace} for tangents and \code{VjpWorkspace} for cotangents. The SIMD
@@ -46,7 +46,7 @@ entries unavailable.
 
 \subsection{Validity rules}
 
-The useful mental model is a dependency graph, not a collection of booleans:
+Cache validity is best understood as a dependency graph:
 
 \begin{center}
 \begin{tikzpicture}[
@@ -111,8 +111,8 @@ The wrapper should establish the minimum prerequisite rather than always
 calling full FK. Dynamics calls use \code{compute\_dynamics\_kinematics} to
 produce local transforms without materializing world body poses. A world pose
 query uses \code{forward\_kinematics}; a target Jacobian can use a support-path
-pass. This separation is the difference between a minimal algorithm and a
-convenience composition that happens to be correct.
+pass. Keeping these paths separate avoids paying for unused intermediate
+passes.
 
 \subsection{Storage layout}
 
@@ -152,9 +152,9 @@ share the model's values, and $N_b$ after an upload, so one robot's bodies are c
 They read the ten numbers of a \code{CompactInertia} (mass, center of mass, six inertia entries) and rebuild the
 spatial inertia where it is used, because reading a full precomputed inertia for each body of each robot costs more
 in memory traffic than rebuilding it. Shared parameters use the same storage and the same code. The one exception is
-CUDA's plain ABA, which keeps a second kernel for shared parameters, because the compact read makes it about 10\%
-slower in double precision at large batches, for a reason we have not found. Tail lanes of the last SIMD pack keep the
-model's values, so they never look singular. Uploads compute the derived values on the host, so they belong in resets
+CUDA's plain ABA, which keeps a second kernel for shared parameters because the compact read makes it about 10\%
+slower in double precision at large batches (cause not yet isolated). Tail lanes of the last SIMD pack retain the
+model's values so their inertias remain nonsingular. Uploads compute the derived values on the host, so they belong in resets
 rather than in every step. An upload for some robots of a CUDA batch stages its values and robot indices together,
 sends them in one transfer, and a small kernel copies them into place, because a transfer per robot costs more than the
 copy on the device.
@@ -200,7 +200,7 @@ Several savings are part of the algorithm design:
   \item A one-frame velocity or acceleration query applies one fixed transform,
   while an all-frame update loops over all registered frames.
   \item A cached Jacobian query transforms only the requested columns and
-  applies the target-origin shift; it does not rebuild every joint column.
+  applies the target-origin shift instead of rebuilding every joint column.
 \end{enumerate}
 
 
@@ -232,9 +232,9 @@ compact way to reason about invalidation is:
 \end{tikzpicture}
 \end{center}
 
-The Jacobian cache holds world-expressed columns, so a query in another reference frame only converts them and does
-not invalidate the cache. Dynamics does not pass through the body pose cache at all: it computes local transforms directly,
-and because it overwrites scratch that the kinematic caches share, \code{rnea}, \code{aba} and \code{crba} call
+The Jacobian cache holds world-expressed columns, so a query in another reference frame only converts them without
+invalidating the cache. Dynamics bypasses the body pose cache and computes local transforms directly;
+because it overwrites scratch shared with the kinematic caches, \code{rnea}, \code{aba}, and \code{crba} call
 \code{invalidate\_body\_state}. A public algorithm should either establish the cache it needs or state its precondition.
 The precondition checks (\code{require\_body\_poses} and its companions) only run with
 \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} on; with it off, a violated precondition reads stale values.
@@ -242,9 +242,10 @@ The precondition checks (\code{require\_body\_poses} and its companions) only ru
 
 \subsection{Allocation}
 
-Algorithm calls do not allocate. Constructing a workspace may allocate
-vectors; the intended control or simulation loop reuses the workspace. The
-same holds on the SIMD backend, at any thread count and batch size, with one deliberate exception: the SIMD workspace
-and the CUDA batch allocate the (large) scratch for the inverse mass matrix, the derivatives and the products on the first
-call that needs it, so plain RNEA/ABA/CRBA users never pay for it. Later calls do not allocate. The allocation tests
+Algorithm calls do not allocate. Workspace construction allocates its internal
+vectors once, and control or simulation loops reuse that workspace. The same
+holds on the SIMD backend at any thread count and batch size, with one
+deliberate exception: the SIMD workspace and the CUDA batch allocate the large
+scratch for the inverse mass matrix, derivatives, and products on first use, so
+plain RNEA, ABA, and CRBA callers incur no memory overhead for them. Subsequent calls do not allocate. The allocation tests
 (\code{tests/core/allocation\_tests.cpp}, \code{tests/simd/allocation\_tests.cpp}) hold every algorithm to this.

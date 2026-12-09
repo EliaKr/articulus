@@ -26,13 +26,13 @@ Binding allocates the batch's own array first, since the lazy allocations test t
 then swaps the pointer and keeps the batch's own for \code{unbind}; the destructor restores
 every own pointer before freeing. Bound arrays must not overlap: the derivative kernels also use
 their output arrays as staging, so two outputs sharing memory would corrupt each other. Binding
-and unbinding drop the cached state, but the batch cannot see writes into a bound input, so after
-one the caller calls \code{invalidate\_body\_state()}. A result written into a bound output is
+and unbinding drop the cached state, but the batch cannot detect external writes to a bound input,
+so after writing to one the caller must call \code{invalidate\_body\_state()}. A result written into a bound output is
 not in the batch's own array after \code{unbind}.
 
 The target-frame velocity and acceleration kernels use the same core operation
-with a fixed frame index. A kernel thread writes one selected frame value for
-its environment; it does not populate unrelated frame entries. A local target
+with a fixed frame index. Each kernel thread writes only the selected frame
+value for its environment, leaving unrelated frame entries untouched. A local target
 download copies the selected frame of every robot. A \code{LocalWorldAligned} or \code{World} target
 download additionally copies the selected frame's parent-body poses so the
 cached local motion can be rotated into world axes (and, for \code{World},
@@ -55,6 +55,5 @@ assembles columns. The output is angular-first, column-major per robot, robot-ma
 CUDA kernels avoid recursion and host-owned allocation. The iterative FK path
 counts the target depth, then walks the support path with explicit indices. A
 target frame download copies only the selected frame and, for a world result,
-the selected parent-body pose data needed for conversion. An all-frame
-download is intentionally a different operation with a different bandwidth
-contract.
+the selected parent-body pose data needed for conversion. Downloading all
+frames is a separate operation with a correspondingly larger transfer cost.

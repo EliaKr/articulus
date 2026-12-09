@@ -8,13 +8,13 @@ the accelerations $\boldsymbol{a}$ that result. This is \emph{forward dynamics}.
 \textbf{Picture.} In RNEA the accelerations are known and the forces are the
 unknown. In ABA the accelerations are the unknown, and they are coupled through the
 whole tree: pushing on one link accelerates its neighbors. ABA untangles this
-coupling by working from the leaves toward the root. For every body it asks: ``if
-the joint of this body were free and everything below it responded optimally, how
-does the wrench transmitted from the parent depend on the body's acceleration?''
-The answer is an affine relation $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{B}}^A$, where $\boldsymbol{\mathcal{I}}^A$ is the
-\emph{articulated-body inertia}, the inertia the parent effectively feels, which is
-\emph{smaller} than the rigid inertia because the descendants can move out of the
-way. Once the relation is known, the joint's own acceleration can be solved for
+coupling by working from the leaves toward the root. At each body, it asks how
+the wrench transmitted from the parent depends on the body's acceleration when
+all descendant joints move freely. The answer is an affine relation
+$\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{B}}^A$,
+where $\boldsymbol{\mathcal{I}}^A$ is the \emph{articulated-body inertia}
+experienced by the parent---strictly \emph{smaller} than the rigid composite
+inertia because descendants are free to accelerate. Once the relation is known, the joint's own acceleration can be solved for
 and eliminated, and the process repeats one level up. A final root-to-leaf pass
 recovers all accelerations.
 
@@ -28,11 +28,6 @@ congruence transform $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{
   \item Recover: $\boldsymbol{\mathcal{A}}_i=\boldsymbol{D}^{-1}(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i)$ where $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i=\Ad{\boldsymbol{T}} \boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{C}}_i$.
   \item Cost $O(N_b)$; no $n_v\times n_v$ matrix is formed or inverted.
 \end{enumerate}
-
-\textbf{Typical mistakes.} Forgetting the bias term $\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}$ in $\boldsymbol{\mathcal{B}}^r$; using the
-composite (rigid) inertia in place of the articulated inertia; dividing by a $\boldsymbol{D}$
-that is not positive (physically inconsistent model); reusing $\boldsymbol{u}$ or $\boldsymbol{\mathcal{U}}$ after they
-were overwritten in the backward pass (the forward pass needs them).
 \end{ataglance}
 
 \subsection{Problem statement}
@@ -53,7 +48,7 @@ sparse factorization of $\boldsymbol{M}$ in the spatial-operator view
 of~\cite{rodriguez1991,jain2011}, and the relation between elimination methods and
 the mass-matrix factorization is discussed in~\cite{featherstone2005,ascher1997}.
 
-\subsection{Derivation: why articulated inertia exists, and the elimination step}
+\subsection{Articulated inertia and joint elimination}
 \label{sec:aba-derivation}
 
 The formulas of the following subsections (velocity and bias initialization,
@@ -104,9 +99,10 @@ which can be solved for the joint acceleration,
   \ddot{\boldsymbol{q}}_c=\boldsymbol{D}^{-1}\bigl(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c\bigr).
   \label{eq:p2-aba-qdd}
 \end{equation}
-This is equation~\eqref{eq:aba-forward-joint}. It exists when $\boldsymbol{D}$ is invertible and
-says: the joint accelerates just enough for the applied force $\boldsymbol{\tau}_c$ to balance
-what the rest of the subtree demands.
+This is equation~\eqref{eq:aba-forward-joint}. Whenever $\boldsymbol{D}$ is
+invertible, it determines the joint acceleration needed for the applied
+generalized force $\boldsymbol{\tau}_c$ to balance the inertial and bias demands
+of the subtree.
 
 \paragraph{Step 3: substitute back.} Insert $\ddot{\boldsymbol{q}}_c$ into
 $\boldsymbol{\mathcal{F}}_c=\boldsymbol{\mathcal{I}}^A_c(\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_c+\boldsymbol{\mathcal{S}}_c\ddot{\boldsymbol{q}}_c)+\boldsymbol{\mathcal{B}}^A_c$:
@@ -147,9 +143,11 @@ the leaves, each body first computes $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i
 joint acceleration from equation~\eqref{eq:p2-aba-qdd}, then
 $\boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_i+\boldsymbol{\mathcal{S}}_i\ddot{\boldsymbol{q}}_i$, which is the input to its children.
 
-\paragraph{A remark on the sign of the subtraction.} The term $-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
-in $\boldsymbol{\mathcal{I}}^r$ is why the articulated inertia is \emph{smaller} than the composite (rigid)
-inertia that CRBA uses: allowing the joint to move lets the body dodge part of the force.
+\paragraph{A remark on the sign of the subtraction.} Subtracting
+$\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
+in $\boldsymbol{\mathcal{I}}^r$ makes the articulated inertia \emph{smaller} than
+the composite rigid inertia of CRBA, reflecting the fact that a free joint yields
+under an applied wrench rather than transmitting it rigidly.
 For a physically valid model, $\boldsymbol{\mathcal{I}}^A$ stays positive semidefinite and $\boldsymbol{D}>0$.
 
 \subsection{Velocity and bias initialization}
@@ -242,9 +240,9 @@ The right-hand side is solved by forward and backward substitution:
   L\boldsymbol{y}&=\boldsymbol{\mathcal{B}},\\
   L\transpose \boldsymbol{x}&=\boldsymbol{y}.
 \end{align}
-The factorization is not an arbitrary numerical convenience. $\boldsymbol{D}$ is the
-inertia seen by the joint coordinates, so a non-positive pivot indicates a
-physically or numerically invalid articulated system. Pivots are therefore
+Because $\boldsymbol{D}$ represents the effective inertia along the joint
+coordinates, a non-positive pivot indicates a physically or numerically invalid
+articulated system. Pivots are therefore
 checked against a tolerance that is proportional to $\epsilon$ and to the
 scale of the unreduced inertia below the joint, and to the largest entry of the
 block itself (Section~\ref{sec:aba-positive-definite}).
@@ -339,7 +337,7 @@ products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
 
-\paragraph{Derivation of the block formulas.} Write $\boldsymbol{R}={}^{C}\!\boldsymbol{R}_P$, $\boldsymbol{C}=\skewmat{\boldsymbol{r}}$,
+\paragraph{Block formulas.} Write $\boldsymbol{R}={}^{C}\!\boldsymbol{R}_P$, $\boldsymbol{C}=\skewmat{\boldsymbol{r}}$,
 so that $\Ad{\boldsymbol{T}}=\bigl[\begin{smallmatrix}\boldsymbol{R}&0\\-\boldsymbol{R}\boldsymbol{C}&\boldsymbol{R}\end{smallmatrix}\bigr]$ and, using
 $\boldsymbol{C}\transpose=-\boldsymbol{C}$,
 $\Ad{\boldsymbol{T}}\transpose=\bigl[\begin{smallmatrix}\boldsymbol{R}\transpose&(-\boldsymbol{R}\boldsymbol{C})\transpose\\0&\boldsymbol{R}\transpose\end{smallmatrix}\bigr]
@@ -406,12 +404,15 @@ $\boldsymbol{a}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})=(-11.036,\
 \end{workedexample}
 
 
-sparsity, which the inverse mass matrix reuses (Section~\ref{sec:guide-minv}). Third, the
-whole backward pass is independent of $\boldsymbol{\tau}$ and $\boldsymbol{v}$ except through $\boldsymbol{\mathcal{B}}^A$ and $\boldsymbol{c}$, which is
-why the position-only inverse can skip them.
+Two structural properties of ABA carry over directly to the inverse mass matrix
+(Section~\ref{sec:guide-minv}): the articulated-body factorization preserves the
+tree sparsity of $\boldsymbol{M}$, and the articulated inertias depend only on
+$\boldsymbol{q}$ (with $\boldsymbol{\tau}$ and $\boldsymbol{v}$ entering only
+through $\boldsymbol{\mathcal{B}}^A$ and $\boldsymbol{c}$), allowing the
+position-only inverse-mass-matrix pass to omit the velocity and bias terms.
 
 
-\begin{derivbox}{Derivation: the reduced inertia is a Schur complement and stays positive semidefinite}
+\begin{derivbox}{Schur-complement structure and positive semidefiniteness of the reduced inertia}
 \textbf{Claim.} If $\boldsymbol{\mathcal{I}}^A\succeq0$ and $\boldsymbol{D}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}\succ0$, then
 $\boldsymbol{\mathcal{I}}^r=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose\succeq0$ with $\boldsymbol{\mathcal{U}}=\boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}$.
 
@@ -432,10 +433,10 @@ hence $\boldsymbol{y}\transpose \boldsymbol{\mathcal{I}}^r\boldsymbol{y}\ge0$ fo
 direction of the eliminated joint has \emph{no} remaining inertia, matching the worked
 example above in which the $\boldsymbol{z}$-rotation entry of $\boldsymbol{I}^r_2$ vanished.
 
-\textbf{Consequences.} (i) Elimination never creates negative inertia, so a nonpositive pivot
-$\boldsymbol{D}$ cannot be caused by the algorithm itself: it signals a defect of the model (a
-massless subtree below a joint, or an inconsistent inertia), which is why it is checked
-when validation is enabled. (ii) Folding $\boldsymbol{\mathcal{I}}^r$ into the parent by the
+\textbf{Consequences.} (i) Elimination never introduces negative inertia, so a
+non-positive pivot $\boldsymbol{D}$ indicates a model defect (such as a massless
+subtree below a joint or an inconsistent inertia tensor), which is why pivots
+are checked when validation is enabled. (ii) Folding $\boldsymbol{\mathcal{I}}^r$ into the parent by the
 congruence $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}^r\Ad{\boldsymbol{T}}$ preserves positive semidefiniteness, so the argument
 applies at every level of the tree by induction from the leaves.
 \end{derivbox}

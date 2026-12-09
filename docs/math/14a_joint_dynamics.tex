@@ -21,7 +21,7 @@ and friction depend only on $\boldsymbol{v}$: they are part of the bias, zero at
 $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$.
 \end{ataglance}
 
-\subsection{How each algorithm sees them}
+\subsection{Integration into the dynamics algorithms}
 
 \paragraph{RNEA.} Equation~\eqref{eq:joint-dynamics} is the rigid-body torque plus the three terms, added coordinate by
 coordinate after the backward pass.
@@ -46,10 +46,12 @@ add the same diagonal terms to the tangents and cotangents.
 Coulomb friction is $F_k\operatorname{sign}(v_k)$, discontinuous at rest, so neither its derivative nor an implicit
 integrator is defined there. Replacing $\operatorname{sign}(\boldsymbol{v})$ by $\boldsymbol{v}/\sqrt{\boldsymbol{v}^2+s^2}$ keeps the limits $\pm F_k$ for
 $|\boldsymbol{v}|\gg s$ and makes the torque smooth, odd and monotone, with the largest slope $F_k/s_k$ at $\boldsymbol{v}=0$: a scale $s$ well
-below the velocities of interest reproduces Coulomb friction, at the cost of a stiff slope near rest, which is why
-too small an $s$ makes explicit integration unstable.
+below the velocities of interest reproduces Coulomb friction, at the cost of a
+stiff slope near rest that can destabilize explicit integration if $s$ is chosen
+too small.
 \end{derivbox}
 
-\paragraph{Mimic joints.} The three act on the independent coordinates. A mimic joint has none of its own; the
-reductions of Part~\ref{part:mimic} apply to the rigid-body terms, and the joint terms are added to the reduced
-equations afterwards.
+\paragraph{Mimic joints.} These three terms act only on the independent
+coordinates. Mimic joints have no independent degrees of freedom, so the
+reductions of Part~\ref{part:mimic} are applied to the rigid-body terms first,
+and the joint-level terms are added to the reduced equations afterward.

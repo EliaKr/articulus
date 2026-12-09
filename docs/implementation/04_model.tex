@@ -23,11 +23,11 @@ model, everything else in the workspace.
 
 The model is immutable algorithm metadata. It contains the rooted tree,
 joint models, fixed zero-configuration placements, body inertias, gravity,
-frame descriptors, coordinate offsets, and numerical tolerances. The model is
-the right place for values that are independent of $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$.
-The workspace is the right place for values that change during a call.
-Giving each robot of a batch its own inertias or gravity does not change the
-model; those values are per-run state of the batch
+frame descriptors, coordinate offsets, and numerical tolerances. Values
+independent of $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ belong in the model, whereas
+values that change during a call belong in the workspace.
+Giving each robot in a batch its own inertias or gravity leaves the model
+unchanged, since those values are stored as per-run batch state
 (Section~\ref{sec:per-robot-parameters}).
 
 For a body $i$ with parent $\pi(i)$, the fixed placement is the pose
@@ -50,8 +50,8 @@ Note the order: the joint factor stands on the \emph{left}. Motion transforms ar
 built from the \emph{inverse} poses (a motion is carried \emph{into} the frame), so
 the factors swap relative to pose composition, and the joint's own translation
 $\boldsymbol{t}_i(\boldsymbol{q}_i)$ (nonzero for prismatic, screw, and free joints) is expressed in the zero
-frame $i'$, which is why it is rotated by the tree rotation. The exact order is
-determined by the mapping direction, not by the visual order of names.
+frame $i'$, so it is rotated by the tree rotation. The multiplication order is
+fixed by the mapping direction rather than by the order of names.
 
 \subsection{Topology invariants}
 
@@ -68,8 +68,8 @@ Model construction establishes the invariants on which every core loop relies:
     sparsity is used by an algorithm.
 \end{enumerate}
 
-The parent-before-child rule makes every forward recursion a simple increasing
-loop. The reverse loop is then a simple decreasing loop. This is preferable to
+The parent-before-child rule turns every forward recursion into an increasing
+loop and every reverse recursion into a decreasing loop. This is preferable to
 an adjacency traversal in the hot path: the topological order is compact,
 deterministic, and friendly to scalar branch prediction, SIMD lane lockstep,
 and CUDA launch geometry.
@@ -82,11 +82,11 @@ frame in which its joint is described: the axis and pivot of the motion subspace
 $\boldsymbol{\mathcal{S}}_i$, the fixed placement $ \Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}$, and the link inertia
 $(m,\boldsymbol{c},\boldsymbol{I}_C)$ are all expressed in \emph{that} frame. The rotation centre of a
 revolute joint is the \emph{origin} of the body frame, so choosing the wrong frame as
-``the body'' does not merely misplace the inertia; it moves the rotation axis.
+``the body'' both misplaces the inertia and shifts the rotation axis.
 
 \paragraph{Merging.} With \code{merge\_fixed\_joints} enabled, links connected by
 fixed joints form a rigid \emph{component}; its links are folded into a single body
-and the merged-away links survive as frames. The merged inertia is the sum of the
+and the merged-away links are retained as frames. The merged inertia is the sum of the
 members' inertias expressed in the body frame. For members $\boldsymbol{\ell}$ with placement
 $(\boldsymbol{R}_\ell,\boldsymbol{r}_\ell)$ in the body frame, mass $m_\ell$, COM $\boldsymbol{c}_\ell$, and rotational
 inertia $\boldsymbol{\mathcal{I}}_\ell$ about the COM (member frame),
@@ -99,8 +99,8 @@ inertia $\boldsymbol{\mathcal{I}}_\ell$ about the COM (member frame),
 \end{align}
 the parallel-axis theorem.
 
-\paragraph{The invariant.} The body frame of a component must be the frame of the link
-that its \emph{incoming joint} names as child. It must not depend on the order in
+\paragraph{The invariant.} The body frame of a component must be the frame of the
+child link of its \emph{incoming joint}. It must not depend on the order in
 which links are declared in the file: URDF generators sometimes declare a fixed
 decoration link before the link its joint actually attaches to.
 % An earlier revision
@@ -124,7 +124,7 @@ decoration link before the link its joint actually attaches to.
 % configuration, not by pose checks at zero.
 
 
-\begin{derivbox}{Derivation: merging rigid links (mass, center of mass, inertia)}
+\begin{derivbox}{Merging rigid links (mass, center of mass, inertia)}
 Let links $\boldsymbol{\ell}$ be rigidly connected, with member-frame data $(m_\ell,\boldsymbol{c}_\ell,\boldsymbol{\mathcal{I}}_\ell)$
 (mass, center of mass, rotational inertia \emph{about that center}, in the member frame)
 and member placement $(\boldsymbol{R}_\ell,\boldsymbol{r}_\ell)$ in the body frame.
@@ -184,11 +184,11 @@ followed by its own columns); the subtree lists, which also record where each ch
 block starts inside its parent's list, are built once per workspace (scalar and SIMD)
 or once per device model (CUDA).
 
-These lists turn a structural statement into a memory operation. Instead of
-testing whether every one of $n_v$ columns is an ancestor of every body, an
-algorithm iterates the exact nonzero range. For a chain this does not remove
-the depth dependence; for a branched model it prevents sibling columns from
-entering each other's derivative, Jacobian, and composite-inertia work.
+With these lists, an algorithm iterates directly over the nonzero range
+instead of testing each of the $n_v$ columns for ancestry. For a chain this
+preserves the depth dependence, while for a branched model it prevents sibling
+columns from entering each other's derivative, Jacobian, and composite-inertia
+work.
 
 \subsection{Why the model stores the subspace kind}
 
@@ -208,6 +208,5 @@ application can select a smaller exact formula:
   &\quad\Longrightarrow\quad
   \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{S}}_\omega\transpose \boldsymbol{n}+\boldsymbol{\mathcal{S}}_v\transpose \boldsymbol{f}.
 \end{align}
-This is an exact specialization. The generic six-term expression is the
-reference identity, while the typed expression is the hot path selected by
-static model metadata.
+Static model metadata selects the specialized formula in the hot path, while
+the generic six-term expression serves as the reference identity.

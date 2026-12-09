@@ -22,14 +22,14 @@ The two formulations compute the same matrix, but their costs move differently
 with the hardware:
 
 \begin{itemize}[leftmargin=2em]
-  \item \textbf{Scalar CPU}: world frame. Per body it pays one world transform and
-    one inertia rotation, and saves a force transform for every ancestor of every
-    coordinate; it is ahead of Pinocchio's CRBA~\cite{pinocchio} on the humanoids and the arm, and
-    \benchPinCrbaQuadrupedBehind{}$\%$ behind it on the quadrupeds (Section~\ref{sec:impl-performance}).
+  \item \textbf{Scalar CPU}: world frame. Each body requires one world transform and
+    one inertia rotation, eliminating a force transform for every ancestor of every
+    coordinate; this outperforms Pinocchio's CRBA~\cite{pinocchio} on the humanoids and the arm, and
+    is \benchPinCrbaQuadrupedBehind{}$\%$ slower on the quadrupeds (Section~\ref{sec:impl-performance}).
   \item \textbf{SIMD}: world frame, one robot per lane. The lane arithmetic is
-    identical; the gain is smaller than on the scalar path because the scalar
-    path's hand-vectorized $6\times6$ kernels are hard to beat by packing
-    robots on the deepest trees.
+    identical; the speedup is smaller than on the scalar path because packing
+    robots across lanes yields less relative gain over the scalar path's
+    hand-vectorized $6\times6$ kernels on the deepest trees.
   \item \textbf{CUDA}: the local-frame ancestor walk. The world-frame form needs
     each thread to keep its world transforms and world joint columns
     (roughly $12\,N_b+6\,n_v$ extra scalars per thread) in global memory, and measured $5$--$40\%$
@@ -38,8 +38,8 @@ with the hardware:
     experiment.
 \end{itemize}
 
-This is a general lesson: equal mathematics does not imply
-equal cost, and a formulation must be chosen per backend by measurement.
+Mathematically equivalent formulations can have different hardware costs, so
+the formulation is selected per backend by measurement.
 
 \subsection{Checks}
 

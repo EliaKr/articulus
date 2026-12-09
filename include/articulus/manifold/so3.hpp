@@ -44,7 +44,7 @@ namespace articulus
      * (@f$1-\cos\theta=2\sin^2\tfrac\theta2@f$) avoid the @f$\epsilon/\theta^2@f$ cancellation. The
      * logarithm uses @f$\theta=\mathrm{atan2}(\|s\|,c)@f$ with @f$s=\tfrac12\mathrm{vee}(R-R^{\mathsf T})@f$,
      * and near @f$\pi@f$ recovers the axis from the largest diagonal entry.
-     * @guide{math,Section "Derivation of the SO(3) exponential and its Jacobians"}
+     * @guide{math,Section "The SO(3) exponential and its Jacobians"}
      */
     // clang-format on
     // clang-format off
@@ -458,7 +458,7 @@ namespace articulus
          * @brief Derivative of `inverse_jacobian_coefficients().beta` with respect to
          * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::log_right_jacobian_action`
          * and its transpose.
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static T right_jacobian_beta_dot_over_theta(T theta2)
@@ -522,7 +522,7 @@ namespace articulus
         // clang-format off
         /**
          * @brief JVP of `exp`: @f$J_r(\phi)\delta\phi@f$.
-         * @guide{math,Section "Derivation of the SO(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SO(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Vec3<T> exp_right_jacobian_action(

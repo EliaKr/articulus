@@ -116,7 +116,7 @@ $\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{V}}_{b(k)}=\boldsymbol{\m
 and is valid for multi-DoF joints.)
 
 
-\begin{derivbox}{Line-by-line derivation of the acceleration derivatives}
+\begin{derivbox}{Acceleration-derivative recursion}
 Fix a coordinate $k$ with parent state $(\boldsymbol{\mathcal{V}}_{\pi_k},\boldsymbol{\mathcal{A}}_{\pi_k})$ unaffected by $q_k$. For $i\in\operatorname{sub}(b(k))$ let $J$ be the
 coordinates $j$ on the path of $i$ whose body $b(j)$ is at or below $b(k)$, and write
 $\boldsymbol{\mathcal{Y}}_j=\boldsymbol{\mathcal{V}}_{b(j)}=\boldsymbol{\mathcal{V}}_{\pi_k}+\boldsymbol{\mathcal{D}}_j$ with $\boldsymbol{\mathcal{D}}_j=\sum_{l\in J,\,l\preceq j}\boldsymbol{\mathcal{S}}_l\dot{q}_l$. Then
@@ -168,7 +168,7 @@ derivative plus a \emph{defect} that does not depend on $i$:
 \end{align}
 (The second follows from~\eqref{eq:guide-da-dq} by substituting $\delta v_k$;
 $\boldsymbol{\mathcal{C}}_{0,k}$ and $\delta v_k$ depend only on the coordinate $k$ and its parent's
-state --- this independence of $i$ is what makes the whole derivation cheap.)
+state, and this independence of $i$ keeps the factorization per-body rather than per-pair.)
 Now differentiate $\boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)-\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i$ with the
 product rule, using~\eqref{eq:guide-lie-derivatives} for $\boldsymbol{\mathcal{I}}_i$ and $\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_i$
 and~\eqref{eq:guide-defects} for $\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i$. The terms that carry the rigid Lie
@@ -234,7 +234,7 @@ $\boldsymbol{\mathcal{S}}_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathc
 last two of the inertial ones sum to $\boldsymbol{\mathcal{S}}_k\times^*(\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i))$ (Step~3 of the main derivation), so together with the first and the external
 term they form $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_i$.
 
-\textbf{Step 4: the defects.} What is left, $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)+\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)$, is $\boldsymbol{h}_{i,k}$ of
+\textbf{Step 4: the defects.} The remaining terms, $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)+\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)$, form $\boldsymbol{h}_{i,k}$ in
 equation~\eqref{eq:guide-df-dq}. Since $\boldsymbol{\mathcal{I}}_i(\delta v_k\times \boldsymbol{\mathcal{V}}_i)=-\boldsymbol{\mathcal{I}}_i(\boldsymbol{\mathcal{V}}_i\times\delta v_k)\,$ and
 $\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)=\boldsymbol{B}_i\delta v_k$, one gets $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times)\delta v_k=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$.
 \end{derivbox}
@@ -291,8 +291,8 @@ $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}$ term survive
 $\boldsymbol{\mathcal{F}}_{b(k)}$ is also accumulated in the backward pass.
 
 \paragraph{External forces.}
-Assumption (ii) puts them inside $\boldsymbol{\mathcal{F}}_i$ and therefore inside $\boldsymbol{\mathcal{F}}_j$: they add nothing to
-the coefficients except through $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}$ (the ``below'' case). They
+Under assumption~(ii), external forces enter $\boldsymbol{\mathcal{F}}_i$ and therefore $\boldsymbol{\mathcal{F}}_j$ directly;
+they contribute only through $\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}$ in the ``below'' case and
 require no separate treatment.
 
 \paragraph{Structural zeros and sparsity.}
@@ -316,7 +316,7 @@ Write $\tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j$ w
   and $\boldsymbol{\mathcal{S}}_j$ itself moves: $\partial \boldsymbol{\mathcal{S}}_j=\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j$.
   \item $\partial\tau_j=(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j+\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)+\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{H}}_{j,k}$ with $\boldsymbol{\mathcal{H}}_{j,k}=\sum_i\boldsymbol{h}_{i,k}$.
   \item The duality $(\boldsymbol{x}\times \boldsymbol{y})\transpose \boldsymbol{\mathcal{F}}=-\boldsymbol{y}\transpose(\boldsymbol{x}\times^*\boldsymbol{\mathcal{F}})$ with $\boldsymbol{x}=\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{y}=\boldsymbol{\mathcal{S}}_j$ gives $(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{F}}_j=-\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{S}}_k\times^*\boldsymbol{\mathcal{F}}_j)$,
-  so the first two terms cancel \emph{exactly, symbolically}, not merely numerically.
+  so the first two terms cancel identically by algebra.
   \item Sum $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$ over the subtree: $\boldsymbol{\mathcal{H}}_{j,k}=\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}^c_j\delta v_k$, hence
   $\partial\tau_j/\partial q_k=\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{C}}_{0,k})+\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{C}^c_j\delta v_k)=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{C}}_{0,k}+((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j)\transpose\delta v_k$,
   using symmetry of $\boldsymbol{\mathcal{I}}^c_j$. For $\partial/\partial v_k$ the same steps with equation~\eqref{eq:guide-df-dv} give

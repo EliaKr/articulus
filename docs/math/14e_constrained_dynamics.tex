@@ -11,11 +11,13 @@ with $\boldsymbol{r}$ the contact accelerations of Section~\ref{sec:contacts} an
 jump of an impact; the Delassus matrix $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose$. Their derivatives are in
 Section~\ref{sec:constrained-derivatives}.
 
-\textbf{Picture.} Pressing a contact with a spring of stiffness $k$ is the same as making its body heavier along the
-contact's constrained directions. ABA absorbs that extra inertia at no cost, so a stiff spring is one ABA. The spring
-leaves a small residual; a proximal (augmented-Lagrangian) iteration moves the spring's rest point until the residual
-vanishes, one cheap re-solve per step. The force is then the multiplier, and the spring stiffness is gone from the
-answer.
+\textbf{Picture.} Enforcing a contact with a penalty spring of stiffness $k$ is
+equivalent to adding inertia to the contact body along its constrained
+directions. Because ABA incorporates this added inertia at no extra algorithmic
+cost, each penalized solve is a single ABA pass. An augmented-Lagrangian
+(proximal) iteration then adjusts the multiplier until the constraint residual
+vanishes, requiring only a cheap re-solve per step and removing the penalty
+stiffness from the converged solution.
 
 \textbf{You need.} ABA (Section~\ref{sec:aba}), CRBA (Section~\ref{sec:crba}), and contacts (Section~\ref{sec:contacts}).
 
@@ -26,8 +28,10 @@ box). All analytical derivatives of constrained ABA and impulses are derived in 
 
 \subsection{The system in the contacts' frames}
 
-The contacts' coordinates (Local, LocalWorldAligned, World) change how $\boldsymbol{\lambda}$ and $\boldsymbol{r}$ are written, not the
-constraint. The solvers therefore work in each contact's frame. Let $\boldsymbol{\lambda}_f$ be the frame wrench of
+The choice of contact coordinates (Local, LocalWorldAligned, or World) affects
+only the representation of $\boldsymbol{\lambda}$ and $\boldsymbol{r}$, not the
+underlying constraint, so the solvers operate internally in each contact's local
+frame. Let $\boldsymbol{\lambda}_f$ be the frame wrench of
 equation~\eqref{eq:contact-frame-wrench} and $\boldsymbol{P}_c$ the projection onto the contact's constrained directions: the linear
 part for a point, the identity for a wrench. Write the contact residual in the frame as
 \begin{equation}
@@ -51,8 +55,7 @@ Since $\boldsymbol{J}_{\mathrm{loc},c}=\boldsymbol{P}_c\Ad{\boldsymbol{T}_f}\bol
 \end{equation}
 Each term is a positive semidefinite spatial inertia on the contact's body, and $\boldsymbol{M}=\sum_b\boldsymbol{J}_b\transpose \boldsymbol{\mathcal{I}}_b\boldsymbol{J}_b$, so
 $\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}}$ is the mass matrix of the same tree with
-$\boldsymbol{\mathcal{I}}_b\mathrel{+}=k\Ad{\boldsymbol{T}_f}\transpose \boldsymbol{P}_c\Ad{\boldsymbol{T}_f}$. ABA's backward pass (equation~\eqref{eq:aba-init}) takes the added inertia as
-it takes the body's own, so solving with $\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}}$ costs one ABA. The
+$\boldsymbol{\mathcal{I}}_b\mathrel{+}=k\Ad{\boldsymbol{T}_f}\transpose \boldsymbol{P}_c\Ad{\boldsymbol{T}_f}$. Because the backward pass of ABA (equation~\eqref{eq:aba-init}) handles this added inertia identically to the link's own spatial inertia, solving with $\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}}$ costs a single ABA evaluation. The
 right-hand side $\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{w}$ is the external wrench $\Ad{\boldsymbol{T}_f}\transpose \boldsymbol{w}_c$ on each contact's body.
 
 \subsection{The proximal iteration}
@@ -101,20 +104,26 @@ rather than adding increments, so roundoff does not accumulate across refinement
 the final residual, which makes the dynamics hold to roundoff for the returned $\boldsymbol{a}$; the iteration stops when
 $\|\boldsymbol{\rho}\|$ is below the tolerance, or after the maximum number of refinements.
 
-\paragraph{Adaptive $\mu$.} A smaller $\mu$ converges faster but conditions the inner solve worse. When a refinement
-does not shrink $\|\boldsymbol{\rho}\|$ by the stall factor, $\mu$ is multiplied by the decrease factor, down to its minimum, and the
-factorization and the solve are redone at the current $\boldsymbol{\lambda}_f$. In a SIMD pack the robots share one $\mu$ and refine
-until the last converges; on CUDA each robot has its own.
+\paragraph{Adaptive $\mu$.} Decreasing $\mu$ accelerates convergence at the
+expense of worse conditioning in the inner solve. Whenever a refinement fails to
+reduce $\|\boldsymbol{\rho}\|$ by the stall factor, $\mu$ is multiplied by the
+decrease factor (down to its minimum), and the factorization and solve are
+recomputed at the current $\boldsymbol{\lambda}_f$. In a SIMD pack, all lanes
+share a single $\mu$ and refine until all lanes converge; on CUDA, each robot
+adapts independently.
 
-\paragraph{Warm start.} The iteration may start from any $\boldsymbol{\lambda}_{f,0}$, not only zero: the first solve takes the
-dynamics with that force, and the convergence derivation holds for its error $\boldsymbol{e}_0=\boldsymbol{\lambda}_{f,0}-\boldsymbol{\lambda}_f^*$. Started
+\paragraph{Warm start.} The iteration may start from any initial guess
+$\boldsymbol{\lambda}_{f,0}$ rather than zero: the first solve incorporates that
+force, and the convergence analysis holds for the initial error
+$\boldsymbol{e}_0=\boldsymbol{\lambda}_{f,0}-\boldsymbol{\lambda}_f^*$. Started
 from the solution, the first solve is already exact,
 \begin{equation*}
   (\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}})\,\boldsymbol{a}^*=\boldsymbol{\tau}-\boldsymbol{h}+\boldsymbol{J}_{\mathrm{loc}}\transpose(\boldsymbol{\lambda}_f^*-k\,\boldsymbol{o})
   \quad\text{since}\quad k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{J}_{\mathrm{loc}}\boldsymbol{a}^*=-k\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{o} ,
 \end{equation*}
-so it needs no refinement. In a simulation loop the previous step's forces are close to the next step's, which is the
-point of starting from them. The part of $\boldsymbol{e}_0$ in $\boldsymbol{G}$'s null space is never refined away (its factor is one), so with
+so it needs no refinement. In a simulation loop, the forces from the previous
+time step provide an effective warm start because they are typically close to
+the next step's solution. The part of $\boldsymbol{e}_0$ in $\boldsymbol{G}$'s null space is never refined away (its factor is one), so with
 redundant contacts the iteration converges to the solution nearest the guess in the frames' norm, which is the least-norm
 one only for a guess in the range of $\boldsymbol{G}$ (zero, for example).
 
@@ -139,14 +148,16 @@ apparent inverse inertia) yields the two-step Schur-complement solve
   \boldsymbol{G}=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose .
   \label{eq:constraint-direct}
 \end{equation}
-It never forms $\boldsymbol{M}^{-1}$. It factors $\boldsymbol{M}$ itself, from CRBA (Section~\ref{sec:crba}), on the tree's sparsity (below), and
-every $\boldsymbol{M}^{-1}$ above is one sparse solve. $\boldsymbol{h}$ and $\boldsymbol{o}$ come from one RNEA pass at $\boldsymbol{a}=0$: its torques are $\boldsymbol{h}$ (gravity,
+Rather than forming $\boldsymbol{M}^{-1}$, the solver factors $\boldsymbol{M}$
+from CRBA (Section~\ref{sec:crba}) using the tree sparsity pattern below, so
+each application of $\boldsymbol{M}^{-1}$ reduces to a sparse solve. $\boldsymbol{h}$ and $\boldsymbol{o}$ come from one RNEA pass at $\boldsymbol{a}=0$: its torques are $\boldsymbol{h}$ (gravity,
 velocity products, and the joints' damping and friction), and its body accelerations give $\boldsymbol{o}$ as in the iteration. $\boldsymbol{G}$
 is factored by Cholesky. When $\boldsymbol{G}$ is not singular this is exact. When it is singular (a pivot below the roundoff of the
 largest), it refines proximally on $\boldsymbol{G}+\mu \boldsymbol{I}$ for $\mu>0$, which is the iteration~\eqref{eq:constraint-proximal} on
 dense matrices, or for $\mu=0$ takes the least-norm solution $\boldsymbol{G}^+\boldsymbol{r}=\boldsymbol{Q}\,(\boldsymbol{Q}\transpose \boldsymbol{G}\boldsymbol{Q})^{-1}\boldsymbol{Q}\transpose \boldsymbol{r}$, with $\boldsymbol{Q}$ an
-orthonormal basis of the range of $\boldsymbol{G}$. In the frames, both solvers
-have the same solution. The direct solver ignores a warm start: its solve is exact.
+orthonormal basis of the range of $\boldsymbol{G}$. In the contact frames, both
+solvers yield the same solution; the direct solver does not use a warm start
+since its solve is exact.
 
 \paragraph{The tree-sparse factorization.} Number the coordinates so that each comes after the coordinates of its
 ancestors, and let $\pi(i)$ be the coordinate just before $i$ on its path from the root. $\boldsymbol{M}_{ij}$ is nonzero only when
@@ -181,9 +192,11 @@ body), $\boldsymbol{G}$ is singular, the accelerations are unique and the forces
 \item \textbf{The forces are those of least norm in the contacts' frames}, $\min\|\boldsymbol{\lambda}_f\|$, for both solvers. For
   points and for Local or LocalWorldAligned wrenches this is the least-norm $\boldsymbol{\lambda}$ in the contacts' coordinates as
   well. For World wrenches it is not: the World coordinates are not an orthogonal change of the frame wrench.
-\item \textbf{With a warm start} the recursive solver keeps its guess's part in $\boldsymbol{G}$'s null space: the forces are those
-  nearest the guess in the frames' norm, not those of least norm. A previous step's forces carry their own split
-  between the redundant contacts forward.
+\item \textbf{With a warm start}, the recursive solver preserves the component of
+  the initial guess in the null space of $\boldsymbol{G}$, yielding the forces
+  nearest to the guess in the frame norm rather than the least-norm solution;
+  previous-step forces thus carry their distribution across redundant contacts
+  forward.
 \item \textbf{Accuracy.} The forces' error is about the tolerance over $\boldsymbol{G}$'s smallest nonzero eigenvalue. In single
   precision the solves resolve condition numbers of $\boldsymbol{G}$ well below $10^5$. At a kinematic singularity (measured
   $\kappa(\boldsymbol{G})=3.6\times10^8$) single precision does not converge and the result reports it (its residual stays above the

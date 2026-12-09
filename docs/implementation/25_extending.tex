@@ -75,8 +75,8 @@ branching.
 \begin{ataglance}
 \textbf{Purpose.} A minimal control cycle written with the public API, showing which calls share work and which are independent.
 
-\textbf{Key rule.} Ask only for what the cycle needs; the correctness test is that each requested result satisfies its contract, not that every workspace
-field is filled.
+\textbf{Key rule.} Request only what the cycle needs; correctness requires each requested result to satisfy its contract, regardless of whether unrelated workspace
+fields are populated.
 \end{ataglance}
 
 For a controller that needs end-effector pose, velocity, Jacobian, inverse
@@ -104,7 +104,7 @@ omit the first two lines and use the dynamics APIs directly. If it needs all
 frames for visualization, use the combined frame pass once rather than issuing
 one target query per frame.
 
-The final correctness check is not that every workspace field remains filled.
-It is that each requested result satisfies its contract in the stated frame,
-with the stated origin, dimensions, and failure behavior. Workspace contents
-that are not part of that contract are disposable implementation details.
+Correctness requires only that each requested result satisfy its contract in
+the stated frame, with the stated origin, dimensions, and failure behavior.
+Workspace fields outside that contract are disposable implementation details
+and need not remain populated.

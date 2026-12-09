@@ -1,7 +1,7 @@
 \section{Identities any correct implementation must satisfy}
 \label{sec:tests}
 
-The most useful checks are properties, not fixed expected numbers.
+The most effective tests verify mathematical invariants rather than hardcoded numerical outputs.
 
 \subsection{Manifold properties}
 
@@ -69,10 +69,9 @@ Also test:
   \item nearly singular or non-positive joint-space inertias.
 \end{itemize}
 
-CRBA has no round-trip partner of its own, so it is tested against RNEA
-instead, using equation~\eqref{eq:crba-rnea-oracle} column by column: this is
-an exact oracle, not a finite-difference approximation, since RNEA is affine
-in $\boldsymbol{a}$. Also test that $\boldsymbol{M}(\boldsymbol{q})$ is symmetric, and that it does not change when
+Because CRBA has no inverse-algorithm partner, it is verified column by column against RNEA
+via equation~\eqref{eq:crba-rnea-oracle}; since RNEA is affine in $\boldsymbol{a}$, this provides
+an exact algebraic oracle free of finite-difference truncation error. Also test that $\boldsymbol{M}(\boldsymbol{q})$ is symmetric, and that it does not change when
 only $\boldsymbol{v}$ is changed.
 
 \subsection{Inverse mass matrix and analytical derivatives}
@@ -134,5 +133,5 @@ family, mimic joints) and on a hand-checked two-link chain:
 Model transformations that must not change the physics --- merging fixed joints, casting
 to another scalar type, adding or removing a floating base --- are tested by
 \emph{invariance}: the transformed and untransformed models must give the same $\boldsymbol{M}$ and
-the same RNEA torques at random, nonzero configurations, with DoFs matched by name. A
-check at $\boldsymbol{q}=0$ is not sufficient: a wrongly placed joint pivot is invisible there.
+the same RNEA torques at random, nonzero configurations, with DoFs matched by name. Testing
+only at $\boldsymbol{q}=0$ is insufficient, because a misplaced joint pivot has no observable effect at the zero configuration.

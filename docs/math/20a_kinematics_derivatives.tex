@@ -98,10 +98,10 @@ $\bar{m}_{b(f)}\mathrel{+}=\Ad{\boldsymbol{T}_f}\transpose\bar{m}_f$. Consequent
     acceleration first, then reverse velocity;
   \item add the pose-output cotangents through equation~\eqref{eq:pose-cotangent}.
 \end{enumerate}
-No inertial force calculation is required. Several frames may share a
-body or an ancestor, so their cotangents add before the shared state is
-reversed. Poses are geometric outputs, while velocities and accelerations
-are components in the chosen frame; both output paths matter to a loss.
+Because no inertial forces are involved, only the kinematic sweeps are needed.
+When multiple frames share a body or an ancestor, their cotangents are summed
+before reversing the shared state; both geometric pose outputs and frame-expressed
+velocity or acceleration outputs can contribute to the loss.
 
 \subsection{Differentiating a moving reference convention}
 

@@ -1,16 +1,19 @@
 \section{Equations to code}
 \label{sec:equations-to-code}
 
+\subsection{Notation}
+
 \input{common/notation.tex}
 
-The equations use the same symbols as the mathematics guide. Existing code identifiers,
-such as \code{xup}, retain their API spelling: the represented operation is
+Existing code identifiers, such as \code{xup}, retain their API spelling: the represented operation is
 $\Ad{\boldsymbol{T}_i}$ on motion and $\Ad{\boldsymbol{T}_i}\transpose$ on child-to-parent wrenches.
+
+\subsection{Algorithm-to-code map}
 
 The table maps each result to its public function and to the core file that holds the recursion. Paths are
 relative to \code{include/articulus/algorithm/detail/core/}. The public function has the same name in the
 scalar, \code{simd::}, and \code{cuda::} namespaces, in headers under \code{algorithm/},
-\code{algorithm/simd/}, and \code{algorithm/cuda/}. Unless the last column says otherwise, all three backends
+\code{algorithm/simd/}, and \code{algorithm/cuda/}. Unless the last column notes otherwise, all three backends
 run the same core recursion.
 
 \begin{center}
@@ -50,5 +53,5 @@ Math. & Function & Core file & Notes\\
 \end{longtable}
 \end{center}
 
-\code{inverse\_mass\_matrix} and \code{inverse\_mass\_matvec} reuse ABA's position-only factorization; neither
-calls CRBA.
+\code{inverse\_mass\_matrix} and \code{inverse\_mass\_matvec} reuse ABA's position-only factorization
+rather than calling CRBA.

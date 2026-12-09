@@ -57,16 +57,14 @@ Reading off the coefficients of $\delta\boldsymbol{\tau}$, $\delta\boldsymbol{q}
   \bar{\boldsymbol{v}} = -\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{v}}\Big|_{\boldsymbol{a}^*}\!\!^{\mathsf T}\,\boldsymbol{z}.
   \label{eq:guide-aba-vjp}
 \end{equation}
-The two right-hand products are
-exactly RNEA-VJP's own $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$ outputs seeded with $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$
-(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}, evaluated at $\boldsymbol{a}^*$), negated; $\boldsymbol{z}$ itself is
-computed first by the \emph{same} matrix-free solve Section~\ref{sec:aba-jvp} uses
-(equations~\eqref{eq:jvp-mass-elimination}--\eqref{eq:jvp-mass-recovery} against the cached $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$), with
-the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ there replaced by $\bar{\boldsymbol{a}}$ here --- both are ``solve
-$\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}=\mathrm{rhs}$ against the same cached factorization,'' nothing about the solve itself
-differs between JVP and VJP. RNEA-VJP's own $\bar{\boldsymbol{a}}$ output is a byproduct with no meaning
-here (ABA has no acceleration input of its own --- that differentiation already happened via the
-$\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve) and is discarded. Body-local external wrenches receive the positive cotangent
+The two right-hand products are the negated $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$ outputs of RNEA-VJP
+(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}) evaluated at $\boldsymbol{a}^*$ with seed
+$\bar{\boldsymbol{\tau}}=\boldsymbol{z}$. The vector $\boldsymbol{z}$ is computed first using the same matrix-free
+solve from Section~\ref{sec:aba-jvp} (equations~\eqref{eq:jvp-mass-elimination}--\eqref{eq:jvp-mass-recovery}
+with the cached $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$), replacing the JVP residual
+$\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ with $\bar{\boldsymbol{a}}$; the solve itself is identical in both
+modes. The $\bar{\boldsymbol{a}}$ output of RNEA-VJP is discarded, since ABA has no acceleration input and the
+dependence on $\boldsymbol{a}^*$ is already accounted for by the $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve. Body-local external wrenches receive the positive cotangent
 $\boldsymbol{J}_B\boldsymbol{z}$, consistent with the negative RNEA wrench derivative in Section~\ref{sec:rnea-jvp}. Models with mimic joints are supported the same way ABA-JVP
 is: the matrix-free solve reuses the constraint-embedding factorization through the same
 RHS-only pass (Section~\ref{sec:guide-mimic-aba-vjp}), and RNEA-VJP's own mimic handling (equation~\eqref{eq:guide-vjp-mimic-expand})

@@ -194,19 +194,19 @@ for $b = 1, \dots, N_b$:                       # parents before children
 \begin{workedexample}{reading the alive lists}
 Take the gripper of the example below hung under a wrist joint $w$, with finger $A$ (index~3, leader), finger $B$
 (index~4, $\kappa=-1$), and the hand $\boldsymbol{h}$ (index~2). Then $\mathrm{alive}(3)=\mathrm{alive}(4)=\{\boldsymbol{c}\}$, and
-$\mathrm{alive}(2)=\{\boldsymbol{c}\}$ with $\boldsymbol{c}$ eliminated there ($\mathrm{lca}(\boldsymbol{c})=2$), so $n_E=1$ at $\boldsymbol{h}$ and the
-wrist and everything above see $k=0$: plain ABA. Bodies 3 and 4 have $n_E=0$ (they only pass $\boldsymbol{\mathcal{U}}_y,\boldsymbol{D}_y,\boldsymbol{e}$ up to the parent's slots), and the hand accumulates
+$\mathrm{alive}(2)=\{\boldsymbol{c}\}$ with $\boldsymbol{c}$ eliminated there ($\mathrm{lca}(\boldsymbol{c})=2$), so $n_E=1$ at $\boldsymbol{h}$ while the
+wrist and every ancestor above it have $k=0$ (plain ABA). Bodies 3 and 4 have $n_E=0$ (they only pass $\boldsymbol{\mathcal{U}}_y,\boldsymbol{D}_y,\boldsymbol{e}$ up to the parent's slots), and the hand accumulates
 $\boldsymbol{\mathcal{U}}_y=\boldsymbol{\mathcal{U}}_y^{(3)}+\boldsymbol{\mathcal{U}}_y^{(4)}$, $\boldsymbol{D}_y=\boldsymbol{D}_y^{(3)}+\boldsymbol{D}_y^{(4)}$, $\boldsymbol{e}=e^{(3)}+e^{(4)}$ before step~3 eliminates $\boldsymbol{c}$. In the
 forward pass the hand solves $\boldsymbol{y}_c$ and bodies 3 and 4 read it back to add
-$\kappa_b \boldsymbol{\mathcal{S}}_b \boldsymbol{y}_c$ to their accelerations. If a second, disjoint cluster lived under body~5, its variable would be
+$\kappa_b \boldsymbol{\mathcal{S}}_b \boldsymbol{y}_c$ to their accelerations. If a second, disjoint cluster resided in the subtree of body~5, its variable would be
 alive only in bodies $\ge5$ and would never appear in the wrist's tables.
 \end{workedexample}
 
 \subsubsection{Why it is correct, and what it costs}
 
 Eliminating $\boldsymbol{y}$ at the LCA rather than at the source is the only change with respect to the tree recursion: before the
-LCA the variable appears in several sibling subtrees, so no one body owns all equations that mention it, but
-after the LCA every equation involving it has been summed into one place. Between a body and its LCA the
+LCA, the variable appears across several sibling subtrees, so no single body holds all equations in which it appears; at
+the LCA, every equation involving it has been accumulated into one place. Between a body and its LCA the
 open variable behaves like a coordinate of an ancestor that is not yet solved: forces depend on it linearly
 ($\boldsymbol{\mathcal{U}}_y \boldsymbol{y}$), and its equation of motion ($\boldsymbol{D}_y \boldsymbol{y}=\boldsymbol{e}-\boldsymbol{\mathcal{U}}_y^\top \boldsymbol{\mathcal{A}}^{\mathrm{lock}}$) accumulates linearly over children. Both
 pass through joint eliminations by the Schur complement of Lemma~\ref{lem:guide-mimic-bordered}, which keeps

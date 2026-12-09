@@ -50,7 +50,7 @@ Two structural facts immediately simplify equation~\eqref{eq:aba-jvp-total-diff}
   mass matrix $\boldsymbol{M}(\boldsymbol{q})$, which is symmetric positive definite and therefore invertible.
   By the implicit function theorem, $\delta\boldsymbol{a}$ is uniquely determined as the solution of the linear
   system $\boldsymbol{M}(\boldsymbol{q})\,\delta\boldsymbol{a} = \delta\boldsymbol{\tau} - \boldsymbol{g}$.
-  \item The combined state-perturbation term $\boldsymbol{g}$ is nothing more than RNEA-JVP
+  \item The combined state-perturbation term $\boldsymbol{g}$ is simply RNEA-JVP
   (Section~\ref{sec:rnea-jvp}) evaluated \emph{at the true ABA acceleration $\boldsymbol{a}^*$} with the
   acceleration tangent held at zero ($\delta\boldsymbol{a}=\boldsymbol{0}$). Holding $\boldsymbol{a}=\boldsymbol{a}^*$ fixed inside
   RNEA-JVP automatically captures both $\partial\boldsymbol{h}/\partial(\boldsymbol{q},\boldsymbol{v})$ and the
@@ -63,20 +63,20 @@ Isolating $\delta\boldsymbol{a}$ (written $\delta\ddot{\boldsymbol{q}}$ below) g
   \boldsymbol{g} := \mathrm{RNEA\text{-}JVP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a}=0).
   \label{eq:guide-aba-jvp}
 \end{equation}
-Notice why evaluating $\boldsymbol{g}$ at $\boldsymbol{a}^*$ (and never at $\boldsymbol{a}=\boldsymbol{0}$) is essential:
-setting $\boldsymbol{a}=\boldsymbol{0}$ would drop $(\delta\boldsymbol{M})\boldsymbol{a}^*$ from the residual and produce the
-wrong tangent whenever the robot is accelerating.
+Evaluating $\boldsymbol{g}$ at $\boldsymbol{a}^*$ rather than $\boldsymbol{a}=\boldsymbol{0}$ is essential:
+setting $\boldsymbol{a}=\boldsymbol{0}$ drops $(\delta\boldsymbol{M})\boldsymbol{a}^*$ from the residual and yields an
+incorrect tangent whenever the robot is accelerating.
 
-The $\boldsymbol{M}(\boldsymbol{q})^{-1}$ application reuses, rather than recomputes, the $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$ (Cholesky
-factor/$\boldsymbol{D}_i^{-1}$) a completed ABA backward pass already leaves on every joint
-(Section~\ref{sec:aba}): a backward elimination of the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ through the
-\emph{same} elimination tree, with $\boldsymbol{r}_i$ in place of $\boldsymbol{\tau}_i$ and no bias, velocity, or $\boldsymbol{\mathcal{C}}_i$ term
-(unlike ABA's own backward pass, $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ is a fixed-$\boldsymbol{q}$ linear solve, not a physical
-acceleration recursion), producing a reduced per-joint $\boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ exactly as in
-equation~\eqref{eq:aba-reduction} with $\boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$; then a forward recovery
-mirroring equation~\eqref{eq:aba-forward-joint}, again without the $\boldsymbol{\mathcal{C}}_i$ term, root tangent held
-at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
-inside $\boldsymbol{g}$, not inside this solve).
+Applying $\boldsymbol{M}(\boldsymbol{q})^{-1}$ reuses the $\boldsymbol{\mathcal{U}}_i$ and $\boldsymbol{D}_i$ factors (Cholesky
+factor or $\boldsymbol{D}_i^{-1}$) already computed at each joint by the primal ABA backward pass
+(Section~\ref{sec:aba}). Because $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ is a fixed-$\boldsymbol{q}$ linear solve
+rather than a physical acceleration recursion, it omits all velocity and bias ($\boldsymbol{\mathcal{C}}_i$) terms.
+First, a backward sweep eliminates the residual $\boldsymbol{r}=\delta\boldsymbol{\tau}-\boldsymbol{g}$ through the same
+elimination tree---with $\boldsymbol{r}_i$ in place of $\boldsymbol{\tau}_i$---producing
+$\boldsymbol{u}_i=\boldsymbol{r}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$ and $\boldsymbol{y}_i=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$
+as in equation~\eqref{eq:aba-reduction}. Next, a forward sweep mirrors equation~\eqref{eq:aba-forward-joint}
+with the root tangent held at $0$; any nonzero root-acceleration tangent, such as a gravity-direction
+perturbation, enters through $\boldsymbol{g}$ rather than this solve.
 
 \subsection{The two matrix-free mass-solve sweeps}
 

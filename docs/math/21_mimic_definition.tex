@@ -7,11 +7,11 @@ parallelograms) in every algorithm, while the state contains only the \emph{inde
 
 \textbf{Picture.} A mimic joint is an ordinary scalar joint whose coordinate is slaved,
 $q_m=\kappa q_s+\beta$. Kinematics, RNEA and Jacobians fold it into its source on the fly. ABA and
-$\boldsymbol{M}^{-1}$ keep the source's acceleration as an \emph{open variable} that travels up the tree until the
+$\boldsymbol{M}^{-1}$ keep the source's acceleration as an \emph{open variable} that propagates up the tree to the
 lowest common ancestor of the coupled bodies. CRBA and the derivatives run the plain algorithm on the
 model in which every mimic joint is a coordinate and project the result, $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$.
 
-\textbf{Key rules.} A mimic body owns no entry of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$; its source is an independent scalar
+\textbf{Key rules.} A mimic body has no independent entry in $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$; its source is an independent scalar
 joint with a smaller body index; a chain of mimics is resolved when the model is built.
 \end{ataglance}
 
@@ -25,7 +25,7 @@ A mimic joint $m$ follows a source joint $s$ through
 Because the relation is linear in $q_s$, differentiating it twice creates no velocity-product term and the
 offset $\beta$ only enters the position. The conventions are:
 \begin{itemize}[leftmargin=*,itemsep=1pt]
-  \item $n_q$, $n_v$ and the layout of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ exclude mimic joints. The state the caller owns is the
+  \item $n_q$, $n_v$, and the layout of $\boldsymbol{q},\boldsymbol{v},\boldsymbol{a},\boldsymbol{\tau}$ exclude mimic joints; the caller's state consists solely of the
   independent (``active'') coordinates $\boldsymbol{y}$.
   \item The joint must be scalar (revolute, continuous or prismatic) and so must its resolved source. If the
   source is itself a mimic, the chain is resolved at construction:

@@ -33,10 +33,10 @@ converged solve.
 
 Body-local external wrenches (\code{external\_forces}, and \code{external\_force\_tangents} for the JVPs, in
 \code{aba}'s layouts) enter as in \code{aba}, as $\boldsymbol{\tau}+\sum_B\boldsymbol{J}_B^{\mathsf T}\boldsymbol{f}_B$: the context's \code{external\_force}
-already adds the contacts' wrenches to them, so both solvers, the RNEA residual of the derivatives and
-\code{rnea\_derivatives} of the dense ones see them with no other change. Their cotangent is not an output:
-it is $\boldsymbol{J}_B(\boldsymbol{q})\bar{\boldsymbol{\tau}}$, the bodies' velocities at $\boldsymbol{v}=\bar{\boldsymbol{\tau}}$ (Math.~equation~\eqref{math:eq:guide-external-cotangent}),
-which \code{articulus.torch} computes with \code{forward\_velocities}. SIMD threads them through
+already adds the contacts' wrenches to them, so both solvers, the derivative RNEA residual, and
+\code{rnea\_derivatives} include them without further modification. Their cotangent is omitted from the output because
+it equals $\boldsymbol{J}_B(\boldsymbol{q})\bar{\boldsymbol{\tau}}$, the body velocities evaluated at $\boldsymbol{v}=\bar{\boldsymbol{\tau}}$ (Math.~equation~\eqref{math:eq:guide-external-cotangent}),
+which \code{articulus.torch} computes via \code{forward\_velocities}. SIMD threads them through
 \code{ConstraintExternal} (null for impulses and the frame-only passes); CUDA reads the wrenches uploaded to the batch.
 \code{simd::step} and \code{simd::constrained\_step} take them as well (as \code{aba}'s and \code{constrained\_aba}'s), and
 \code{constrained\_step}'s given-force set is \code{applied}, added as $\boldsymbol{J}_a^{\mathsf T}\boldsymbol{f}_a$.
@@ -75,9 +75,9 @@ The core is \code{detail/core/constrained\_aba.hpp}, shared by the three backend
 \end{itemize}
 The context supplies the state the core reads and writes: \code{constraint\_force()}, \code{constraint\_base\_force()},
 \code{constraint\_offset()} per contact, the step and base vectors, \code{constraint\_mu}, the references
-(\code{constraint\_reference}), \code{constraint\_converged} and \code{constraint\_stalled}. A SIMD context answers per
-lane and its pack refines until all its robots converge (\code{constraint\_lanes}: the lanes that pad the last pack never
-decide, so they cannot force refinements); a CUDA context answers for its own robot.
+(\code{constraint\_reference}), \code{constraint\_converged}, and \code{constraint\_stalled}. A SIMD context evaluates convergence per
+lane and refines the pack until all active robots converge (\code{constraint\_lanes} masks out padding lanes in the final pack so
+they cannot trigger extra refinements); a CUDA context evaluates convergence for its own robot.
 
 \paragraph{Warm start.} With \code{ConstraintSettings::warm\_start}, \code{constrained\_aba} and \code{impulse\_dynamics}
 start from the forces already in their output, read through the context's \code{load\_contact\_motion} and mapped into
@@ -85,8 +85,8 @@ the frames by \code{constraint\_force\_from\_coordinates} ($\boldsymbol{Q}_c^{\m
 offsets have zeroed \code{constraint\_force()}. Nothing else changes: the first solve already takes
 \code{constraint\_force()} in its bias. The K-solves of the JVPs and VJPs still start from zero, so their tangents stay
 least-norm. The Python bindings and \code{articulus.torch} pass a \code{lambda\_guess} (\code{impulse\_guess}) by copying
-it into the output; the torch backward and forward-mode passes reuse the forward's forces as their guess, so their primal
-is the forward's, without refinements.
+it into the output; the torch backward and forward-mode passes reuse the forward pass's forces as their initial guess, reproducing
+the forward primal without additional refinements.
 
 \subsection{The direct solver}
 
@@ -101,7 +101,7 @@ world transform (12 values per contact):
   ancestor columns and uploaded by \code{DeviceModel}; with mimic joints the view points at the chain $i-1$ instead.
 \item \textbf{$\boldsymbol{J}_{\mathrm{loc}}$ and the frames} come from a pass the call makes anyway:
   \code{constraint\_frame\_jacobian} walks each contact's path ($\boldsymbol{P}_c\,\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$ through the context's
-  \code{add\_contact\_jacobian\_entry}, which knows each backend's layout and folds mimic columns into their sources), and
+  \code{add\_contact\_jacobian\_entry}, which handles each backend's layout and folds mimic columns into their sources), and
   \code{store\_constraint\_frames} writes the transforms through the context's \code{store\_constraint\_frame}. The
   derivatives' walk \code{constraint\_residual\_derivatives} emits $\boldsymbol{J}_{\mathrm{loc}}$ alongside the residual's columns.
 \item \textbf{The coordinate maps} $\boldsymbol{Q}_c$, $\boldsymbol{Q}_c^{-1}$, $\boldsymbol{Q}_c^{-\mathsf T}$ are applied per contact block by
@@ -115,8 +115,8 @@ world transform (12 values per contact):
   twice, in $O(m^2\boldsymbol{r})$. \code{solve} applies $\boldsymbol{K}^{-1}$ to $N$ columns by Math.~equation~\eqref{math:eq:constraint-k-columns};
   the triangular solves with $\boldsymbol{G}$'s factor skip its zero blocks.
 \end{itemize}
-\code{ConstraintDirect} pairs the scratch with its sizes. It is a value: the solve's state (singular, refined) lives in
-the copy that \code{prepare} ran on, so a caller that factors through \code{direct.dense} must keep using
+\code{ConstraintDirect} pairs the scratch buffers with their dimensions. Because it is passed by value, the solver state (singularity and refinement flags) is stored in
+the instance on which \code{prepare} was called, so a caller that factors through \code{direct.dense} must continue using
 \code{direct.dense}.
 
 The scalar direct primal (\code{direct\_primal}) is one solve: \code{constraint\_rnea\_free} runs RNEA at $\boldsymbol{a}=0$ for $\boldsymbol{h}$

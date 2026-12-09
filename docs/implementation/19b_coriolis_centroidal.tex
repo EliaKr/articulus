@@ -15,8 +15,8 @@ Section~\ref{math:sec:quantity-derivatives} (derivatives).
 \code{nonlinear\_effects(q, v)} is \code{rnea(q, v, 0)}. It follows RNEA's convention, in which
 damping and friction are torques that depend only on $\boldsymbol{v}$ and external forces are an optional input,
 so it includes them; armature multiplies $\boldsymbol{a}$, so it does not enter. Without those terms
-$\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$. It needs no buffer of zeros: \code{ZeroAccelerationContext} hides the joint
-acceleration of the context RNEA runs on, and its adjoint has no $\bar{\boldsymbol{a}}$ to report. The JVP and VJP are
+$\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$. No zero-filled buffer is required: \code{ZeroAccelerationContext} wraps the
+underlying RNEA context to supply zero joint accelerations, and its adjoint omits $\bar{\boldsymbol{a}}$. The JVP and VJP are
 \code{rnea\_jvp} and \code{rnea\_vjp} through that context.
 
 \code{coriolis\_matrix(q, v)} is Pinocchio's \code{computeCoriolisMatrix} factorization. It collects
@@ -129,7 +129,7 @@ $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ 
   \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\sum_c\Ad{\boldsymbol{T}_c}^{\mathsf T}\boldsymbol{\mathcal{F}}_c , \\
   \boldsymbol{K}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{E}_i+\sum_c\Ad{\boldsymbol{T}_c}^{\mathsf T}(\boldsymbol{K}_c+t_c\times^{*}\boldsymbol{\mathcal{F}}_c) , & \partial_q\boldsymbol{\mathcal{H}}&=\boldsymbol{K}_{\mathrm{root}} ,
 \end{align}
-which is second order in $\boldsymbol{q}$ once it is differentiated. That costs no tensor. Its tangent
+which is second order in $\boldsymbol{q}$ once differentiated, without assembling any third-order tensor. Its tangent
 (\code{centroidal\_map\_rate\_matvec\_jvp}) is the program with a tangent at each line and its adjoint
 (\code{centroidal\_map\_rate\_matvec\_vjp}) is the program reversed: $\bar{\boldsymbol{K}}_c=\Ad{\boldsymbol{T}_c}\bar{\boldsymbol{K}}_{\pi}$ and $\bar{\boldsymbol{\mathcal{F}}}_c=\Ad{\boldsymbol{T}_c}\bar{\boldsymbol{\mathcal{F}}}_{\pi}-t_c\times\bar{\boldsymbol{K}}_c$ from the root, then $\bar{\boldsymbol{E}}_{\pi}\mathrel{+}=\Ad{\boldsymbol{T}}^{\mathsf T}\bar{\boldsymbol{E}}_i$ and $\bar{\boldsymbol{\mathcal{V}}}_{\pi}\mathrel{+}=\Ad{\boldsymbol{T}}^{\mathsf T}(\bar{\boldsymbol{\mathcal{V}}}_i+\boldsymbol{t}_i\times^{*}\bar{\boldsymbol{E}}_i)$ from the leaves, with the transforms' cotangents
 $-\boldsymbol{\mathcal{S}}\transpose(\boldsymbol{\mathcal{U}}\times^{*}\boldsymbol{g})$ along the way. Both are $O(N_b)$ with eight per-body $6$-vectors. The adjoint of $\dot{\boldsymbol{\mathcal{A}}}_G^{\mathsf T}\boldsymbol{\mathcal{F}}$ is that of $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ with $\boldsymbol{\mathcal{F}}$ and $\bar{\boldsymbol{y}}$ swapped.
@@ -145,13 +145,13 @@ The derivative in $\boldsymbol{q}$ uses the same right trivialization as RNEA's:
 outputs accumulate through \code{add\_column\_products}, which folds a mimic joint onto its source
 (that is $\boldsymbol{G}^{\mathsf T}$), and input fields go through the context's \code{joint\_motion}, which expands it ($\boldsymbol{G}$).
 
-The per-body arrays are borrowed: the JVP and VJP workspaces' arrays, plus \code{articulated\_bias} from ABA. There
-is no new storage. A CUDA kernel of a product is \code{dynamics\_product\_kernel}, one instantiation per product
-with its own occupancy cache in the \code{Batch} (\code{DynamicsProductAccess} reaches them). On CUDA a
-velocity field $\boldsymbol{x}$ travels in the batch's \code{a} and its direction in \code{da}.
+The per-body scratch arrays are reused from the JVP and VJP workspaces together with ABA's \code{articulated\_bias},
+requiring no additional storage. Each CUDA product instantiates \code{dynamics\_product\_kernel}
+with its own occupancy cache in \code{Batch} (accessed through \code{DynamicsProductAccess}). On CUDA, a
+velocity field $\boldsymbol{x}$ is passed in the batch's \code{a} buffer and its tangent in \code{da}.
 
-\code{centroidal\_map\_columns} assembles $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ from local composites. The inertia rate is symmetric with
-no mass term, so nine numbers hold it (\code{inertia\_rate\_of\_body}, \code{add\_inertia\_rate\_to\_parent}):
+\code{centroidal\_map\_columns} assembles $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ from local composites. Because the inertia rate is symmetric with
+no mass term, it is stored in nine scalars (\code{inertia\_rate\_of\_body}, \code{add\_inertia\_rate\_to\_parent}):
 $\dot{\boldsymbol{h}}=\boldsymbol{\omega}\times \boldsymbol{h}+m\boldsymbol{\nu}$, $\dot{\boldsymbol{I}}=[\boldsymbol{\omega}]_\times \boldsymbol{I}-\boldsymbol{I}[\boldsymbol{\omega}]_\times+2(\boldsymbol{h}\transpose \boldsymbol{\nu})\boldsymbol{I}_3-\boldsymbol{h}\boldsymbol{\nu}^{\mathsf T}-\boldsymbol{\nu}\boldsymbol{h}^{\mathsf T}$, which
 moves to the parent as $\dot{\boldsymbol{h}}'=\boldsymbol{E}^{\mathsf T}\dot{\boldsymbol{h}}$, $\dot{\boldsymbol{I}}'=\boldsymbol{E}^{\mathsf T}\dot{\boldsymbol{I}}\boldsymbol{E}+2\bigl((\dot{\boldsymbol{h}}')\transpose \boldsymbol{r}\bigr)\boldsymbol{I}_3-\boldsymbol{r}(\dot{\boldsymbol{h}}')\transpose-\dot{\boldsymbol{h}}'\boldsymbol{r}^{\mathsf T}$.
 
@@ -168,9 +168,9 @@ momentum $\boldsymbol{\mathcal{H}}^C$ and the gravity-free RNEA force $\boldsymb
   \partial_{v_k}\boldsymbol{\mathcal{F}}&=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{\mathcal{S}}_k+\boldsymbol{\mathcal{S}}_k\times^{*}\boldsymbol{\mathcal{H}}^C+\boldsymbol{\mathcal{I}}^c((\boldsymbol{\mathcal{U}}+\boldsymbol{\mathcal{V}}_b)\times \boldsymbol{\mathcal{S}}_k) , & \partial_{a_k}\boldsymbol{\mathcal{F}}&=\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k ,
 \end{align}
 each moved to the world by $\Ad{{}^{b}\boldsymbol{T}_W}^{\mathsf T}$ and to the center of mass, which moves by $\delta \boldsymbol{c}=(\Ad{{}^{b}\boldsymbol{T}_W}^{\mathsf T}\boldsymbol{\mathcal{I}}^c\boldsymbol{\mathcal{S}}_k)_{\mathrm{lin}}/M$ in $\boldsymbol{q}$. These are the composite forms of the world-frame terms of
-\code{rnea\_derivatives}, whose $\boldsymbol{C}^c$ is $\boldsymbol{C}^c\boldsymbol{x}=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{x}+\boldsymbol{x}\times^{*}\boldsymbol{\mathcal{H}}^C$ here. One forward and one backward pass,
-$O(N_b)$, where the column loop it replaced was $O(n_vN_b)$; the arrays are those of \code{centroidal\_map\_columns}
-and RNEA's.
+\code{rnea\_derivatives}, whose $\boldsymbol{C}^c$ is $\boldsymbol{C}^c\boldsymbol{x}=\dot{\boldsymbol{\mathcal{I}}}^c\boldsymbol{x}+\boldsymbol{x}\times^{*}\boldsymbol{\mathcal{H}}^C$ here. This runs in one forward and one backward pass
+in $O(N_b)$ time, replacing an $O(n_vN_b)$ column loop, and reuses the arrays of \code{centroidal\_map\_columns}
+and RNEA.
 
 $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_W=\sum_i\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$ and $\dot{\boldsymbol{\mathcal{A}}}_W=\sum_i(\dot{\boldsymbol{\mathcal{I}}}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i)$ are all sums over the bodies of the world-frame
 $\boldsymbol{\mathcal{I}}_i$ and $\boldsymbol{B}_i=\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)$ against the columns $\boldsymbol{\mathcal{S}}_k$ and $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$, and $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{B}_i+\boldsymbol{B}_i^{\mathsf T}$, so
@@ -206,7 +206,7 @@ $[m_i\boldsymbol{c}_i]_\times$ of each $\boldsymbol{\mathcal{I}}_i$, and $\opera
 $[\bar{\boldsymbol{c}}]_\times/(2M)$ on that block of every $\bar{\boldsymbol{\mathcal{I}}}_i$; $M\dot{\boldsymbol{c}}=\boldsymbol{p}=\sum_i(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)_f$, so $\boldsymbol{g}=(0,\bar{\dot{\boldsymbol{c}}}/M)$ adds
 $\boldsymbol{g}\boldsymbol{\mathcal{V}}_i^{\mathsf T}$ to $\bar{\boldsymbol{\mathcal{I}}}_i$ and $\boldsymbol{\mathcal{I}}_i\boldsymbol{g}$ to $\bar{\boldsymbol{\mathcal{V}}}_i$. In the JVP, $\delta \boldsymbol{c}$ is the sum of the first moments of
 $\delta \boldsymbol{\mathcal{I}}_i$ over $M$ and $\delta\dot{\boldsymbol{c}}=\sum_i(\delta \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\delta \boldsymbol{\mathcal{V}}_i)_f/M$, both known after the forward pass, so
-the backward pass shifts each column as it goes. $\dot{\boldsymbol{c}}\times \boldsymbol{p}=0$ is why $\dot{\boldsymbol{\mathcal{H}}}$ itself has no $\dot{\boldsymbol{c}}$ term. Every pass is $O(N_bd)$ like
+the backward pass shifts each column as it goes. Because $\dot{\boldsymbol{c}}\times \boldsymbol{p}=0$, $\dot{\boldsymbol{\mathcal{H}}}$ itself has no $\dot{\boldsymbol{c}}$ term. Every pass is $O(N_bd)$ like
 \code{coriolis\_matrix}, against $O(n_vN_b)$ for the column loops it replaced.
 
 The inertia at the center of mass has derivatives of its own (Math.~equations~\eqref{math:eq:centroidal-inertia-tangent}
@@ -216,8 +216,8 @@ the root's transform, minus the shift's $M(2(\boldsymbol{c}\transpose\delta \bol
 $\delta \boldsymbol{c}$ from \code{composite\_center}; \code{centroidal\_map\_jvp} is that pass. Its cotangent is an
 \code{inertia\_bar} argument of \code{dense\_vjp}: the rotational block $\boldsymbol{B}$ of $\bar{\boldsymbol{\mathcal{I}}}_G$ is added to the upper left
 block of every $\bar{\boldsymbol{\mathcal{I}}}_i$ in the root-to-leaf pass, and $M((\boldsymbol{B}+\boldsymbol{B}^{\mathsf T})\boldsymbol{c}-2\operatorname{tr}(\boldsymbol{B})\boldsymbol{c})$ to $\bar{\boldsymbol{c}}$
-before it is spread over the first moments. A mimic model needs no lift for it, the inertia having no coordinate
-index; on CUDA the tree batch reads the robot-major $\bar{\boldsymbol{\mathcal{I}}}_G$ as given.
+before it is distributed over the first moments. Because the centroidal inertia carries no coordinate
+index, a mimic model requires no lifting for it; on CUDA, the tree batch reads the robot-major $\bar{\boldsymbol{\mathcal{I}}}_G$ directly.
 
 A mimic model runs on its tree layout: the cotangents are lifted, $\bar{\boldsymbol{C}}_{\mathrm{tree}}=\boldsymbol{G}\bar{\boldsymbol{C}}\boldsymbol{G}^{\mathsf T}$ and
 $\bar{\boldsymbol{A}}_{\mathrm{tree}}=\bar{\boldsymbol{A}}\boldsymbol{G}^{\mathsf T}$ entry by entry (\code{mimic\_lift\_row}), and the results projected,
@@ -257,17 +257,17 @@ Section~\ref{math:sec:quantity-derivatives} (derivatives).
 
 \code{generalized\_gravity} is $\boldsymbol{g}(\boldsymbol{q})$, the torque that balances gravity: \code{rnea}$(\boldsymbol{q},0,0)$ on a model without
 external forces, damping and friction being zero at rest. It has a JVP along $\delta \boldsymbol{q}$ and a VJP that returns the
-primal too. \code{potential\_energy} is $V(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}(\boldsymbol{q})$, the masses welded to the universe included, and
-its gradient, which is $\boldsymbol{g}(\boldsymbol{q})$, is \code{potential\_energy\_vjp}'s. \code{kinetic\_energy} is
-$T(\boldsymbol{q},\boldsymbol{v})=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}$ for the $\boldsymbol{M}$ that \code{crba} reports, armature included, and both gradients are
-\code{kinetic\_energy\_vjp}'s (the C++ functions take them as optional outputs). All honor per-robot gravity, inertias and
+primal as well. \code{potential\_energy} computes $V(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}(\boldsymbol{q})$, including masses welded to the universe, and
+\code{potential\_energy\_vjp} returns its gradient $\boldsymbol{g}(\boldsymbol{q})$. \code{kinetic\_energy} computes
+$T(\boldsymbol{q},\boldsymbol{v})=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}$ using the $\boldsymbol{M}$ reported by \code{crba} (armature included), and
+\code{kinetic\_energy\_vjp} returns both gradients (as optional outputs in C++). All honor per-robot gravity, inertias, and
 armature on the batched backends.
 
 \subsection{Gravity as the world map}
 
 Derived in Math.~Section~\ref{math:sec:nonlinear-effects}.
 
-With $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ the acceleration RNEA gives the root, every body's mass sees $\boldsymbol{\mathcal{A}}_0$ through its own Jacobian, so
+With $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ as the root acceleration in RNEA, each body's mass experiences $\boldsymbol{\mathcal{A}}_0$ through its own Jacobian, so
 \begin{equation}
   V=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c} , \qquad \boldsymbol{g}(\boldsymbol{q})=\nabla V=\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})^{\mathsf T}\boldsymbol{\mathcal{A}}_0 ,
 \end{equation}
@@ -285,9 +285,9 @@ velocity recursion with the cotangent $\boldsymbol{\mathcal{I}}_i\boldsymbol{\ma
   \partial T/\partial v_k=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k=(\boldsymbol{M}\boldsymbol{v})_k , \qquad \partial T/\partial q_k=-\boldsymbol{\mathcal{S}}_k\transpose(\boldsymbol{\mathcal{U}}\times^{*}\boldsymbol{\mathcal{H}}_{b(k)}^C) ,
   \quad \boldsymbol{\mathcal{U}}=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi} ,
 \end{equation}
-the second through the joint's own transform (\code{add\_transport\_cotangent}). The gradient in $\boldsymbol{q}$ holds the joint
-velocities fixed, which for a floating base are the body velocities: $T$ does not depend on the base's pose, and this
-is not $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})^{\mathsf T}\boldsymbol{v}$, which holds only where the coordinates are flat.
+with the second term arising from the joint's own transform (\code{add\_transport\_cotangent}). The gradient with respect to $\boldsymbol{q}$ holds joint
+velocities fixed, which for a floating base are body-frame velocities; consequently, $T$ is independent of the base pose, and
+$\partial T/\partial \boldsymbol{q}$ differs from $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})^{\mathsf T}\boldsymbol{v}$ whenever the configuration manifold is curved.
 
 \subsection{Code paths and verification}
 

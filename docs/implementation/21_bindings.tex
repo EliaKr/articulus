@@ -27,20 +27,20 @@ six-dimensional cotangents propagate end to end through PyTorch's native backwar
 
 \code{aba}, \code{rnea}, \code{mass\_matvec}, and \code{inverse\_mass\_matvec} in \code{articulus.torch} are the batched
 dynamics with their VJPs attached. A plain tensor has the wrong shape for the gradient of $\boldsymbol{q}$ whenever
-$n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $\boldsymbol{q}$: it knows each body's joint kind, treats an
-\code{se3}, \code{so3}, or \code{se2} block as the matching manifold type, and every other block as a plain tensor.
+$n_q\ne n_v$ for a joint, so \code{Configuration} provides a carrier-aware $\boldsymbol{q}$: it inspects each body's joint kind, wraps each
+\code{se3}, \code{so3}, or \code{se2} block in the matching manifold type, and leaves every other block as a plain tensor.
 For a model without such joints, a plain tensor works directly.
 
-PyTorch's convention, $(\text{batch},\text{dims})$, is the library's own robot-major layout. On the CPU these
-operations read such tensors in place (Section~\ref{sec:simd-pack-blocks}), on CUDA they copy them into the batch's
-buffers on the caller's stream, and they keep them for the backward pass with \code{save\_for\_backward}, so changing one in
-place between the two raises PyTorch's own error, and return only the gradients PyTorch asks for.
+PyTorch's $(\text{batch},\text{dims})$ convention matches the library's robot-major layout. On the CPU, these
+operations read input tensors in place (Section~\ref{sec:simd-pack-blocks}); on CUDA, they copy them into the batch's
+buffers on the caller's stream. Tensors are retained for the backward pass via \code{save\_for\_backward}, so modifying one in
+place between forward and backward raises PyTorch's own error, and the backward pass returns only the gradients PyTorch requires.
 
-With \code{threads=0}, the default, the CPU path runs on PyTorch's own OpenMP threads, because a pool of ours competes
-with those threads while they spin after a parallel PyTorch operation. There is no Python API for them and linking
-libtorch would make it a dependency, so \code{torch.py} looks \code{GOMP\_parallel} up through libtorch at run time, which
-finds the runtime PyTorch itself uses even if another package loaded a second one, and hands its address to an
-\code{ExternalThreadTeam}. When that fails it warns once and falls back to its own pool.
+With \code{threads=0} (the default), the CPU path runs on PyTorch's OpenMP threads, because a separate thread pool competes
+with those threads while they spin after a parallel PyTorch operation. Because no Python API exposes them and linking
+libtorch would introduce a build dependency, \code{torch.py} resolves \code{GOMP\_parallel} dynamically from libtorch at run time---locating
+the runtime PyTorch uses even if another package loaded a second one---and passes its address to an
+\code{ExternalThreadTeam}. If lookup fails, it warns once and falls back to the internal pool.
 
 The ops normally use a workspace cached per model, batch size, and thread count, which stays free of per-robot
 parameters. For domain randomization the caller passes a workspace of its own as \code{workspace=}, in the argument slot
@@ -63,5 +63,5 @@ and their JVPs and VJPs bind their input tensors and fresh output tensors to the
 arguments read and write the tensors themselves. Only when two inputs share memory (one tensor for $\boldsymbol{v}$ and $\boldsymbol{a}$), which
 binding refuses, are they uploaded into the batch's own arrays instead. Every op runs on the device of its arguments, which must all be on one: the CPU path reads host
 memory and the CUDA bindings accept device arrays only, so a call mixing devices fails instead of copying, and a wrapper
-around every public op turns that failure into an error naming each argument's device (read only on failure, so the
-successful call pays nothing for it). \code{Configuration.to} and \code{SE3.to} are the explicit, differentiable moves.
+around every public op turns that failure into an error naming each argument's device; the device names are queried only on failure, adding
+no overhead to the successful path. \code{Configuration.to} and \code{SE3.to} provide explicit, differentiable device transfers.

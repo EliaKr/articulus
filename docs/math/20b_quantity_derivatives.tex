@@ -5,7 +5,7 @@
 \textbf{Goal.} The derivatives of $\boldsymbol{g}$, of the products $\boldsymbol{C}\boldsymbol{x}$, $\boldsymbol{C}\transpose \boldsymbol{x}$, $\boldsymbol{\mathcal{A}}_G\boldsymbol{x}$, $\boldsymbol{\mathcal{A}}_G\transpose \boldsymbol{f}$, $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$, $\dot{\boldsymbol{\mathcal{A}}}_G\transpose \boldsymbol{f}$, of the dense $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ themselves, and of the centroidal dynamics $\boldsymbol{\mathcal{H}}_G$, $\dot{\boldsymbol{\mathcal{H}}}_G$ in
 $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, each in one or two passes over the tree.
 
-\textbf{Picture.} Everything here is built from world-frame quantities that ride on the bodies: inertias $\boldsymbol{\mathcal{I}}_i$, columns
+\textbf{Picture.} Every quantity here is built from world-frame quantities attached to the bodies: inertias $\boldsymbol{\mathcal{I}}_i$, columns
 $\boldsymbol{\mathcal{S}}_k$, and twists $\boldsymbol{\mathcal{V}}_i$. Under a configuration tangent $\delta \boldsymbol{q}$, each body $i$ undergoes
 an infinitesimal rigid displacement with world twist $\boldsymbol{w}_i=\boldsymbol{J}_i\delta \boldsymbol{q}$, so every body-fixed world motion vector turns by
 $[\boldsymbol{w}_i]_\times$ and every world inertia turns by $[\boldsymbol{w}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{w}_i]_\times$
@@ -14,8 +14,8 @@ $[\boldsymbol{w}_i]_\times$ and every world inertia turns by $[\boldsymbol{w}_i]
 \textbf{You need.} Sections~\ref{sec:nonlinear-effects} and~\ref{sec:centroidal}, the Lie derivatives, and the JVP/VJP
 rules of Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}.
 
-\textbf{Remember.} A dense derivative is not $n_v$ product derivatives: carry the tangents through the dense
-assembly (forward mode), or reverse it (reverse mode), at the cost of a few dense assemblies.
+\textbf{Remember.} Rather than running $n_v$ separate product derivatives, propagate tangents through the dense
+assembly (forward mode) or reverse it (reverse mode) at the cost of only a few dense assemblies.
 \end{ataglance}
 
 \subsection{Nonlinear effects and energies, step by step}
@@ -27,8 +27,8 @@ Its JVP is RNEA-JVP with $\boldsymbol{a}=\delta \boldsymbol{a}=0$; its VJP is RN
 with the acceleration-input cotangent discarded. Generalized gravity is
 the further restriction $\boldsymbol{g}(\boldsymbol{q})=\operatorname{RNEA}(\boldsymbol{q},0,0)$ without applied
 wrenches. Since those zeros are constants, their cotangents are also
-discarded. These restrictions do not discard velocity derivatives of
-$\boldsymbol{h}$: the velocity argument of $\boldsymbol{h}$ is still variable.
+discarded. Only the fixed zero arguments are dropped; the velocity argument of
+$\boldsymbol{h}$ remains active and retains its derivatives.
 
 \paragraph{Potential energy.}
 For constant world gravity $\boldsymbol{g}_W$, let
@@ -358,9 +358,9 @@ assembly for its configuration cotangent, collect the coefficient of
 $\delta \boldsymbol{v}$ for the velocity cotangent, and set
 $\bar{\boldsymbol{x}}=\dot{\boldsymbol{\mathcal{A}}}(\boldsymbol{q},\boldsymbol{v})\transpose\bar{\boldsymbol{y}}$. The scalar-pairing transpose
 argument gives the corresponding transpose-rate products too.
-The extra configuration differential is not equal to replacing $\boldsymbol{v}$ by
-$\delta \boldsymbol{q}$: that replacement computes $\boldsymbol{D}_q\boldsymbol{\mathcal{A}}[\delta \boldsymbol{q}]$, not
-$\boldsymbol{D}_q\dot{\boldsymbol{\mathcal{A}}}[\delta \boldsymbol{q}]$.
+Replacing $\boldsymbol{v}$ by $\delta \boldsymbol{q}$ gives $\boldsymbol{D}_q\boldsymbol{\mathcal{A}}[\delta \boldsymbol{q}]$ rather than
+$\boldsymbol{D}_q\dot{\boldsymbol{\mathcal{A}}}[\delta \boldsymbol{q}]$, so the extra configuration differential must be
+evaluated explicitly.
 
 Finally $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{v}$ and $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$ are compositions
 of these products. Differentiate or reverse each occurrence of $\boldsymbol{v}$,

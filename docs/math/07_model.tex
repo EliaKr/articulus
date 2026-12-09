@@ -22,16 +22,10 @@ Section~\ref{sec:spatial}.
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
   \item $\boldsymbol{\mathcal{V}}_{J_i}=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$: the joint velocity is $\boldsymbol{\mathcal{S}}$ times the tangent
   velocity (equation~\eqref{eq:joint-motion-subspace}).
-  \item $\boldsymbol{\mathcal{S}}_i$ is \emph{constant in the child frame}, independent of $\boldsymbol{q}_i$. This is
-  what will make the acceleration recursion short.
+  \item $\boldsymbol{\mathcal{S}}_i$ is \emph{constant in the child frame}, independent of $\boldsymbol{q}_i$, which eliminates any $\dot{\boldsymbol{\mathcal{S}}}_i$ term from the acceleration recursion.
   \item The local transform is $\Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}\,\Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}}$,
   with the joint factor on the \emph{left}.
 \end{enumerate}
-
-\textbf{Typical mistakes.} Writing $\boldsymbol{\mathcal{S}}$ in the parent or world frame; confusing
-$n_q$ with $n_v$ for quaternion joints; multiplying the two factors of the local
-transform in the wrong order; forgetting that a fixed joint contributes a
-placement but no columns.
 \end{ataglance}
 
 \subsection{The tree}
@@ -84,13 +78,14 @@ are:
 Every joint provides the same set of operations: pose, motion, motion
 subspace, integration, difference, and neutral configuration.
 
-\subsection{Derivation: where the motion subspace comes from}
+\subsection{Joint motion subspaces}
 \label{sec:subspace-derivation}
 
-Equation~\eqref{eq:joint-motion-subspace} says that the joint velocity is
-$\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. This subsection derives the columns $\boldsymbol{\mathcal{S}}$ from the joint pose functions
-$\boldsymbol{T}_i(\boldsymbol{q}_i)$ of the previous subsection, so that the table of joints is not a list
-of definitions but a consequence of one rule.
+Equation~\eqref{eq:joint-motion-subspace} expresses the joint velocity as
+$\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. Below we derive the columns of
+$\boldsymbol{\mathcal{S}}$ directly from the joint pose functions
+$\boldsymbol{T}_i(\boldsymbol{q}_i)$ of the preceding subsection so that each
+joint's subspace follows from a single rule.
 
 \paragraph{Step 0: the twist of a pose curve.} Let $\boldsymbol{T}(t)=(\boldsymbol{R}(t),\boldsymbol{r}(t))$ be a pose
 that changes with time $t$, with rotation $\boldsymbol{R}$ and translation $\boldsymbol{r}$. As a
@@ -103,54 +98,103 @@ $4\times4$ matrix, $\boldsymbol{T}^{-1}\dot{\boldsymbol{T}}$ equals
 \end{equation}
 Differentiating $\boldsymbol{R}\transpose \boldsymbol{R}=\boldsymbol{I}_3$ gives $\dot{\boldsymbol{R}}\transpose \boldsymbol{R}+\boldsymbol{R}\transpose\dot{\boldsymbol{R}}=0$,
 so $\boldsymbol{R}\transpose\dot{\boldsymbol{R}}$ is skew-symmetric, hence equal to $\skewmat{\boldsymbol{\omega}}$ for
-a unique vector $\boldsymbol{\omega}$. The \emph{body-frame twist} of the pose curve is
-therefore
+a unique vector $\boldsymbol{\omega}$. Writing $\hat{\boldsymbol{\mathcal{V}}}=\boldsymbol{T}^{-1}\dot{\boldsymbol{T}}\in\mathfrak{se}(3)$,
+the \emph{body-frame twist} of the pose curve is
 \begin{equation}
   \boldsymbol{\mathcal{V}}=\twist{\boldsymbol{\omega}}{\boldsymbol{\nu}},\qquad
   \skewmat{\boldsymbol{\omega}}=\boldsymbol{R}\transpose\dot{\boldsymbol{R}},\qquad \boldsymbol{\nu}=\boldsymbol{R}\transpose\dot{\boldsymbol{r}} .
   \label{eq:p2-body-twist}
 \end{equation}
 Physically, $\boldsymbol{\omega}$ is the angular velocity of the moving frame and $\boldsymbol{\nu}$ is the
-velocity of its origin, both \emph{expressed in the moving frame's own axes}:
-what an observer riding on the body would report. This is exactly the spatial
-velocity used throughout this guide. The joint velocity $\boldsymbol{\mathcal{V}}_J$ is the body-frame
+velocity of its origin, both expressed in the moving frame's axes. This is the spatial velocity
+used throughout this guide, and the joint velocity $\boldsymbol{\mathcal{V}}_J$ is the body-frame
 twist of the joint pose curve $\boldsymbol{T}_i(\boldsymbol{q}_i(t))$.
 
-\paragraph{Step 1: revolute joint.} Here $\boldsymbol{T}(\boldsymbol{q})=(\Exp(\boldsymbol{q}\hat{\boldsymbol{a}}),0)$ with a unit
-axis $\hat{\boldsymbol{a}}$ and $\boldsymbol{K}=\skewmat{\hat{\boldsymbol{a}}}$. Because $\Exp(\boldsymbol{q}\hat{\boldsymbol{a}})=e^{qK}$,
-$\frac{d}{d\boldsymbol{q}}e^{qK}=\boldsymbol{K}e^{qK}=e^{qK}\boldsymbol{K}$ ($\boldsymbol{K}$ commutes with its own exponential).
-Hence $\dot{\boldsymbol{R}}=\boldsymbol{R}\,\boldsymbol{K}\,\dot{\boldsymbol{q}}$ and $\boldsymbol{R}\transpose\dot{\boldsymbol{R}}=\boldsymbol{K}\dot{\boldsymbol{q}}=\skewmat{\hat{\boldsymbol{a}}\dot{\boldsymbol{q}}}$,
-so $\boldsymbol{\omega}=\hat{\boldsymbol{a}}\dot{\boldsymbol{q}}$. The translation is zero, so $\boldsymbol{\nu}=0$:
+\paragraph{Step 1: revolute (and continuous) joint.} Here $\boldsymbol{T}(q)=(\Exp(q\hat{\boldsymbol{a}}),\boldsymbol{0})$ with unit
+axis $\hat{\boldsymbol{a}}$ and $\boldsymbol{K}=\skewmat{\hat{\boldsymbol{a}}}$. Because $\Exp(q\hat{\boldsymbol{a}})=e^{q\boldsymbol{K}}$
+and $\boldsymbol{K}$ commutes with $e^{q\boldsymbol{K}}$, differentiating yields
+$\dot{\boldsymbol{R}}=\boldsymbol{R}\,\boldsymbol{K}\,\dot{q}$, so
 \begin{equation}
-  \boldsymbol{\mathcal{V}}_J=\twist{\hat{\boldsymbol{a}}}{0}\dot{\boldsymbol{q}},\qquad \boldsymbol{\mathcal{S}}_{\mathrm{rev}}=\twist{\hat{\boldsymbol{a}}}{0}.
+  \boldsymbol{R}\transpose\dot{\boldsymbol{R}}
+  = e^{-q\boldsymbol{K}}\bigl(e^{q\boldsymbol{K}}\boldsymbol{K}\dot{q}\bigr)
+  = \boldsymbol{K}\dot{q} = \skewmat{\hat{\boldsymbol{a}}\dot{q}},
 \end{equation}
-The result does not contain $\boldsymbol{q}$: $\boldsymbol{\mathcal{S}}$ is constant.
+giving $\boldsymbol{\omega}=\hat{\boldsymbol{a}}\dot{q}$. The translation is identically zero, so $\boldsymbol{\nu}=\boldsymbol{0}$ and
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_J=\twist{\hat{\boldsymbol{a}}}{\boldsymbol{0}}\dot{q},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\mathrm{rev}}=\twist{\hat{\boldsymbol{a}}}{\boldsymbol{0}}.
+\end{equation}
+Because $q$ cancels out completely, $\boldsymbol{\mathcal{S}}_{\mathrm{rev}}$ is constant. A continuous-rotation
+joint ($\SO(2)$) obeys the same expression, since wrapping $q$ into its principal interval leaves
+$\dot{q}$ unchanged.
 
-\paragraph{Step 2: prismatic joint.} Here $\boldsymbol{T}(\boldsymbol{q})=(\boldsymbol{I}_3,\boldsymbol{q}\hat{\boldsymbol{a}})$. Then $\dot{\boldsymbol{R}}=0$ so
-$\boldsymbol{\omega}=0$, and $\boldsymbol{\nu}=\boldsymbol{R}\transpose\dot{\boldsymbol{r}}=\hat{\boldsymbol{a}}\dot{\boldsymbol{q}}$:
-$\boldsymbol{\mathcal{S}}_{\mathrm{pris}}=(0,\hat{\boldsymbol{a}})$.
+\paragraph{Step 2: prismatic joint.} Here $\boldsymbol{T}(q)=(\boldsymbol{I}_3,q\hat{\boldsymbol{a}})$, so
+$\dot{\boldsymbol{R}}=\boldsymbol{0}$ (hence $\boldsymbol{\omega}=\boldsymbol{0}$) and
+$\dot{\boldsymbol{r}}=\hat{\boldsymbol{a}}\dot{q}$. Substituting into~\eqref{eq:p2-body-twist} gives
+$\boldsymbol{\nu}=\boldsymbol{I}_3\transpose(\hat{\boldsymbol{a}}\dot{q})=\hat{\boldsymbol{a}}\dot{q}$, and therefore
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_J=\twist{\boldsymbol{0}}{\hat{\boldsymbol{a}}}\dot{q},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\mathrm{pris}}=\twist{\boldsymbol{0}}{\hat{\boldsymbol{a}}}.
+\end{equation}
 
-\paragraph{Step 3: screw joint.} Here $\boldsymbol{T}(\boldsymbol{q})=(\Exp(\boldsymbol{q}\hat{\boldsymbol{a}}),h\boldsymbol{q}\hat{\boldsymbol{a}})$ with pitch
-$h$. The angular part is as in Step~1. For the linear part,
-$\boldsymbol{\nu}=\boldsymbol{R}\transpose(h\hat{\boldsymbol{a}}\dot{\boldsymbol{q}})=h\,(\boldsymbol{R}\transpose\hat{\boldsymbol{a}})\,\dot{\boldsymbol{q}}=h\hat{\boldsymbol{a}}\dot{\boldsymbol{q}}$,
-because a rotation about $\hat{\boldsymbol{a}}$ leaves $\hat{\boldsymbol{a}}$ unchanged ($\boldsymbol{R}\hat{\boldsymbol{a}}=\hat{\boldsymbol{a}}$, so
-$\boldsymbol{R}\transpose\hat{\boldsymbol{a}}=\hat{\boldsymbol{a}}$). Thus $\boldsymbol{\mathcal{S}}_{\mathrm{screw}}=(\hat{\boldsymbol{a}},h\hat{\boldsymbol{a}})$: rotating
-and translating along the same axis, coupled through the pitch.
+\paragraph{Step 3: screw joint.} Here $\boldsymbol{T}(q)=(\Exp(q\hat{\boldsymbol{a}}),hq\hat{\boldsymbol{a}})$ with constant pitch
+$h$. The angular component is identical to Step~1 ($\boldsymbol{\omega}=\hat{\boldsymbol{a}}\dot{q}$). For the linear component,
+$\dot{\boldsymbol{r}}=h\hat{\boldsymbol{a}}\dot{q}$, and because any rotation about $\hat{\boldsymbol{a}}$ leaves
+$\hat{\boldsymbol{a}}$ invariant ($\boldsymbol{R}\hat{\boldsymbol{a}}=\hat{\boldsymbol{a}}$, hence
+$\boldsymbol{R}\transpose\hat{\boldsymbol{a}}=\hat{\boldsymbol{a}}$), we obtain
+$\boldsymbol{\nu}=\boldsymbol{R}\transpose(h\hat{\boldsymbol{a}}\dot{q})=h(\boldsymbol{R}\transpose\hat{\boldsymbol{a}})\dot{q}=h\hat{\boldsymbol{a}}\dot{q}$.
+Thus
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_J=\twist{\hat{\boldsymbol{a}}}{h\hat{\boldsymbol{a}}}\dot{q},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\mathrm{screw}}=\twist{\hat{\boldsymbol{a}}}{h\hat{\boldsymbol{a}}},
+\end{equation}
+coupling rotation and translation along the same axis through the pitch $h$.
 
-\paragraph{Step 4: cylindrical joint.} With coordinates $(\theta,d)$ and
-$\boldsymbol{T}=(\Exp(\theta\hat{\boldsymbol{a}}),d\hat{\boldsymbol{a}})$, the same computation gives the two columns
-$(\hat{\boldsymbol{a}},0)$ and $(0,\hat{\boldsymbol{a}})$.
+\paragraph{Step 4: cylindrical joint.} With independent coordinates $\boldsymbol{q}=(\theta,d)\transpose$ and
+$\boldsymbol{T}(\theta,d)=(\Exp(\theta\hat{\boldsymbol{a}}),d\hat{\boldsymbol{a}})$, the rotation depends only on $\theta$
+(so $\boldsymbol{\omega}=\hat{\boldsymbol{a}}\dot{\theta}$ as in Step~1) and the translation satisfies
+$\dot{\boldsymbol{r}}=\hat{\boldsymbol{a}}\dot{d}$. Using $\boldsymbol{R}\transpose\hat{\boldsymbol{a}}=\hat{\boldsymbol{a}}$
+again gives $\boldsymbol{\nu}=\boldsymbol{R}\transpose\dot{\boldsymbol{r}}=\hat{\boldsymbol{a}}\dot{d}$, yielding the
+two-column motion subspace
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_J
+  =\begin{bmatrix}\hat{\boldsymbol{a}} & \boldsymbol{0}\\\boldsymbol{0} & \hat{\boldsymbol{a}}\end{bmatrix}
+   \begin{bmatrix}\dot{\theta}\\\dot{d}\end{bmatrix},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\mathrm{cyl}}
+  =\begin{bmatrix}\hat{\boldsymbol{a}} & \boldsymbol{0}\\\boldsymbol{0} & \hat{\boldsymbol{a}}\end{bmatrix}.
+\end{equation}
 
-\paragraph{Step 5: manifold joints.} For $\SO(2)$, $\SO(3)$, $\SE(2)$, $\SE(3)$
-and the translation joint $\R^3$, the tangent vector $\boldsymbol{v}$ is \emph{defined} by the
-right increment $\boldsymbol{q}_{k+1}=q_k\Exp(\boldsymbol{v}\,dt)$ (equation~\eqref{eq:right-integration}),
-i.e.\ $\boldsymbol{T}^{-1}\dot{\boldsymbol{T}}=\hat{\boldsymbol{v}}$. Comparing with equation~\eqref{eq:p2-body-twist},
-$\boldsymbol{v}$ \emph{is} the body-frame twist, so $\boldsymbol{\mathcal{S}}$ consists of unit columns:
-$\boldsymbol{\mathcal{S}}_{\SO(3)}=\bigl[\begin{smallmatrix}\boldsymbol{I}_3\\0\end{smallmatrix}\bigr]$,
-$\boldsymbol{\mathcal{S}}_{\SE(3)}=\boldsymbol{I}_6$, $\boldsymbol{\mathcal{S}}_{\R^3}=\bigl[\begin{smallmatrix}0\\\boldsymbol{I}_3\end{smallmatrix}\bigr]$,
-and for $\SE(2)$ the columns are angular $\boldsymbol{z}$, linear $\boldsymbol{x}$, linear $\boldsymbol{y}$, matching the
-layout table of Section~\ref{sec:conventions}. For a quaternion joint the
-configuration has four numbers but the tangent has three, which is why $n_q\ne n_v$.
+\paragraph{Step 5: manifold joints.} For $\SO(2)$, $\R^3$, $\SO(3)$, $\SE(2)$, and $\SE(3)$, the
+tangent velocity $\boldsymbol{v}$ is \emph{defined} by right-trivialized integration
+$\boldsymbol{T}(t+\Delta t)=\boldsymbol{T}(t)\Exp(\Delta t\,\boldsymbol{v})$
+(equation~\eqref{eq:right-integration}). Differentiating with respect to $\Delta t$ at $\Delta t=0$
+gives $\dot{\boldsymbol{T}}=\boldsymbol{T}\hat{\boldsymbol{v}}$, so
+$\boldsymbol{T}^{-1}\dot{\boldsymbol{T}}=\hat{\boldsymbol{v}}$. Comparing with
+equation~\eqref{eq:p2-body-twist}, $\boldsymbol{v}$ directly supplies the active components of the
+body-frame twist, and each motion subspace consists of constant unit columns matching the layout
+table of Section~\ref{sec:conventions}:
+\begin{equation}
+  \boldsymbol{\mathcal{S}}_{\R^3}=\begin{bmatrix}\boldsymbol{0}\\\boldsymbol{I}_3\end{bmatrix},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\SO(3)}=\begin{bmatrix}\boldsymbol{I}_3\\\boldsymbol{0}\end{bmatrix},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\SE(2)}=\begin{bmatrix}
+    0 & 0 & 0\\
+    0 & 0 & 0\\
+    1 & 0 & 0\\
+    0 & 1 & 0\\
+    0 & 0 & 1\\
+    0 & 0 & 0
+  \end{bmatrix},
+  \qquad
+  \boldsymbol{\mathcal{S}}_{\SE(3)}=\boldsymbol{I}_6.
+\end{equation}
+For $\SO(3)$ and $\SE(3)$, the quaternion stores four orientation components whereas the angular
+tangent space is three-dimensional, giving $n_q\ne n_v$.
 
 \paragraph{Why the right trivialization matters.} The identification
 $\boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{S}}\boldsymbol{v}$ with a constant $\boldsymbol{\mathcal{S}}$ holds because the tangent is the \emph{right}
@@ -160,36 +204,51 @@ and $\boldsymbol{\mathcal{S}}$ would depend on $\boldsymbol{q}$. A constant $\bo
 acceleration recursion (Section~\ref{sec:fk-derivations}) and from the
 derivatives of dynamics.
 
-\subsection{Derivation: composing the fixed placement and the joint}
+\subsection{Composing the fixed placement and the joint}
 \label{sec:xup-derivation}
 
-Equation~\eqref{eq:xup-order} states that the local motion transform is the
-joint factor times the fixed factor, in that order. The order is a consequence
-of how poses and motion transforms compose.
+Every tree recursion in this document---forward kinematics, Jacobians, RNEA, ABA, CRBA, and all of
+their analytical derivatives---requires the parent-to-child spatial transform $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}$
+at every body $i$ on every evaluation. In a robot description, however, the parent--child relation
+is stored in two separate pieces: a static placement $\boldsymbol{P}={}^{\pi}\!\boldsymbol{T}_{i'}$
+fixed at model construction, and a configuration-dependent joint pose $\boldsymbol{T}_i(\boldsymbol{q}_i)$.
+Because poses compose in the parent-to-child direction while local spatial motion transforms act via
+the \emph{inverse} pose, reversing the composition order or misplacing a transpose is one of the most
+common sources of sign and frame bugs in rigid-body dynamics code.
 
-\paragraph{Step 1: poses compose left to right.} Let $i'$ be the body frame at
-zero joint configuration, and let $\boldsymbol{P}={}^{\pi}\!\boldsymbol{T}_{i'}=(\boldsymbol{R}_{\mathrm{tree}},t_{\mathrm{tree}})$
-be the fixed placement. The moved body frame is reached by applying the joint
-pose \emph{in the coordinates of $i'$}:
+Deriving the composition rule once here establishes two results used throughout the rest of the
+guide: (i)~equation~\eqref{eq:xup-order}, showing why the joint transform sits on the \emph{left} of
+the fixed placement in $\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}$, and (ii)~the hot-path formulas~\eqref{eq:xup-compose},
+which compute the rotation ${}^{i}\!\boldsymbol{R}_{\pi}$ and lever arm ${}^{\pi}\!\boldsymbol{r}_i$
+directly without assembling $4\times4$ homogeneous matrices or inverting $6\times6$ adjoints.
+
+\paragraph{Step 1: poses compose left to right.} Let $i'$ denote body $i$'s frame at its zero joint
+configuration, connected to parent $\pi$ by the fixed placement
+$\boldsymbol{P}={}^{\pi}\!\boldsymbol{T}_{i'}=(\boldsymbol{R}_{\mathrm{tree}},\boldsymbol{t}_{\mathrm{tree}})$.
+Applying the joint motion $\boldsymbol{T}_i(\boldsymbol{q}_i)$ in the coordinates of $i'$ maps
+$\pi \xrightarrow{\boldsymbol{P}} i' \xrightarrow{\boldsymbol{T}_i(\boldsymbol{q}_i)} i$, giving the
+composite parent-to-child pose
 \begin{equation}
   \boldsymbol{G}:={}^{\pi}\!\boldsymbol{T}_i=\boldsymbol{P}\,\boldsymbol{T}_i(\boldsymbol{q}_i).
 \end{equation}
 
-\paragraph{Step 2: the motion transform is the adjoint of the inverse pose.} For
-a pose $\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$ define $\operatorname{Ad}_{\boldsymbol{T}}(\boldsymbol{\omega},\boldsymbol{\nu})=(\boldsymbol{R}\boldsymbol{\omega},\boldsymbol{R}\boldsymbol{\nu}+\boldsymbol{r}\times \boldsymbol{R}\boldsymbol{\omega})$
-(equation~\eqref{eq:adjoint}). Conjugation is multiplicative,
-$(\boldsymbol{\mathcal{A}}\boldsymbol{B})\hat{\boldsymbol{\mathcal{X}}}(\boldsymbol{\mathcal{A}}\boldsymbol{B})^{-1}=\boldsymbol{\mathcal{A}}(\boldsymbol{B}\hat{\boldsymbol{\mathcal{X}}} \boldsymbol{B}^{-1})\boldsymbol{\mathcal{A}}^{-1}$, so
-$\operatorname{Ad}_{\boldsymbol{\mathcal{A}}\boldsymbol{B}}=\operatorname{Ad}_{\boldsymbol{\mathcal{A}}}\operatorname{Ad}_{\boldsymbol{B}}$. Moreover, for the
-$4\times4$ matrix of a twist,
+\paragraph{Step 2: the motion transform is the adjoint of the inverse pose.} For a pose
+$\boldsymbol{T}=(\boldsymbol{R},\boldsymbol{r})$, recall $\operatorname{Ad}_{\boldsymbol{T}}(\boldsymbol{\omega},\boldsymbol{\nu})=(\boldsymbol{R}\boldsymbol{\omega},\boldsymbol{R}\boldsymbol{\nu}+\boldsymbol{r}\times \boldsymbol{R}\boldsymbol{\omega})$
+(equation~\eqref{eq:adjoint}). Matrix conjugation is multiplicative,
+$(\boldsymbol{A}\boldsymbol{B})\hat{\boldsymbol{\mathcal{X}}}(\boldsymbol{A}\boldsymbol{B})^{-1}=\boldsymbol{A}(\boldsymbol{B}\hat{\boldsymbol{\mathcal{X}}} \boldsymbol{B}^{-1})\boldsymbol{A}^{-1}$, so
+$\operatorname{Ad}_{\boldsymbol{A}\boldsymbol{B}}=\operatorname{Ad}_{\boldsymbol{A}}\operatorname{Ad}_{\boldsymbol{B}}$.
+If body $i$'s world pose is ${}^{W}\!\boldsymbol{T}_i={}^{W}\!\boldsymbol{T}_{\pi}\boldsymbol{G}$, differentiating
+yields ${}^{W}\!\boldsymbol{T}_i^{-1}{}^{W}\!\dot{\boldsymbol{T}}_i = \boldsymbol{G}^{-1}({}^{W}\!\boldsymbol{T}_{\pi}^{-1}{}^{W}\!\dot{\boldsymbol{T}}_{\pi})\boldsymbol{G} + \boldsymbol{G}^{-1}\dot{\boldsymbol{G}}$:
+re-expressing a parent twist $\boldsymbol{\mathcal{X}}$ in child frame $i$ is therefore conjugation by
+$\boldsymbol{G}^{-1}$,
 \begin{equation}
   \boldsymbol{G}^{-1}\hat{\boldsymbol{\mathcal{X}}} \boldsymbol{G}
   =\begin{bmatrix}\boldsymbol{R}\transpose\skewmat{\boldsymbol{\omega}}\boldsymbol{R}&\boldsymbol{R}\transpose(\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{r})\\0&0\end{bmatrix}
   =\widehat{\operatorname{Ad}_{\boldsymbol{G}^{-1}}\boldsymbol{\mathcal{X}}},
   \label{eq:p2-conjugation}
 \end{equation}
-where the last step uses $\boldsymbol{R}\transpose\skewmat{\boldsymbol{\omega}}\boldsymbol{R}=\skewmat{\boldsymbol{R}\transpose\boldsymbol{\omega}}$.
-Re-expressing a twist from the parent frame $\pi$ into the child frame $i$ is this
-conjugation, so
+using $\boldsymbol{R}\transpose\skewmat{\boldsymbol{\omega}}\boldsymbol{R}=\skewmat{\boldsymbol{R}\transpose\boldsymbol{\omega}}$.
+Hence
 \begin{equation}
   \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\operatorname{Ad}_{\boldsymbol{G}^{-1}}
   =\begin{bmatrix}\boldsymbol{R}\transpose&0\\-\boldsymbol{R}\transpose\skewmat{\boldsymbol{r}}&\boldsymbol{R}\transpose\end{bmatrix},
@@ -197,28 +256,30 @@ conjugation, so
 which is the block matrix of equation~\eqref{eq:motion-transform} with
 ${}^{i}\!\boldsymbol{R}_{\pi}=\boldsymbol{R}\transpose$ and ${}^{\pi}\!\boldsymbol{r}_i=\boldsymbol{r}$.
 
-\paragraph{Step 3: the factors swap.} From $\boldsymbol{G}=\boldsymbol{P}\boldsymbol{T}$ we get $\boldsymbol{G}^{-1}=\boldsymbol{T}^{-1}\boldsymbol{P}^{-1}$, so
+\paragraph{Step 3: the factors swap.} From $\boldsymbol{G}=\boldsymbol{P}\boldsymbol{T}$ we obtain $\boldsymbol{G}^{-1}=\boldsymbol{T}^{-1}\boldsymbol{P}^{-1}$, so
 \begin{equation}
   \Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\operatorname{Ad}_{\boldsymbol{T}^{-1}}\operatorname{Ad}_{\boldsymbol{P}^{-1}}
   =\Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}\;\Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi}} .
 \end{equation}
-The adjoint of an inverse reverses the order, which is why the joint factor,
-applied last to the pose, stands first (leftmost) in the motion transform. In
-words: a motion vector is first re-expressed in the zero frame $i'$ (fixed
-factor) and then in the moved frame $i$ (joint factor).
+Taking the adjoint of the inverse reverses the factor order, placing the joint factor on the left of
+the motion transform: a spatial motion vector is first transported from parent $\pi$ into the
+zero-configuration frame $i'$ by the fixed placement, and then from $i'$ into the moved body frame
+$i$ by the joint.
 
-\paragraph{Step 4: the hot-path formulas.} Composing $\boldsymbol{P}=(\boldsymbol{R}_{\mathrm{tree}},t_{\mathrm{tree}})$
-with $\boldsymbol{T}=(\boldsymbol{R}_j,t_j)$ by equation~\eqref{eq:se3-composition} gives
-$\boldsymbol{G}=(\boldsymbol{R}_{\mathrm{tree}}\boldsymbol{R}_j,\;t_{\mathrm{tree}}+\boldsymbol{R}_{\mathrm{tree}}t_j)$, hence
+\paragraph{Step 4: the hot-path formulas.} Composing $\boldsymbol{P}=(\boldsymbol{R}_{\mathrm{tree}},\boldsymbol{t}_{\mathrm{tree}})$
+with $\boldsymbol{T}=(\boldsymbol{R}_j,\boldsymbol{t}_j)$ via equation~\eqref{eq:se3-composition} gives
+$\boldsymbol{G}=(\boldsymbol{R}_{\mathrm{tree}}\boldsymbol{R}_j,\;\boldsymbol{t}_{\mathrm{tree}}+\boldsymbol{R}_{\mathrm{tree}}\boldsymbol{t}_j)$, hence
 \begin{equation}
   {}^{i}\!\boldsymbol{R}_{\pi}=(\boldsymbol{R}_{\mathrm{tree}}\boldsymbol{R}_j)\transpose=\boldsymbol{R}_j\transpose\,{}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi},
   \qquad
-  {}^{\pi}\!\boldsymbol{r}_i=t_{\mathrm{tree}}+\boldsymbol{R}_{\mathrm{tree}}t_j
-  ={}^{\pi}\!\boldsymbol{r}^{\mathrm{tree}}_i+({}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi})\transpose t_j,
+  {}^{\pi}\!\boldsymbol{r}_i=\boldsymbol{t}_{\mathrm{tree}}+\boldsymbol{R}_{\mathrm{tree}}\boldsymbol{t}_j
+  ={}^{\pi}\!\boldsymbol{r}^{\mathrm{tree}}_i+({}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi})\transpose \boldsymbol{t}_j,
 \end{equation}
-using $\boldsymbol{R}_{\mathrm{tree}}=({}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi})\transpose$. These are
-equation~\eqref{eq:xup-compose}. They need no $\SE(3)$ product and no
-matrix-to-spatial conversion.
+using $\boldsymbol{R}_{\mathrm{tree}}=({}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi})\transpose$.
+These are equation~\eqref{eq:xup-compose}. Notice that for purely rotational joints ($\boldsymbol{t}_j=\boldsymbol{0}$),
+the lever arm ${}^{\pi}\!\boldsymbol{r}_i={}^{\pi}\!\boldsymbol{r}^{\mathrm{tree}}_i$ is completely
+configuration-independent and only the $3\times3$ rotation product $\boldsymbol{R}_j\transpose\,{}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi}$
+changes with $\boldsymbol{q}_i$.
 
 \paragraph{Why parents come first.} Because every parent index is smaller than
 the child index, ``visit bodies in increasing index'' is a valid parent-before-child
@@ -248,57 +309,3 @@ $\boldsymbol{x}$ axis points along the world $\boldsymbol{y}$ axis, and its orig
 pivot, moves in the $+\boldsymbol{y}$ direction. We will reuse $\Ad{{}^{2}\!\boldsymbol{T}_1}$ in every later
 worked example.
 \end{workedexample}
-
-
-\subsection{The running example: a planar two-link arm}
-\label{sec:running-example}
-
-All worked examples of this part use the same tiny robot, small enough to
-compute by hand and rich enough to exhibit every phenomenon that matters: a
-serial chain, a rotating frame, a lever arm, and coupling between joints.
-
-\begin{figure}[H]
-\centering
-\begin{tikzpicture}[>=Stealth,scale=2.4]
-  \draw[->,gray] (-0.3,0)--(2.3,0) node[right]{\small $\boldsymbol{x}_W$};
-  \draw[->,gray] (0,-0.3)--(0,1.5) node[above]{\small $\boldsymbol{y}_W$};
-  \fill (0,0) circle (1.2pt) node[below left]{\small $O$ (joint 1)};
-  \draw[very thick,blue!60!black] (0,0)--(1,0);
-  \node[blue!60!black,below] at (0.5,-0.02) {\small link 1};
-  \draw[densely dashed,gray] (1,0)--(1.55,0);
-  \fill (1,0) circle (1.2pt) node[below right]{\small joint 2};
-  \draw[very thick,red!60!black] (1,0)--(1,1);
-  \node[red!60!black,right] at (1.02,0.72) {\small link 2};
-  \fill (1,1) circle (1.2pt) node[above right]{\small tip $\boldsymbol{T}$};
-  \draw[->,thick] (1,0)--(1,0.3) node[left]{\small $\boldsymbol{x}_2$};
-  \draw[->,thick] (1,0)--(0.7,0) node[above left]{\small $\boldsymbol{y}_2$};
-  \draw[->] (1.35,0) arc (0:90:0.35);
-  \node at (1.5,0.28) {\small $q_2$};
-  \node[align=left] at (0.5,0.55) {\small $q_1=0$};
-\end{tikzpicture}
-\caption{The running example at the configuration $\boldsymbol{q}=(0,\pi/2)$. Both joint axes
-point out of the page ($\boldsymbol{z}$). Link~2's own $\boldsymbol{x}$ axis ($\boldsymbol{x}_2$) points along the world $\boldsymbol{y}$
-axis, and its $\boldsymbol{y}$ axis ($\boldsymbol{y}_2$) along $-\boldsymbol{x}_W$.}
-\label{fig:running-example}
-\end{figure}
-
-\begin{center}
-\small
-\begin{tabular}{@{}p{0.2\linewidth}p{0.4\linewidth}p{0.3\linewidth}@{}}
-\toprule
-Quantity & Value & Comment\\
-\midrule
-joints & two revolute joints about $\boldsymbol{z}$ & $\boldsymbol{\mathcal{S}}=(0,0,1,0,0,0)\transpose$ for both\\
-placements & body 1 at $O$, body 2 at $(1,0,0)$ in body 1 & link length $\boldsymbol{\ell}=1$\\
-mass, center of mass & $m=1$, $\boldsymbol{c}=(\tfrac{1}{2},0,0)$ in each body frame & uniform rod\\
-inertia about the COM & $\boldsymbol{I}_C=\operatorname{diag}(0,0,\tfrac{1}{12})$ & only the $\boldsymbol{z}\boldsymbol{z}$ entry matters in the plane\\
-gravity & $\boldsymbol{T}=(0,-9.81,0)$ & pointing along $-\boldsymbol{y}_W$\\
-tip frame $T$ & fixed on body 2 at $(1,0,0)$ & axes parallel to body 2\\
-\bottomrule
-\end{tabular}
-\end{center}
-
-Two facts about the example are used repeatedly. The inertia of one link about
-its own joint axis is $I_C+mc_x^2=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$. And at
-$\boldsymbol{q}=(0,\pi/2)$ the second joint sits at $(1,0)$ and the center of mass of link~2
-at $(1,\tfrac{1}{2})$.

@@ -12,8 +12,9 @@ can only influence bodies below it, $\boldsymbol{M}_{jk}\ne0$ only when one of t
 ancestor of the other: the matrix inherits the sparsity of the tree. To fill it in,
 imagine \emph{welding} every joint below body $k$ (so the subtree becomes one rigid
 body of inertia $\boldsymbol{\mathcal{I}}^c_k$, the \emph{composite} inertia), pushing that rigid subtree
-along $\boldsymbol{\mathcal{S}}_k$ with unit acceleration, and reading off the wrench it needs; that wrench
-is then carried up toward the root, and each ancestor joint reads its component.
+along $\boldsymbol{\mathcal{S}}_k$ with unit acceleration, and evaluating the
+required wrench; that wrench is then transported toward the root and projected
+onto each ancestor joint.
 
 \textbf{You need.} The spatial inertia, the force transform, and the unrolled
 velocity $\boldsymbol{\mathcal{V}}_i=\sum_j\Ad{{}^{i}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}_jv_j$ of Section~\ref{sec:jacobian-derivation}.
@@ -25,10 +26,6 @@ velocity $\boldsymbol{\mathcal{V}}_i=\sum_j\Ad{{}^{i}\!\boldsymbol{T}_j}\boldsym
   \item Off-diagonal: carry $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}^c_i\boldsymbol{\mathcal{S}}_i$ up the ancestors with the force transform and dot with each ancestor's $\boldsymbol{\mathcal{S}}$.
   \item Cost $O(N_b\bar{d})$; $\boldsymbol{M}$ is symmetric positive definite.
 \end{enumerate}
-
-\textbf{Typical mistakes.} Using the articulated inertia (the ABA quantity) instead
-of the composite inertia; transporting $\boldsymbol{\mathcal{F}}$ with the motion transform; filling only one
-triangle and forgetting the mirror; expecting $\boldsymbol{M}$ to depend on $\boldsymbol{v}$ or gravity.
 \end{ataglance}
 
 \subsection{Problem statement}
@@ -46,8 +43,9 @@ only $\boldsymbol{q}$:
 \begin{equation}
   \boldsymbol{M}(\boldsymbol{q})=\operatorname{CRBA}(\boldsymbol{q}).
 \end{equation}
-$\boldsymbol{M}$ does not depend on $\boldsymbol{v}$, $\boldsymbol{a}$, $\boldsymbol{\tau}$, or external forces: it is a purely
-kinematic-and-inertial quantity. A useful identity for testing CRBA
+Because $\boldsymbol{M}$ is independent of $\boldsymbol{v}$, $\boldsymbol{a}$,
+$\boldsymbol{\tau}$, and external forces, it depends solely on configuration and
+link inertias. A useful identity for testing CRBA
 independently of any new reference implementation is obtained by differencing
 RNEA at fixed $(\boldsymbol{q},\boldsymbol{v})$: since RNEA is exactly
 equation~\eqref{eq:crba-equations-of-motion},
@@ -58,7 +56,7 @@ equation~\eqref{eq:crba-equations-of-motion},
 for any $\boldsymbol{v}$ and any tangent basis vector $\boldsymbol{e}_j$, with no discretization error:
 $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v},\ldots)$ does not depend on $\boldsymbol{a}$, so it cancels exactly.
 
-\subsection{Derivation: from kinetic energy to the composite-inertia algorithm}
+\subsection{From kinetic energy to the composite-inertia algorithm}
 \label{sec:crba-derivation-p2}
 
 \paragraph{Step 1: kinetic energy and $\boldsymbol{M}$.} The kinetic energy of the robot is the
@@ -118,9 +116,10 @@ Its transpose is therefore the product of the individual force transforms in the
 the next one up, and so on. After each application the wrench is expressed in the frame
 of the next ancestor $j$, and $\boldsymbol{M}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}$ reads off its component
 along the joint axis of $j$; that is the loop of equation~\eqref{eq:crba-ancestor-transform}.
-The interpretation is physical: $\boldsymbol{\mathcal{F}}_k$ is the wrench that the whole rigid subtree
-of $k$ demands for a unit acceleration along $\boldsymbol{\mathcal{S}}_k$, and each ancestor joint feels
-that wrench, transmitted up the chain exactly as in RNEA's backward pass.
+Physically, $\boldsymbol{\mathcal{F}}_k$ is the wrench required to give the rigid
+subtree of $k$ a unit acceleration along $\boldsymbol{\mathcal{S}}_k$, and each
+ancestor joint transmits that wrench toward the root exactly as in the backward
+pass of RNEA.
 
 \paragraph{Step 7: symmetry and positivity.} Since $T>0$ for $\boldsymbol{v}\ne0$ when all
 inertias are positive, $\boldsymbol{M}$ is positive definite. The formula for $\boldsymbol{M}_{jk}$ with
@@ -196,7 +195,7 @@ for $i = 1, \dots, N_b$:
         $k \leftarrow j$
 \end{lstlisting}
 
-\subsection{Complexity: why CRBA is not RNEA/ABA-shaped}
+\subsection{Complexity of CRBA compared with RNEA and ABA}
 \label{sec:crba-complexity}
 
 RNEA and ABA are each one forward and one backward pass: every body is
@@ -210,8 +209,8 @@ way to the root, so the leading cost is
   \label{eq:crba-complexity}
 \end{equation}
 where $\bar{d}$ is the tree's average depth; for a serial chain this is
-$O(N_b^2)$. This is a property of the algorithm, not of a particular
-implementation: the same $O(N_b\bar{d})$ shape holds for any correct CRBA.
+$O(N_b^2)$. This $O(N_b\bar{d})$ scaling is an inherent property of CRBA rather
+than an artifact of a specific implementation.
 Its practical consequence is that any cost in the spatial-force transform is paid
 $\bar{d}$ times more often here than in RNEA or ABA.
 
@@ -291,9 +290,9 @@ $\boldsymbol{\mathcal{I}}^c_i=\sum_{i'\in\operatorname{sub}(i)}\boldsymbol{\math
   \end{cases}
   \label{eq:guide-world-crba-derived}
 \end{equation}
-Two facts are worth noting. First, the composite inertia that appears is always
-that of the \emph{deeper} (descendant) body, applied to the descendant's own
-column: $\boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l$ is computed once per coordinate and dotted against every
+Two properties stand out. First, the composite inertia that appears is always
+that of the \emph{deeper} (descendant) body applied to its own column, so
+$\boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l$ is computed once per coordinate and contracted against every
 ancestor column. Second, this is the same result as the local-frame algorithm
 of equations~\eqref{eq:crba-composite}--\eqref{eq:crba-offdiagonal}: carrying
 a force $\boldsymbol{\mathcal{F}}$ from body $l$ to an ancestor with the dual transforms
@@ -303,12 +302,12 @@ contraction is power, which is frame independent
 (equation~\eqref{eq:force-transform}).
 
 
-\subsection{Derivation: from the local form to the world form, step by step}
+\subsection{From local-frame to world-frame CRBA}
 \label{sec:crba-world-derivation}
 
-The local-frame algorithm above and the world-frame algorithm below compute the same matrix.
-This derivation obtains the second from the first with the dictionary of
-Section~\ref{sec:local-world-dictionary}, so that no result has to be taken on faith.
+The local-frame algorithm above and the world-frame algorithm below compute the
+same matrix. The derivation below obtains the world-frame form directly from the
+local-frame form using the dictionary of Section~\ref{sec:local-world-dictionary}.
 
 \begin{derivbox}{Steps}
 \textbf{Step 1: the composite inertia becomes a plain sum.} The local composite inertia is
@@ -347,8 +346,9 @@ composite inertia that appears is that of the \emph{deeper} body applied to the 
 
 \subsection{Origin-referenced rigid inertia}
 
-The world-frame form pays off because a rigid body's inertia, referred to the
-world \emph{origin}, is additive over bodies with no transformation at all. For
+The world-frame formulation is advantageous because rigid-body inertias referred
+to the world \emph{origin} add directly across bodies without frame
+transformations. For
 a body with mass $m$, center of mass $\boldsymbol{c}_W$ (world coordinates), and rotational
 inertia $\boldsymbol{I}_C^W=\boldsymbol{R}\,\boldsymbol{I}_C\,\boldsymbol{R}\transpose$ about its center (rotated into world axes)
 define
@@ -378,7 +378,7 @@ which is exactly the spatial-inertia matrix of
 equation~\eqref{eq:spatial-inertia-matrix} with $m \boldsymbol{c}$ replaced by $\boldsymbol{h}$.
 
 
-\begin{derivbox}{Derivation: the origin-referenced inertia $(m,\boldsymbol{h},\boldsymbol{I}_o)$ and its action}
+\begin{derivbox}{Origin-referenced inertia $(m,\boldsymbol{h},\boldsymbol{I}_o)$ and its action}
 Consider a body with mass $m$, center of mass at world position $\boldsymbol{c}$, and rotational inertia
 $\boldsymbol{I}_C^W$ about the center of mass in world axes. Let $(\boldsymbol{\omega},\boldsymbol{\nu})$ be a spatial motion at the world origin: $\boldsymbol{\omega}$ the angular
 velocity and $\boldsymbol{\nu}$ the velocity of the body-fixed point currently at the world origin.
@@ -423,9 +423,9 @@ triples: $1+3+9$ additions.
     multiply-adds) and write $\boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_l$ and its mirror for every
     ancestor-or-self column $k$ in the precomputed ancestor list.
 \end{enumerate}
-The decreasing loop is what makes one pass enough: a body's composite is complete
-when the loop reaches it, so its matrix entries are written in the same pass that
-merges it upward.
+Iterating in reverse topological order allows a single pass: each body's
+composite inertia is already complete when the loop visits it, so its
+mass-matrix entries can be written before merging the inertia into its parent.
 
 \begin{lstlisting}[style=pseudocode,caption={World-frame CRBA using origin-referenced rigid inertia triples $(m,\boldsymbol{h},\boldsymbol{I}_o)$}]
 # Pass 1 (root to leaves): world poses, world joint columns, and world-origin inertia triples

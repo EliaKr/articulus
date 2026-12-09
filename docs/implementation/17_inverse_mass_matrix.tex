@@ -42,6 +42,6 @@ Minv uses ABA's position-only backward pass, so it fails under the same
 condition (a joint-space pivot $\boldsymbol{D}$ below its floor, Section~\ref{sec:impl-numerics}).
 The scalar call throws after writing NaN to the entire output; SIMD poisons only
 the failed lanes' outputs; CUDA poisons the failed robot's outputs and cannot throw.
-The scalar call must not touch an acceleration output (Minv has none): an earlier
-revision dereferenced a null one in the failure handler, which the regression test
-for the failure policy now covers.
+Because Minv has no acceleration output, the scalar failure handler must not
+write to an acceleration buffer; a regression test for the failure policy
+verifies that no null acceleration pointer is dereferenced.

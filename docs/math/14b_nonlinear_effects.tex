@@ -5,15 +5,20 @@
 \textbf{Goal.} Name the pieces of the bias $\boldsymbol{h}$ in $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}$: the nonlinear effects $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, the gravity torque
 $\boldsymbol{g}(\boldsymbol{q})$, and a Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ with $\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$; and the two energies, $T(\boldsymbol{q},\boldsymbol{v})$ and $V(\boldsymbol{q})$.
 
-\textbf{Picture.} $\boldsymbol{h}$ is what RNEA reports at $\boldsymbol{a}=0$, and $\boldsymbol{g}$ what it reports at rest. Gravity is the gradient of the
-potential energy, so a single reduction of the masses through their Jacobians gives it. $\boldsymbol{C}$ is not unique: many
-matrices satisfy $\boldsymbol{C}\boldsymbol{v}=\boldsymbol{h}-\boldsymbol{g}$. The one used here is the one that makes $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew-symmetric, which is what energy
-arguments need, and it is a sum of one small $6\times6$ matrix per body.
+\textbf{Picture.} The bias $\boldsymbol{h}$ is the output of RNEA at
+$\boldsymbol{a}=0$, and $\boldsymbol{g}$ is its output at rest ($\boldsymbol{v}=0$,
+$\boldsymbol{a}=0$). Because gravity is the gradient of potential energy, it
+reduces to a single weighted sum of body masses through their Jacobians. The
+Coriolis matrix $\boldsymbol{C}$ is not uniquely determined by
+$\boldsymbol{C}\boldsymbol{v}=\boldsymbol{h}-\boldsymbol{g}$; here we select the
+factorization for which $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric
+(as required for passivity and energy analysis), constructed as a sum of one
+$6\times6$ matrix per body.
 
 \textbf{You need.} RNEA (Section~\ref{sec:rnea}), the world-frame quantities of Section~\ref{sec:local-world-dictionary},
 and the center of mass (Section~\ref{sec:com}).
 
-\textbf{Remember.} $\boldsymbol{g}=\nabla V$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew. Energy gradients and all derivatives of $\boldsymbol{g}$, $\boldsymbol{C}$, and $\boldsymbol{C}\boldsymbol{x}$ live in Section~\ref{sec:quantity-derivatives}.
+\textbf{Remember.} $\boldsymbol{g}=\nabla V$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric. Energy gradients and all derivatives of $\boldsymbol{g}$, $\boldsymbol{C}$, and $\boldsymbol{C}\boldsymbol{x}$ are derived in Section~\ref{sec:quantity-derivatives}.
 \end{ataglance}
 
 \subsection{Nonlinear effects and gravity}
@@ -24,8 +29,8 @@ any external forces,
   \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0),\qquad \boldsymbol{g}(\boldsymbol{q})=\operatorname{RNEA}(\boldsymbol{q},0,0)\ \text{(no external forces)}.
   \label{eq:nonlinear-effects}
 \end{equation}
-With $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ the acceleration RNEA gives the root (Section~\ref{sec:rnea-derivation-gravity}), a body at rest
-feels only $\boldsymbol{\mathcal{A}}_0$, so its force is $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ in world axes and
+With the root acceleration $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ used by RNEA (Section~\ref{sec:rnea-derivation-gravity}), a body at rest
+experiences only $\boldsymbol{\mathcal{A}}_0$, so its wrench is $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ in world axes and
 \begin{equation}
   \boldsymbol{g}(\boldsymbol{q})=\sum_i\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\,\boldsymbol{\mathcal{A}}_0=\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})\transpose \boldsymbol{\mathcal{A}}_0 ,\qquad \boldsymbol{\mathcal{A}}_W=\sum_i\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i ,
   \label{eq:gravity-world-map}
@@ -157,7 +162,7 @@ The arm's $\boldsymbol{C}$ is the familiar one with $\eta=mlc\sin q_2=\tfrac{1}{
   \boldsymbol{C}=\begin{bmatrix}-\eta\dot{q}_2&-\eta(\dot{q}_1+\dot{q}_2)\\\eta\dot{q}_1&0\end{bmatrix},
   \qquad \boldsymbol{C}\bigl|_{v=(1,0)}=\begin{bmatrix}0&-\tfrac{1}{2}\\\tfrac{1}{2}&0\end{bmatrix}.
 \end{equation}
-At $\boldsymbol{v}=(1,0)$, $\boldsymbol{C}\boldsymbol{v}=(0,\tfrac{1}{2})$: the centrifugal torque that link~1's rotation exerts on joint~2. And
-$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&-\tfrac{1}{2}\sin q_2\,\dot{q}_2\\-\tfrac{1}{2}\sin q_2\,\dot{q}_2&0\end{smallmatrix}\bigr]=0$ here, so $\boldsymbol{C}$ itself is
-skew, as $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ must be. \checkmark
+At $\boldsymbol{v}=(1,0)$, $\boldsymbol{C}\boldsymbol{v}=(0,\tfrac{1}{2})$ gives the centrifugal torque exerted on joint~2 by the rotation of link~1. Moreover,
+$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&-\tfrac{1}{2}\sin q_2\,\dot{q}_2\\-\tfrac{1}{2}\sin q_2\,\dot{q}_2&0\end{smallmatrix}\bigr]=0$ at this state, so $\boldsymbol{C}$ itself is
+skew-symmetric, consistent with $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ being skew-symmetric. \checkmark
 \end{workedexample}

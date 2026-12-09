@@ -12,8 +12,8 @@ Write a spatial motion as $\boldsymbol{\mathcal{V}}=(\boldsymbol{\omega},\boldsy
   \boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}=\twist{\boldsymbol{\omega}_V\times\boldsymbol{\omega}_W}{\boldsymbol{\omega}_V\times \boldsymbol{\nu}_W+\boldsymbol{\nu}_V\times\boldsymbol{\omega}_W}.
   \label{eq:motion-cross}
 \end{equation}
-It is the velocity-level version of the fact that angular velocity rotates a
-linear velocity and also changes the point at which it is measured.
+This bracket captures, at the velocity level, the simultaneous rotation of a
+linear velocity by the angular velocity and the shift in its reference point.
 
 For a fixed point offset $\boldsymbol{r}$, the velocity of that point is
 \begin{equation}
@@ -46,8 +46,8 @@ collect the coefficient of $\boldsymbol{\omega}_W$, namely $\boldsymbol{n}\times
 =-(\boldsymbol{\omega}_V\times \boldsymbol{f})$; these are the two blocks of $-\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$.
 The distinction between $\times$ and $\times^*$ matters in RNEA and ABA:
 accelerations use $\boldsymbol{\mathcal{V}}\times \boldsymbol{\mathcal{W}}$, while momentum-rate bias forces use
-$\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$. Equation~\eqref{eq:cross-duality} is also what makes the
-analytical derivatives collapse (Section~\ref{sec:guide-derivatives}).
+$\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{F}}$. Equation~\eqref{eq:cross-duality} also underlies the
+simplification of the analytical derivative recursions (Section~\ref{sec:guide-derivatives}).
 
 \subsection{Spatial transforms}
 
@@ -93,7 +93,8 @@ or explicitly,
   \end{split}
   \label{eq:force-transform}
 \end{equation}
-Dynamics needs these two actions, not merely point-pose composition.
+Rigid-body dynamics relies on both the motion and force transforms rather than
+point-pose composition alone.
 
 Let $i'$ denote the body frame at zero joint configuration (the frame reached
 from the parent by the fixed placement alone). If
@@ -155,8 +156,8 @@ The momentum is $\boldsymbol{\mathcal{H}}=\boldsymbol{\mathcal{I}}\boldsymbol{\m
   \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{H}}.
   \label{eq:newton-euler-spatial}
 \end{equation}
-Articulus evaluates the two terms with specialized six-component operations;
-it does not create a generic linear-algebra object for every multiplication.
+Articulus evaluates both terms directly using specialized six-component
+operations without constructing generic dense matrix objects.
 
 \subsection{Adjoint action of a rigid pose}
 
@@ -182,33 +183,82 @@ Its transpose, needed below, follows the same block bookkeeping: writing $\bar{\
 
 \subsection{Spatial motion and an origin shift}
 
+To see the geometry behind the motion transform~\eqref{eq:motion-transform}, consider a rigid body
+whose instantaneous motion is described at origin $O_P$ by angular velocity ${}^{P}\!\boldsymbol{\omega}$
+and linear velocity ${}^{P}\!\boldsymbol{\nu}$ (the velocity of the body-fixed point currently coinciding
+with $O_P$). Because angular velocity is uniform across a rigid body, expressing it in a second frame
+$C$ requires only a rotation of axes,
+${}^{C}\!\boldsymbol{\omega} = {}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$.
+
+The linear velocity, however, depends on the chosen reference point. A body-fixed point at the child
+origin $O_C$, displaced from $O_P$ by ${}^{P}\!\boldsymbol{r}_C$, moves with the velocity of $O_P$
+plus the tangential velocity induced by rotation about $O_P$:
+${}^{P}\!\boldsymbol{\nu} + {}^{P}\!\boldsymbol{\omega}\times{}^{P}\!\boldsymbol{r}_C =
+{}^{P}\!\boldsymbol{\nu} - {}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}$.
+Projecting that resultant velocity onto frame $C$'s axes gives
+${}^{C}\!\boldsymbol{\nu} = {}^{C}\!\boldsymbol{R}_P\bigl({}^{P}\!\boldsymbol{\nu} -
+{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\bigr)$, as illustrated in
+Figure~\ref{fig:spatial-origin-shift}.
+
 \begin{figure}[H]
   \centering
   \begin{tikzpicture}[
       >=Latex,
       axis/.style={->,thick},
       motion/.style={->,very thick,blue!70!black},
+      shiftvec/.style={->,very thick,orange!85!black},
       every node/.style={font=\small}]
     \coordinate (P) at (0,0);
-    \coordinate (C) at (4.6,0.5);
-    \draw[axis,red] (P) -- ++(1.0,0) node[below] {$\boldsymbol{x}_P$};
-    \draw[axis,green!55!black] (P) -- ++(0,1.0) node[left] {$\boldsymbol{y}_P$};
-    \draw[axis,red] (C) -- ++(0.9,0.2) node[right] {$\boldsymbol{x}_C$};
-    \draw[axis,green!55!black] (C) -- ++(-0.2,0.9) node[above] {$\boldsymbol{y}_C$};
-    \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
-    \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
-    \draw[->,dashed,gray!70!black] (P) -- (C)
-      node[midway,above=3pt] {$ {}^{P}\!\boldsymbol{r}_C$};
-    \draw[motion] (P) -- ++(0.85,0.65) node[right] {$\boldsymbol{\nu}_P$};
-    \draw[motion] (0.0,2.0) arc (180:40:0.42)
-      node[right] {$\boldsymbol{\omega}_P$};
-    \node[align=center] at (2.3,-1.0)
-      {$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},\quad
+    \coordinate (C) at (5.4,0.9);
+
+    % Parent frame P
+    \draw[axis,red!80!black]   (P) -- ++(1.15,0)    node[below=2pt] {$\boldsymbol{x}_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.15)    node[above=2pt] {$\boldsymbol{y}_P$};
+    \fill (P) circle (2.2pt) node[below left=2pt] {$O_P$};
+
+    % Parent angular and linear velocities
+    \draw[motion] (P) ++(115:0.70) arc (115:185:0.70)
+      node[midway,above left=2pt] {$\boldsymbol{\omega}_P$};
+    \draw[motion] (P) -- ++(1.15,0.85) node[above right=-1pt] {$\boldsymbol{\nu}_P$};
+
+    % Lever arm from O_P to O_C
+    \draw[->,thick,dashed,gray!65!black] (P) --
+      node[midway,sloped,below=4pt,gray!45!black] {${}^{P}\!\boldsymbol{r}_C$} (C);
+
+    % Child frame C (rotated +5 deg)
+    \draw[axis,red!80!black]   (C) -- ++(1.05,0.09)  node[right=2pt] {$\boldsymbol{x}_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.09,1.05) node[above left=-1pt] {$\boldsymbol{y}_C$};
+    \fill (C) circle (2.2pt) node[below=3pt] {$O_C$};
+
+    % Velocity shift parallelogram at O_C: nu_C = nu_P + (-r_C x omega_P)
+    \coordinate (CnuP) at (6.55,1.75);
+    \coordinate (CnuC) at (6.40,2.70);
+    \draw[->,thick,dashed,blue!55!black] (C) -- (CnuP)
+      node[pos=0.65,below right=2pt,font=\footnotesize] {$\boldsymbol{\nu}_P$};
+    \draw[shiftvec] (CnuP) -- (CnuC)
+      node[midway,right=4pt,orange!80!black] {$-{}^{P}\!\boldsymbol{r}_C\times\boldsymbol{\omega}_P$};
+    \draw[motion] (C) -- (CnuC)
+      node[above=2pt] {$\boldsymbol{\nu}_C$};
+
+    % Formula cleanly centered below
+    \node[align=center] at (3.0,-1.05)
+      {${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},\qquad
        {}^{C}\!\boldsymbol{\nu}={}^{C}\!\boldsymbol{R}_P
        \bigl({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\bigr)$};
   \end{tikzpicture}
-  \caption{A spatial transform rotates the angular component and both rotates
-  and shifts the linear component. The shift is the cross product with the
-  parent-to-child origin vector.}
+  \caption{A spatial transform rotates the angular velocity and both rotates
+  and shifts the linear velocity. At $O_C$, the linear velocity gains the
+  lever-arm term $\boldsymbol{\omega}_P\times{}^{P}\!\boldsymbol{r}_C =
+  -{}^{P}\!\boldsymbol{r}_C\times\boldsymbol{\omega}_P$ before projection onto
+  frame $C$'s axes.}
   \label{fig:spatial-origin-shift}
 \end{figure}
+
+By power invariance ($\boldsymbol{\mathcal{F}}_P\transpose\boldsymbol{\mathcal{V}}_P =
+\boldsymbol{\mathcal{F}}_C\transpose\boldsymbol{\mathcal{V}}_C$), shifting a wrench from $O_C$ back to
+$O_P$ exhibits the dual structure: the linear force is simply rotated into parent axes
+(${}^{P}\!\boldsymbol{f} = {}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{f}$), while the moment
+about $O_P$ gains the lever-arm torque ${}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{f}$,
+recovering equation~\eqref{eq:force-transform}. Thus every rigid spatial transform couples linear
+velocity to angular velocity in the forward (parent-to-child) direction and couples torque to force
+in the dual (child-to-parent) direction.

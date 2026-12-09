@@ -35,7 +35,7 @@ duality, tree dependencies, numerical failure policy, and public cache contract,
 it belongs in the implementation. If it changes one of those semantics, it is
 a new algorithm and must be documented and tested as such.
 
-The most important performance lesson is also the simplest: compute only the
+In practice, performance rests on four habits: compute only the
 quantity requested, keep model data resident, use the smallest specialized
 operation that expresses the formula, and reuse intermediates when a later
-operation actually needs them.
+operation needs them.

@@ -24,8 +24,8 @@ forward dynamics (ABA-JVP) reuses this exact recursion in Section~\ref{sec:aba-j
 Unlike the dense derivative's world-frame sweep, the JVP stays in each body's own local frame and mirrors
 RNEA's own recursion (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) exactly, one tangent companion per
-primal quantity. Write $\boldsymbol{\mathcal{D}}_i=\boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{q}_i$ for the perturbation's own generator (built from
-the same subspace columns $\delta \boldsymbol{q}$ itself lives in) and $\delta(\cdot)$ for a tangent companion.
+primal quantity. Write $\boldsymbol{\mathcal{D}}_i=\boldsymbol{\mathcal{S}}_i\,\delta \boldsymbol{q}_i$ for the perturbation's spatial generator (spanning
+the joint's motion subspace) and $\delta(\cdot)$ for a tangent companion.
 With ${}^i\boldsymbol{\mathcal{V}}_{J_i}=\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ and ${}^i\boldsymbol{\mathcal{C}}_i={}^i\boldsymbol{\mathcal{V}}_i\times{}^i\boldsymbol{\mathcal{V}}_{J_i}$ as in
 Section~\ref{sec:local-world-dictionary},
 \begin{align}
@@ -51,7 +51,7 @@ the single-body force that $\boldsymbol{\mathcal{F}}_i$ denotes in Section~\ref{
 $\delta\,{}^0\boldsymbol{\mathcal{A}}_0$ (e.g.\ a gravity-direction perturbation) is added at the
 base exactly as the primal $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ is; it is otherwise zero.
 
-\subsection{Deriving the RNEA tangent, assignment by assignment}
+\subsection{RNEA tangent recursion}
 
 Hold the body inertias, joint subspaces, and model parameters fixed. The
 joint types considered here have constant body-local subspaces $\boldsymbol{\mathcal{S}}_i$.
@@ -110,7 +110,7 @@ $\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{\varphi}(
 $\boldsymbol{A}\delta \boldsymbol{a}+(\boldsymbol{D}+\partial\boldsymbol{\varphi}/\partial \boldsymbol{v})\delta \boldsymbol{v}$ on the independent
 coordinates. The armature is also part of the mass operator in ABA's solve.
 
-\begin{derivbox}{Why the two correction terms sit on opposite sides}
+\begin{derivbox}{Why the two correction terms appear on opposite sides of $\Ad{\boldsymbol{T}_i}$}
 \textbf{Claim.} For a $\boldsymbol{q}_i$-independent parent-frame motion $m$ and child-frame force $\boldsymbol{\mathcal{F}}$,
 \begin{equation}
   \delta\bigl[\Ad{\boldsymbol{T}_i}m\bigr]=-\boldsymbol{\mathcal{D}}_i\times\bigl(\Ad{\boldsymbol{T}_i}m\bigr),
@@ -141,11 +141,11 @@ $m\transpose\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\big
 \end{equation}
 for every $m$, hence the claim.
 
-\textbf{A sign easy to get backwards.} $\boldsymbol{\mathcal{D}}_i$ and $\boldsymbol{\mathcal{F}}$ are both body-$i$-frame quantities, while
-$(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}$ is already in the parent's frame, so the correction must be formed as
-$(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr)$ -- crossing in the child frame first, then
-transforming -- not $\boldsymbol{\mathcal{D}}_i\times^*\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]$, which mixes a
-child-frame generator with an already-parent-frame force. The two forms coincide only when
+\textbf{Ordering pitfall.} Both $\boldsymbol{\mathcal{D}}_i$ and $\boldsymbol{\mathcal{F}}$ are expressed in body~$i$'s frame, whereas
+$(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}$ is already in the parent frame. The correction must therefore be formed as
+$(\Ad{\boldsymbol{T}_i})\transpose\bigl(\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}\bigr)$---taking the cross product in the child frame before
+transforming---rather than $\boldsymbol{\mathcal{D}}_i\times^*\bigl[(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}\bigr]$, which mixes a
+child-frame generator with a parent-frame force. The two forms coincide only when
 $\Ad{\boldsymbol{T}_i}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
 placements cannot distinguish them.
 \end{derivbox}
@@ -176,8 +176,8 @@ add joint-local armature, damping, and friction terms to $\boldsymbol{\tau}$ and
 \subsection{Derivatives with respect to external forces}
 
 The analytical derivatives above hold external forces fixed, so they do not contain
-$\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$ or $\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$. That is not a missing recursion: by virtual
-work, the derivative is exactly the (transposed) body Jacobian of
+$\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$ or $\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$. No separate recursion is needed: by virtual
+work, the derivative is exactly the transposed body Jacobian of
 Section~\ref{sec:jacobians}. A single external wrench $\boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$ at body $B$
 contributes $\boldsymbol{J}_B(\boldsymbol{q})\transpose \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$ to the \emph{applied} generalized force -- the dual
 statement of equation~\eqref{eq:jacobian-definition} (${}^B\boldsymbol{\mathcal{V}}_B=\boldsymbol{J}_B(\boldsymbol{q})\boldsymbol{v}$): the
@@ -209,7 +209,7 @@ $\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_
 therefore six such calls ($\delta \boldsymbol{q}=\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$, a unit $\delta \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$
 component each), each $O(N_b)$ -- cheaper than ever forming $\boldsymbol{J}_B$ or $\boldsymbol{M}(\boldsymbol{q})^{-1}$.
 
-\paragraph{Reverse mode: every wrench at once.} The cotangent goes the other way round
+\paragraph{Reverse mode: every wrench at once.} The cotangent maps in the reverse direction of
 equation~\eqref{eq:guide-jvp-external-dense}. With $\bar{\boldsymbol{\tau}}$ the cotangent the VJP already returns
 for the torque (ABA-VJP's $\boldsymbol{M}^{-\mathsf T}\bar{\boldsymbol{a}}$, or RNEA's own $\bar{\boldsymbol{\tau}}$ with a minus sign, since
 RNEA subtracts $\boldsymbol{J}_B\transpose \boldsymbol{\mathcal{F}}^{\mathrm{ext}}_B$), every body's wrench cotangent is

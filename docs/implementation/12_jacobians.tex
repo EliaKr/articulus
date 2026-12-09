@@ -56,8 +56,8 @@ body_jacobian(model, workspace, target, output, reference)
       output[6 * global_column + row] = J_column[row]
 \end{lstlisting}
 
-Clearing the output first is what makes the columns of unrelated branches zero. This is a semantic
-requirement, not just a cosmetic choice: callers may reuse an output buffer.
+Clearing the output first zeros the columns of unrelated branches, which is
+required for correctness whenever a caller reuses an output buffer.
 
 \subsection{Reference-frame conversion}
 
@@ -90,11 +90,10 @@ use.
 \subsection{Full-tree cache and target-specific assembly}
 
 After body poses exist, Articulus can cache one world-expressed motion column
-per joint. A later target query does not recompute each joint's world
-rotation. It only applies the target origin shift in equation
-\eqref{math:eq:world-jacobian-column}, or one local transform for a local result.
+per joint. A later target query then reuses those columns and applies only the
+target origin shift in equation~\eqref{math:eq:world-jacobian-column}, or one
+local transform for a local result.
 
-If no cache is requested, the query still avoids a full tree traversal: it
-computes only the target support path. A full Jacobian-tree operation has a
-different purpose: it prepares all joint columns and is useful when many
+Without a cache, a target query traverses only the target support path. The
+full-tree Jacobian pass instead prepares all joint columns up front when many
 targets will be queried.

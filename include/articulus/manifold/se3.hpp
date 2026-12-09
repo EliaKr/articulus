@@ -57,7 +57,7 @@ namespace articulus
      * @f$\alpha=1-\tfrac{\theta^2}{12}-\tfrac{\theta^4}{720}@f$ and @f$\beta=\tfrac1{12}+\tfrac{\theta^2}{720}@f$ near zero
      * (stable closed forms elsewhere). The @f$6\times6@f$ Jacobian is
      * @f$\bigl[\begin{smallmatrix}J_l&0\\Q&J_l\end{smallmatrix}\bigr]@f$.
-     * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+     * @guide{math,Section "The SE(3) exponential and its Jacobians"}
      */
     // clang-format on
     template <class T> struct SE3
@@ -208,7 +208,7 @@ namespace articulus
          * @f$b'@f$, @f$c'@f$ their derivatives with respect to @f$\theta^2@f$
          * (`SO3::exp_jacobian_terms`). Every term is finite at every angle, including
          * @f$\theta=2k\pi@f$, where @f$J_l@f$ is singular.
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> exp_right_jacobian_action(
@@ -241,7 +241,7 @@ namespace articulus
         /**
          * @brief Transpose action of the exponential's right Jacobian, @f$J_r^{\SE}(\xi)^{\mathsf T}\bar y@f$.
          * @see exp_right_jacobian_action
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> exp_right_jacobian_transpose_action(
@@ -342,7 +342,7 @@ namespace articulus
          *   J_r^{\log}(M)(\delta\phi,\delta\rho)
          *   =\bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q(w,p)[J_r(w)^{-1}\delta\phi]\bigr).
          * @f]
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> log_right_jacobian_action(const Twist6<T>& direction) const
@@ -364,7 +364,7 @@ namespace articulus
         /**
          * @brief Transpose action of this pose's own logarithm's right Jacobian.
          * @see log_right_jacobian_action
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> log_right_jacobian_transpose_action(const Twist6<T>& cotangent) const
@@ -388,7 +388,7 @@ namespace articulus
         /**
          * @brief JVP of @f$C=AB@f$ with respect to both arguments' own body tangents,
          * @f$\delta c=\mathrm{Ad}_{B^{-1}}\delta a+\delta b@f$. Depends only on @f$B@f$.
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> compose_jvp(
@@ -413,7 +413,7 @@ namespace articulus
         // clang-format off
         /**
          * @brief JVP of @f$Y=T^{-1}@f$: @f$\delta y=-\mathrm{Ad}_T\delta\tau@f$.
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> inverse_jvp(const Twist6<T>& delta_tau) const
@@ -435,7 +435,7 @@ namespace articulus
         /**
          * @brief JVP of the point action @f$y=Tp@f$: @f$\delta y=R(\delta p+\delta v+\delta\omega\times p)@f$,
          * with @f$\delta\tau=(\delta\omega,\delta v)@f$ (this file's angular-first order).
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Vec3<T> act_jvp(
@@ -463,7 +463,7 @@ namespace articulus
          * @brief Logarithmic residual between two poses, @f$\log(P,Q)=\mathrm{Log}(Q^{-1}P)@f$
          * (an overload of `log()` above: `log(p)` is the plain logarithm, `log(p, q)` the
          * relative one -- `log(p) == log(p, identity)`).
-         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "The SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> log(const SE3& p, const SE3& q)

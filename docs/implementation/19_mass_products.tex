@@ -24,9 +24,9 @@ a separate mimic projection, because a mimic body is visited before its source.
 
 \code{inverse\_mass\_matvec} runs the position-only ABA factorization (\code{backward\_aba\_position\_only}, or
 \code{backward\_aba\_clustered<false>} with mimic joints) and then \code{solve\_mass\_from\_aba\_factors} (or
-\code{solve\_mass\_clustered\_from\_aba\_factors}). It copies $\boldsymbol{x}$ into the output buffer and points both the
-right-hand side and the solution at that buffer, the same trick as \code{aba\_jvp}: every later write only
-follows reads already done with it.
+\code{solve\_mass\_clustered\_from\_aba\_factors}). It copies $\boldsymbol{x}$ into the output buffer and aliases both the
+right-hand side and the solution to that buffer, as in \code{aba\_jvp}: each write occurs only after
+all reads of the previous value have completed.
 
 \code{mass\_matvec\_vjp} is two \code{rnea\_vjp} calls, at $(\boldsymbol{q},0,\boldsymbol{x})$ and $(\boldsymbol{q},0,0)$, and
 \code{inverse\_mass\_matvec\_vjp} is two \code{inverse\_mass\_matvec} calls and one \code{mass\_matvec\_vjp}.
@@ -38,8 +38,8 @@ workspace's \code{mass\_solve\_force} and \code{mass\_solve\_acceleration} array
 The scalar functions take a \code{JvpWorkspace} (forward products) or a \code{VjpWorkspace} (VJPs) next to
 the \code{Workspace}; SIMD keeps the scratch inside its workspace. On CUDA, $\boldsymbol{x}$ is the uploaded \code{da} for
 \code{mass\_matvec} and the uploaded \code{dtau} for \code{inverse\_mass\_matvec}, the results stay on the device in
-\code{mass\_matvec\_Mx\_device} and \code{inverse\_mass\_matvec\_z\_device} until downloaded, and the VJP kernels live
-in \code{src/cuda/mass\_matvec\_vjp.cu}.
+\code{mass\_matvec\_Mx\_device} and \code{inverse\_mass\_matvec\_z\_device} until downloaded, and the VJP kernels are
+implemented in \code{src/cuda/mass\_matvec\_vjp.cu}.
 
 \subsection{Verification}
 

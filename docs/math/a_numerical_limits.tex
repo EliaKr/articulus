@@ -31,9 +31,9 @@ stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}.
 The joint-space matrix $\boldsymbol{D}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{I}}^A\boldsymbol{\mathcal{S}}$ should be positive definite for
 every active joint. For physically consistent link inertias~\cite{wensing2018,traversaro2016}
 the articulated-body inertias are positive (semi)definite~\cite{featherstone2008}, and elimination
-preserves this (Section~\ref{sec:aba}). A non-positive pivot therefore signals a defect of the model and
-not of the algorithm. Whether it is one is a property of the state as well as the model, so it cannot be
-ruled out once and for all when the model is built.
+preserves this (Section~\ref{sec:aba}). A non-positive pivot therefore signals a defect in the model rather
+than in the algorithm. Because positive definiteness can depend on both the configuration and the model parameters,
+it cannot be verified permanently at model construction time.
 
 \paragraph{Tolerance.}
 Eliminating a child subtracts a rank-one term from its articulated inertia, and

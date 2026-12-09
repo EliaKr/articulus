@@ -30,12 +30,11 @@ Every primal pass RNEA runs (equations~\eqref{eq:velocity-recursion}--\eqref{eq:
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) is, for the purposes of reversal,
 either a \emph{broadcast} (root~$\to$~leaves: a child reads its parent's value, e.g.\
 ${}^i\boldsymbol{\mathcal{V}}_i$ reads ${}^{\pi(i)}\boldsymbol{\mathcal{V}}_{\pi(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
-accumulates from its children, e.g.\ $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_i$). A
-pass's reverse runs in the \emph{opposite} order of the pass it reverses, so that every body's
-own cotangent is fully accumulated -- from whichever side feeds it -- before it is read or
-propagated further: the force-propagation reduction (leaves~$\to$~root) reverses to a
-broadcast (root~$\to$~leaves), while the velocity and acceleration broadcasts (root~$\to$~leaves)
-each reverse to a reduction (leaves~$\to$~root).
+accumulates from its children, e.g.\ $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=\Ad{\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_i$). The reverse of each pass traverses the tree in the \emph{opposite} order so that every body's
+cotangent receives all incoming contributions before it is read or
+propagated further: the force-propagation reduction (leaves~$\to$~root) reverses into a
+broadcast (root~$\to$~leaves), whereas the velocity and acceleration broadcasts (root~$\to$~leaves)
+each reverse into a reduction (leaves~$\to$~root).
 
 Write a bar for the cotangent of the same-named primal quantity. By the motion/force duality
 of equation~\eqref{eq:cross-duality}, a $\mathrm{Motion}$ primal quantity's cotangent is
@@ -74,7 +73,7 @@ already final at that point in a leaves~$\to$~root sweep). $\bar{\boldsymbol{\ma
 accumulated -- own seed plus equation~\eqref{eq:guide-vjp-force}'s broadcast from the parent --
 before \eqref{eq:guide-vjp-bias} reads it, which the root~$\to$~leaves order guarantees.
 
-\subsection{Deriving the reverse rules by pairing}
+\subsection{Reverse rules by inner-product pairing}
 
 Initialize all internal cotangents to zero.
 Throughout this derivation, $\boldsymbol{\mathcal{F}}_i$ denotes the accumulated subtree force
@@ -147,7 +146,7 @@ $\bar{\boldsymbol{v}}\mathrel{+}=(\boldsymbol{D}+\partial\boldsymbol{\varphi}/\p
 Since they are diagonal, their transpose action is the same componentwise
 product used by the JVP.
 
-\begin{derivbox}{Deriving the three correction terms from one identity}
+\begin{derivbox}{The three correction terms from one identity}
 Every $\bar{\boldsymbol{q}}_i$ correction above has the same shape: given a primal edge
 $\boldsymbol{y}=\Ad{\boldsymbol{T}_i}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
 $\boldsymbol{y}=(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}$ (force-type, its second form), and the output cotangent $\bar{\boldsymbol{y}}$
@@ -161,25 +160,25 @@ the configuration cotangent contributed by \emph{this edge alone} is
 where $\boldsymbol{\mathcal{X}}$ is whichever of $\boldsymbol{\mathcal{F}}_i$, $\bar{}^i\boldsymbol{\mathcal{A}}_i$, $\bar{}^i\boldsymbol{\mathcal{V}}_i$ the edge's own \emph{other}
 operand is (the force $\boldsymbol{\mathcal{F}}_i$ for equation~\eqref{eq:guide-vjp-force}'s force-type edge; the
 motion-type edge's own fixed parent value, already folded into $\boldsymbol{\mathcal{W}}$, for
-equations~\eqref{eq:guide-vjp-acceleration} and~\eqref{eq:guide-vjp-velocity}). This is proven
-once, directly from equation~\eqref{eq:guide-jvp-identities}'s own two forms and power
-duality~\eqref{eq:cross-duality}, exactly as the JVP box above proves its own two forms from
-the same identities -- not re-derived per edge. A cross-product transpose is exactly the kind of
-place a sign is easy to get backwards (Section~\ref{sec:guide-jvp}'s own JVP box makes the same
-point about its two analogous terms).
+equations~\eqref{eq:guide-vjp-acceleration} and~\eqref{eq:guide-vjp-velocity}). This identity follows
+once directly from the two forms of equation~\eqref{eq:guide-jvp-identities} and power
+duality~\eqref{eq:cross-duality}, mirroring the JVP box above and avoiding separate per-edge
+derivations. Because a cross-product transpose can easily introduce a sign error, unifying all
+three edges here guards against the same pitfall noted for the analogous JVP terms in
+Section~\ref{sec:guide-jvp}.
 \end{derivbox}
 
-A mimic body $m$ owns no entry of $\bar{\boldsymbol{\tau}}$ (Section~\ref{sec:guide-mimic}): its own seed is a
-separate pass, run once before equation~\eqref{eq:guide-vjp-force}'s main sweep, mirroring
-RNEA's own deferred mimic torque projection in reverse (``expansion'' rather than
+A mimic body $m$ has no independent entry in $\bar{\boldsymbol{\tau}}$ (Section~\ref{sec:guide-mimic}). Instead,
+a preliminary pass before the main sweep of equation~\eqref{eq:guide-vjp-force} reverses
+RNEA's deferred mimic torque projection (an ``expansion'' rather than a
 ``projection''),
 \begin{equation}
   \bar{\boldsymbol{\mathcal{F}}}_m \mathrel{+}= \boldsymbol{\mathcal{S}}_m\,\kappa_m\,\bar{\boldsymbol{\tau}}_{s(m)},
   \label{eq:guide-vjp-mimic-expand}
 \end{equation}
-and every $\bar{\boldsymbol{q}}_i,\bar{\boldsymbol{v}}_i,\bar{\boldsymbol{a}}_i$ contribution a mimic body $m$ would otherwise write to its
-own (nonexistent) column instead scales by $\kappa_m$ and lands on its source's column --
-the adjoint of equation~\eqref{eq:guide-mimic-def}'s own forward map, not a new rule.
+and every $\bar{\boldsymbol{q}}_i,\bar{\boldsymbol{v}}_i,\bar{\boldsymbol{a}}_i$ contribution from a mimic body $m$ is
+scaled by $\kappa_m$ and accumulated into its source joint's column---directly
+the adjoint of the forward map in equation~\eqref{eq:guide-mimic-def}.
 
 \subsection{RNEA-VJP pseudocode}
 

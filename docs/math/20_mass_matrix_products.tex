@@ -20,9 +20,9 @@ velocity-dependent term disappears, so only the part of the recursion that depen
 
 RNEA is affine in $\boldsymbol{a}$ (equation~\eqref{eq:crba-equations-of-motion}), so setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$
 in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation} must collapse to
-$\boldsymbol{M}(\boldsymbol{q})\,\delta \boldsymbol{a}$. It does so structurally, not just numerically: with $\boldsymbol{\mathcal{D}}_i=0$ and
-$\delta \boldsymbol{v}_i=0$ as inputs, $\delta\,{}^i\boldsymbol{\mathcal{V}}_i\equiv0$ at every body by induction on
-equation~\eqref{eq:guide-jvp-velocity} (its own right side is then $0$), which removes every
+$\boldsymbol{M}(\boldsymbol{q})\,\delta \boldsymbol{a}$. This reduction is exact by structure: with $\boldsymbol{\mathcal{D}}_i=0$ and
+$\delta \boldsymbol{v}_i=0$, induction on equation~\eqref{eq:guide-jvp-velocity} gives $\delta\,{}^i\boldsymbol{\mathcal{V}}_i\equiv 0$ at every body,
+which removes every
 velocity-coupling term from equation~\eqref{eq:guide-jvp-acceleration} and~\eqref{eq:guide-jvp-force}
 as well, leaving, with $\boldsymbol{x}=\delta \boldsymbol{a}$,
 \begin{equation}
@@ -109,8 +109,8 @@ RNEA-JVP is evaluated at $(\boldsymbol{q},0,\boldsymbol{x})$ with direction $(\d
 the second at $(\boldsymbol{q},0,0)$ with direction $(\delta \boldsymbol{q},0,0)$. Their difference
 is exactly equation~\eqref{eq:mass-product-full-jvp}: the gravity tangents
 cancel, while the acceleration-input direction occurs only in the first
-term. This is a composition of existing products, not a separate claim
-about a dedicated public product-JVP entry point.
+term. This expression is formed by composing the existing RNEA-JVP operators
+rather than requiring a dedicated public product-JVP entry point.
 
 For $\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$, differentiate the defining equation $\boldsymbol{M}\boldsymbol{z}=\boldsymbol{x}$:
 \begin{equation}

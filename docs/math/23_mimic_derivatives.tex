@@ -27,7 +27,7 @@ derivative recursion contains products of pairs of per-coordinate columns whose 
 ABA derivatives compose the reduced pieces exactly as in~\cite{carpentier2018}, applied to the reduced
 dynamics: the constraint-embedding ABA gives $\boldsymbol{a}^*$, the embedded $\boldsymbol{M}^{-1}$ gives $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$, the
 projected RNEA derivatives at $\boldsymbol{a}^*$ give $\partial\tau_r/\partial \boldsymbol{x}$, and
-$\partial \boldsymbol{a}/\partial \boldsymbol{x}=-\boldsymbol{M}_r^{-1}\partial\tau_r/\partial \boldsymbol{x}$. $\boldsymbol{M}^{-1}$ reuses the articulated quantities the ABA leaves behind.
+$\partial \boldsymbol{a}/\partial \boldsymbol{x}=-\boldsymbol{M}_r^{-1}\partial\tau_r/\partial \boldsymbol{x}$. $\boldsymbol{M}^{-1}$ reuses the articulated quantities cached by ABA.
 
 \begin{lstlisting}[style=pseudocode,caption={Mimic CRBA and dense RNEA/ABA derivatives by $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$ projection}]
 # Expand independent state to tree layout: $(\tilde{\boldsymbol{q}}, \tilde{\boldsymbol{v}}, \tilde{\boldsymbol{a}}) \leftarrow (\boldsymbol{G}\boldsymbol{y} + \boldsymbol{b},\; \boldsymbol{G}\dot{\boldsymbol{y}},\; \boldsymbol{G}\ddot{\boldsymbol{y}})$
@@ -59,22 +59,21 @@ with $\boldsymbol{y}^*$ the constraint-embedding ABA's own solved acceleration. 
 Section~\ref{sec:guide-mimic-kinematics}'s mimic-aware $\tau_s\mathrel{+}=\kappa\,\boldsymbol{\mathcal{S}}_m\transpose \boldsymbol{f}_m$
 (equation~\eqref{eq:guide-mimic-rnea}) already folds a mimic body's tangent force onto its source's
 coordinate with the same $\boldsymbol{G}\transpose$ projection RNEA$_r$ itself uses, applied to the \emph{tangent}
-force $\delta \boldsymbol{f}_m$ instead of $\boldsymbol{f}_m$. What changes
-is only the $\boldsymbol{M}_r^{-1}$ application: $\boldsymbol{M}_r$ is never assembled, but the plain matrix-free solve of
-Section~\ref{sec:aba-jvp} does not apply to it unchanged, because the constraint-embedding
-backward pass is not a plain per-joint elimination -- it also eliminates the open cluster variables at
-their LCA (Lemma~\ref{lem:guide-mimic-bordered}). The matrix-free solve must eliminate the \emph{same}
+force $\delta \boldsymbol{f}_m$ instead of $\boldsymbol{f}_m$. Only the $\boldsymbol{M}_r^{-1}$ solve changes:
+$\boldsymbol{M}_r$ is never assembled, and the plain matrix-free solve of
+Section~\ref{sec:aba-jvp} does not apply directly because the constraint-embedding
+backward pass eliminates open cluster variables at their LCA alongside regular joints
+(Lemma~\ref{lem:guide-mimic-bordered}). The matrix-free solve must eliminate the \emph{same}
 cluster structure.
 
 \begin{lemma}[RHS-only bordered elimination]\label{lem:guide-mimic-jvp-bordered}
-Reusing, unchanged, the $\boldsymbol{\mathcal{I}}^A,\boldsymbol{\mathcal{U}},\boldsymbol{D}$ (hence $\boldsymbol{D}^{-1}$ or its Cholesky factor), $\boldsymbol{\mathcal{U}}_y$ before the regular
-joint's own elimination, and $\boldsymbol{\mathcal{U}}_y^\star,\boldsymbol{D}_y^\star$ after it,
-that a completed cluster backward pass already leaves at every body for this $\boldsymbol{q}$
-(Lemma~\ref{lem:guide-mimic-bordered}), propagate a separate right-hand side $\boldsymbol{r}$ (the public residual
-$\delta\boldsymbol{\tau}-\boldsymbol{g}$) through the \emph{same} elimination order, carrying a spatial RHS $\boldsymbol{\mathcal{R}}$
-(zero-initialized, playing $\boldsymbol{\mathcal{B}}^A$'s role) and a cluster RHS $\boldsymbol{\eta}$ (zero-initialized, playing $\boldsymbol{e}$'s
-role) per alive variable, with every bias, velocity, or $\boldsymbol{\mathcal{C}}$ term removed (the solve is a fixed-$\boldsymbol{q}$
-linear system, not a physical recursion):
+Reuse the cached $\boldsymbol{\mathcal{I}}^A,\boldsymbol{\mathcal{U}},\boldsymbol{D}$ (with $\boldsymbol{D}^{-1}$ or its Cholesky factor), the pre-elimination $\boldsymbol{\mathcal{U}}_y$,
+and the post-elimination $\boldsymbol{\mathcal{U}}_y^\star,\boldsymbol{D}_y^\star$ stored at each body by a completed cluster backward pass at $\boldsymbol{q}$
+(Lemma~\ref{lem:guide-mimic-bordered}). Propagate a new right-hand side $\boldsymbol{r}$ (the residual
+$\delta\boldsymbol{\tau}-\boldsymbol{g}$) through the \emph{same} elimination order, carrying a zero-initialized spatial right-hand side $\boldsymbol{\mathcal{R}}$
+(in place of $\boldsymbol{\mathcal{B}}^A$) and a zero-initialized cluster right-hand side $\boldsymbol{\eta}$ (in place of $\boldsymbol{e}$)
+for each alive variable, with all bias, velocity, and $\boldsymbol{\mathcal{C}}$ terms omitted because the solve is a fixed-$\boldsymbol{q}$
+linear system rather than a physical recursion:
 \begin{align}
   \text{own column:}\quad
   \boldsymbol{\eta} &\mathrel{+}= \bigl(\boldsymbol{r}_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - \widetilde{\boldsymbol{\mathcal{S}}}_b\transpose\boldsymbol{\mathcal{R}},
@@ -97,7 +96,7 @@ leading factor of $\boldsymbol{D}^\star_{EE}$,
   \boldsymbol{\eta}^\star_O\mathrel{-}=\boldsymbol{D}^\star_{OE}\,\boldsymbol{z},
   \label{eq:guide-mimic-jvp-yE}
 \end{equation}
-and finally $\boldsymbol{\mathcal{R}}\leftarrow\Ad{{}^{b}\boldsymbol{T}_{\pi}}\transpose\boldsymbol{\mathcal{R}}$, handed to
+and finally $\boldsymbol{\mathcal{R}}\leftarrow\Ad{{}^{b}\boldsymbol{T}_{\pi}}\transpose\boldsymbol{\mathcal{R}}$, which is accumulated into
 the parent exactly as in Lemma~\ref{lem:guide-mimic-bordered}.
 \end{lemma}
 \begin{proof}
@@ -128,7 +127,7 @@ tangent other than what $\boldsymbol{g}$ already carries:
 \end{aligned}\end{equation}
 and $\delta\ddot{\boldsymbol{y}}$ is read off at each cluster's leader.
 
-\paragraph{Why not differentiate the backward pass instead.} A native JVP would need tangent versions
+\paragraph{Comparison with differentiating the backward pass directly.} A native JVP would need tangent versions
 of every quantity in Lemma~\ref{lem:guide-mimic-bordered} -- $\boldsymbol{\mathcal{I}}^A$, $\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$, $\boldsymbol{D}^{-1}$, $\boldsymbol{\mathcal{U}}_y$, $\boldsymbol{D}_y$,
 the Schur complement, and the leading Cholesky factor -- mirroring
 Section~\ref{sec:guide-jvp}'s single-joint identities~\eqref{eq:guide-jvp-identities} at every

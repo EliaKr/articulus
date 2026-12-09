@@ -8,7 +8,7 @@ all bodies, all frames from current bodies, or a single target.
 \textbf{Picture.} A pose request is a product of transforms along a root path. If a
 caller wants one tool frame, the cheapest correct answer walks that one path; if a
 visualizer wants everything, one sweep in body order reuses each parent's pose. The
-API therefore exposes the \emph{scope} (body, frame, combined), not just the result.
+API therefore lets the caller select the \emph{scope} (body, frame, or combined).
 
 \textbf{Derived in.} Math.~Section~\ref{math:sec:fk} (pose and motion recursions) and
 Math.~Section~\ref{math:sec:xup-derivation} (why the local transform is built the way it is).
@@ -57,9 +57,9 @@ pose composition stores a rotation and origin useful to users, while dynamics
 composition stores $ {}^{C}\!\boldsymbol{R}_P$ and a displacement useful to spatial motion
 and force actions.
 
-The target frame operation is one fixed composition
-(Math.~equations~\eqref{math:eq:frame-pose} and~\eqref{math:eq:frame-velocity}).
-It does not update the all-frame cache unless the caller explicitly asks for
+The target frame operation performs a single fixed composition
+(Math.~equations~\eqref{math:eq:frame-pose} and~\eqref{math:eq:frame-velocity})
+and leaves the all-frame cache untouched unless the caller explicitly invokes
 the all-frame pass.
 
 \subsection{FK hot path}
@@ -75,8 +75,8 @@ The hot path is one increasing body loop. The important simplifications are:
     never depends on host recursion.
 \end{itemize}
 
-The common bug here is a reversed translation. In $ {}^{P}\!\boldsymbol{T}_C$, the vector
-$ {}^{P}\!t_C$ is the child origin expressed in $P$. It is not the
+The common bug here is a reversed translation: in $ {}^{P}\!\boldsymbol{T}_C$, the vector
+$ {}^{P}\!t_C$ gives the child origin expressed in $P$, rather than the
 parent origin expressed in $C$. A test with a pure translation and identity
 rotation catches this before a full robot test does.
 
@@ -187,6 +187,6 @@ different computational scopes:
   \code{update\_frame\_accelerations}: all registered frames.
 \end{itemize}
 
-The target-specific query costs one fixed spatial transform. It does not loop
-over unrelated frames. Conversely, an all-frame update necessarily visits
-every registered frame.
+The target-specific query costs one fixed spatial transform without looping
+over unrelated frames, whereas an all-frame update visits every registered
+frame.

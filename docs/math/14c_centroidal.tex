@@ -43,8 +43,9 @@ gravity, moved to the center: RNEA's root force at $\boldsymbol{\mathcal{A}}_0=0
 
 \subsection{One trilinear form}
 
-Because the bodies' momenta depend on $\boldsymbol{q}$ only through where the bodies are, the time variation at a velocity $\boldsymbol{w}$ is
-the directional derivative in $\boldsymbol{q}$ of the momentum of a fixed $\boldsymbol{x}$:
+Because body momenta depend on $\boldsymbol{q}$ solely through the body poses,
+the time derivative along a velocity $\boldsymbol{w}$ equals the directional
+derivative in $\boldsymbol{q}$ of the momentum for a fixed $\boldsymbol{x}$:
 \begin{equation}
   \dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\,\boldsymbol{x}=\partial_q\bigl(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x}\bigr)[\boldsymbol{w}] .
   \label{eq:centroidal-rate-derivative}
@@ -55,9 +56,8 @@ $\dot{\boldsymbol{\mathcal{A}}}_G\transpose \boldsymbol{\mathcal{F}}$ (in $\bold
   \partial_q\boldsymbol{\mathcal{H}}(\boldsymbol{q},\boldsymbol{x})[\boldsymbol{w}]=\sum_i\Bigl(\boldsymbol{\mathcal{W}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)-\boldsymbol{\mathcal{I}}_i\!\!\sum_{k\preceq i}(\boldsymbol{\mathcal{W}}_i-\boldsymbol{\mathcal{W}}_{b(k)})\times \boldsymbol{\mathcal{S}}_k\boldsymbol{x}_k\Bigr) ,
   \label{eq:centroidal-trilinear}
 \end{equation}
-with $\boldsymbol{\mathcal{W}}_i$ and $\boldsymbol{\mathcal{V}}_i$ the world twists of $\boldsymbol{w}$ and $\boldsymbol{x}$. Each gradient is one forward and one backward pass in the
-bodies' own frames, and none needs a tensor: the second-order products of $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ in $\boldsymbol{q}$ differentiate the four-line
-program that computes~\eqref{eq:centroidal-trilinear} once more.
+with $\boldsymbol{\mathcal{W}}_i$ and $\boldsymbol{\mathcal{V}}_i$ the world twists of $\boldsymbol{w}$ and $\boldsymbol{x}$. Each gradient requires one forward and one backward pass in the
+local body frames without forming a third-order tensor; the second-order directional derivatives of $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ with respect to $\boldsymbol{q}$ are obtained by differentiating the recursion for~\eqref{eq:centroidal-trilinear} once more.
 
 \begin{derivbox}{Why $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}$ is a derivative in $\boldsymbol{q}$}
 $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{v})$ is defined by $\dot{\boldsymbol{\mathcal{H}}}_G=\tfrac{d}{dt}\bigl(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\bigr)\boldsymbol{v}+\boldsymbol{\mathcal{A}}_G\boldsymbol{a}$, i.e.\ $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{v})=\partial_q\boldsymbol{\mathcal{A}}_G[\boldsymbol{v}]$ along

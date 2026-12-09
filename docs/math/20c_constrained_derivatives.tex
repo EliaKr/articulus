@@ -35,7 +35,7 @@ accelerations, both of Section~\ref{sec:contacts}. Both residuals are affine in 
   \label{eq:constraint-k}
 \end{equation}
 
-\begin{derivbox}{Derivation of the tangent equation}
+\begin{derivbox}{Tangent equation}
 \textbf{Step 1: differentiate the zero-residual condition.} For every input $\boldsymbol{x}=(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ the constrained solution $(\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x}))$ keeps both residuals equal to zero: $\boldsymbol{R}(\boldsymbol{x};\,\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x}))\equiv\boldsymbol{0}$.
 Perturbing $\boldsymbol{x}$ along $\delta\boldsymbol{x}$ changes $\boldsymbol{R}$ in two ways: directly through $\boldsymbol{x}$ (with $(\boldsymbol{a}^*,\boldsymbol{\lambda}^*)$ frozen), which produces a residual drift $\delta\boldsymbol{R}$, and indirectly through the resulting shift $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ of the solution, which changes $\boldsymbol{R}$ by $\frac{\partial\boldsymbol{R}}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda}) = \boldsymbol{K}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$.
 By the chain rule (and the implicit function theorem whenever $\boldsymbol{K}$ is invertible), those two effects must cancel:
@@ -60,8 +60,8 @@ which is trivial exactly when $\boldsymbol{J}_c$ has full row rank. Even when co
 
 \paragraph{The evaluation point.} As for ABA (equation~\eqref{eq:guide-aba-chain}), $\delta \boldsymbol{R}_1$ and $\delta \boldsymbol{R}_2$ depend
 on $(\boldsymbol{a},\boldsymbol{\lambda})$ ($\boldsymbol{R}_1$ through the body accelerations and the contact wrenches, $\boldsymbol{R}_2$ through $\boldsymbol{J}_c\boldsymbol{a}$), so they are
-evaluated at the solution itself. The derivatives are those of the converged solution: a solve stopped by the
-refinement limit returns the derivatives at its last iterate, and its result's residual says so.
+evaluated at the solution itself. The derivatives correspond to the converged solution; if a solve stops at the
+refinement limit, they are evaluated at the final iterate, as reflected by the reported residual.
 
 \subsection{The residuals' tangents}
 
@@ -95,7 +95,7 @@ constants, so the placement error moves only with the frame:
   \label{eq:constraint-error-tangent}
 \end{equation}
 
-\begin{derivbox}{Derivation of the placement error's tangent}
+\begin{derivbox}{Placement-error tangent}
 \textbf{Point.} With $\boldsymbol{R}$ the frame's rotation and $\boldsymbol{x}$ its origin in the world, $\boldsymbol{e}=\boldsymbol{R}\transpose(\boldsymbol{x}-\boldsymbol{x}_{\mathrm{ref}})$. A
 pose tangent $t_f=(\boldsymbol{\omega}_t,\boldsymbol{v}_t)$ in the frame moves the frame as $\delta \boldsymbol{R}=\boldsymbol{R}[\boldsymbol{\omega}_t]_\times$ and $\delta \boldsymbol{x}=\boldsymbol{R}\boldsymbol{v}_t$, so
 $\delta \boldsymbol{e}=-[\boldsymbol{\omega}_t]_\times \boldsymbol{R}\transpose(\boldsymbol{x}-\boldsymbol{x}_{\mathrm{ref}})+\boldsymbol{R}\transpose \boldsymbol{R}\boldsymbol{v}_t=\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e}$.
@@ -136,7 +136,7 @@ here we eliminate $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ from the p
 by introducing an adjoint vector $\boldsymbol{w}=(\boldsymbol{w}_1,\boldsymbol{w}_2)$ that solves the transposed saddle-point system
 $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$.
 
-\begin{derivbox}{Derivation of the cotangents}
+\begin{derivbox}{Cotangent equations}
 \textbf{Step 1: substitute the adjoint vector.} Since $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})=\boldsymbol{K}\transpose\boldsymbol{w}$, moving $\boldsymbol{K}\transpose$ onto $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ and substituting equation~\eqref{eq:constraint-tangent} eliminates $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ completely:
 \begin{equation*}
   \bar{\boldsymbol{a}}\transpose\delta \boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}
@@ -255,8 +255,8 @@ Then, by equation~\eqref{eq:constraint-tangent},
 \end{aligned}
   \label{eq:constraint-dense}
 \end{equation}
-and $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$ row by row. $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia: $\boldsymbol{M}^{-1}$
-minus what the contacts take away. $\boldsymbol{G}$ is factored as in the direct solver, so redundant contacts have the semantics of
+and $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$ row by row. $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia---$\boldsymbol{M}^{-1}$
+projected onto the null space of the contacts. $\boldsymbol{G}$ is factored as in the direct solver, so redundant contacts have the semantics of
 the previous subsection, with $\boldsymbol{G}^{-1}$ its least-norm inverse.
 
 \paragraph{Applying $\boldsymbol{K}^{-1}$ through the factor.} Neither $\boldsymbol{M}^{-1}$ nor $\boldsymbol{\mathcal{W}}$ is formed. For the $N$ columns of a
@@ -293,7 +293,7 @@ but in the contacts' frames: $\partial(\boldsymbol{Q}^{-1}\boldsymbol{R}_2)=\bol
 so the frames' rows are those of equation~\eqref{eq:constraint-dense} without the coordinates' turn. The same walk gives
 $\boldsymbol{J}_{\mathrm{loc}}$, column by column, as $\boldsymbol{P}_c\,\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$.
 
-\begin{derivbox}{Derivation of the walk}
+\begin{derivbox}{Backward walk}
 \textbf{Velocities.} $\boldsymbol{\mathcal{V}}_b$ is the sum over the joints $j$ on the path of their columns times $\dot{q}_j$, each moved to
 $b$. $\dot{q}_k$ enters once, through $\boldsymbol{\mathcal{S}}_k$. $q_k$ turns joint $k$'s child $c$ against its parent: $\Ad{{}^c\boldsymbol{T}_{\pi}}$ changes by
 $-[\boldsymbol{\mathcal{S}}_k]_\times\Ad{{}^c\boldsymbol{T}_{\pi}}\,\delta q_k$, so $\delta \boldsymbol{\mathcal{V}}_c=-(\boldsymbol{\mathcal{S}}_k\times\boldsymbol{\mathcal{V}}_{\pi})\delta q_k=(\boldsymbol{\mathcal{V}}_{\pi}\times \boldsymbol{\mathcal{S}}_k)\delta q_k$. Below $\boldsymbol{c}$ every
@@ -353,8 +353,8 @@ since $\boldsymbol{R}_1$ does not depend on $\boldsymbol{v}$. In $\boldsymbol{v}
   \frac{\partial \boldsymbol{v}^+}{\partial \boldsymbol{v}}=\boldsymbol{I}_{n_v}+\frac{\partial\Delta \boldsymbol{v}}{\partial \boldsymbol{v}} .
   \label{eq:impulse-dense-v}
 \end{equation}
-For a full-rank $\boldsymbol{J}_c$, $\boldsymbol{J}_c\,\partial \boldsymbol{v}^+/\partial \boldsymbol{v}=\boldsymbol{J}_c-(1+\boldsymbol{e})\boldsymbol{J}_c=-\boldsymbol{e}\,\boldsymbol{J}_c$: the contact velocities after the impact are
-$-\boldsymbol{e}$ times those before, for every $\boldsymbol{v}$, as they must be.
+For a full-rank $\boldsymbol{J}_c$, $\boldsymbol{J}_c\,\partial \boldsymbol{v}^+/\partial \boldsymbol{v}=\boldsymbol{J}_c-(1+\boldsymbol{e})\boldsymbol{J}_c=-\boldsymbol{e}\,\boldsymbol{J}_c$, matching the restitution law that scales
+pre-impact contact velocities by $-\boldsymbol{e}$ for every $\boldsymbol{v}$.
 
 For the cotangents, $\bar{\boldsymbol{v}}^+$ is the cotangent of $\Delta \boldsymbol{v}$ and also reaches $\boldsymbol{v}$ directly. With $(\boldsymbol{w}_1,\boldsymbol{w}_2)$ the
 solution of equation~\eqref{eq:constraint-k-transpose} for $(\bar{\boldsymbol{v}}^+,\bar{\Lambda})$, Step~1 of the cotangents' derivation

@@ -1,27 +1,29 @@
 \section{How to read this document}
 
-Articulus represents a robot as a directed tree. Every body has one parent,
-except the artificial universe body. A joint attaches a child body to its
-parent. The word ``body'' below means a rigid link together with the joint
-that connects it to its parent. A ``frame'' is an additional coordinate
-system fixed to an existing body; adding a frame does not add a degree of
-freedom.
+Articulus represents a robot as a directed tree in which every body except the
+artificial universe root has a unique parent and is connected to it by a joint.
+Throughout this document, ``body'' refers to a rigid link together with its
+parent joint, whereas a ``frame'' is a coordinate system rigidly attached to an
+existing body without introducing degrees of freedom.
 
 There are three recurring distinctions:
 
 \begin{enumerate}[leftmargin=2em]
-  \item A \emph{pose} describes where a coordinate frame is. A \emph{spatial
-  motion} describes angular and linear velocity or acceleration at an origin.
-  \item A \emph{local} value uses the target frame's axes and origin. A
-  \emph{local-world-aligned} value uses world axes but still uses the target's
-  origin. A \emph{world} value uses world axes and the world origin.
+  \item A \emph{pose} specifies the position and orientation of a coordinate
+  frame, whereas a \emph{spatial motion} specifies angular and linear velocity
+  or acceleration at a reference origin.
+  \item Quantities may be expressed in three reference conventions: \emph{local}
+  (target axes and origin), \emph{local-world-aligned} (world axes and target
+  origin), and \emph{world} (world axes and world origin).
   \item A configuration $\boldsymbol{q}$ belongs to a product of manifolds. A tangent,
   velocity, or acceleration vector belongs to the corresponding tangent space
   and need not have the same number of entries as $\boldsymbol{q}$.
 \end{enumerate}
 
-This document writes $\boldsymbol{a}$ for generalized acceleration. For a joint with velocity dimension $n_v$, the
-corresponding acceleration block has the same $n_v$ entries.
+Throughout this document, $\boldsymbol{q}$ denotes the configuration (of dimension $n_q$), while
+generalized velocity $\boldsymbol{v}$, generalized acceleration $\boldsymbol{a}$, and generalized
+force $\boldsymbol{\tau}$ belong to the $n_v$-dimensional tangent space (each joint's velocity,
+acceleration, and force blocks share its tangent dimension).
 
 \subsection{Attribution and prior work}
 \label{sec:attribution}

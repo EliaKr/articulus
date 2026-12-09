@@ -62,10 +62,11 @@ Four independent oracles, in increasing strength:
   \item \textbf{Chain-rule consistency and an external reference.}
     $(\partial \boldsymbol{a}/\partial\boldsymbol{\tau})\boldsymbol{M}=\boldsymbol{I}_{n_v}$; $\partial \boldsymbol{a}/\partial \boldsymbol{q}$ against finite
     differences of ABA; and parity with Pinocchio's~\cite{pinocchio} \code{computeRNEADerivatives} and
-    \code{computeABADerivatives}, compared through \emph{permutation-invariant}
-    whole-output checksums (a sum over every entry of each output does not depend
-    on how the two libraries number the DoFs, which differ for some models such as
-    Talos; a single-entry checksum silently compared different joints there).
+    \code{computeABADerivatives}, compared via \emph{permutation-invariant}
+    whole-output checksums. Summing over every entry of each output is
+    independent of DoF numbering, which differs between the two libraries on
+    models such as Talos (where a single-entry comparison would silently match
+    different joints).
 \end{enumerate}
 Structure tests must include a branched robot, a multi-DoF joint (SO(3)/SE(3)) whose
 columns are in the same body ($j,k$ in one body: $k\preceq j$), nonzero external
@@ -95,18 +96,18 @@ $\partial \boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v})$ & the two rows
 \end{tabular}
 \end{center}
 
-Two consequences. First, on a serial chain everything but RNEA/ABA is quadratic (or
-worse for the chain rule), so the constant factors --- composite matrices instead
-of per-pair work, no frame transform, register-blocked products --- decide the
-comparison, not the asymptotics. Second, the chain rule is the largest single
-piece of the ABA-derivative call on the deepest robots, and it is arithmetic-bound
-(a few flops per loaded byte once the accumulators are in registers), so the only
-lever left is to reduce work by structure, as above.
+Two observations follow. First, on a serial chain every algorithm except RNEA and ABA is quadratic (or
+cubic for the chain rule), so constant factors---composite matrices instead
+of per-pair work, omitting frame transforms, and register-blocked products---dominate
+runtime rather than asymptotics. Second, the chain rule is the largest
+component of the ABA-derivative call on the deepest robots and is arithmetic-bound
+(a few flops per loaded byte once the accumulators reside in registers), so
+exploiting sparsity is the primary remaining way to reduce work.
 
-The measured picture (\code{docs/benchmarks/index.md}, scalar CPU against Pinocchio's~\cite{pinocchio}
-single-robot code): RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster, the fused ABA
-derivatives \benchPinAbaDerivFaster{}$\times$ faster, and the standalone inverse \benchPinMinvFaster{}$\times$
-faster.
+In scalar CPU benchmarks against Pinocchio's~\cite{pinocchio} single-robot code
+(\code{docs/benchmarks/index.md}), RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster,
+fused ABA derivatives are \benchPinAbaDerivFaster{}$\times$ faster, and the standalone inverse is
+\benchPinMinvFaster{}$\times$ faster.
 
 \subsection{Backends}
 
@@ -118,10 +119,10 @@ time per worker and always writes its scratch before reading it, so one slot per
 worker suffices. This was measured at up to about $1.4\times$ (ABA derivatives, $128$ Talos robots;
 about $1.2\times$ for RNEA derivatives) because a batch of many packs otherwise
 streams megabytes of scratch through the caches.
-The thread pool therefore passes a worker index to the job. The scratch is
-allocated lazily on the first call (a plain \code{rnea}/\code{aba}/\code{crba}
-user never pays for it). The chain-rule kernel is the register-blocked form above,
-with the accumulators as packed vectors.
+The thread pool therefore passes a worker index to each job. The scratch is
+allocated lazily on the first derivative call, so callers that use only
+\code{rnea}, \code{aba}, or \code{crba} incur no allocation. The chain-rule kernel uses the register-blocked form above
+with packed-vector accumulators.
 
 \paragraph{CUDA.} One thread per robot, with environment-fastest element-major
 scratch (index $\text{element}\times \boldsymbol{B}+\text{env}$) as everywhere else. Pass 3 carries one
@@ -129,11 +130,10 @@ row of $n_v$ forces per body from parent to children, and bodies share rows: a b
 reused once its last child has read it, so a tree needs only as many rows as are live at once
 (three or four for the humanoids, instead of one per body). The footprint is about
 $125$--$180$\,KB per robot on a humanoid in double (G1 to Talos; about $0.7$\,GB for $4096$
-Talos robots), which is why it is allocated on demand. The Minv/derivative kernels use the world-frame recursions
-unchanged; unlike CRBA there is no cheaper local-frame alternative here, so the
-per-thread global-memory footprint is simply the price, and the kernels still run
-about $8$--$13\times$ (double) and $16$--$22\times$ (float) faster than the scalar CPU
-per robot.
+Talos robots), so it is allocated on demand. The Minv and derivative kernels use the world-frame recursions
+unchanged; unlike CRBA, no cheaper local-frame alternative exists, so this
+per-thread global-memory footprint is unavoidable. Even so, the kernels run
+about $8$--$13\times$ (double) and $16$--$22\times$ (float) faster per robot than the scalar CPU.
 
 \paragraph{Failure semantics.} Same condition and the same all-NaN policy as ABA
 (Math.~Section~\ref{math:sec:aba-positive-definite}): the scalar functions throw after poisoning
@@ -158,33 +158,31 @@ of \code{rnea\_derivatives}/\code{crba}, contracted with $\bar{\boldsymbol{\tau}
 ($\bar{\boldsymbol{q}}=(\partial\boldsymbol{\tau}/\partial \boldsymbol{q})\transpose\bar{\boldsymbol{\tau}}$, likewise $\bar{\boldsymbol{v}}$, and
 $\bar{\boldsymbol{a}}=\boldsymbol{M}\bar{\boldsymbol{\tau}}$ since $\boldsymbol{M}$ is symmetric); and the adjoint identity
 $\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}=\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}+\bar{\boldsymbol{a}}\transpose\delta \boldsymbol{a}$ against
-\code{rnea\_jvp}'s own (independently verified) $\delta\boldsymbol{\tau}$, for every tangent direction --
-exact to floating-point precision, not approximate. Both are checked with and without mimic
+\code{rnea\_jvp}'s independently verified $\delta\boldsymbol{\tau}$ for every tangent direction,
+which holds to floating-point precision. Both are checked with and without mimic
 joints, and a negative control (sabotaging one sign or one multiplier and confirming the
 specific expected check fails) accompanies every new identity above, on every backend.
 
 \paragraph{Verification of ABA-VJP.} The dense Jacobians of \code{aba\_derivatives} contracted with
 $\bar{\boldsymbol{a}}$ ($\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}}$ each $\partial(\cdot)/\partial(\cdot)\transpose\bar{\boldsymbol{a}}$), and
-the adjoint identity $\bar{\boldsymbol{a}}\transpose\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}$ against \code{aba\_jvp}'s own $\delta\ddot{\boldsymbol{q}}$, for every tangent direction --
-again exact, not approximate, and checked with a negative control on every backend (including kept-factor parity in \code{tests/core/vjp\_tests.cpp}, \code{tests/simd/vjp\_tests.cpp}, and \code{tests/cuda/vjp\_tests.cu}).
+the adjoint identity $\bar{\boldsymbol{a}}\transpose\delta\ddot{\boldsymbol{q}}=\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}+\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}$ against \code{aba\_jvp}'s $\delta\ddot{\boldsymbol{q}}$ for every tangent direction.
+This identity also holds to floating-point precision and is checked with a negative control on every backend (including kept-factor parity in \code{tests/core/vjp\_tests.cpp}, \code{tests/simd/vjp\_tests.cpp}, and \code{tests/cuda/vjp\_tests.cu}).
 
 \subsubsection{A buffer-aliasing pitfall specific to VJP}
 \label{sec:guide-vjp-pitfalls}
 
-ABA-JVP's own implementation aliases several scratch roles onto one caller-supplied buffer in
-sequence (Math.~Section~\ref{math:sec:guide-jvp}: the primal RNEA recompute's \code{tau\_output}, then $\boldsymbol{g}$,
-then the residual $\boldsymbol{r}$, then the final $\delta\ddot{\boldsymbol{q}}$ -- each write following only reads
-already done with the one before). ABA-VJP's own composition tempts the same trick for its
-discarded $\bar{\boldsymbol{a}}$ byproduct, and on the packed CPU SIMD and CUDA batch backends it is
-\emph{not} safe to alias that discard sink with any of the three real outputs
-$(\bar{\boldsymbol{\tau}},\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$: unlike a JVP's \code{store\_torque\_tangent} (a plain overwrite),
-RNEA-VJP's $\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}}$ accumulate with \code{+=} across several passes
+The ABA-JVP implementation aliases several scratch roles onto one caller-supplied buffer in
+sequence (Math.~Section~\ref{math:sec:guide-jvp}: the primal RNEA recomputation's \code{tau\_output}, then $\boldsymbol{g}$,
+then the residual $\boldsymbol{r}$, and finally $\delta\ddot{\boldsymbol{q}}$), where each write occurs only after
+all reads of the previous value have completed. Reusing that aliasing pattern in ABA-VJP for its
+discarded $\bar{\boldsymbol{a}}$ byproduct is \emph{not} safe on the packed CPU SIMD and CUDA batch backends
+with any of the three outputs $(\bar{\boldsymbol{\tau}},\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$.
+Unlike JVP's \code{store\_torque\_tangent} (a plain overwrite),
+RNEA-VJP accumulates $\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}}$ with \code{+=} across several passes
 (Math.~equations~\eqref{math:eq:guide-vjp-force}--\eqref{math:eq:guide-vjp-velocity} each contribute to more
-than one of them), so an aliased discard write silently corrupts whichever real answer still
-occupied that memory -- caught, on both backends, by the same dense-oracle and adjoint-identity
-checks above showing a wrong answer with no crash, traced to the aliasing by inspecting which
-buffer was written last. The fix is a real, never-aliased scratch buffer for the discard sink on
-every backend (the scalar backend's \code{VjpWorkspace::discard\_a\_bar}, the SIMD backend's
-pack block (Section~\ref{sec:simd-pack-blocks}), the CUDA backend's \code{Batch::vjp\_discard\_device}) -- one extra
-$n_v$-length buffer is cheaper than re-deriving which aliasing pattern the JVP code's own
-sequencing happened to make safe.
+than one of them), so an aliased discard write silently corrupts whichever output still
+occupies that memory. On both backends, the dense-oracle and adjoint-identity checks caught this
+silent corruption without crashing. Every backend therefore uses a dedicated, unaliased scratch buffer
+for the discard sink (\code{VjpWorkspace::discard\_a\_bar} on scalar, the pack block on SIMD in
+Section~\ref{sec:simd-pack-blocks}, and \code{Batch::vjp\_discard\_device} on CUDA), avoiding
+fragile pass-ordering dependencies at the cost of one $n_v$-length buffer.

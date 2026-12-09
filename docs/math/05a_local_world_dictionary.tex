@@ -38,18 +38,47 @@ spatial acceleration & $\boldsymbol{\mathcal{A}}_i$ & $\boldsymbol{\mathcal{A}}_
 \end{tabular}
 \end{center}
 
-\subsection{Derivation of the dictionary}
+\subsection{Coordinate conversion rules}
+
+Write the world pose of body $i$ as ${}^{W}\!\boldsymbol{T}_i=(\boldsymbol{R},\boldsymbol{p})$, where
+$\boldsymbol{R}={}^{W}\!\boldsymbol{R}_i$ maps body-$i$ components into world axes and
+$\boldsymbol{p}={}^{W}\!\boldsymbol{p}_i$ is body $i$'s origin in world coordinates.
 
 \begin{enumerate}[leftmargin=2em]
   \item \emph{Motions.} A motion transform is a change of coordinates for a physical
   motion, so going from body coordinates to world coordinates inverts
   $\Ad{{}^{i}\!\boldsymbol{T}_W}$, giving $\Ad{{}^{W}\!\boldsymbol{T}_i}=(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}$.
+  In three-dimensional components, for $\boldsymbol{\mathcal{M}}^i=\twist{\boldsymbol{\omega}}{\boldsymbol{\nu}}$,
+  \begin{equation}
+    \boldsymbol{\mathcal{M}}^W = \Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{M}}^i
+    = \twist{\boldsymbol{R}\boldsymbol{\omega}}{\boldsymbol{R}\boldsymbol{\nu}+\boldsymbol{p}\times(\boldsymbol{R}\boldsymbol{\omega})}.
+    \label{eq:dict-motion-block}
+  \end{equation}
   \item \emph{Forces.} Power $\boldsymbol{\mathcal{F}}\transpose \boldsymbol{\mathcal{M}}$ does not depend on the coordinates
   (Section~\ref{sec:spatial}). Writing the local power with $\boldsymbol{\mathcal{M}}^i=\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$:
   $(\boldsymbol{\mathcal{F}}^i)\transpose \boldsymbol{\mathcal{M}}^i=(\boldsymbol{\mathcal{F}}^i)\transpose(\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W)=\bigl((\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i\bigr)\transpose \boldsymbol{\mathcal{M}}^W$, hence
   $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{F}}^i$.
+  In components, for $\boldsymbol{\mathcal{F}}^i=\twist{\boldsymbol{n}}{\boldsymbol{f}}$,
+  \begin{equation}
+    \boldsymbol{\mathcal{F}}^W = (\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose\boldsymbol{\mathcal{F}}^i
+    = \twist{\boldsymbol{R}\boldsymbol{n}+\boldsymbol{p}\times(\boldsymbol{R}\boldsymbol{f})}{\boldsymbol{R}\boldsymbol{f}}.
+    \label{eq:dict-force-block}
+  \end{equation}
   \item \emph{Inertia.} An inertia maps a motion to a force, $\boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{M}}$. In world
   coordinates $\boldsymbol{\mathcal{F}}^W=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{I}}^i\,\Ad{{}^{i}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{M}}^W$, which defines $\boldsymbol{\mathcal{I}}^W$.
+  With body mass $m$, world center of mass $\boldsymbol{c}^W=\boldsymbol{p}+\boldsymbol{R}\boldsymbol{c}$,
+  first mass moment $\boldsymbol{h}^W=m\boldsymbol{c}^W$, and world-origin rotational inertia
+  $\boldsymbol{I}_o^W=\boldsymbol{R}\boldsymbol{I}_C\boldsymbol{R}\transpose - m[\boldsymbol{c}^W]_\times^2$,
+  \begin{equation}
+    \boldsymbol{\mathcal{I}}^W =
+    \begin{bmatrix}
+      \boldsymbol{I}_o^W & [\boldsymbol{h}^W]_\times \\
+      -[\boldsymbol{h}^W]_\times & m\boldsymbol{I}_3
+    \end{bmatrix}.
+    \label{eq:dict-inertia-block}
+  \end{equation}
+  Because every body's inertia is referred to the same world origin, summing two world inertias
+  reduces to adding their $(m,\boldsymbol{h}^W,\boldsymbol{I}_o^W)$ triples directly.
   \item \emph{Acceleration.} As verified in Section~\ref{sec:fk-derivations}, the time derivative of
   the world-frame spatial velocity is $(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$: the body-frame spatial
   acceleration converts like a motion vector.
@@ -66,16 +95,61 @@ Convert the local velocity recursion $\boldsymbol{\mathcal{V}}_i=\Ad{{}^{i}\!\bo
   \boldsymbol{\mathcal{V}}_i^W=\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_i=\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i
   =\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i^W\boldsymbol{v}_i=\boldsymbol{\mathcal{V}}_{\pi}^W+\boldsymbol{\mathcal{S}}_i^W\boldsymbol{v}_i,
 \end{equation}
-because $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}$. Similarly, the force accumulation
-$\boldsymbol{\mathcal{F}}_{\pi}\mathrel{+}=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{F}}_i$ becomes $\boldsymbol{\mathcal{F}}^W_{\pi}\mathrel{+}=\boldsymbol{\mathcal{F}}^W_i$, since
-$(\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$.
-In world axes, velocities add, forces add, and composite inertias add with no transform in
-between; the price is one per-body conversion up front.
+because $\Ad{{}^{W}\!\boldsymbol{T}_i}\,\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}=\Ad{{}^{W}\!\boldsymbol{T}_{\pi}}$.
+By equivariance of the motion cross product, the acceleration recursion converts with the same
+structure:
+\begin{equation}
+  \boldsymbol{\mathcal{A}}_i^W = \boldsymbol{\mathcal{A}}_{\pi}^W + \boldsymbol{\mathcal{S}}_i^W\boldsymbol{a}_i
+  + \boldsymbol{\mathcal{V}}_i^W\times(\boldsymbol{\mathcal{S}}_i^W\boldsymbol{v}_i).
+  \label{eq:dict-world-accel}
+\end{equation}
+Similarly, equivariance of $\times^*$ and congruence of $\boldsymbol{\mathcal{I}}$ preserve the
+spatial Newton--Euler equation in world coordinates,
+\begin{equation}
+  \boldsymbol{\mathcal{F}}_i^W = \boldsymbol{\mathcal{I}}_i^W\boldsymbol{\mathcal{A}}_i^W
+  + \boldsymbol{\mathcal{V}}_i^W\times^*(\boldsymbol{\mathcal{I}}_i^W\boldsymbol{\mathcal{V}}_i^W),
+  \label{eq:dict-world-ne}
+\end{equation}
+while the force accumulation $\boldsymbol{\mathcal{F}}_{\pi}\mathrel{+}=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{F}}_i$
+and composite-inertia accumulation become direct additions:
+\begin{equation}
+  \boldsymbol{\mathcal{F}}^W_{\pi}\mathrel{+}=\boldsymbol{\mathcal{F}}^W_i,
+  \qquad
+  \boldsymbol{\mathcal{I}}_{\pi}^{c,W}\mathrel{+}=\boldsymbol{\mathcal{I}}_i^{c,W},
+  \qquad
+  \boldsymbol{\tau}_i = \boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{F}}_i = (\boldsymbol{\mathcal{S}}_i^W)\transpose\boldsymbol{\mathcal{F}}_i^W,
+  \label{eq:dict-world-accum}
+\end{equation}
+since $(\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\,\Ad{{}^{\pi}\!\boldsymbol{T}_W})\transpose=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose$
+and $(\Ad{{}^{W}\!\boldsymbol{T}_i})\transpose(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose=\boldsymbol{I}_6$.
+In world coordinates, velocities, forces, and composite inertias combine by direct addition
+without intermediate frame transforms, at the cost of a single per-body conversion up front.
 
 \paragraph{The world joint column.} The world column of joint $j$ is the joint's spatial motion
 transported to the world origin and expressed in world axes. For a revolute joint about world axis
 $\hat{\boldsymbol{a}}$ through point $\boldsymbol{o}_j$, this is
 $\boldsymbol{\mathcal{S}}_j^W=(\hat{\boldsymbol{a}},\;\boldsymbol{o}_j\times\hat{\boldsymbol{a}})$, which is exactly the
-world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the planar two-link arm at
-$\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$ and
+world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the planar two-link arm
+(Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$ and
 $\boldsymbol{\mathcal{S}}_2^W=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
+
+\subsection{Choosing between local and world coordinates}
+
+Because both descriptions are exact, each algorithm in Articulus selects the frame that minimizes
+arithmetic and memory traffic for its access pattern:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.23\linewidth}p{0.31\linewidth}p{0.38\linewidth}@{}}
+\toprule
+Convention & Typical algorithms & Reason\\
+\midrule
+Body-local & RNEA, ABA, direct $\boldsymbol{M}^{-1}$, matrix-free JVPs and VJPs &
+  Each tree edge is traversed once ($O(N_b)$); keeping $\boldsymbol{\mathcal{S}}_i$ and $\boldsymbol{\mathcal{I}}_i$ constant avoids per-body world rotations and congruence transforms.\\
+World-origin & CRBA (scalar/SIMD), Coriolis matrix, centroidal map, dense RNEA/ABA derivatives &
+  Algorithms contract over ancestor--descendant pairs ($O(N_b\bar{d})$ or $O(N_b^2)$); one $O(N_b)$ conversion up front removes intermediate transforms from the inner loops.\\
+Local-world-aligned & Task-space velocities, Jacobians, and contact frames &
+  Uses world axes at the target's own origin, keeping linear velocity independent of where the world origin is placed.\\
+\bottomrule
+\end{tabular}
+\end{center}
