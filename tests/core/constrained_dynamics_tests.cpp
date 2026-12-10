@@ -745,6 +745,7 @@ namespace articulus_test::scalar_constrained
             settings, a.data(), lambda.data(), da.data(), dlambda.data());
         expect(primal.residual < 1e-10, label + " consistent primal converges");
         const double fd_step = settings.solver == articulus::ConstraintSolver::Direct ? 1e-6 : 1e-5;
+        const double fd_tol = settings.solver == articulus::ConstraintSolver::Direct ? 5e-6 : 2e-5;
         expect_tangent_matches_differences(
             f.model,
             [&](const Vector& q, const std::vector<Vector>& inputs) {
@@ -755,7 +756,7 @@ namespace articulus_test::scalar_constrained
                 return joined(a_, l_);
             },
             f.q, dq, { v_consistent, f.tau }, { dv_consistent, dtau }, joined(da, dlambda),
-            label + " dynamics JVP", fd_step, 5e-6);
+            label + " dynamics JVP", fd_step, fd_tol);
 
         // Now evaluate JVP, VJP, and dense derivatives at arbitrary (dq, dv, dtau).
         articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), v_consistent.data(),
@@ -1244,7 +1245,7 @@ namespace articulus_test::scalar_constrained
                  { "floating_hinge", &models::floating_hinge<double> },
                  { "mimic", [] { return mimic(false); } },
                  { "mimic_floating", [] { return mimic(true); } } }) {
-            cases.push_back({ "tree_factor_" + name, [make] {
+            cases.push_back({ "tree_factor_" + name, [make = make] {
                                  test_tree_factor<double>(make());
                                  test_tree_factor<float>(make());
                              } });

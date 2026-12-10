@@ -1256,25 +1256,27 @@ namespace articulus::simd
                 articulus::detail::check_finite_vector(value, "gravity");
             }
             ensure_gravity_overrides();
-            const int full_packs = batch_size_ / Width;
-            for (int packed = 0; packed < full_packs; ++packed) {
-                const int base_robot = packed * Width;
+            const std::size_t count = gravity.size();
+            const std::size_t width = static_cast<std::size_t>(Width);
+            const std::size_t full_packs = count / width;
+            for (std::size_t packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = packed * width;
                 alignas(64) T gx[Width], gy[Width], gz[Width];
-                for (int lane = 0; lane < Width; ++lane) {
-                    const Vec3<T>& g = gravity[static_cast<std::size_t>(base_robot + lane)];
+                for (std::size_t lane = 0; lane < width; ++lane) {
+                    const Vec3<T>& g = gravity[base_robot + lane];
                     gx[lane] = g.x;
                     gy[lane] = g.y;
                     gz[lane] = g.z;
                 }
-                Vec3<pack_type>& dst = robot_gravity_[static_cast<std::size_t>(packed)];
+                Vec3<pack_type>& dst = robot_gravity_[packed];
                 dst.x = pack_type::load(gx);
                 dst.y = pack_type::load(gy);
                 dst.z = pack_type::load(gz);
             }
-            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
-                Vec3<pack_type>& packed = robot_gravity_[static_cast<std::size_t>(robot / Width)];
-                const int lane = robot % Width;
-                const Vec3<T>& g = gravity[static_cast<std::size_t>(robot)];
+            for (std::size_t robot = full_packs * width; robot < count; ++robot) {
+                Vec3<pack_type>& packed = robot_gravity_[robot / width];
+                const int lane = static_cast<int>(robot % width);
+                const Vec3<T>& g = gravity[robot];
                 set_lane(packed.x, lane, g.x);
                 set_lane(packed.y, lane, g.y);
                 set_lane(packed.z, lane, g.z);

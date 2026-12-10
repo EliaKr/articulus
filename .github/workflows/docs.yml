@@ -49,10 +49,13 @@ jobs:
         run: |
           curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          rm -f cuda-keyring_1.1-1_all.deb
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cuda-toolkit ninja-build python3-dev python3-venv
-          echo /usr/local/cuda/bin >> "$GITHUB_PATH"
+            cuda-minimal-build-13-4 ninja-build python3-dev python3-venv
+          echo "CUDA_HOME=/usr/local/cuda-13.4" >> "$GITHUB_ENV"
+          echo "CUDACXX=/usr/local/cuda-13.4/bin/nvcc" >> "$GITHUB_ENV"
+          echo /usr/local/cuda-13.4/bin >> "$GITHUB_PATH"
 
       - name: Install documentation and stubgen requirements
         run: |
