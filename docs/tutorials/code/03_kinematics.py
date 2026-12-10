@@ -7,6 +7,7 @@ model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 q = arti.random_configuration(model, seed=0)
 rng = np.random.default_rng(0)
 v = rng.standard_normal(model.nv)
+a = rng.standard_normal(model.nv)
 # --8<-- [end:setup]
 
 # --8<-- [start:poses]
@@ -24,6 +25,14 @@ print(pose.shape, velocity.shape)    # (4, 12): rotation row-major then translat
 print("FL_foot angular velocity", velocity[0, :3])   # rad/s, world axes
 print("FL_foot linear velocity", velocity[0, 3:])    # m/s of the foot's origin
 # --8<-- [end:frame_kinematics]
+
+# --8<-- [start:accelerations]
+body_acc = arti.forward_accelerations(model, q, v, a, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)
+_, _, acceleration = arti.frame_kinematics(model, q, feet, v, a, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)
+print("base spatial acceleration", body_acc[1])          # (angular, linear), excludes gravity
+print("FL_foot angular acceleration", acceleration[0, :3])
+print("FL_foot linear acceleration", acceleration[0, 3:])
+# --8<-- [end:accelerations]
 
 # --8<-- [start:jacobian]
 J = arti.frame_jacobian(model, q, foot, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)   # (6, nv)

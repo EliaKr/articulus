@@ -16,9 +16,12 @@ int main()
     const int nq = model.nq(), nv = model.nv();
     std::mt19937_64 rng(0);
     std::normal_distribution<double> normal;
-    std::vector<double> q(nq), v(nv);
+    std::vector<double> q(nq), v(nv), a(nv);
     articulus::random_configuration(model, rng, q.data());
     for (double& x : v) {
+        x = normal(rng);
+    }
+    for (double& x : a) {
         x = normal(rng);
     }
     // --8<-- [end:setup]
@@ -41,6 +44,16 @@ int main()
     tutorial::print("FL_foot angular velocity", velocity.angular); // rad/s, world axes
     tutorial::print("FL_foot linear velocity", velocity.linear); // m/s of the foot's origin
     // --8<-- [end:velocity]
+
+    // --8<-- [start:accelerations]
+    std::vector<articulus::SpatialMotion<double>> body_acc(model.num_bodies());
+    articulus::forward_accelerations(model, workspace, q.data(), v.data(), a.data(),
+        body_acc.data(), articulus::ReferenceFrame::LocalWorldAligned);
+    const articulus::SpatialMotion<double> acceleration = articulus::frame_acceleration(
+        model, workspace, foot, articulus::ReferenceFrame::LocalWorldAligned);
+    tutorial::print("FL_foot angular acceleration", acceleration.angular); // rad/s^2, world axes
+    tutorial::print("FL_foot linear acceleration", acceleration.linear); // spatial linear acceleration
+    // --8<-- [end:accelerations]
 
     // --8<-- [start:jacobian]
     std::vector<double> J(6 * nv); // column-major: J[6 * column + row], rows (angular, linear)

@@ -11,7 +11,7 @@ pick a language tab and your choice persists across pages.
 |---|---|---|
 | 1 | [Models and URDF](01-models.md) | load a robot, read its bodies, frames and coordinates, build a model by hand |
 | 2 | [Configurations and velocities](02-configurations.md) | why `q` and `v` have different sizes, and how to move on a robot's configuration space |
-| 3 | [Kinematics, frames and Jacobians](03-kinematics.md) | poses, velocities, Jacobians, the center of mass, and reusing a workspace |
+| 3 | [Kinematics, frames and Jacobians](03-kinematics.md) | poses, velocities, accelerations, Jacobians, the center of mass, and reusing a workspace |
 | 4 | [Dynamics](04-dynamics.md) | RNEA, ABA, the mass matrix, external forces, and a first simulation loop |
 | 5 | [Derivatives](05-derivatives.md) | the analytical derivatives of the dynamics and of external forces, and a linearization for MPC |
 | 6 | [JVPs and VJPs](06-jvp-vjp.md) | derivatives along one direction, and gradients of a loss, without any matrix |

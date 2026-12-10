@@ -1,6 +1,6 @@
 # 3. Kinematics, frames and Jacobians
 
-Kinematics answers where everything is and how fast it moves, given `q` and `v`.
+Kinematics answers where everything is, how fast it moves, and how it accelerates, given `q`, `v`, and `a`.
 
 Full runnable programs (run from the repository root):
 [`03_kinematics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.py) ·
@@ -65,8 +65,31 @@ move, in world coordinates".
     ```
 
 - **Python:** a velocity is 6 numbers, `(angular, linear)`.
-- **C++:** a velocity is a `SpatialMotion`, with `.angular` and `.linear` `Vec3` parts. Accelerations
-  (`frame_acceleration`) are `SpatialMotion` values too.
+- **C++:** a velocity is a `SpatialMotion`, with `.angular` and `.linear` `Vec3` parts.
+
+## Accelerations
+
+Given `q`, `v`, and generalized accelerations `a`, `forward_accelerations` computes the spatial
+acceleration of every body, and `frame_acceleration` (C++) or `frame_kinematics(..., a)` (Python)
+returns the spatial acceleration of specific frames in any `ReferenceFrame`:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/03_kinematics.py:accelerations"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/03_kinematics.cpp:accelerations"
+    ```
+
+- **Spatial acceleration:** these are spatial accelerations (the time derivative of the spatial
+  velocity, not classical point acceleration; in `LOCAL_WORLD_ALIGNED`, classical linear acceleration
+  adds $\boldsymbol{\omega} \times \boldsymbol{v}$).
+- **No gravity:** accelerations assume a stationary fixed root (gravity is not included).
+- **C++:** `frame_acceleration` returns a `SpatialMotion` just like `frame_velocity`.
 
 ## Jacobians
 
