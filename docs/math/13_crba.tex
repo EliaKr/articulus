@@ -170,8 +170,90 @@ and its symmetric mirror:
 \end{equation}
 Every $(i,j)$ pair with $j$ an ancestor of $i$ is filled this way; every other
 entry of $\boldsymbol{M}$ is zero. This branch-induced sparsity of $\boldsymbol{M}$ is analyzed
-in~\cite{featherstone2004,featherstone2005}.
+in~\cite{featherstone2004,featherstone2005} and illustrated in Figure~\ref{fig:crba-sparsity}.
 
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      node/.style={circle,draw=blue!55!black,line width=0.6pt,fill=blue!7!white,
+                   minimum size=7mm,inner sep=0pt,font=\small\bfseries},
+      subnode/.style={circle,draw=teal!65!black,line width=0.8pt,fill=teal!12!white,
+                      minimum size=7mm,inner sep=0pt,font=\small\bfseries},
+      edge/.style={-,thick,gray!70!black},
+      walk/.style={->,thick,teal!65!black,dashed,bend right=28}]
+
+    % Left: branching kinematic tree
+    \node[font=\small\bfseries] at (0, 2.7) {Kinematic tree};
+    \node[node] (b1) at (0, 1.45) {1};
+    \node[subnode] (b2) at (-1.15, 0.2) {2};
+    \node[subnode] (b3) at (-1.15, -1.05) {3};
+    \node[node] (b4) at (1.15, 0.2) {4};
+    \node[node] (b5) at (1.15, -1.05) {5};
+    \draw[edge] (b1) -- (b2) -- (b3);
+    \draw[edge] (b1) -- (b4) -- (b5);
+
+    % Subtree highlight for composite inertia I_2^c
+    \draw[teal!55!black,rounded corners=6pt,dotted,thick]
+      (-1.72, 0.72) rectangle (-0.58, -1.55);
+    \node[font=\footnotesize,text=teal!60!black,anchor=east] at (-1.8, -0.45)
+      {$\boldsymbol{\mathcal{I}}_2^c$};
+
+    % Ancestor walk from 3 up to 1
+    \draw[walk] (b3.east) to (b2.east);
+    \draw[walk] (b2.north east) to (b1.south west);
+    \node[font=\footnotesize\itshape,text=teal!60!black,align=center] at (-0.15, -1.75)
+      {ancestor walk $3 \to 2 \to 1$};
+
+    % Right: 5x5 block sparsity pattern of M(q)
+    \begin{scope}[xshift=5.6cm, yshift=-1.3cm]
+      \node[font=\small\bfseries] at (1.625, 4.0) {Block sparsity of $\boldsymbol{M}(\boldsymbol{q})$};
+      \def\s{0.65}
+      % Row & column indices 1..5
+      \foreach \i in {1,...,5} {
+        \node[font=\footnotesize\bfseries,gray!50!black] at ({(\i-0.5)*\s}, {5*\s + 0.25}) {\i};
+        \node[font=\footnotesize\bfseries,gray!50!black] at (-0.28, {(5.5-\i)*\s}) {\i};
+      }
+      % Draw cells
+      \foreach \r in {1,...,5} {
+        \foreach \c in {1,...,5} {
+          \pgfmathsetmacro{\x}{(\c-1)*\s}
+          \pgfmathsetmacro{\y}{(5-\r)*\s}
+          \ifnum\r=\c
+            \fill[blue!35!white] (\x,\y) rectangle ++(\s,\s);
+            \node[font=\scriptsize\bfseries,blue!60!black] at (\x+0.5*\s,\y+0.5*\s) {$\boldsymbol{M}_{\r\c}$};
+          \else
+            % Nonzero if r=1 or c=1, or (r,c) in {(2,3),(3,2),(4,5),(5,4)}
+            \pgfmathtruncatemacro{\nz}{
+              (\r==1 || \c==1 || (\r==2 && \c==3) || (\r==3 && \c==2) || (\r==4 && \c==5) || (\r==5 && \c==4)) ? 1 : 0
+            }
+            \ifnum\nz=1
+              \fill[teal!14!white] (\x,\y) rectangle ++(\s,\s);
+              \node[font=\scriptsize,teal!60!black] at (\x+0.5*\s,\y+0.5*\s) {$\times$};
+            \else
+              \fill[gray!8!white] (\x,\y) rectangle ++(\s,\s);
+              \node[font=\scriptsize,gray!55!black] at (\x+0.5*\s,\y+0.5*\s) {$0$};
+            \fi
+          \fi
+          \draw[gray!45,thin] (\x,\y) rectangle ++(\s,\s);
+        }
+      }
+      \draw[gray!75!black,thick] (0,0) rectangle ({5*\s},{5*\s});
+      % Legend below matrix
+      \node[font=\footnotesize,anchor=north,align=center] at (1.625, -0.22)
+        {\textcolor{blue!60!black}{$\blacksquare$} diagonal $\boldsymbol{M}_{ii}$\quad
+         \textcolor{teal!60!black}{$\times$} ancestor--descendant\quad
+         \textcolor{gray!60!black}{$0$} independent branches};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Branch-induced sparsity of the joint-space mass matrix $\boldsymbol{M}(\boldsymbol{q})$.
+  Composite inertia $\boldsymbol{\mathcal{I}}_2^c$ welds subtree $\{2,3\}$; carrying $\boldsymbol{\mathcal{F}}_3=\boldsymbol{\mathcal{I}}_3^c\boldsymbol{\mathcal{S}}_3$
+  up the ancestor chain $3\to 2\to 1$ fills column~3 (and row~3 by symmetry). Branches $\{2,3\}$ and
+  $\{4,5\}$ share no common descendant, so their cross-blocks are identically zero.}
+  \label{fig:crba-sparsity}
+\end{figure}
+
+\clearpage
 \subsection{CRBA pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Local-frame Composite Rigid Body Algorithm (CRBA) for $\boldsymbol{M}(\boldsymbol{q})$}]
@@ -216,16 +298,36 @@ $\bar{d}$ times more often here than in RNEA or ABA.
 
 \subsection{Motion-subspace sparsity}
 
-Every joint's motion-subspace column is, by construction, purely angular or
-purely linear, never both, for every joint type in this library except the
-screw joint's coupled column (Section~\ref{sec:model}) --- true regardless of
-the axis direction, unlike the coordinate-axis-aligned special case used for
-joint composition (Section~\ref{sec:manifolds}). Both $\boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}_i^c\boldsymbol{\mathcal{S}}_i$ and every
-dot product in equations~\eqref{eq:crba-diagonal}--\eqref{eq:crba-offdiagonal}
-therefore only need half of their generic six-term expressions. The
-implementation classifies each column once, at model-build time, and skips
-the half that is already known to be zero rather than multiplying it out at
-every one of the $O(N_b\bar{d})$ fill steps.
+In local body coordinates, nearly every joint column has a clean $3+3$ zero-block structure
+(Section~\ref{sec:model}):
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{Purely angular columns} $\boldsymbol{\mathcal{S}} = (\boldsymbol{\omega}, \boldsymbol{0})$:
+    revolute joints, the three columns of a spherical joint, the angular column of a planar joint,
+    and the three angular columns of a free-floating base.
+  \item \textbf{Purely linear columns} $\boldsymbol{\mathcal{S}} = (\boldsymbol{0}, \boldsymbol{\nu})$:
+    prismatic joints, the two translational columns of a planar joint, and the three linear columns
+    of a free-floating base.
+  \item \textbf{Coupled columns} $\boldsymbol{\mathcal{S}} = (\boldsymbol{\omega}, \boldsymbol{\nu})$:
+    only the helical screw joint has both blocks nonzero simultaneously.
+\end{itemize}
+Crucially, this block-zero property holds for \emph{arbitrary} 3D joint axes in local body frames
+(unlike the axis-aligned $x/y/z$ fast paths used during joint transform composition in
+Section~\ref{sec:manifolds}).
+
+In local-frame CRBA, exploiting this structure cuts the arithmetic of both core operations in half:
+\begin{enumerate}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{Composite wrench $\boldsymbol{\mathcal{F}}_i = \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_i$:}
+    a purely angular column $(\boldsymbol{\omega}, \boldsymbol{0})$ only multiplies the left
+    $6 \times 3$ half of $\boldsymbol{\mathcal{I}}_i^c$, while a purely linear column
+    $(\boldsymbol{0}, \boldsymbol{\nu})$ only multiplies the right $6 \times 3$ half.
+  \item \textbf{Ancestor projections $\boldsymbol{M}_{ji} = \boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}$:}
+    each 6-term inner product in equations~\eqref{eq:crba-diagonal}--\eqref{eq:crba-offdiagonal}
+    reduces to a 3-term dot product ($\boldsymbol{\omega}_j\transpose \boldsymbol{n}$ or
+    $\boldsymbol{\nu}_j\transpose \boldsymbol{f}$), saving half the operations across all
+    $O(N_b \bar{d})$ fill steps.
+\end{enumerate}
+The implementation classifies each column once at model-build time (`angular`, `linear`, or
+`general`) and dispatches directly to the corresponding half-width contraction.
 
 
 \begin{workedexample}{the mass matrix of the planar arm}
@@ -254,6 +356,58 @@ The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}(1)+14.715$)
 confirms $M_{11}$ and $M_{21}$ independently.
 \end{workedexample}
 
+
+\subsection{Why a world-frame CRBA? Computational motivation}
+\label{sec:crba-world-motivation}
+
+The local-frame CRBA of Sections~\ref{sec:crba-derivation-p2}--\ref{sec:crba-complexity} is
+conceptually direct, but Section~\ref{sec:crba-complexity} revealed its main computational
+bottleneck: the inner ancestor walk executes $O(N_b \bar{d})$ times, and \emph{every single step}
+of that walk applies a full 6D spatial force transform $(\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose \boldsymbol{\mathcal{F}}$
+(roughly 30--36 floating-point operations) in a strict serial dependency chain from body $i$ to
+the root. In addition, merging each child's composite inertia into its parent in Pass~1 requires
+a full $6\times 6$ congruence transform $(\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{I}}_i^c \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$
+per body.
+
+Expressing every body's inertia and joint motion subspace in a \emph{single shared frame} ---
+the world frame at the world origin (as used in world-frame CRBA implementations~\cite{featherstone2008,featherstone2016,carpentier2019,pinocchio}) --- removes both bottlenecks at the price of a cheap $O(N_b)$
+upfront conversion:
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{No congruence transforms in Pass~1:} rigid inertias referenced to the same point
+    and axes add directly componentwise ($1 + 3 + 9 = 13$ additions per body, or $10$ using
+    symmetry of $\boldsymbol{I}_o$).
+  \item \textbf{No force transforms in the $O(N_b \bar{d})$ inner loop:} once
+    $\boldsymbol{\mathcal{F}}_l^W = \boldsymbol{\mathcal{I}}^{c,W}_{b(l)}\boldsymbol{\mathcal{S}}_l^W$ is formed
+    once per coordinate, every ancestor entry $M_{kl} = (\boldsymbol{\mathcal{S}}_k^W)\transpose \boldsymbol{\mathcal{F}}_l^W$
+    is a plain 6-term dot product ($6$ multiply-adds) with no frame transform at all.
+  \item \textbf{Independent inner-loop iterations:} every ancestor dot product reads from a flat
+    precomputed ancestor list independently, eliminating the serial chain
+    $\boldsymbol{\mathcal{F}} \leftarrow (\Ad{\boldsymbol{T}})\transpose \boldsymbol{\mathcal{F}}$ and
+    improving instruction-level, SIMD, and GPU parallelism.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Operation & Local-frame CRBA & World-frame CRBA \\
+    \midrule
+    Upfront conversion ($O(N_b)$) & none (local $\boldsymbol{T}_i$ only) & world poses, $\boldsymbol{\mathcal{S}}_k^W$, triples $(m,\boldsymbol{h},\boldsymbol{I}_o)$ \\
+    Pass 1 merge ($O(N_b)$) & $6\times 6$ congruence transform & $1 + 3 + 9$ scalar additions \\
+    Pass 2 inner step ($O(N_b\bar{d})$) & 6D force transform + 3-term dot & 6-term dot product (no transform) \\
+    Inner-loop dependency & serial chain $i \to \pi(i) \to \dots \to 0$ & independent over precomputed ancestors \\
+    \bottomrule
+  \end{tabular}
+  \caption{Computational trade-off between local-frame and world-frame CRBA. Moving to a common
+  frame trades a small $O(N_b)$ setup for dramatically cheaper $O(N_b)$ merges and $O(N_b\bar{d})$
+  inner-loop fills.}
+  \label{tab:crba-local-vs-world}
+\end{table}
+
+The next three subsections derive this world-frame form from kinetic energy and from the
+local-frame algorithm, introduce the additive origin-referenced inertia triple
+$(m,\boldsymbol{h},\boldsymbol{I}_o)$, and present the resulting single-backward-pass algorithm.
 
 \subsection{The world-frame form from kinetic energy}
 

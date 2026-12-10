@@ -38,81 +38,107 @@ The output has $n_v$ entries. External wrenches are supplied per body in each
 body's local frame; because a positive external wrench assists the motion of the
 body, it is subtracted from the internal wrench that the joints must supply.
 
-\subsection{The spatial Newton--Euler equation}
+\subsection{Single rigid-body dynamics}
 \label{sec:rnea-derivation-newton-euler}
 
-We derive that the net wrench needed to move one rigid body is
-$\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}$ (equation~\eqref{eq:newton-euler-spatial}). Work in the body
-frame, at the body origin $O$. Let the body have mass $m$, center of mass $\boldsymbol{c}$,
-rotational inertia $\boldsymbol{I}_C$ about the center of mass (constant in the body frame),
-angular velocity $\boldsymbol{\omega}$, and origin velocity $\boldsymbol{\nu}$ (body components).
+Before assembling an articulated tree, consider a single unconstrained rigid body with mass $m$,
+center of mass $\boldsymbol{c}$ expressed in the body frame $\{B\}$ (with origin $O$), and constant
+rotational inertia $\boldsymbol{I}_C$ about its center of mass $C$ in body axes. Its motion is
+described by the body-frame spatial velocity $\boldsymbol{\mathcal{V}}=(\boldsymbol{\omega},\boldsymbol{\nu})$ and
+spatial acceleration $\boldsymbol{\mathcal{A}}=\dot{\boldsymbol{\mathcal{V}}}=(\boldsymbol{\alpha},\boldsymbol{a}_{\mathrm{lin}})$.
 
-\paragraph{Step 1: momentum.} The center of mass moves with $\boldsymbol{\nu}_c=\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c}$,
-so the linear momentum is
+\paragraph{Classical Newton--Euler equations.}
+In body axes, the familiar 3D Newton and Euler equations about the center of mass $C$ are
 \begin{equation}
-  \boldsymbol{p}=m(\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c})=m(\boldsymbol{\nu}-\boldsymbol{c}\times\boldsymbol{\omega}).
+  \boldsymbol{f} = m\,\boldsymbol{a}_C, \qquad
+  \boldsymbol{n}_C = \boldsymbol{I}_C\boldsymbol{\alpha} + \boldsymbol{\omega}\times(\boldsymbol{I}_C\boldsymbol{\omega}),
 \end{equation}
-The angular momentum about $\boldsymbol{C}$ is $\boldsymbol{I}_C\boldsymbol{\omega}$; moving the reference point from
-$C$ to $O$ adds $\boldsymbol{c}\times \boldsymbol{p}$:
-\begin{equation}
-  \boldsymbol{\ell}=\boldsymbol{I}_C\boldsymbol{\omega}+\boldsymbol{c}\times \boldsymbol{p} .
-\end{equation}
-Comparing with equation~\eqref{eq:physical-inertia-action} (with $\boldsymbol{\alpha}\to\boldsymbol{\omega}$,
-$\boldsymbol{a}\to \boldsymbol{\nu}$) shows $\boldsymbol{\mathcal{H}}=(\boldsymbol{\ell},\boldsymbol{p})=\boldsymbol{\mathcal{I}}\,\boldsymbol{\mathcal{V}}$: the \emph{spatial momentum} is the spatial
-inertia applied to the spatial velocity.
+where $\boldsymbol{f}$ is the net force, $\boldsymbol{n}_C$ is the net torque about $C$, and
+$\boldsymbol{a}_C = \boldsymbol{a}_{\mathrm{lin}} + \boldsymbol{\omega}\times\boldsymbol{\nu} + \boldsymbol{\alpha}\times\boldsymbol{c} + \boldsymbol{\omega}\times(\boldsymbol{\omega}\times\boldsymbol{c})$
+is the classical acceleration of $C$ (equation~\eqref{eq:com-point-motion}).
 
-\paragraph{Step 2: Newton's laws in an inertial frame.} For the net force $\boldsymbol{f}$ and
-the net moment $n$ about the \emph{moving} point $O$,
+\paragraph{Spatial momentum about the body origin $O$.}
+The center of mass moves with velocity $\boldsymbol{\nu}_C = \boldsymbol{\nu} + \boldsymbol{\omega}\times\boldsymbol{c}$,
+so the body's linear momentum is
 \begin{equation}
-  \boldsymbol{f}=\left.\frac{d\boldsymbol{p}}{dt}\right|_{\mathrm{in}},\qquad
-  \boldsymbol{n}=\left.\frac{d\boldsymbol{\ell}}{dt}\right|_{\mathrm{in}}+\boldsymbol{\nu}\times \boldsymbol{p} .
+  \boldsymbol{p} = m(\boldsymbol{\nu} + \boldsymbol{\omega}\times\boldsymbol{c}) = m(\boldsymbol{\nu} - \boldsymbol{c}\times\boldsymbol{\omega}),
 \end{equation}
-The extra term appears because $O$ moves: writing $\boldsymbol{\ell}=\sum(\boldsymbol{x}_k-\boldsymbol{x}_O)\times m_k\boldsymbol{\nu}_k$ and
-differentiating produces $-\boldsymbol{\nu}\times\sum m_k\boldsymbol{\nu}_k=-\boldsymbol{\nu}\times \boldsymbol{p}$, which has to be
-moved to the other side. (If $O$ is the center of mass, or is at rest, $\boldsymbol{\nu}\times \boldsymbol{p}=0$.)
+and its angular momentum about the body origin $O$ shifts from $C$ by $\boldsymbol{c}\times\boldsymbol{p}$:
+\begin{equation}
+  \boldsymbol{\ell} = \boldsymbol{I}_C\boldsymbol{\omega} + \boldsymbol{c}\times\boldsymbol{p}
+  = \bigl(\boldsymbol{I}_C - m[\boldsymbol{c}]_\times^2\bigr)\boldsymbol{\omega} + m[\boldsymbol{c}]_\times\boldsymbol{\nu}.
+\end{equation}
+Stacking the two into the 6D \emph{spatial momentum} $\boldsymbol{\mathcal{H}}=(\boldsymbol{\ell},\boldsymbol{p})$
+recovers the spatial inertia action of equation~\eqref{eq:physical-inertia-action}:
+\begin{equation}
+  \boldsymbol{\mathcal{H}} = \twist{\boldsymbol{\ell}}{\boldsymbol{p}}
+  = \begin{bmatrix}
+      \boldsymbol{I}_C - m[\boldsymbol{c}]_\times^2 & m[\boldsymbol{c}]_\times \\
+      -m[\boldsymbol{c}]_\times & m\boldsymbol{I}_3
+    \end{bmatrix}
+    \twist{\boldsymbol{\omega}}{\boldsymbol{\nu}}
+  = \boldsymbol{\mathcal{I}}\,\boldsymbol{\mathcal{V}}.
+\end{equation}
 
-\paragraph{Step 3: body components.} By the lemma of Derivation~F,
-$\frac{d}{dt}|_{\mathrm{in}}$ of a vector with body components $\boldsymbol{w}$ has body
-components $\dot{\boldsymbol{w}}+\boldsymbol{\omega}\times \boldsymbol{w}$. Applying it to $\boldsymbol{p}$ and $\boldsymbol{\ell}$, with all components expressed in the body axes:
+\paragraph{Newton--Euler balance in the moving body frame.}
+In an inertial frame, the net force $\boldsymbol{f}$ and the net moment $\boldsymbol{n} = \boldsymbol{n}_C + \boldsymbol{c}\times\boldsymbol{f}$
+about the \emph{moving} origin $O$ satisfy
 \begin{equation}
-  \boldsymbol{f}=\dot{\boldsymbol{p}}+\boldsymbol{\omega}\times \boldsymbol{p},\qquad \boldsymbol{n}=\dot{\boldsymbol{\ell}}+\boldsymbol{\omega}\times \boldsymbol{\ell}+\boldsymbol{\nu}\times \boldsymbol{p} .
+  \boldsymbol{f} = \left.\frac{d\boldsymbol{p}}{dt}\right|_{\mathrm{in}}, \qquad
+  \boldsymbol{n} = \left.\frac{d\boldsymbol{\ell}}{dt}\right|_{\mathrm{in}} + \boldsymbol{\nu}\times\boldsymbol{p}.
+\end{equation}
+The extra $\boldsymbol{\nu}\times\boldsymbol{p}$ term appears because the reference point $O$ moves
+(writing $\boldsymbol{\ell}=\sum(\boldsymbol{x}_k-\boldsymbol{x}_O)\times m_k\boldsymbol{\nu}_k$ and differentiating
+produces $-\boldsymbol{\nu}\times\sum m_k\boldsymbol{\nu}_k=-\boldsymbol{\nu}\times\boldsymbol{p}$); it vanishes
+whenever $O$ is fixed or coincides with $C$. Applying the transport theorem
+$\left.\frac{d\boldsymbol{w}}{dt}\right|_{\mathrm{in}}=\dot{\boldsymbol{w}}+\boldsymbol{\omega}\times\boldsymbol{w}$
+to express the inertial derivatives in rotating body axes gives
+\begin{equation}
+  \boldsymbol{f} = \dot{\boldsymbol{p}} + \boldsymbol{\omega}\times\boldsymbol{p}, \qquad
+  \boldsymbol{n} = \dot{\boldsymbol{\ell}} + \boldsymbol{\omega}\times\boldsymbol{\ell} + \boldsymbol{\nu}\times\boldsymbol{p}.
 \end{equation}
 
-\paragraph{Step 4: identify the spatial form.} The right-hand sides split into a
-part with time derivatives and a part without:
+\paragraph{Spatial equation of motion.}
+Stacking $\boldsymbol{\mathcal{F}}=(\boldsymbol{n},\boldsymbol{f})$ separates the time-derivative and velocity-product parts:
 \begin{equation}
-  \twist{\boldsymbol{n}}{\boldsymbol{f}}=\twist{\dot{\boldsymbol{\ell}}}{\dot{\boldsymbol{p}}}+\twist{\boldsymbol{\omega}\times \boldsymbol{\ell}+\boldsymbol{\nu}\times \boldsymbol{p}}{\boldsymbol{\omega}\times \boldsymbol{p}}
-  =\dot{\boldsymbol{\mathcal{H}}}+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{H}},
+  \boldsymbol{\mathcal{F}} = \twist{\boldsymbol{n}}{\boldsymbol{f}}
+  = \twist{\dot{\boldsymbol{\ell}}}{\dot{\boldsymbol{p}}}
+  + \twist{\boldsymbol{\omega}\times\boldsymbol{\ell}+\boldsymbol{\nu}\times\boldsymbol{p}}{\boldsymbol{\omega}\times\boldsymbol{p}}
+  = \dot{\boldsymbol{\mathcal{H}}} + \boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{H}},
 \end{equation}
-where the second term is exactly the dual cross product of
-equation~\eqref{eq:force-cross} applied to $\boldsymbol{\mathcal{H}}=(\boldsymbol{\ell},\boldsymbol{p})$. Since $\boldsymbol{\mathcal{I}}$ is constant in the
-body frame, $\dot{\boldsymbol{\mathcal{H}}}=\boldsymbol{\mathcal{I}}\dot{\boldsymbol{\mathcal{V}}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}$. Hence
+where the second term is the dual cross product of equation~\eqref{eq:force-cross}. Because
+$\boldsymbol{\mathcal{I}}$ is constant in the body frame, $\dot{\boldsymbol{\mathcal{H}}}=\boldsymbol{\mathcal{I}}\dot{\boldsymbol{\mathcal{V}}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}$,
+recovering equation~\eqref{eq:newton-euler-spatial}:
 \begin{equation}
-  \boldsymbol{\mathcal{F}}=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}).
+  \boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}} + \boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}).
 \end{equation}
-The two terms have simple meanings: $\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}$ is the force needed to change the
-velocity components; $\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}$ is the force needed merely to keep the momentum
-constant while the body rotates (centripetal and gyroscopic effects).
+The first term $\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}$ is the inertial wrench needed to accelerate the body,
+while the bias wrench $\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ captures the
+centripetal and gyroscopic effects needed to sustain its momentum as the body rotates. For a single free
+body, this one equation already solves both \emph{inverse dynamics} ($\boldsymbol{\mathcal{F}}$ given
+$\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{A}}$) and \emph{forward dynamics}
+($\boldsymbol{\mathcal{A}} = \boldsymbol{\mathcal{I}}^{-1}(\boldsymbol{\mathcal{F}} - \boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$).
+Extending it to a tree of bodies coupled by joints is the job of the next subsection.
 
 \subsection{From body forces to joint forces}
 \label{sec:rnea-derivation-tree}
 
 \paragraph{Step 1: which forces act on body $i$.} Let $\boldsymbol{\mathcal{F}}_i^J$ be the wrench that the
 joint applies to body $i$ (through which its parent holds it), in body-$i$
-coordinates. By Newton's third law each child $c$ of $i$ receives $\boldsymbol{f}_c^J$ from
-its own joint, so body $i$ receives $-\boldsymbol{f}_c^J$ from that joint, re-expressed in
-$i$'s frame by the force transform (Derivation~B), $-(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{f}_c^J$.
+coordinates. By Newton's third law each child $c$ of $i$ receives $\boldsymbol{\mathcal{F}}_c^J$ from
+its own joint, so body $i$ receives $-\boldsymbol{\mathcal{F}}_c^J$ from that joint, re-expressed in
+$i$'s frame by the force transform (equation~\eqref{eq:force-transform}), $-(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_c^J$.
 Together with external wrenches $\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}$ the net wrench on body $i$ is
 \begin{equation}
-  \boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}+\boldsymbol{\mathcal{F}}_i^J-\sum_{c\in\mathrm{children}(i)}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{f}_c^J .
+  \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}+\boldsymbol{\mathcal{F}}_i^J-\sum_{c\in\mathrm{children}(i)}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_c^J .
 \end{equation}
 
 \paragraph{Step 2: solve for the joint wrench.}
 \begin{equation}
-  \boldsymbol{\mathcal{F}}_i^J=\underbrace{\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i-\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}}_{F_i}
-        +\sum_{c}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{f}_c^J .
+  \boldsymbol{\mathcal{F}}_i^J=\underbrace{\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i-\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}}_{\boldsymbol{\mathcal{F}}_i}
+        +\sum_{c}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_c^J .
 \end{equation}
-Starting at the leaves ($\boldsymbol{f}_c^J$ known) and moving to the root, this is exactly the
+Starting at the leaves ($\boldsymbol{\mathcal{F}}_c^J$ known) and moving to the root, this is exactly the
 accumulation $\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=(\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_i$ of
 equation~\eqref{eq:rnea-force-accumulation}, where the accumulator of body $i$
 holds $\boldsymbol{\mathcal{F}}_i^J$ once all its children have been added.
@@ -144,17 +170,27 @@ inertia acts on it as
 \begin{equation}
   \boldsymbol{\mathcal{I}}\twist{0}{-\boldsymbol{g}}=\twist{\boldsymbol{c}\times(-m\boldsymbol{g})}{-m\boldsymbol{g}}=-\boldsymbol{\mathcal{F}}_g ,
 \end{equation}
-using $\boldsymbol{f}=m(\boldsymbol{a}-\boldsymbol{c}\times\boldsymbol{\alpha})$ with $\boldsymbol{\alpha}=0$, $\boldsymbol{a}=-\boldsymbol{g}$ and $n=\boldsymbol{I}_C\boldsymbol{\alpha}+\boldsymbol{c}\times \boldsymbol{f}$.
+using $\boldsymbol{f}=m(\boldsymbol{a}-\boldsymbol{c}\times\boldsymbol{\alpha})$ with $\boldsymbol{\alpha}=0$, $\boldsymbol{a}=-\boldsymbol{g}$ and $\boldsymbol{n}=\boldsymbol{I}_C\boldsymbol{\alpha}+\boldsymbol{c}\times \boldsymbol{f}$.
 Since $\boldsymbol{\mathcal{A}}_0$ changes neither the velocities nor the $\boldsymbol{\mathcal{V}}\times^*$ term,
 $\boldsymbol{\mathcal{F}}_i=\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{A}}_i+\boldsymbol{\mathcal{V}}\times^*\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}-\boldsymbol{\mathcal{F}}_{\mathrm{ext}}$ with the fictitious acceleration included equals the
 true force balance with gravity included. Therefore gravity can be handled by
 starting the forward pass with $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ instead of adding a force to every body.
 Note the sign: the root is assigned an acceleration \emph{opposite} to gravity.
 
-\subsection{Forward pass}
+\subsection{The two-pass RNEA algorithm}
 
-The forward pass computes local transforms and body motion quantities. For
-each body in parent-before-child order:
+Putting the ingredients of Sections~\ref{sec:rnea-derivation-newton-euler}--\ref{sec:rnea-derivation-gravity}
+together gives the Recursive Newton--Euler Algorithm (RNEA). Because body motions depend on
+ancestors (parent before child) while joint wrenches depend on descendants (children before
+parent), RNEA evaluates the entire inverse-dynamics problem in \emph{two linear-time $O(N_b)$
+sweeps} over the kinematic tree: a forward pass from the root to the leaves, followed by a
+backward pass from the leaves back to the root.
+
+\paragraph{Pass 1: forward pass (root to leaves).}
+Initialize the fixed root with ${}^{0}\!\boldsymbol{\mathcal{V}}_0=\boldsymbol{0}$ and the
+fictitious gravity acceleration ${}^{0}\!\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\boldsymbol{g})$.
+Then, visiting every body $i=1,\dots,N_b-1$ in parent-before-child order, compute the local
+joint transform, body velocity, bias acceleration, and spatial acceleration:
 \begin{align}
   \Ad{\boldsymbol{T}_i}&=\Ad{{}^{i}\!\boldsymbol{T}^J_{i'}(\boldsymbol{q}_i)}\,
     \Ad{{}^{i'}\!\boldsymbol{T}^{\mathrm{tree}}_{\pi(i)}},\\
@@ -164,41 +200,34 @@ each body in parent-before-child order:
     +{}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i+{}^{i}\!\boldsymbol{\mathcal{C}}_i.
   \label{eq:rnea-forward}
 \end{align}
-For the fixed root, $ {}^{0}\!\boldsymbol{\mathcal{V}}_0=0$ and $ {}^{0}\!\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$. The spatial
-momentum is $ {}^{i}\!\boldsymbol{\mathcal{H}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{V}}_i$. The body force is
+With the spatial momentum ${}^{i}\!\boldsymbol{\mathcal{H}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{V}}_i$,
+the net inertial wrench required on body $i$ (minus any assisting external wrench) initializes
+its wrench accumulator:
 \begin{equation}
   {}^{i}\!\boldsymbol{\mathcal{F}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{A}}_i
     +{}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*{}^{i}\!\boldsymbol{\mathcal{H}}_i-{}^{i}\!\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}.
   \label{eq:rnea-body-force}
 \end{equation}
 
-The two terms in $\boldsymbol{\mathcal{F}}_i$ have a useful interpretation:
-
-\begin{itemize}
-  \item $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i$ is the force caused by linear and angular acceleration;
-  \item $\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{H}}_i$ is the gyroscopic and centripetal momentum-rate term.
-\end{itemize}
-
-\subsection{Backward pass}
-
-The backward pass visits bodies in reverse topological order. The generalized
-force of body $i$ is the power projection of the body force onto the joint
-motion subspace:
+\paragraph{Pass 2: backward pass (leaves to root).}
+Visiting bodies in reverse topological order ($i=N_b-1,\dots,1$), once all children of body $i$
+have been processed its accumulator holds the full joint wrench $\boldsymbol{\mathcal{F}}_i^J$.
+Projecting onto the joint motion subspace yields the generalized force:
 \begin{equation}
   \boldsymbol{\tau}_i={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i,
   \qquad
   \tau_{ik}={}^{i}\!\boldsymbol{\mathcal{S}}_{ik}\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i.
   \label{eq:rnea-torque}
 \end{equation}
-Then the body's force is transmitted to its parent:
+The joint wrench is then transformed into the parent's frame and added to the parent's
+accumulator (when $\pi(i)>0$):
 \begin{equation}
   {}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}
     =(\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i.
   \label{eq:rnea-force-accumulation}
 \end{equation}
-The transpose is exactly the force transform in equation
-\eqref{eq:force-transform}; it guarantees that the joint power computed from
-the child force is frame independent.
+The transpose is the force transform of equation~\eqref{eq:force-transform}, ensuring that the
+power transmitted across each joint is frame independent.
 
 \subsection{RNEA pseudocode}
 
@@ -267,35 +296,3 @@ $\tau_1=16.3817$. This equals $\boldsymbol{M}\boldsymbol{a}+\boldsymbol{\mathcal
 of the CRBA example below: RNEA is affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$
 (equation~\eqref{eq:crba-equations-of-motion}).
 \end{workedexample}
-
-
-\subsection{The two directions of articulated dynamics}
-
-\begin{figure}[H]
-  \centering
-  \begin{tikzpicture}[
-      >=Latex,
-      pass/.style={rounded corners,draw,minimum width=31mm,minimum height=9mm,
-                   align=center,fill=blue!7},
-      arrow/.style={->,very thick,blue!70!black,shorten >=2pt,shorten <=2pt},
-      every node/.style={font=\small}]
-    \node[pass] (r1) at (0,0) {root data};
-    \node[pass] (r2) at (4.1,0) {body motion\\and bias};
-    \node[pass] (r3) at (8.2,0) {joint outputs};
-    \draw[arrow] (r1.east)--node[above=6pt]{forward} (r2.west);
-    \draw[arrow] (r2.east)--node[above=6pt]{backward} (r3.west);
-    \node[align=center] at (2.05,-1.0)
-      {RNEA\\propagate $\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{A}},\boldsymbol{\mathcal{F}}$ forward, then $\boldsymbol{\mathcal{F}}$ backward};
-    \node[pass] (a1) at (0,-2.3) {link inertias\\and bias forces};
-    \node[pass] (a2) at (4.1,-2.3) {articulated\\inertia elimination};
-    \node[pass] (a3) at (8.2,-2.3) {accelerations\\forward};
-    \draw[arrow] (a1.east)--node[above=6pt]{backward} (a2.west);
-    \draw[arrow] (a2.east)--node[above=6pt]{forward} (a3.west);
-    \node[align=center] at (2.05,-3.3)
-      {ABA\\reduce children, then recover accelerations};
-  \end{tikzpicture}
-  \caption{RNEA and ABA use opposite tree-pass patterns. Both reuse the
-  same spatial transforms and motion subspaces; they differ in what is
-  accumulated and when a joint block is eliminated.}
-  \label{fig:dynamics-passes}
-\end{figure}

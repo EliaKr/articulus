@@ -2,187 +2,209 @@
 \label{sec:guide-minv}
 
 \begin{ataglance}
-\textbf{Goal.} Return $\boldsymbol{M}^{-1}$ (dense) without forming or factoring $\boldsymbol{M}$.
+\textbf{Goal.} Compute the dense inverse mass matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly on the kinematic tree, without forming or factoring $\boldsymbol{M}(\boldsymbol{q})$.
 
-\textbf{Picture.} $\boldsymbol{M}^{-1}\boldsymbol{e}_c$ is the acceleration produced by a unit torque on coordinate $\boldsymbol{c}$ with everything else off.
-ABA already solves that problem in $O(N_b)$; the inverse-mass-matrix algorithm runs it for all $n_v$ unit
-torques at once and shares the tree work. A unit torque on one body pushes its own subtree first (a
-leaves-to-root pass computes that), and then the \emph{ancestors' resulting motion} feeds back (a
-root-to-leaves pass). This feedback couples bodies that are decoupled in
-$\boldsymbol{M}$, producing fill-in in $\boldsymbol{M}^{-1}$.
+\textbf{Picture.} Column $c$ of $\boldsymbol{M}^{-1}$ is the joint acceleration $\boldsymbol{a}=\boldsymbol{M}^{-1}\boldsymbol{e}_c$ produced by a unit torque on coordinate $c$ with $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{g}=\boldsymbol{0}$, and no external forces. ABA solves one such column in $O(N_b)$; the direct algorithm shares ABA's position-only factorization across all $n_v$ unit torques at once. A unit torque first propagates up its own ancestor chain (Pass~2, leaves to root), and the resulting ancestor accelerations then cascade back down every branch (Pass~3, root to leaves), coupling sibling subtrees that are zero in $\boldsymbol{M}$.
 
-\textbf{Key rules.} Reuse ABA's position-only backward pass ($\boldsymbol{\mathcal{U}}$, $\boldsymbol{D}$, factor); $\boldsymbol{M}^{-1}$ is symmetric (upper triangle
-computed, lower mirrored); zero-DoF bodies pass their parent's acceleration state through unchanged; expect sibling
-fill-in.
+\textbf{Key rules.} Factor once via ABA's position-only backward pass ($\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$, and $\boldsymbol{D}_i^{-1}$); run Passes~2 and~3 in world axes using only 6-vector dot products and additions; compute the upper triangle and mirror the lower; zero-DoF bodies forward their parent's spatial acceleration unchanged.
 \end{ataglance}
 
-The direct computation of $\boldsymbol{M}^{-1}$ on the tree is the algorithm of~\cite{carpentier2018minv}
-(the underlying factorization of $\boldsymbol{M}$ goes back to~\cite{rodriguez1991,featherstone2005}); the
-derivation below is written in Articulus' notation.
+The direct computation of $\boldsymbol{M}^{-1}$ on the kinematic tree is the algorithm of~\cite{carpentier2018minv} (implemented in Pinocchio~\cite{carpentier2019,pinocchio}), building on the sparse articulated-body factorization of $\boldsymbol{M}$ in~\cite{rodriguez1991,featherstone2005,jain2011}.
 
 \subsection{Why not invert CRBA's dense matrix}
 
-The goal is the dense matrix $\boldsymbol{M}^{-1}$, but without first computing $\boldsymbol{M}$ by CRBA and then
-applying a dense $n_v^3$ factorization. ABA already performs a tree-structured elimination of $\boldsymbol{M}$: its
-backward pass produces, per body, the joint-space pivot $\boldsymbol{D}_i=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{I}}^A_i\boldsymbol{\mathcal{S}}_i$
-and the vector $\boldsymbol{\mathcal{U}}_i=\boldsymbol{\mathcal{I}}^A_i\boldsymbol{\mathcal{S}}_i$, which together are a sparse factorization of $\boldsymbol{M}$
-with the tree's sparsity (the classical observation that ABA is a sparse
-$L\boldsymbol{D}L\transpose$-type factorization of the joint-space inertia~\cite{rodriguez1991,featherstone2005,jain2011}). Applying
-$\boldsymbol{M}^{-1}$ to a unit coordinate vector is one ABA run with all velocity, gravity
-and external terms set to zero. The inverse-mass-matrix algorithm evaluates that
-for all $n_v$ unit vectors at once, organized so the tree work is shared across
-columns.
+The inverse mass matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$ is required by operational-space control, Delassus-matrix assembly for contacts (Section~\ref{sec:constrained-dynamics}), and analytical derivatives of forward dynamics (Part~\ref{part:derivatives}). The straightforward approach---running CRBA to assemble $\boldsymbol{M}$ and then applying a dense Cholesky factorization and $n_v$ triangular solves---costs $O(n_v^3)$ and ignores the tree structure once $\boldsymbol{M}$ is formed.
 
-\subsection{Formulation}
+ABA already computes a tree-sparse factorization of $\boldsymbol{M}$: its position-only backward pass produces, for each body $i$, the joint-space pivot $\boldsymbol{D}_i=\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i$ and the articulated force vector $\boldsymbol{\mathcal{U}}_i=\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i$. Applying $\boldsymbol{M}^{-1}$ to a unit coordinate vector $\boldsymbol{e}_c$ is a single ABA solve with $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{g}=\boldsymbol{0}$, and $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}=\boldsymbol{0}$. Running that solve for all $n_v$ unit vectors simultaneously, while sharing the factorization and working in world axes, eliminates both the $O(n_v^3)$ dense factorization and the repeated $6\times 6$ spatial transforms (Table~\ref{tab:minv-approaches}).
 
-Fix a column $\boldsymbol{c}$ (a coordinate of body $b(\boldsymbol{c})$) and set $\boldsymbol{\tau}=\boldsymbol{e}_c$, $\boldsymbol{v}=0$,
-$\boldsymbol{g}=0$, $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}=0$. Then $\boldsymbol{\mathcal{C}}_i=0$ for every body, and the ABA equations
-reduce to a backward pass on the articulated bias force and a forward pass on
-the spatial accelerations. Write $\boldsymbol{G}_i$ for the bias force $\boldsymbol{\mathcal{B}}^A_i$ of body $i$
-\emph{before} its joint is eliminated (it is $0$ for bodies that have no
-descendant carrying coordinate $\boldsymbol{c}$ and are not $b(\boldsymbol{c})$ itself) and $\boldsymbol{\mathcal{A}}_i$ for its
-spatial acceleration. Equations~\eqref{eq:aba-joint-quantities},
-\eqref{eq:aba-reduction} and~\eqref{eq:aba-forward-joint} give
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Method} & \textbf{Complexity} & \textbf{Core operations} & \textbf{Tree sharing}\\
+    \midrule
+    CRBA + dense Cholesky & $O(N_b d^2 + n_v^3)$ & Dense $n_v\times n_v$ factor \& solve & None after $\boldsymbol{M}$\\
+    $n_v$ independent ABA calls & $O(N_b n_v)$ & $n_v$ factorizations \& transforms & None\\
+    Direct $\boldsymbol{M}^{-1}$ (world axes) & $O(N_b + \sum_i |\mathrm{sub}(i)| + N_b n_v)$ & 1 factorization; 6D dots/adds & All $n_v$ columns\\
+    \bottomrule
+  \end{tabular}
+  \caption{Comparison of strategies for computing the dense inverse mass matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$, where $d$ is the tree depth.}
+  \label{tab:minv-approaches}
+\end{table}
 
-\begin{align}
-  \boldsymbol{u}_i&=\delta_{c\in i}\,\boldsymbol{e}_c-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i,
-  & \boldsymbol{\mathcal{B}}_i^r&=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{u}_i,\\
-  \boldsymbol{G}_{\pi(i)}&=\sum_{j\in\operatorname{children}(\pi(i))}(\Ad{{}^{j}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_j^r,
-  & (\boldsymbol{M}^{-1})_{ic}&=\boldsymbol{D}_i^{-1}\boldsymbol{u}_i-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)},
-\end{align}
-with $\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i(\boldsymbol{M}^{-1})_{ic}$ and $\boldsymbol{\mathcal{A}}_0=0$. Here
-$(\boldsymbol{M}^{-1})_{ic}$ is the block of joint accelerations of body $i$ produced by the
-unit torque $\boldsymbol{e}_c$, i.e.\ a block of the inverse. Two observations organize the
-computation.
-
-\paragraph{The backward part.}
-The term $\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ is nonzero for body $i$ only when $\boldsymbol{c}$ belongs to $i$ or
-to its subtree (otherwise $\boldsymbol{G}_i=0$ and $\boldsymbol{c}\notin i$). For $\boldsymbol{c}\in\operatorname{sub}(i)$
-strictly below $i$,
-\begin{equation}
-  (\boldsymbol{M}^{-1})^{\downarrow}_{ic}=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)},
-  \label{eq:guide-minv-back}
-\end{equation}
-and for $\boldsymbol{c}$ a coordinate of $i$ itself $\boldsymbol{G}_i^{(c)}=0$ so
-$(\boldsymbol{M}^{-1})^{\downarrow}_{ic}=\boldsymbol{D}_i^{-1}\boldsymbol{e}_c$, the corresponding column of $\boldsymbol{D}_i^{-1}$.
-Body $i$ then transmits $\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ to its parent.
-All of this is a leaves-to-root pass whose per-column state is one force per
-(subtree body, column): $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ six-vectors.
-
-\paragraph{The forward correction.}
-The remaining term
-$-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)}$ is the effect of the
-\emph{ancestors'} motion on body $i$ and is nonzero for every column $\boldsymbol{c}$ that
-moves any ancestor --- including columns of a completely different branch. This
-is the source of the fill-in discussed below. It needs only the parent's
-acceleration $\boldsymbol{\mathcal{A}}^{(c)}_{\pi(i)}$ for each column, which is again a root-to-leaf
-recursion $\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}} \boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{S}}(\boldsymbol{M}^{-1})_{ic}$.
-
-
-\subsection{The three passes, step by step}
+\subsection{From ABA to $\boldsymbol{M}^{-1}$: the backward--forward split}
 \label{sec:minv-derivation-steps}
 
-\begin{derivbox}{Setting}
-Column $\boldsymbol{c}$ of $\boldsymbol{M}^{-1}$ is the joint acceleration $\boldsymbol{a}$ produced by $\boldsymbol{\tau}=\boldsymbol{e}_c$ with $\boldsymbol{v}=0$, $\boldsymbol{g}=0$, and no external
-forces (RNEA is affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$, so $\boldsymbol{a}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})$ and $\boldsymbol{h}=0$ here). All
-velocity-dependent quantities vanish, so $\boldsymbol{\mathcal{C}}_i=0$ and $\boldsymbol{\mathcal{B}}_i=0$ for every body in the ABA equations of
-Section~\ref{sec:aba-derivation}; the only source term is $\boldsymbol{\tau}$.
+Fix a velocity coordinate $c\in\{0,\dots,n_v-1\}$ belonging to body $b(c)$, and set $\boldsymbol{\tau}=\boldsymbol{e}_c$, $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{g}=\boldsymbol{0}$, and $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}=\boldsymbol{0}$. Because RNEA is affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$ and all bias terms vanish ($\boldsymbol{h}=\boldsymbol{0}$), the resulting joint acceleration is column $c$ of $\boldsymbol{M}^{-1}$. Every velocity-dependent term in ABA vanishes ($\boldsymbol{\mathcal{C}}_i=\boldsymbol{0}$, $\boldsymbol{\mathcal{B}}_i=\boldsymbol{0}$), leaving only a backward pass on the articulated bias wrench and a forward pass on the spatial accelerations.
 
-\textbf{Step 1: backward pass with a unit torque.} Let $\boldsymbol{G}_i$ be the bias force of body $i$ \emph{before} its own
-joint is eliminated (for a leaf it is $0$). The joint of body $i$ has
-$\boldsymbol{u}_i=\boldsymbol{\tau}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i$, where $\boldsymbol{\tau}_i=\boldsymbol{e}_c|_{\text{own coordinates}}$ is nonzero only if $\boldsymbol{c}$ is one of
-$i$'s coordinates. Eliminating the joint (Step~3 of Section~\ref{sec:aba-derivation}) transmits
-$\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ to the parent, and the parent's pre-elimination force is
-$\boldsymbol{G}_{\pi(i)}=\sum_{j\in\operatorname{children}(\pi(i))}(\Ad{{}^{j}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_j^r$.
-
-\textbf{Step 2: split the joint acceleration.} The recovery equation of ABA (equation~\eqref{eq:p2-aba-qdd}) with
-$\boldsymbol{\mathcal{C}}_i=0$ and $\boldsymbol{a}^{\mathrm{lock}}_i=\Ad{{}^{i}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}$ reads
+Write $\boldsymbol{G}_i^{(c)}$ for the articulated bias wrench $\boldsymbol{\mathcal{B}}_i^A$ of body $i$ \emph{before} its own joint is eliminated, and $\boldsymbol{\mathcal{A}}_i^{(c)}$ for its spatial acceleration. Equations~\eqref{eq:aba-joint-quantities}, \eqref{eq:aba-reduction}, and~\eqref{eq:aba-forward-joint} specialize to
 \begin{align}
-  (\boldsymbol{M}^{-1})_{ic}&=\underbrace{\boldsymbol{D}_i^{-1}\boldsymbol{u}_i}_{\text{depends on the subtree}}
-   \;-\;\underbrace{\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}}_{\text{depends on the ancestors' motion}},
-  \label{eq:p2-minv-split}\\
-  \boldsymbol{\mathcal{A}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i(\boldsymbol{M}^{-1})_{ic},\qquad \boldsymbol{\mathcal{A}}_0=0 .\notag
+  \boldsymbol{u}_i^{(c)} &= \delta_{c\in i}\,\boldsymbol{e}_c|_i - \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)},
+  & \boldsymbol{\mathcal{B}}_i^{r,(c)} &= \boldsymbol{G}_i^{(c)} + \boldsymbol{\mathcal{U}}_i \boldsymbol{D}_i^{-1}\boldsymbol{u}_i^{(c)},\\
+  \boldsymbol{G}_{\pi(i)}^{(c)} &= \sum_{j\in\operatorname{children}(\pi(i))}(\Ad{{}^{j}\!\boldsymbol{T}_{\pi(i)}})\transpose \boldsymbol{\mathcal{B}}_j^{r,(c)},
+  & \boldsymbol{\mathcal{A}}_i^{(c)} &= \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)} + \boldsymbol{\mathcal{S}}_i(\boldsymbol{M}^{-1})_{ic},
 \end{align}
-
-\textbf{Step 3: evaluate the subtree part.} There are two cases.
-If $\boldsymbol{c}$ is a coordinate of $i$ itself, no descendant carries a torque, so every child has $\boldsymbol{\mathcal{B}}_j^r=0$, $\boldsymbol{G}_i=0$,
-and $\boldsymbol{D}_i^{-1}\boldsymbol{u}_i=\boldsymbol{D}_i^{-1}\boldsymbol{e}_c$: the column of $\boldsymbol{D}_i^{-1}$. If $\boldsymbol{c}$ belongs to a strict descendant, $\boldsymbol{\tau}_i=0$ and
-$\boldsymbol{D}_i^{-1}\boldsymbol{u}_i=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i$; this is equation~\eqref{eq:guide-minv-back}. If $\boldsymbol{c}$ is not in the subtree, $\boldsymbol{G}_i=0$
-and the part is zero. Define $(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ as this subtree part; then
-$\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{G}_i+\boldsymbol{\mathcal{U}}_i(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$.
-
-\textbf{Step 4: the forward correction.} The second term of equation~\eqref{eq:p2-minv-split} depends on the parent's acceleration,
-which is generated by the torque through \emph{its own} subtree part and its ancestors' corrections. This is a
-root-to-leaves recursion for $\boldsymbol{\mathcal{A}}_i^{(c)}$, one per column.
-
-\textbf{Step 5: convert to world axes.} With the dictionary of Section~\ref{sec:local-world-dictionary}, define
-$\boldsymbol{\mathcal{U}}^W_i=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{U}}_i$ and $\boldsymbol{\mathcal{A}}^W$ the world acceleration. Power invariance gives
+with $\boldsymbol{\mathcal{A}}_0^{(c)}=\boldsymbol{0}$, where $\boldsymbol{e}_c|_i\in\mathbb{R}^{d_i}$ is the unit vector for coordinate $c$ within body $i$'s joint coordinates (nonzero only when $c\in i$). Substituting into ABA's acceleration recovery equation~\eqref{eq:p2-aba-qdd} splits the block $(\boldsymbol{M}^{-1})_{ic}$ cleanly into two parts:
 \begin{equation}
-  \boldsymbol{\mathcal{U}}_i\transpose\bigl(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}\bigr)=\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{{}^{i}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{A}}^W_{\pi(i)}
-  =(\boldsymbol{\mathcal{U}}^W_i)\transpose \boldsymbol{\mathcal{A}}^W_{\pi(i)},
+  (\boldsymbol{M}^{-1})_{ic}
+  = \underbrace{\boldsymbol{D}_i^{-1}\boldsymbol{u}_i^{(c)}}_{\text{subtree part } (\boldsymbol{M}^{-1})^{\downarrow}_{ic}}
+  \;-\;
+  \underbrace{\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)}}_{\text{ancestor-motion correction}}.
+  \label{eq:p2-minv-split}
 \end{equation}
-and the acceleration recursion becomes $\boldsymbol{\mathcal{A}}_i^W=\boldsymbol{\mathcal{A}}_{\pi(i)}^W+\sum_{k\in i}\boldsymbol{\mathcal{S}}_k(\boldsymbol{M}^{-1})_{kc}$. These are the passes of
-equation~\eqref{eq:guide-minv-fwd}: only dot products and additions.
 
-\textbf{Step 6: symmetry and the cost of the loops.} $\boldsymbol{M}^{-1}$ is symmetric because $\boldsymbol{M}$ is; computing each unordered pair from the
-lower-numbered body and mirroring halves the work.
+\paragraph{The subtree (backward) part.}
+The first term $(\boldsymbol{M}^{-1})^{\downarrow}_{ic} := \boldsymbol{D}_i^{-1}\boldsymbol{u}_i^{(c)}$ is nonzero only when $c$ belongs to body $i$ or to a strict descendant of $i$ (written $c\in\operatorname{sub}(i)$):
+\begin{equation}
+  (\boldsymbol{M}^{-1})^{\downarrow}_{ic} =
+  \begin{cases}
+    \boldsymbol{D}_i^{-1}\boldsymbol{e}_c|_i & \text{if } c \in i \quad (\text{since } \boldsymbol{G}_i^{(c)}=\boldsymbol{0}),\\[3pt]
+    -\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)} & \text{if } c \in \operatorname{sub}(i)\setminus i,\\[3pt]
+    \boldsymbol{0} & \text{otherwise.}
+  \end{cases}
+  \label{eq:guide-minv-back}
+\end{equation}
+Body $i$ then transmits $\boldsymbol{\mathcal{B}}_i^{r,(c)} = \boldsymbol{G}_i^{(c)} + \boldsymbol{\mathcal{U}}_i(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ to its parent. Evaluating equation~\eqref{eq:guide-minv-back} for all columns $c\in\operatorname{sub}(i)$ at once is a single leaves-to-root sweep storing one 6-vector per $(i, c)$ pair with $c\in\operatorname{sub}(i)$, i.e.\ $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ 6-vectors in total.
 
-\textbf{Step 7: why fill-in appears.} In Step~4 the acceleration $\boldsymbol{\mathcal{A}}^{(c)}_{\pi(i)}$ is nonzero for every body below a moved ancestor, whichever branch
-$\boldsymbol{c}$ came from. Consequently, $(\boldsymbol{M}^{-1})_{ic}$ is generally nonzero for any pair sharing an actuated ancestor, even when
-$\boldsymbol{M}_{ic}=0$: accelerating one link accelerates the shared ancestor, which in turn accelerates every sibling branch.
+\paragraph{The ancestor (forward) correction.}
+The second term $-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose\,\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)}$ captures the effect of the \emph{ancestors'} acceleration on body $i$. Unlike the backward part, $\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)}$ is nonzero for every column $c$ that moves any ancestor of $i$, including columns from completely different sibling branches. Once $(\boldsymbol{M}^{-1})_{ic}$ is formed from equation~\eqref{eq:p2-minv-split}, the spatial acceleration advances from parent to child via $\boldsymbol{\mathcal{A}}_i^{(c)} = \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)} + \boldsymbol{\mathcal{S}}_i(\boldsymbol{M}^{-1})_{ic}$.
+
+\begin{derivbox}{Algebraic properties of the split}
+\textbf{Why $\boldsymbol{G}_i^{(c)}=\boldsymbol{0}$ outside $\operatorname{sub}(i)$.} A leaf $j$ has no children, so $\boldsymbol{G}_j^{(c)}=\boldsymbol{0}$. If $c\notin j$, then $\boldsymbol{u}_j^{(c)}=\boldsymbol{0}$ and $\boldsymbol{\mathcal{B}}_j^{r,(c)}=\boldsymbol{0}$. By induction up the tree, $\boldsymbol{G}_i^{(c)}=\boldsymbol{0}$ whenever no strict descendant of $i$ carries coordinate $c$. In particular, when $c\in i$, no descendant carries a torque, so $\boldsymbol{G}_i^{(c)}=\boldsymbol{0}$ and $(\boldsymbol{M}^{-1})^{\downarrow}_{ic}=\boldsymbol{D}_i^{-1}\boldsymbol{e}_c|_i$.
+
+\textbf{Conversion to world axes.} With the local--world dictionary of Section~\ref{sec:local-world-dictionary}, express every spatial motion and force in the world frame:
+$\boldsymbol{\mathcal{S}}_i^W = \Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_i$,
+$\boldsymbol{\mathcal{U}}_i^W = (\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose\boldsymbol{\mathcal{U}}_i$,
+$\boldsymbol{\mathcal{A}}_i^{W,(c)} = \Ad{{}^{W}\!\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_i^{(c)}$, and
+$\boldsymbol{\mathcal{F}}_i^{W,(c)} = (\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose\boldsymbol{G}_i^{(c)}$.
+By power invariance and $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}\Ad{{}^{\pi(i)}\!\boldsymbol{T}_W}=\Ad{{}^{i}\!\boldsymbol{T}_W}$,
+\begin{equation}
+  \boldsymbol{\mathcal{U}}_i\transpose\bigl(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}^{(c)}\bigr)
+  = \boldsymbol{\mathcal{U}}_i\transpose\,\Ad{{}^{i}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)}
+  = (\boldsymbol{\mathcal{U}}_i^W)\transpose \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)},
+\end{equation}
+and the wrench accumulation $\boldsymbol{G}_{\pi(i)}^{(c)} = \sum_j (\Ad{{}^{j}\!\boldsymbol{T}_{\pi(i)}})\transpose\boldsymbol{\mathcal{B}}_j^{r,(c)}$ becomes a direct sum $\boldsymbol{\mathcal{F}}_{\pi(i)}^{W,(c)} = \sum_j \boldsymbol{\mathcal{B}}_j^{W,r,(c)}$ with no frame transforms.
+
+\textbf{Symmetry.} Because $\boldsymbol{M}$ is symmetric positive definite, $\boldsymbol{M}^{-1}$ is symmetric positive definite. Computing only the upper triangle ($c \ge v_i$, where $v_i$ is the first velocity index of body $i$) and mirroring the lower triangle halves the cost of Pass~3.
 \end{derivbox}
 
-\subsection{World-frame form and the three passes}
+\subsection{World-frame three-pass algorithm}
 
-As in CRBA the recursion runs in world axes, where $\Ad{\boldsymbol{T}}$ becomes the identity
-and only dot products and additions remain. Let $\boldsymbol{\mathcal{U}}^W_i=(\Ad{{}^{i}\!\boldsymbol{T}_W})\transpose \boldsymbol{\mathcal{U}}_i$
-be the world-frame force column (the world force transform is the transpose of the
-world$\to$body motion transform), and keep $\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{\mathcal{U}}^W$ and $\boldsymbol{\mathcal{U}}^W\boldsymbol{D}^{-1}$ per
-coordinate. Then, using power invariance
-$\boldsymbol{\mathcal{U}}_i\transpose(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)})=(\boldsymbol{\mathcal{U}}^W_i)\transpose \boldsymbol{\mathcal{A}}_{\pi(i)}^W$:
+Working in world axes eliminates all $6\times 6$ adjoint transforms from the inner $O(N_b n_v)$ loops, just as in world-frame CRBA (Section~\ref{sec:crba-world-motivation}). Define the world-frame gain matrix $\boldsymbol{\mathcal{K}}_i^W := \boldsymbol{\mathcal{U}}_i^W \boldsymbol{D}_i^{-1} \in \mathbb{R}^{6\times d_i}$. The algorithm executes in three passes:
 
 \begin{enumerate}[leftmargin=2em]
-  \item \textbf{Preparation} (forward sweep): world transforms, $\boldsymbol{\mathcal{S}}_k$, $\boldsymbol{\mathcal{U}}^W$,
-    $\boldsymbol{\mathcal{U}}^W\boldsymbol{D}^{-1}$; the ABA-style backward pass (position-only) supplies
-    $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$ and its factor.
-  \item \textbf{Pass 2, leaves to root}: for each body and each column in its
-    subtree list, form $(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ by
-    equation~\eqref{eq:guide-minv-back}, add $\boldsymbol{\mathcal{U}}^W(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ to the
-    accumulated force $\boldsymbol{\mathcal{F}}_i^{(c)}$, and add the child's whole subtree block into
-    its parent's block \emph{contiguously} (the child's columns occupy a
-    contiguous run of the parent's subtree list). No transform is needed.
-  \item \textbf{Pass 3, root to leaves}: with $\boldsymbol{P}_i^{(c)}$ the world
-    acceleration of body $i$ due to $\boldsymbol{e}_c$,
-    \begin{equation}
-      (\boldsymbol{M}^{-1})_{ic}=(\boldsymbol{M}^{-1})^{\downarrow}_{ic}-\boldsymbol{D}_i^{-1}(\boldsymbol{\mathcal{U}}_i^W)\transpose \boldsymbol{P}_{\pi(i)}^{(c)},
-      \qquad
-      \boldsymbol{P}_i^{(c)}=\boldsymbol{P}_{\pi(i)}^{(c)}+\sum_{k\in i}\boldsymbol{\mathcal{S}}_k\,(\boldsymbol{M}^{-1})_{kc}.
-      \label{eq:guide-minv-fwd}
-    \end{equation}
+  \item \textbf{Pass~1 (factorization and world conversion).} Run forward kinematics for ${}^{W}\!\boldsymbol{T}_i$ and local transforms $\boldsymbol{T}_i$. Run ABA's position-only backward pass (from leaves to root, with no velocities or biases) to obtain $\boldsymbol{\mathcal{U}}_i$, $\boldsymbol{D}_i$, and $\boldsymbol{D}_i^{-1}$ for every body, and convert $\boldsymbol{\mathcal{S}}_i^W$, $\boldsymbol{\mathcal{U}}_i^W$, and $\boldsymbol{\mathcal{K}}_i^W = \boldsymbol{\mathcal{U}}_i^W\boldsymbol{D}_i^{-1}$ into world axes.
+  \item \textbf{Pass~2 (leaves to root: subtree elimination).} Initialize world-frame bias wrenches $\boldsymbol{\mathcal{F}}_i^{W,(c)} = \boldsymbol{0}$. For each body $i$ from leaves to root and each column $c\in\operatorname{sub}(i)$, evaluate $(\boldsymbol{M}^{-1})^{\downarrow}_{ic}$ from equation~\eqref{eq:guide-minv-back} using $(\boldsymbol{\mathcal{S}}_i^W)\transpose\boldsymbol{\mathcal{F}}_i^{W,(c)}$, update
+  $\boldsymbol{\mathcal{F}}_i^{W,(c)} \mathrel{+}= \boldsymbol{\mathcal{U}}_i^W (\boldsymbol{M}^{-1})^{\downarrow}_{ic}$,
+  and add body $i$'s entire subtree block into $\boldsymbol{\mathcal{F}}_{\pi(i)}^W$. Because children's columns form a contiguous run in the parent's subtree list, this accumulation is a simple vector addition with no transform.
+  \item \textbf{Pass~3 (root to leaves: forward acceleration recovery).} Starting from $\boldsymbol{\mathcal{A}}_0^{W,(c)} = \boldsymbol{0}$, sweep from root to leaves over the upper triangle ($c = v_i,\dots,n_v-1$):
+  \begin{equation}
+    (\boldsymbol{M}^{-1})_{ic} = (\boldsymbol{M}^{-1})^{\downarrow}_{ic} - (\boldsymbol{\mathcal{K}}_i^W)\transpose \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)},
+    \qquad
+    \boldsymbol{\mathcal{A}}_i^{W,(c)} = \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)} + \boldsymbol{\mathcal{S}}_i^W (\boldsymbol{M}^{-1})_{ic}.
+    \label{eq:guide-minv-fwd}
+  \end{equation}
+  Finally, mirror the upper triangle into the lower triangle.
 \end{enumerate}
-The result is symmetric, so only the upper triangle is computed: every unordered
-pair is handled from the lower-numbered body (its columns start at $\boldsymbol{v}_i$, so pass~3
-sweeps columns $\boldsymbol{v}_i,\dots,n_v-1$), and the lower triangle is mirrored at the end.
-Bodies attached directly to the universe ($\pi(i)=$ universe) start with
-$\boldsymbol{P}=0$; zero-DoF bodies (retained fixed links) propagate their
-parent's $\boldsymbol{P}$ unchanged so that their descendants receive it.
 
-\subsection{Structure, fill-in, and cost}
+Bodies attached directly to the universe ($\pi(i)=0$) start Pass~3 with $\boldsymbol{\mathcal{A}}_0^{W,(c)}=\boldsymbol{0}$, so their forward correction is identically zero. Zero-DoF bodies (retained fixed links, $d_i=0$) have no rows of $\boldsymbol{M}^{-1}$ and simply propagate $\boldsymbol{\mathcal{A}}_i^{W,(c)} = \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)}$ unchanged to their children.
 
-Unlike $\boldsymbol{M}$, whose nonzeros are the ancestor--descendant pairs
-(equation~\eqref{eq:guide-world-crba-derived}), $\boldsymbol{M}^{-1}$ has \emph{fill-in}: the
-forward correction couples every pair of bodies that share a common ancestor
-\emph{joint}. Two sibling subtrees hanging off an actuated body are coupled
-through that body's motion even though $\boldsymbol{M}$ is exactly zero between them. Only
-bodies in different subtrees of the (fixed) universe are exactly decoupled.
-Consequently, $\boldsymbol{P}^{(c)}_i$ must be tracked for all $N_b\times n_v$
-body-column pairs; restricting it to ancestor pairs would omit the sibling
-couplings.
+\subsection{Fill-in, sparsity, and complexity}
 
-The cost is $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ for pass~2 and
-$O\bigl(\sum_i d_i(n_v-v_i)\bigr)\le O(N_bn_v)$ six-term dot products for pass~3
---- the same order as \emph{writing} the $n_v^2$ output, so no dense factorization
-or solve appears anywhere. The recursion is that of~\cite{carpentier2018minv}.
+Unlike $\boldsymbol{M}(\boldsymbol{q})$, whose nonzeros are strictly ancestor--descendant pairs (Figure~\ref{fig:crba-sparsity}), $\boldsymbol{M}(\boldsymbol{q})^{-1}$ exhibits \emph{sibling fill-in}. Whenever two bodies share an actuated ancestor, a unit torque in one branch accelerates that shared ancestor during Pass~2, and Pass~3 propagates the ancestor's acceleration $\boldsymbol{\mathcal{A}}_{\pi}^{W,(c)}$ down into every sibling branch. Thus $(\boldsymbol{M}^{-1})_{ic}$ is generally nonzero for any pair $(i,c)$ in the same connected component beneath the universe, even when $\boldsymbol{M}_{ic}=0$ (Figure~\ref{fig:minv-fillin}). Only subtrees attached independently to the fixed universe remain decoupled in $\boldsymbol{M}^{-1}$.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      node/.style={circle,draw=blue!55!black,line width=0.6pt,fill=blue!7!white,
+                   minimum size=7mm,inner sep=0pt,font=\small\bfseries},
+      srcnode/.style={circle,draw=teal!65!black,line width=0.9pt,fill=teal!14!white,
+                      minimum size=7mm,inner sep=0pt,font=\small\bfseries},
+      fillnode/.style={circle,draw=orange!75!black,line width=0.8pt,fill=orange!14!white,
+                       minimum size=7mm,inner sep=0pt,font=\small\bfseries},
+      edge/.style={-,thick,gray!70!black},
+      upwalk/.style={->,thick,teal!65!black,dashed,bend right=26},
+      downwalk/.style={->,thick,orange!75!black,bend left=26}]
+
+    % Left: same 5-body branching kinematic tree
+    \node[font=\small\bfseries] at (0, 2.75) {Coupling through shared ancestor};
+    \node[node] (b1) at (0, 1.45) {1};
+    \node[node] (b2) at (-1.15, 0.2) {2};
+    \node[srcnode] (b3) at (-1.15, -1.05) {3};
+    \node[fillnode] (b4) at (1.15, 0.2) {4};
+    \node[fillnode] (b5) at (1.15, -1.05) {5};
+    \draw[edge] (b1) -- (b2) -- (b3);
+    \draw[edge] (b1) -- (b4) -- (b5);
+
+    % Unit torque label at body 3
+    \node[font=\footnotesize\bfseries,text=teal!65!black,anchor=east] at (-1.62, -1.05) {$\tau_3=1$};
+
+    % Pass 2: backward up 3 -> 2 -> 1
+    \draw[upwalk] (b3.east) to (b2.east);
+    \draw[upwalk] (b2.north east) to (b1.south west);
+    \node[font=\scriptsize\itshape,text=teal!65!black,align=center] at (-0.15, -0.35) {Pass 2\\[-1pt]up};
+
+    % Pass 3: forward down 1 -> 4 -> 5
+    \draw[downwalk] (b1.south east) to (b4.north west);
+    \draw[downwalk] (b4.east) to (b5.east);
+    \node[font=\scriptsize\itshape,text=orange!75!black,align=center,anchor=west] at (1.72, -0.42) {Pass 3\\[-1pt]down};
+
+    \node[font=\footnotesize,text=gray!45!black,align=center] at (0, -1.78)
+      {$\boldsymbol{\mathcal{A}}_1^{(3)}\neq\boldsymbol{0}$ couples $\{2,3\}$ and $\{4,5\}$};
+
+    % Right: 5x5 block pattern of M(q)^{-1}
+    \begin{scope}[xshift=5.6cm, yshift=-1.3cm]
+      \node[font=\small\bfseries] at (1.625, 4.0) {Fill-in pattern of $\boldsymbol{M}(\boldsymbol{q})^{-1}$};
+      \def\s{0.65}
+      \foreach \i in {1,...,5} {
+        \node[font=\footnotesize\bfseries,gray!50!black] at ({(\i-0.5)*\s}, {5*\s + 0.25}) {\i};
+        \node[font=\footnotesize\bfseries,gray!50!black] at (-0.28, {(5.5-\i)*\s}) {\i};
+      }
+      \foreach \r in {1,...,5} {
+        \foreach \c in {1,...,5} {
+          \pgfmathsetmacro{\x}{(\c-1)*\s}
+          \pgfmathsetmacro{\y}{(5-\r)*\s}
+          \ifnum\r=\c
+            \fill[blue!35!white] (\x,\y) rectangle ++(\s,\s);
+            \node[font=\scriptsize\bfseries,blue!60!black] at (\x+0.5*\s,\y+0.5*\s) {$\bullet$};
+          \else
+            \pgfmathtruncatemacro{\anc}{
+              (\r==1 || \c==1 || (\r==2 && \c==3) || (\r==3 && \c==2) || (\r==4 && \c==5) || (\r==5 && \c==4)) ? 1 : 0
+            }
+            \ifnum\anc=1
+              \fill[teal!14!white] (\x,\y) rectangle ++(\s,\s);
+              \node[font=\scriptsize,teal!60!black] at (\x+0.5*\s,\y+0.5*\s) {$\times$};
+            \else
+              \fill[orange!18!white] (\x,\y) rectangle ++(\s,\s);
+              \node[font=\scriptsize\bfseries,orange!75!black] at (\x+0.5*\s,\y+0.5*\s) {$+$};
+            \fi
+          \fi
+          \draw[gray!45,thin] (\x,\y) rectangle ++(\s,\s);
+        }
+      }
+      \draw[gray!75!black,thick] (0,0) rectangle ({5*\s},{5*\s});
+      \node[font=\footnotesize,anchor=north,align=center] at (1.625, -0.22)
+        {\textcolor{blue!60!black}{$\bullet$} diagonal\quad
+         \textcolor{teal!60!black}{$\times$} nonzero in $\boldsymbol{M}$\quad
+         \textcolor{orange!75!black}{$+$} sibling fill-in};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{How sibling fill-in arises in $\boldsymbol{M}(\boldsymbol{q})^{-1}$ on the branching tree of
+  Figure~\ref{fig:crba-sparsity}. A unit torque $\tau_3=1$ drives Pass~2 up to the shared ancestor~$1$,
+  producing $\boldsymbol{\mathcal{A}}_1^{(3)}\neq\boldsymbol{0}$; Pass~3 then propagates that acceleration down
+  into the sibling branch $\{4,5\}$, filling the off-diagonal blocks that were zero in $\boldsymbol{M}(\boldsymbol{q})$.}
+  \label{fig:minv-fillin}
+\end{figure}
+
+Consequently, Pass~3 must track $\boldsymbol{\mathcal{A}}_i^{W,(c)}$ across all columns $c \ge v_i$ rather than restricting to ancestor--descendant pairs. The total arithmetic cost is:
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{Pass~1:} $O(N_b)$ (one position-only ABA backward sweep plus world conversions).
+  \item \textbf{Pass~2:} $O\bigl(\sum_i |\operatorname{sub}(i)|\bigr)$ 6-vector operations (each body touches only columns in its own subtree).
+  \item \textbf{Pass~3:} $O\bigl(\sum_i d_i (n_v - v_i)\bigr) \le O(N_b n_v)$ 6-term dot products and vector updates---the same asymptotic order as writing the $n_v\times n_v$ output matrix, with no dense factorization or triangular solve anywhere.
+\end{itemize}
 
 \subsection{Direct inverse mass matrix pseudocode}
 
@@ -195,45 +217,47 @@ for $i = N_b - 1$ down to $1$:                       # position-only articulated
     convert $\boldsymbol{\mathcal{S}}_i \to \boldsymbol{\mathcal{S}}_i^W$,   $\boldsymbol{\mathcal{U}}_i \to \boldsymbol{\mathcal{U}}_i^W$,   $\boldsymbol{\mathcal{K}}_i^W = \boldsymbol{\mathcal{U}}_i^W \boldsymbol{D}_i^{-1}$
 
 # Pass 2 (leaves to root: subtree backward elimination for every column $c \in \mathrm{sub}(i)$):
-initialize $\boldsymbol{\mathcal{F}}_i^{(c)} = \boldsymbol{0}$
+initialize $\boldsymbol{\mathcal{F}}_i^{W,(c)} = \boldsymbol{0}$
 for $i = N_b - 1$ down to $1$:
-    for each column $c$ in $\mathrm{sub}(i)$:
-        $\boldsymbol{u} = (\boldsymbol{I}_i \text{ if } c \in i \text{ else } \boldsymbol{0}) - (\boldsymbol{\mathcal{S}}_i^W)\transpose \boldsymbol{\mathcal{F}}_i^{(c)}$
-        $(\boldsymbol{M}^{-1})^{\downarrow}_{i,c} = \boldsymbol{D}_i^{-1} \boldsymbol{u}$
-        $\boldsymbol{\mathcal{F}}_i^{(c)} \mathrel{+}= \boldsymbol{\mathcal{U}}_i^W (\boldsymbol{M}^{-1})^{\downarrow}_{i,c}$
-    if $\pi(i) > 0$: $\boldsymbol{\mathcal{F}}_{\pi(i)}^{(\mathrm{sub}(i))} \mathrel{+}= \boldsymbol{\mathcal{F}}_i^{(\mathrm{sub}(i))}$
+    if $d_i > 0$:
+        for each column $c$ in $\mathrm{sub}(i)$:
+            $\boldsymbol{u} = (\boldsymbol{e}_c|_i \text{ if } c \in i \text{ else } \boldsymbol{0}) - (\boldsymbol{\mathcal{S}}_i^W)\transpose \boldsymbol{\mathcal{F}}_i^{W,(c)}$
+            $(\boldsymbol{M}^{-1})^{\downarrow}_{ic} = \boldsymbol{D}_i^{-1} \boldsymbol{u}$
+            $\boldsymbol{\mathcal{F}}_i^{W,(c)} \mathrel{+}= \boldsymbol{\mathcal{U}}_i^W (\boldsymbol{M}^{-1})^{\downarrow}_{ic}$
+    if $\pi(i) > 0$: $\boldsymbol{\mathcal{F}}_{\pi(i)}^{W,(\mathrm{sub}(i))} \mathrel{+}= \boldsymbol{\mathcal{F}}_i^{W,(\mathrm{sub}(i))}$
 
 # Pass 3 (root to leaves: forward acceleration recovery, upper triangle):
-set $\boldsymbol{P}_0^{(c)} = \boldsymbol{0}$ for all $c$
+set $\boldsymbol{\mathcal{A}}_0^{W,(c)} = \boldsymbol{0}$ for all $c$
 for $i = 1$ to $N_b - 1$:
-    for $c = v_i$ to $n_v - 1$:
-        $(\boldsymbol{M}^{-1})_{i,c} = (\boldsymbol{M}^{-1})^{\downarrow}_{i,c} - (\boldsymbol{\mathcal{K}}_i^W)\transpose \boldsymbol{P}_{\pi(i)}^{(c)}$
-        $\boldsymbol{P}_i^{(c)} = \boldsymbol{P}_{\pi(i)}^{(c)} + \boldsymbol{\mathcal{S}}_i^W (\boldsymbol{M}^{-1})_{i,c}$
+    if $d_i == 0$:
+        $\boldsymbol{\mathcal{A}}_i^{W,(c)} = \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)}$ for all active columns $c$
+    else:
+        for $c = v_i$ to $n_v - 1$:
+            $(\boldsymbol{M}^{-1})_{ic} = (\boldsymbol{M}^{-1})^{\downarrow}_{ic} - (\boldsymbol{\mathcal{K}}_i^W)\transpose \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)}$
+            $\boldsymbol{\mathcal{A}}_i^{W,(c)} = \boldsymbol{\mathcal{A}}_{\pi(i)}^{W,(c)} + \boldsymbol{\mathcal{S}}_i^W (\boldsymbol{M}^{-1})_{ic}$
 mirror upper triangle to lower triangle
 \end{lstlisting}
 
 \begin{workedexample}{$\boldsymbol{M}^{-1}$ of the planar arm by the three passes}
 Configuration $\boldsymbol{q}=(0,\pi/2)$. From the ABA example of Section~\ref{sec:aba}: $\boldsymbol{\mathcal{U}}_2=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\tfrac{1}{3}$,
-$\boldsymbol{D}_1=\tfrac{4}{3}$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ as before ($\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{\mathcal{I}}$). The computation is shown in local coordinates; the
-world-frame form performs the same arithmetic without the transforms.
+$\boldsymbol{D}_1=\tfrac{4}{3}$, $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, and ${}^{2}\!\boldsymbol{R}_1$ rotates by $+\pi/2$ about $z$ with translation $\boldsymbol{p}=(1,0,0)$. The arithmetic is shown in local coordinates; the world-frame form performs the same operations without the transforms.
 
-\textbf{Column $\boldsymbol{c}=2$ ($\boldsymbol{\tau}=\boldsymbol{e}_2$).} Body~2: $\boldsymbol{G}_2=0$, $\boldsymbol{u}_2=1$, $(\boldsymbol{M}^{-1})^{\downarrow}_{22}=\boldsymbol{D}_2^{-1}=3$, and
-$\boldsymbol{\mathcal{B}}_2^r=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{u}_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Transporting this wrench to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$ gives
-force $\boldsymbol{E}\transpose(0,\tfrac{3}{2},0)=(-\tfrac{3}{2},0,0)$, moment $(0,0,1)+(1,0,0)\times(-\tfrac{3}{2},0,0)=(0,0,1)$, so
-$\boldsymbol{G}_1=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $\boldsymbol{u}_1=0-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{G}_1=-1$, and since no ancestor moves,
-$(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}\boldsymbol{u}_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\boldsymbol{\mathcal{S}}(-\tfrac{3}{4})$, so
-$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=(0,0,-\tfrac{3}{4};\,-\tfrac{3}{4},0,0)$ and $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=-\tfrac{1}{4}$; then
+\textbf{Column $c=2$ ($\boldsymbol{\tau}=\boldsymbol{e}_2$).} Body~2: $\boldsymbol{G}_2^{(2)}=\boldsymbol{0}$, $u_2=1$, $(\boldsymbol{M}^{-1})^{\downarrow}_{22}=\boldsymbol{D}_2^{-1}=3$, and
+$\boldsymbol{\mathcal{B}}_2^{r,(2)}=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}u_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Transporting this wrench to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$ gives
+force $({}^{2}\!\boldsymbol{R}_1)\transpose(0,\tfrac{3}{2},0)=(-\tfrac{3}{2},0,0)$ and moment $(0,0,1)+(1,0,0)\times(-\tfrac{3}{2},0,0)=(0,0,1)$, so
+$\boldsymbol{G}_1^{(2)}=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $u_1=0-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{G}_1^{(2)}=-1$, and since no ancestor moves,
+$(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}u_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1^{(2)}=-\tfrac{3}{4}\boldsymbol{\mathcal{S}}$, so
+$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=(0,0,-\tfrac{3}{4};\,-\tfrac{3}{4},0,0)$ and $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=-\tfrac{1}{4}$; hence
 \begin{equation}
-  (\boldsymbol{M}^{-1})_{22}=\boldsymbol{D}_2^{-1}\boldsymbol{u}_2-\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=3-3\bigl(-\tfrac{1}{4}\bigr)=3.75 .
+  (\boldsymbol{M}^{-1})_{22}=\boldsymbol{D}_2^{-1}u_2-\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=3-3\bigl(-\tfrac{1}{4}\bigr)=3.75 .
 \end{equation}
 
-\textbf{Column $\boldsymbol{c}=1$ ($\boldsymbol{\tau}=\boldsymbol{e}_1$).} Body~2 has no torque and no descendant torque: $(\boldsymbol{M}^{-1})^{\downarrow}_{21}=0$ and
-$\boldsymbol{\mathcal{B}}_2^r=0$, so $\boldsymbol{G}_1=0$ and body~1 gives $(\boldsymbol{M}^{-1})_{11}=\boldsymbol{D}_1^{-1}=\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1=\tfrac{3}{4}\boldsymbol{\mathcal{S}}$,
-$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=(0,0,\tfrac{3}{4};\,\tfrac{3}{4},0,0)$, $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=\tfrac{1}{4}$, hence
+\textbf{Column $c=1$ ($\boldsymbol{\tau}=\boldsymbol{e}_1$).} Body~2 carries neither a torque nor a descendant torque: $(\boldsymbol{M}^{-1})^{\downarrow}_{21}=0$ and
+$\boldsymbol{\mathcal{B}}_2^{r,(1)}=\boldsymbol{0}$, so $\boldsymbol{G}_1^{(1)}=\boldsymbol{0}$ and body~1 gives $(\boldsymbol{M}^{-1})_{11}=\boldsymbol{D}_1^{-1}=\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1^{(1)}=\tfrac{3}{4}\boldsymbol{\mathcal{S}}$,
+$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(1)}=(0,0,\tfrac{3}{4};\,\tfrac{3}{4},0,0)$, $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(1)}=\tfrac{1}{4}$, and therefore
 $(\boldsymbol{M}^{-1})_{21}=0-3\bigl(\tfrac{1}{4}\bigr)=-\tfrac{3}{4}$.
 
-Result: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$, symmetric as it must be,
-and equal to the inverse of $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$. \checkmark
-Note that $(\boldsymbol{M}^{-1})_{12}\neq0$ here because the joints are in a chain; in a branched robot the same
-mechanism produces nonzero entries between sibling subtrees.
+Result: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$, symmetric as required,
+and equal to the inverse of $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$. \checkmark\
+Here $(\boldsymbol{M}^{-1})_{12}\neq 0$ because joints~$1$ and~$2$ are in a chain; on a branched robot the same forward-pass mechanism produces the sibling fill-in of Figure~\ref{fig:minv-fillin}.
 \end{workedexample}

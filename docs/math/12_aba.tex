@@ -206,13 +206,12 @@ The first equation is a congruence transform. It preserves symmetry and
 expresses the child's remaining articulated inertia in parent motion
 coordinates. The second is the corresponding force transformation.
 
-\subsection{One-DoF joints}
-
-For a scalar joint, $\boldsymbol{D}$ is a scalar:
+\paragraph{One-DoF joints.}
+For a scalar joint ($d=1$), $\boldsymbol{D}$ reduces to a scalar:
 \begin{equation}
   d=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}},
   \qquad
-  \boldsymbol{u}=\boldsymbol{\tau}-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A,
+  u=\tau-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A,
   \qquad
   d^{-1}=1/d.
 \end{equation}
@@ -220,26 +219,26 @@ The reduction is a rank-one update:
 \begin{equation}
   \boldsymbol{\mathcal{I}}^r=\boldsymbol{\mathcal{I}}^A-\boldsymbol{\mathcal{U}}d^{-1}\boldsymbol{\mathcal{U}}\transpose,
   \qquad
-  \boldsymbol{\mathcal{B}}^r=\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}+\boldsymbol{\mathcal{U}}d^{-1}\boldsymbol{u}.
+  \boldsymbol{\mathcal{B}}^r=\boldsymbol{\mathcal{B}}^A+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}+\boldsymbol{\mathcal{U}}d^{-1}u.
   \label{eq:aba-rank-one}
 \end{equation}
 This covers ordinary revolute and prismatic joints, with no general factorization and
 no joint-space matrix larger than one scalar.
 
-\subsection{Multi-DoF factorization}
-
+\paragraph{Multi-DoF factorization.}
 For $d>1$, use the lower-triangular Cholesky factor
-$\boldsymbol{D}=LL\transpose$~\cite{golub2013}. The factorization is
+$\boldsymbol{D}=\boldsymbol{L}\boldsymbol{L}\transpose$~\cite{golub2013}:
 \begin{equation}
   \boldsymbol{L}_{rr}=\sqrt{\boldsymbol{D}_{rr}-\sum_{k<r}\boldsymbol{L}_{rk}^2},
   \qquad
   \boldsymbol{L}_{rc}=\frac{\boldsymbol{D}_{rc}-\sum_{k<c}\boldsymbol{L}_{rk}\boldsymbol{L}_{ck}}{\boldsymbol{L}_{cc}}.
 \end{equation}
-The right-hand side is solved by forward and backward substitution:
-\begin{align}
-  L\boldsymbol{y}&=\boldsymbol{\mathcal{B}},\\
-  L\transpose \boldsymbol{x}&=\boldsymbol{y}.
-\end{align}
+Each linear system $\boldsymbol{D}\boldsymbol{x}=\boldsymbol{b}$ is solved by forward and backward substitution:
+\begin{equation}
+  \boldsymbol{L}\boldsymbol{y}=\boldsymbol{b},
+  \qquad
+  \boldsymbol{L}\transpose \boldsymbol{x}=\boldsymbol{y}.
+\end{equation}
 Because $\boldsymbol{D}$ represents the effective inertia along the joint
 coordinates, a non-positive pivot indicates a physically or numerically invalid
 articulated system. Pivots are therefore
@@ -309,30 +308,30 @@ up to numerical error.
 \subsection{Articulated-inertia transform simplification}
 
 A generic computation of
-$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{A}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$ would perform several $6\times6$
+$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{I}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$ would perform several $6\times6$
 products. The $3+3$ block structure avoids them. Write a symmetric
 articulated inertia as
 \begin{equation}
-  \boldsymbol{\mathcal{A}}=\begin{bmatrix}\boldsymbol{\mathcal{A}}_{\omega\omega}&\boldsymbol{\mathcal{A}}_{v\omega}\transpose\\
-  \boldsymbol{\mathcal{A}}_{v\omega}&\boldsymbol{\mathcal{A}}_{vv}\end{bmatrix}.
+  \boldsymbol{\mathcal{I}}=\begin{bmatrix}\boldsymbol{I}_{\omega\omega}&\boldsymbol{I}_{v\omega}\transpose\\
+  \boldsymbol{I}_{v\omega}&\boldsymbol{I}_{vv}\end{bmatrix}.
 \end{equation}
 First rotate each block with
 $({}^{C}\!\boldsymbol{R}_P)\transpose(\cdot){}^{C}\!\boldsymbol{R}_P$. Let the rotated blocks be
 $\boldsymbol{B}_{\omega\omega}$, $\boldsymbol{B}_{v\omega}$, and $\boldsymbol{B}_{vv}$, and let $\boldsymbol{C}=\skewmat{\boldsymbol{r}}$.
-Then the translated blocks are
+Then the translated blocks of $\bar{\boldsymbol{\mathcal{I}}} = (\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{I}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$ are
 \begin{align}
-  \bar{\boldsymbol{\mathcal{A}}}_{\omega\omega}&=\boldsymbol{B}_{\omega\omega}+\boldsymbol{C}\boldsymbol{B}_{v\omega}
+  \bar{\boldsymbol{I}}_{\omega\omega}&=\boldsymbol{B}_{\omega\omega}+\boldsymbol{C}\boldsymbol{B}_{v\omega}
   +(\boldsymbol{C}\boldsymbol{B}_{v\omega})\transpose-\boldsymbol{C}\boldsymbol{B}_{vv}\boldsymbol{C},\\
-  \bar{\boldsymbol{\mathcal{A}}}_{\omega v}&=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
-  \bar{\boldsymbol{\mathcal{A}}}_{v\omega}&=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C}
-  =\bar{\boldsymbol{\mathcal{A}}}_{\omega v}\transpose,\\
-  \bar{\boldsymbol{\mathcal{A}}}_{vv}&=\boldsymbol{B}_{vv}.
+  \bar{\boldsymbol{I}}_{\omega v}&=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
+  \bar{\boldsymbol{I}}_{v\omega}&=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C}
+  =\bar{\boldsymbol{I}}_{\omega v}\transpose,\\
+  \bar{\boldsymbol{I}}_{vv}&=\boldsymbol{B}_{vv}.
 \end{align}
-(These follow by multiplying out $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}}$ with
+(These follow by multiplying out $\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}}$ with
 $\Ad{\boldsymbol{T}}=\bigl[\begin{smallmatrix}\boldsymbol{R}&0\\-\boldsymbol{R}\boldsymbol{C}&\boldsymbol{R}\end{smallmatrix}\bigr]$; the
 lower-left block is the transpose of the upper-right one, and
 $\boldsymbol{C}\transpose=-\boldsymbol{C}$.) This is still mathematically
-$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{A}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$, but it uses $3\times3$
+$(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{I}}\,\Ad{{}^{C}\!\boldsymbol{T}_P}$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
@@ -345,18 +344,18 @@ $\Ad{\boldsymbol{T}}\transpose=\bigl[\begin{smallmatrix}\boldsymbol{R}\transpose
 \begin{enumerate}[leftmargin=2em]
   \item Multiply on the right first:
   \begin{equation}
-    \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}}=\begin{bmatrix}\boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}&\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\\
-       \boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}&\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\end{bmatrix}.
+    \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}}=\begin{bmatrix}\boldsymbol{I}_{\omega\omega}\boldsymbol{R}-\boldsymbol{I}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}&\boldsymbol{I}_{v\omega}\transpose \boldsymbol{R}\\
+       \boldsymbol{I}_{v\omega}\boldsymbol{R}-\boldsymbol{I}_{vv}\boldsymbol{R}\boldsymbol{C}&\boldsymbol{I}_{vv}\boldsymbol{R}\end{bmatrix}.
   \end{equation}
   \item Multiply on the left by $\Ad{\boldsymbol{T}}\transpose$, block by block. With
-  $\boldsymbol{B}_{\omega\omega}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}$, $\boldsymbol{B}_{v\omega}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}$,
-  $\boldsymbol{B}_{vv}=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}$:
+  $\boldsymbol{B}_{\omega\omega}=\boldsymbol{R}\transpose \boldsymbol{I}_{\omega\omega}\boldsymbol{R}$, $\boldsymbol{B}_{v\omega}=\boldsymbol{R}\transpose \boldsymbol{I}_{v\omega}\boldsymbol{R}$,
+  $\boldsymbol{B}_{vv}=\boldsymbol{R}\transpose \boldsymbol{I}_{vv}\boldsymbol{R}$:
   \begin{align}
-    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{11}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{\omega\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}\bigr)+\boldsymbol{C}\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)\notag\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}})_{11}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{I}_{\omega\omega}\boldsymbol{R}-\boldsymbol{I}_{v\omega}\transpose \boldsymbol{R}\boldsymbol{C}\bigr)+\boldsymbol{C}\boldsymbol{R}\transpose\bigl(\boldsymbol{I}_{v\omega}\boldsymbol{R}-\boldsymbol{I}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)\notag\\
       &=\boldsymbol{B}_{\omega\omega}-\boldsymbol{B}_{v\omega}\transpose \boldsymbol{C}+\boldsymbol{C}\boldsymbol{B}_{v\omega}-\boldsymbol{C}\boldsymbol{B}_{vv}\boldsymbol{C},\\
-    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{12}&=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{v\omega}\transpose \boldsymbol{R}+\boldsymbol{C}\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
-    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{21}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{\mathcal{A}}_{v\omega}\boldsymbol{R}-\boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C},\\
-    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{A}}\Ad{\boldsymbol{T}})_{22}&=\boldsymbol{R}\transpose \boldsymbol{\mathcal{A}}_{vv}\boldsymbol{R}=\boldsymbol{B}_{vv}.
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}})_{12}&=\boldsymbol{R}\transpose \boldsymbol{I}_{v\omega}\transpose \boldsymbol{R}+\boldsymbol{C}\boldsymbol{R}\transpose \boldsymbol{I}_{vv}\boldsymbol{R}=\boldsymbol{B}_{v\omega}\transpose+\boldsymbol{C}\boldsymbol{B}_{vv},\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}})_{21}&=\boldsymbol{R}\transpose\bigl(\boldsymbol{I}_{v\omega}\boldsymbol{R}-\boldsymbol{I}_{vv}\boldsymbol{R}\boldsymbol{C}\bigr)=\boldsymbol{B}_{v\omega}-\boldsymbol{B}_{vv}\boldsymbol{C},\\
+    (\Ad{\boldsymbol{T}}\transpose \boldsymbol{\mathcal{I}}\Ad{\boldsymbol{T}})_{22}&=\boldsymbol{R}\transpose \boldsymbol{I}_{vv}\boldsymbol{R}=\boldsymbol{B}_{vv}.
   \end{align}
   \item Finally $-\boldsymbol{B}_{v\omega}\transpose \boldsymbol{C}=(\boldsymbol{C}\boldsymbol{B}_{v\omega})\transpose$ because
   $\boldsymbol{C}\transpose=-\boldsymbol{C}$, so the $(1,1)$ block is

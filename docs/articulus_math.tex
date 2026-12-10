@@ -127,6 +127,51 @@ joint-level armature, damping, and friction; decompose the bias into gravity, th
 and energies; and assemble the robot's total centroidal momentum and centroidal map.
 \end{ataglance}
 
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      rnea box/.style={rounded corners=3pt,draw=blue!55!black,line width=0.6pt,
+                       fill=blue!6!white,minimum width=36mm,minimum height=11mm,
+                       align=center,font=\small},
+      aba box/.style={rounded corners=3pt,draw=teal!60!black,line width=0.6pt,
+                      fill=teal!6!white,minimum width=36mm,minimum height=11mm,
+                      align=center,font=\small},
+      rnea arrow/.style={->,thick,blue!60!black,shorten >=2pt,shorten <=2pt},
+      aba arrow/.style={->,thick,teal!65!black,shorten >=2pt,shorten <=2pt},
+      lbl/.style={font=\footnotesize\itshape,align=center},
+      lane/.style={font=\small\bfseries,anchor=west}]
+
+    % RNEA lane
+    \node[lane,text=blue!60!black] at (-1.8, 1.05)
+      {RNEA \normalfont\footnotesize(inverse dynamics: $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) \mapsto \boldsymbol{\tau}$)};
+    \node[rnea box] (r1) at (0,0) {Root \& joint state\\[-1pt]{\footnotesize$\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\boldsymbol{g})$}};
+    \node[rnea box] (r2) at (5.3,0) {Body motion \& wrenches\\[-1pt]{\footnotesize$\boldsymbol{\mathcal{V}}_i,\,\boldsymbol{\mathcal{A}}_i,\,\boldsymbol{\mathcal{F}}_i$}};
+    \node[rnea box] (r3) at (10.6,0) {Joint forces\\[-1pt]{\footnotesize$\boldsymbol{\tau}_i=\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{F}}_i$}};
+    \draw[rnea arrow] (r1.east) -- node[lbl,above=2pt]{Pass 1} node[lbl,below=2pt]{forward} (r2.west);
+    \draw[rnea arrow] (r2.east) -- node[lbl,above=2pt]{Pass 2} node[lbl,below=2pt]{backward} (r3.west);
+
+    % Subtle divider
+    \draw[gray!35,dashed] (-1.8,-1.05) -- (12.4,-1.05);
+
+    % ABA lane
+    \node[lane,text=teal!65!black] at (-1.8, -1.65)
+      {ABA \normalfont\footnotesize(forward dynamics: $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau}) \mapsto \boldsymbol{a}$)};
+    \node[aba box] (a1) at (0,-2.7) {Kinematics \& bias\\[-1pt]{\footnotesize$\boldsymbol{\mathcal{V}}_i,\,\boldsymbol{\mathcal{C}}_i,\,\boldsymbol{\mathcal{I}}_i^A,\,\boldsymbol{\mathcal{P}}_i^A$}};
+    \node[aba box] (a2) at (5.3,-2.7) {Articulated elimination\\[-1pt]{\footnotesize$\boldsymbol{U}_i,\,\boldsymbol{D}_i,\,\boldsymbol{u}_i$}};
+    \node[aba box] (a3) at (10.6,-2.7) {Joint accelerations\\[-1pt]{\footnotesize$\boldsymbol{a}_i,\,\boldsymbol{\mathcal{A}}_i$}};
+    \draw[aba arrow] (a1.east) -- node[lbl,above=2pt]{Pass 2} node[lbl,below=2pt]{backward} (a2.west);
+    \draw[aba arrow] (a2.east) -- node[lbl,above=2pt]{Pass 3} node[lbl,below=2pt]{forward} (a3.west);
+    \node[lbl,text=teal!65!black,below=2pt] at (a1.south) {Pass 1: forward};
+  \end{tikzpicture}
+  \caption{The two directions of articulated-tree dynamics. RNEA sweeps forward (root to leaves)
+  for motions and net wrenches, then backward (leaves to root) to accumulate joint forces.
+  ABA sweeps forward for velocities and link biases, backward to eliminate children into
+  articulated inertias $(\boldsymbol{U}_i,\boldsymbol{D}_i)$, and forward again to recover
+  joint accelerations.}
+  \label{fig:dynamics-passes}
+\end{figure}
+
 \input{math/11_rnea.tex}
 \input{math/13_crba.tex}
 \input{math/12_aba.tex}

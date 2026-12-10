@@ -2,105 +2,147 @@
 \label{sec:nonlinear-effects}
 
 \begin{ataglance}
-\textbf{Goal.} Name the pieces of the bias $\boldsymbol{h}$ in $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}$: the nonlinear effects $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, the gravity torque
-$\boldsymbol{g}(\boldsymbol{q})$, and a Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ with $\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$; and the two energies, $T(\boldsymbol{q},\boldsymbol{v})$ and $V(\boldsymbol{q})$.
+\textbf{Goal.} Decompose the velocity- and gravity-dependent bias $\boldsymbol{h}$ in $\boldsymbol{\tau}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}$ into nonlinear effects $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, generalized gravity $\boldsymbol{g}(\boldsymbol{q})$, and a passivity-preserving Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ satisfying $\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$ (on an undamped model), together with potential energy $V(\boldsymbol{q})$ and kinetic energy $T(\boldsymbol{q},\boldsymbol{v})$.
 
-\textbf{Picture.} The bias $\boldsymbol{h}$ is the output of RNEA at
-$\boldsymbol{a}=0$, and $\boldsymbol{g}$ is its output at rest ($\boldsymbol{v}=0$,
-$\boldsymbol{a}=0$). Because gravity is the gradient of potential energy, it
-reduces to a single weighted sum of body masses through their Jacobians. The
-Coriolis matrix $\boldsymbol{C}$ is not uniquely determined by
-$\boldsymbol{C}\boldsymbol{v}=\boldsymbol{h}-\boldsymbol{g}$; here we select the
-factorization for which $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric
-(as required for passivity and energy analysis), constructed as a sum of one
-$6\times6$ matrix per body.
+\textbf{Picture.} The bias $\boldsymbol{h}$ is RNEA at $\boldsymbol{a}=\boldsymbol{0}$, and $\boldsymbol{g}$ is RNEA at rest ($\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{a}=\boldsymbol{0}$). Because gravity is the gradient of potential energy, it reduces to a mass-weighted sum through each body's CoM Jacobian. The Coriolis matrix $\boldsymbol{C}$ is not unique from $\boldsymbol{C}\boldsymbol{v}=\boldsymbol{h}-\boldsymbol{g}$ alone; we select the canonical factorization for which $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric, built from one $6\times 6$ matrix $\boldsymbol{B}_i$ per body.
 
-\textbf{You need.} RNEA (Section~\ref{sec:rnea}), the world-frame quantities of Section~\ref{sec:local-world-dictionary},
-and the center of mass (Section~\ref{sec:com}).
+\textbf{You need.} RNEA (Section~\ref{sec:rnea}), the local--world dictionary (Section~\ref{sec:local-world-dictionary}), and the center of mass (Section~\ref{sec:com}).
 
-\textbf{Remember.} $\boldsymbol{g}=\nabla V$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric. Energy gradients and all derivatives of $\boldsymbol{g}$, $\boldsymbol{C}$, and $\boldsymbol{C}\boldsymbol{x}$ are derived in Section~\ref{sec:quantity-derivatives}.
+\textbf{Remember.} $\boldsymbol{g}(\boldsymbol{q})=\nabla V(\boldsymbol{q})$; $\boldsymbol{B}_i+\boldsymbol{B}_i\transpose=\dot{\boldsymbol{\mathcal{I}}}_i$; $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric. Energy gradients and derivatives of $\boldsymbol{g}$, $\boldsymbol{C}$, and $\boldsymbol{C}\boldsymbol{x}$ are derived in Section~\ref{sec:quantity-derivatives}.
 \end{ataglance}
 
-\subsection{Nonlinear effects and gravity}
+\subsection{Nonlinear effects and generalized gravity}
 
-The nonlinear effects are RNEA at zero acceleration, with damping and friction (Section~\ref{sec:joint-dynamics}) and
-any external forces,
+Let $\boldsymbol{g}_0\in\mathbb{R}^3$ denote the constant 3D gravitational acceleration vector (e.g.\ $\boldsymbol{g}_0=(0,0,-9.81)$ in $z$-up coordinates). The nonlinear effects vector $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})\in\mathbb{R}^{n_v}$ and the generalized gravity torque $\boldsymbol{g}(\boldsymbol{q})\in\mathbb{R}^{n_v}$ are special evaluations of RNEA:
 \begin{equation}
-  \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0),\qquad \boldsymbol{g}(\boldsymbol{q})=\operatorname{RNEA}(\boldsymbol{q},0,0)\ \text{(no external forces)}.
+  \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) = \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0}),
+  \qquad
+  \boldsymbol{g}(\boldsymbol{q}) = \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{0},\boldsymbol{0}) \quad \text{(no external forces)},
   \label{eq:nonlinear-effects}
 \end{equation}
-With the root acceleration $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ used by RNEA (Section~\ref{sec:rnea-derivation-gravity}), a body at rest
-experiences only $\boldsymbol{\mathcal{A}}_0$, so its wrench is $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ in world axes and
+where $\boldsymbol{h}$ includes joint damping, friction (Section~\ref{sec:joint-dynamics}), and any external wrenches, whereas $\boldsymbol{g}(\boldsymbol{q})$ is evaluated at rest without external forces.
+
+With the fictitious root acceleration $\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\boldsymbol{g}_0)$ used by RNEA (Section~\ref{sec:rnea-derivation-gravity}), every body at rest experiences the same world-frame acceleration $\boldsymbol{\mathcal{A}}_0$, so its spatial wrench in world axes is $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ and
 \begin{equation}
-  \boldsymbol{g}(\boldsymbol{q})=\sum_i\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\,\boldsymbol{\mathcal{A}}_0=\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})\transpose \boldsymbol{\mathcal{A}}_0 ,\qquad \boldsymbol{\mathcal{A}}_W=\sum_i\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i ,
+  \boldsymbol{g}(\boldsymbol{q}) = \sum_i \boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\,\boldsymbol{\mathcal{A}}_0
+  = \boldsymbol{\mathcal{A}}_W(\boldsymbol{q})\transpose \boldsymbol{\mathcal{A}}_0,
+  \qquad
+  \boldsymbol{\mathcal{A}}_W(\boldsymbol{q}) := \sum_i \boldsymbol{\mathcal{I}}_i \boldsymbol{J}_i,
   \label{eq:gravity-world-map}
 \end{equation}
-with $\boldsymbol{J}_i$ the world Jacobian of body $i$ and $\boldsymbol{\mathcal{A}}_W$ the map from $\boldsymbol{v}$ to the total momentum about the world origin
-(Section~\ref{sec:centroidal}). Only the linear part of $\boldsymbol{\mathcal{A}}_0$ is nonzero, and the linear row of $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ is
-$m_i\boldsymbol{a}_{0,\mathrm{lin}}$ at the body's center of mass, so $\boldsymbol{g}=-\sum_im_i\boldsymbol{J}_{c_i}\transpose \boldsymbol{g}$: each mass pulled by
-gravity through the Jacobian of its own center.
+where $\boldsymbol{J}_i$ is body $i$'s world Jacobian and $\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})\in\mathbb{R}^{6\times n_v}$ maps $\boldsymbol{v}$ to the total spatial momentum about the world origin (Section~\ref{sec:centroidal}). Because only the linear part of $\boldsymbol{\mathcal{A}}_0$ is nonzero, the linear block of $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_0$ is $-m_i\boldsymbol{g}_0$ acting at body $i$'s center of mass, giving
+\begin{equation}
+  \boldsymbol{g}(\boldsymbol{q}) = -\sum_i m_i \boldsymbol{J}_{c_i}(\boldsymbol{q})\transpose \boldsymbol{g}_0
+  = -m_{\mathrm{tot}}\,\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})\transpose \boldsymbol{g}_0 :
+\end{equation}
+generalized gravity is simply the total gravitational force $m_{\mathrm{tot}}\boldsymbol{g}_0$ pulled back through the center-of-mass Jacobian of Section~\ref{sec:com-jacobian}.
 
 \subsection{Potential and kinetic energy}
 
+The gravitational potential energy $V(\boldsymbol{q})$ and total kinetic energy $T(\boldsymbol{q},\boldsymbol{v})$ are
 \begin{align}
-  V(\boldsymbol{q})&=-\sum_im_i\,\boldsymbol{g}\transpose \boldsymbol{c}_i(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}(\boldsymbol{q}),\notag\\
-  T(\boldsymbol{q},\boldsymbol{v})&=\tfrac{1}{2}\sum_i\boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\tfrac{1}{2}\sum_kA_kv_k^2=\tfrac{1}{2}\boldsymbol{v}\transpose\bigl(\boldsymbol{M}(\boldsymbol{q})+\boldsymbol{A}\bigr)\boldsymbol{v} ,
+  V(\boldsymbol{q}) &= -\sum_i m_i\,\boldsymbol{g}_0\transpose \boldsymbol{c}_i(\boldsymbol{q})
+  = -m_{\mathrm{tot}}\,\boldsymbol{g}_0\transpose \boldsymbol{c}(\boldsymbol{q}),\notag\\
+  T(\boldsymbol{q},\boldsymbol{v}) &= \tfrac{1}{2}\sum_i \boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{V}}_i
+  + \tfrac{1}{2}\sum_k A_k v_k^2
+  = \tfrac{1}{2}\boldsymbol{v}\transpose\bigl(\boldsymbol{M}(\boldsymbol{q})+\boldsymbol{A}\bigr)\boldsymbol{v},
   \label{eq:energies}
 \end{align}
-with $\boldsymbol{c}$ the center of mass of Section~\ref{sec:com} and $\boldsymbol{\mathcal{V}}_i$ the body velocities. The masses welded to the universe
-count in $V$ (a constant) but not in $\boldsymbol{g}$. The analytical gradients $\partial V/\partial \boldsymbol{q} = \boldsymbol{g}(\boldsymbol{q})$ and $\partial T/\partial(\boldsymbol{q},\boldsymbol{v})$ are derived in Section~\ref{sec:quantity-derivatives} together with the other derivatives of this chapter.
+where $\boldsymbol{c}(\boldsymbol{q})$ is the robot's center of mass (Section~\ref{sec:com}) and $\boldsymbol{\mathcal{V}}_i$ are the body twists. Masses welded directly to the universe add a constant offset to $V(\boldsymbol{q})$ and drop out of $\boldsymbol{g}(\boldsymbol{q}) = \partial V/\partial\boldsymbol{q}$. Both energies are computed in $O(N_b)$ during a single forward kinematics/velocity pass; their analytical gradients $\partial V/\partial\boldsymbol{q} = \boldsymbol{g}(\boldsymbol{q})$ and $\partial T/\partial(\boldsymbol{q},\boldsymbol{v})$ are derived in Section~\ref{sec:quantity-derivatives}.
 
-\subsection{The Coriolis matrix}
+\subsection{The passivity-preserving Coriolis matrix}
 
-In world axes $\boldsymbol{M}=\sum_i\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$, with $\dot{\boldsymbol{\mathcal{I}}}_i=[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$ by the Lie derivatives along
-the body's own motion, and each column of $\boldsymbol{J}_i$ moving as $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$
-(equation~\eqref{eq:column-rate}). Define per body the $6\times6$ matrix
+Many matrices $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ satisfy $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}=\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})-\boldsymbol{g}(\boldsymbol{q})$, because adding any matrix $\boldsymbol{S}(\boldsymbol{q},\boldsymbol{v})$ with $\boldsymbol{S}\boldsymbol{v}=\boldsymbol{0}$ leaves the product unchanged. For energy conservation and passivity-based control, we follow the factorization of Echeandia and Wensing~\cite{echeandia2021} (also implemented in Pinocchio~\cite{carpentier2019,pinocchio}), which makes $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew-symmetric (equivalently $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$).
+
+In world axes, $\boldsymbol{M}=\sum_i\boldsymbol{J}_i\transpose\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$, where each body's world inertia evolves by the Lie derivative $\dot{\boldsymbol{\mathcal{I}}}_i=[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$ and each column of $\boldsymbol{J}_i$ evolves as $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times\boldsymbol{\mathcal{S}}_k$ (equation~\eqref{eq:column-rate}). Define for each body the $6\times 6$ Coriolis--inertia operator $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})$ by its action on a spatial velocity $\boldsymbol{y}\in\mathbb{R}^6$:
 \begin{equation}
-  \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\,\boldsymbol{y}=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{y})+\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr) ,
+  \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\,\boldsymbol{y}
+  = \tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})
+  - \boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times\boldsymbol{y})
+  + \boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr),
   \label{eq:coriolis-body}
 \end{equation}
-and
+and assemble the joint-space Coriolis matrix as
 \begin{equation}
-  \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})=\sum_i\boldsymbol{J}_i\transpose\bigl(\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\bigr) .
+  \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})
+  = \sum_i \boldsymbol{J}_i\transpose\bigl(\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{J}_i + \boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\bigr).
   \label{eq:coriolis-matrix}
 \end{equation}
 
-\begin{derivbox}{The two properties}
-\textbf{$\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$.} By the duality $[\boldsymbol{x}]_\times\transpose=-[\boldsymbol{x}]_{\times^*}$ of equation~\eqref{eq:cross-duality},
-the transpose of the first two terms of $\boldsymbol{B}$ is $\tfrac{1}{2}([\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times)$ again, and the last term,
-$\boldsymbol{y}\mapsto \boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$, is skew: $\boldsymbol{z}\transpose(\boldsymbol{y}\times^*\boldsymbol{f})=-\boldsymbol{y}\transpose(\boldsymbol{z}\times^*\boldsymbol{f})$. So $\boldsymbol{B}+\boldsymbol{B}\transpose=[\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times=\dot{\boldsymbol{\mathcal{I}}}$.
+\begin{derivbox}{Why $\boldsymbol{C}\boldsymbol{v}$ matches RNEA and $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric}
+\textbf{Identity 1: $\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$.} By the spatial cross-product duality $[\boldsymbol{x}]_\times\transpose = -[\boldsymbol{x}]_{\times^*}$ (equation~\eqref{eq:cross-duality}), the transpose of the first two terms of $\boldsymbol{B}$ equals $\tfrac{1}{2}([\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times)$ again, while the third term $\boldsymbol{y}\mapsto\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ is skew-symmetric because $\boldsymbol{z}\transpose(\boldsymbol{y}\times^*\boldsymbol{f})=-\boldsymbol{y}\transpose(\boldsymbol{z}\times^*\boldsymbol{f})$. Summing $\boldsymbol{B}$ and $\boldsymbol{B}\transpose$ cancels the skew term and leaves
+\begin{equation*}
+  \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}}) + \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\transpose
+  = [\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}} - \boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times
+  = \dot{\boldsymbol{\mathcal{I}}}.
+\end{equation*}
 
-\textbf{$\boldsymbol{C}\boldsymbol{v}$ is the Coriolis term and $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew.} With $\boldsymbol{J}_i\boldsymbol{v}=\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)$ (the
-first two terms cancel), so $\boldsymbol{C}\boldsymbol{v}=\sum_i\boldsymbol{J}_i\transpose\bigl(\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\boldsymbol{v}\bigr)$, which is RNEA at $\boldsymbol{a}=0$ without
-gravity. And $\dot{\boldsymbol{M}}=\sum_i\bigl(\dot{\boldsymbol{J}}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i+\boldsymbol{J}_i\transpose\dot{\boldsymbol{\mathcal{I}}}_i\boldsymbol{J}_i+\boldsymbol{J}_i\transpose \boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\bigr)$, so
-$\dot{\boldsymbol{M}}-\boldsymbol{C}-\boldsymbol{C}\transpose=\sum_i\boldsymbol{J}_i\transpose(\dot{\boldsymbol{\mathcal{I}}}_i-\boldsymbol{B}_i-\boldsymbol{B}_i\transpose)\boldsymbol{J}_i=0$: $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$, which is the skew
-property.
+\textbf{Identity 2: $\boldsymbol{C}\boldsymbol{v}$ is the Coriolis/centrifugal torque.} Substituting $\boldsymbol{J}_i\boldsymbol{v}=\boldsymbol{\mathcal{V}}_i$ into equation~\eqref{eq:coriolis-body} cancels the first two terms ($\boldsymbol{\mathcal{V}}_i\times\boldsymbol{\mathcal{V}}_i=\boldsymbol{0}$), leaving $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{V}}_i = \boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)$. Therefore
+$\boldsymbol{C}\boldsymbol{v}=\sum_i\boldsymbol{J}_i\transpose\bigl(\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\boldsymbol{v}\bigr)$,
+which is RNEA at $\boldsymbol{a}=\boldsymbol{0}$ without gravity, damping, friction, or external forces.
+
+\textbf{Identity 3: $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ is skew-symmetric.} Differentiating $\boldsymbol{M}=\sum_i\boldsymbol{J}_i\transpose\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$ gives
+$\dot{\boldsymbol{M}}=\sum_i(\dot{\boldsymbol{J}}_i\transpose\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i+\boldsymbol{J}_i\transpose\dot{\boldsymbol{\mathcal{I}}}_i\boldsymbol{J}_i+\boldsymbol{J}_i\transpose\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i)$.
+Subtracting $\boldsymbol{C}+\boldsymbol{C}\transpose$ cancels the $\dot{\boldsymbol{J}}_i$ terms and leaves
+$\dot{\boldsymbol{M}}-\boldsymbol{C}-\boldsymbol{C}\transpose = \sum_i\boldsymbol{J}_i\transpose(\dot{\boldsymbol{\mathcal{I}}}_i-\boldsymbol{B}_i-\boldsymbol{B}_i\transpose)\boldsymbol{J}_i=\boldsymbol{0}$.
+Hence $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$, so $(\dot{\boldsymbol{M}}-2\boldsymbol{C})\transpose = -(\dot{\boldsymbol{M}}-2\boldsymbol{C})$.
 \end{derivbox}
 
-The armature does not enter $\boldsymbol{C}$ (it is constant), nor do damping and friction (they are not velocity products), so
-$\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ equals $\boldsymbol{h}$ only on a model without them.
+Armature $\boldsymbol{A}$ is constant so it does not enter $\boldsymbol{C}$, and damping and friction are not quadratic in $\boldsymbol{v}$; therefore $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})=\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ holds when damping, friction, and external wrenches are zero.
 
-\paragraph{Without the matrix.} $\boldsymbol{C}\boldsymbol{x}$ for a vector $\boldsymbol{x}$ is RNEA with two velocity fields: the bodies move with $\boldsymbol{\mathcal{V}}_i$ of
-$\boldsymbol{v}$, and carry $\boldsymbol{\mathcal{Y}}_i$ of $\boldsymbol{x}$,
+\subsection{Matrix-free products and the dense Coriolis matrix}
+
+Control laws (such as passivity-based tracking $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}_r$) and analytical derivatives frequently need only the action $\boldsymbol{C}\boldsymbol{x}$ or $\boldsymbol{C}\transpose\boldsymbol{x}$ on a vector $\boldsymbol{x}\in\mathbb{R}^{n_v}$, which can be evaluated in $O(N_b)$ without forming $\boldsymbol{C}$.
+
+\paragraph{Matrix-free $\boldsymbol{C}\boldsymbol{x}$ in $O(N_b)$.}
+Applying equation~\eqref{eq:coriolis-matrix} to $\boldsymbol{x}$ in local body frames yields an RNEA-like two-pass recursion carrying two velocity fields: the actual twists $\boldsymbol{\mathcal{V}}_i$ from $\boldsymbol{v}$, and the auxiliary twists $\boldsymbol{\mathcal{Y}}_i$ from $\boldsymbol{x}$,
 \begin{align}
-  \boldsymbol{\mathcal{Y}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{Y}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i , & \boldsymbol{\mathcal{A}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i) ,\notag\\
-  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{{}^c\boldsymbol{T}_i}\transpose \boldsymbol{\mathcal{F}}_c , & (\boldsymbol{C}\boldsymbol{x})_k&=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)} ,
+  \boldsymbol{\mathcal{Y}}_i &= \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{Y}}_{\pi(i)}+\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i,
+  & \boldsymbol{\mathcal{A}}_i &= \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i),\notag\\
+  \boldsymbol{\mathcal{F}}_i &= \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_{c\in\mathrm{children}(i)}(\Ad{{}^{c}\!\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_c,
+  & (\boldsymbol{C}\boldsymbol{x})_k &= \boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)}.
   \label{eq:coriolis-matvec}
 \end{align}
-which is equation~\eqref{eq:coriolis-matrix} applied to $\boldsymbol{x}$ in the bodies' frames. $\boldsymbol{C}\transpose \boldsymbol{x}$ collects the coefficient
-of each $\boldsymbol{y}_l$ in $\boldsymbol{x}\transpose \boldsymbol{C}\boldsymbol{y}$ for $\boldsymbol{y}=\boldsymbol{x}$ in one more such pass. Both are $O(N_b)$, and so are their derivatives
-(Section~\ref{sec:quantity-derivatives}).
 
-\paragraph{The dense matrix.} In world axes, with the composites $\boldsymbol{\mathcal{I}}^c_b=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{\mathcal{I}}_i$ and
-$\boldsymbol{B}^c_b=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{B}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$,
+\paragraph{Matrix-free $\boldsymbol{C}\transpose\boldsymbol{x}$ in $O(N_b)$.}
+Forming the inner product $\boldsymbol{x}\transpose(\boldsymbol{C}\boldsymbol{y})$ with $\boldsymbol{\mathcal{X}}_i=\boldsymbol{J}_i\boldsymbol{x}$ gives
 \begin{equation}
-  \boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr),\qquad
-  \boldsymbol{C}_{kj}=\dot{\boldsymbol{\mathcal{S}}}_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)+\boldsymbol{\mathcal{S}}_j\transpose\bigl(\boldsymbol{B}^{c\mathsf T}_{b(k)}\boldsymbol{\mathcal{S}}_k\bigr)
-  \label{eq:coriolis-entries}
+  \boldsymbol{x}\transpose \boldsymbol{C}\boldsymbol{y}
+  = \sum_i \Bigl(\boldsymbol{\mathcal{X}}_i\transpose \boldsymbol{B}_i \boldsymbol{\mathcal{Y}}_i + \boldsymbol{\mathcal{X}}_i\transpose \boldsymbol{\mathcal{I}}_i (\dot{\boldsymbol{J}}_i\boldsymbol{y})\Bigr)
+  = \sum_i \Bigl((\boldsymbol{B}_i\transpose\boldsymbol{\mathcal{X}}_i)\transpose \boldsymbol{\mathcal{Y}}_i + (\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{X}}_i)\transpose (\dot{\boldsymbol{J}}_i\boldsymbol{y})\Bigr).
 \end{equation}
-for every $j$ at or above $k$: one backward pass, and one pair of dot products per structurally nonzero entry, like
-CRBA's equation~\eqref{eq:crba-offdiagonal}.
+Accumulating $\boldsymbol{\mathcal{F}}_i=\boldsymbol{B}_i\transpose\boldsymbol{\mathcal{X}}_i$ and $\boldsymbol{\mathcal{G}}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{X}}_i$ from leaves to root, the dual of $\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{y}_i)$ in $\dot{\boldsymbol{J}}_i\boldsymbol{y}$ is $(\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{y}_i))\transpose\boldsymbol{\mathcal{G}}_i = -(\boldsymbol{\mathcal{S}}_i\boldsymbol{y}_i)\transpose(\boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{G}}_i)$ by cross-product duality. Reading off the coefficient of $\boldsymbol{y}_i$ therefore gives $(\boldsymbol{C}\transpose\boldsymbol{x})_i = \boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{F}}_i - \boldsymbol{\mathcal{V}}_i\times^*\boldsymbol{\mathcal{G}}_i)$ in a single $O(N_b)$ backward pass.
 
+\paragraph{The dense matrix $\boldsymbol{C}$ in world axes.}
+When the full $n_v\times n_v$ matrix is needed, work in world axes with the composite inertias $\boldsymbol{\mathcal{I}}_b^c=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{\mathcal{I}}_i^W$ and composite Coriolis operators $\boldsymbol{B}_b^c=\sum_{i\in\operatorname{sub}(b)}\boldsymbol{B}_i^W$. Since $\boldsymbol{C}$ shares the exact ancestor--descendant sparsity pattern of $\boldsymbol{M}$ (Figure~\ref{fig:crba-sparsity}), for every coordinate $j$ at or above $k$ ($j\preceq k$):
+\begin{align}
+  \boldsymbol{C}_{jk} &= (\boldsymbol{\mathcal{S}}_j^W)\transpose\bigl(\boldsymbol{\mathcal{I}}_{b(k)}^c\dot{\boldsymbol{\mathcal{S}}}_k^W + \boldsymbol{B}_{b(k)}^c\boldsymbol{\mathcal{S}}_k^W\bigr),\notag\\
+  \boldsymbol{C}_{kj} &= (\dot{\boldsymbol{\mathcal{S}}}_j^W)\transpose\bigl(\boldsymbol{\mathcal{I}}_{b(k)}^c\boldsymbol{\mathcal{S}}_k^W\bigr)
+  + (\boldsymbol{\mathcal{S}}_j^W)\transpose\bigl((\boldsymbol{B}_{b(k)}^c)\transpose\boldsymbol{\mathcal{S}}_k^W\bigr).
+  \label{eq:coriolis-entries}
+\end{align}
+Notice that $\boldsymbol{C}$ is \emph{not} symmetric, so both $\boldsymbol{C}_{jk}$ and $\boldsymbol{C}_{kj}$ are evaluated in the ancestor walk (skipping the duplicate write when $j=k$). The cost is $O(N_b \bar{d})$, matching world-frame CRBA.
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Quantity} & \textbf{Definition} & \textbf{Cost} & \textbf{Includes $\boldsymbol{A},\boldsymbol{D},\boldsymbol{F}$?}\\
+    \midrule
+    Nonlinear effects $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$ & $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ & $O(N_b)$ & $\boldsymbol{D},\boldsymbol{F}$ (and $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}$)\\
+    Generalized gravity $\boldsymbol{g}(\boldsymbol{q})$ & $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{0},\boldsymbol{0})$ & $O(N_b)$ & None\\
+    Potential / kinetic energy $V, T$ & $-m_{\mathrm{tot}}\boldsymbol{g}_0\transpose\boldsymbol{c}$, $\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$ & $O(N_b)$ & $\boldsymbol{A}$ in $T$ only\\
+    Coriolis products $\boldsymbol{C}\boldsymbol{x}$, $\boldsymbol{C}\transpose\boldsymbol{x}$ & Two-pass local recursions & $O(N_b)$ & None\\
+    Dense Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ & World-frame composites $\boldsymbol{\mathcal{I}}_i^c, \boldsymbol{B}_i^c$ & $O(N_b\bar{d})$ & None\\
+    \bottomrule
+  \end{tabular}
+  \caption{Summary of the bias, energy, and Coriolis quantities in Section~\ref{sec:nonlinear-effects}, where $\bar{d}$ is the mean ancestor depth.}
+  \label{tab:nonlinear-summary}
+\end{table}
+
+\clearpage
 \subsection{Coriolis pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free Coriolis product $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ in $O(N_b)$}]
@@ -118,10 +160,10 @@ for $i = N_b, \dots, 1$:                                # backward pass
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free transpose Coriolis product $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose \boldsymbol{x}$ in $O(N_b)$}]
 set $\boldsymbol{\mathcal{V}}_0 = \boldsymbol{\mathcal{X}}_0 = \boldsymbol{0}$
-for $i = 1, \dots, N_b$:
+for $i = 1, \dots, N_b$:                                # forward pass
     $\boldsymbol{\mathcal{V}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{V}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$,   $\boldsymbol{\mathcal{X}}_i \leftarrow \Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{X}}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \boldsymbol{x}_i$
     $\boldsymbol{\mathcal{F}}_i \leftarrow \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\transpose \boldsymbol{\mathcal{X}}_i$,   $\boldsymbol{\mathcal{G}}_i \leftarrow \boldsymbol{\mathcal{I}}_i \boldsymbol{\mathcal{X}}_i$
-for $i = N_b, \dots, 1$:
+for $i = N_b, \dots, 1$:                                # backward pass
     $\boldsymbol{y}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{F}}_i - \boldsymbol{\mathcal{V}}_i \times^* \boldsymbol{\mathcal{G}}_i\bigr)$
     if $\pi(i) > 0$:
         $\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{F}}_i$,   $\boldsymbol{\mathcal{G}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{\mathcal{G}}_i$
@@ -130,9 +172,9 @@ for $i = N_b, \dots, 1$:
 \begin{lstlisting}[style=pseudocode,caption={World-frame dense Coriolis matrix $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})$ in $O(N_b \bar{d})$}]
 # Pass 1 (root to leaves): world poses, twists, world columns $\boldsymbol{\mathcal{S}}_k^W$, and $\dot{\boldsymbol{\mathcal{S}}}_k^W$
 for $i = 1, \dots, N_b$:
-    compute ${}^{i}\!\boldsymbol{T}_W$, $\boldsymbol{\mathcal{V}}_i^W$, world inertia $\boldsymbol{\mathcal{I}}_i^W$, and $\boldsymbol{B}_i^W = \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i^W, \boldsymbol{\mathcal{I}}_i^W)$
+    compute ${}^{W}\!\boldsymbol{T}_i$, $\boldsymbol{\mathcal{V}}_i^W$, world inertia $\boldsymbol{\mathcal{I}}_i^W$, and $\boldsymbol{B}_i^W = \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i^W, \boldsymbol{\mathcal{I}}_i^W)$
     for each coordinate $k$ of body $i$:
-        $\boldsymbol{\mathcal{S}}_k^W \leftarrow (\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\, {}^{i}\!\boldsymbol{\mathcal{S}}_k$,   $\dot{\boldsymbol{\mathcal{S}}}_k^W \leftarrow \boldsymbol{\mathcal{V}}_i^W \times \boldsymbol{\mathcal{S}}_k^W$
+        $\boldsymbol{\mathcal{S}}_k^W \leftarrow \Ad{{}^{W}\!\boldsymbol{T}_i}\, {}^{i}\!\boldsymbol{\mathcal{S}}_k$,   $\dot{\boldsymbol{\mathcal{S}}}_k^W \leftarrow \boldsymbol{\mathcal{V}}_i^W \times \boldsymbol{\mathcal{S}}_k^W$
     $\boldsymbol{\mathcal{I}}_i^c \leftarrow \boldsymbol{\mathcal{I}}_i^W$,   $\boldsymbol{B}_i^c \leftarrow \boldsymbol{B}_i^W$
 
 # Pass 2 (leaves to root): composite $\boldsymbol{\mathcal{I}}_i^c, \boldsymbol{B}_i^c$ and ancestor-pair dot products
@@ -144,25 +186,26 @@ for $i = N_b, \dots, 1$:
         $\boldsymbol{\mathcal{F}}_k^{(1)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \dot{\boldsymbol{\mathcal{S}}}_k^W + \boldsymbol{B}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(2)} \leftarrow \boldsymbol{\mathcal{I}}_i^c \boldsymbol{\mathcal{S}}_k^W$,   $\boldsymbol{\mathcal{F}}_k^{(3)} \leftarrow (\boldsymbol{B}_i^c)\transpose \boldsymbol{\mathcal{S}}_k^W$
         for each ancestor-or-self coordinate $j \in \operatorname{anc}(k)$:
             $C_{jk} \leftarrow (\boldsymbol{\mathcal{S}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(1)}$
-            $C_{kj} \leftarrow (\dot{\boldsymbol{\mathcal{S}}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(2)} + (\boldsymbol{\mathcal{S}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(3)}$
+            if $j \neq k$:
+                $C_{kj} \leftarrow (\dot{\boldsymbol{\mathcal{S}}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(2)} + (\boldsymbol{\mathcal{S}}_j^W)\transpose \boldsymbol{\mathcal{F}}_k^{(3)}$
 \end{lstlisting}
 
-\begin{workedexample}{gravity, energy and $\boldsymbol{C}$ of the planar arm}
-At $\boldsymbol{q}=(0,\pi/2)$ the centers are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, and $\boldsymbol{g}=(0,-9.81,0)$, so
-$V=9.81\,(0+\tfrac{1}{2})=4.905$. Its gradient: $y_1=\tfrac{1}{2}\sin q_1$ and $y_2=\sin q_1+\tfrac{1}{2}\sin(q_1+q_2)$, so
-$\partial(y_1+y_2)/\partial \boldsymbol{q}=(\tfrac{3}{2},0)$ and $\boldsymbol{g}(\boldsymbol{q})=(14.715,\,0)$: joint~1 holds both links, with lever arms
-$\tfrac{1}{2}$ and $1$, and link~2 is vertical. \checkmark
+\begin{workedexample}{gravity, energy, and $\boldsymbol{C}$ of the planar arm}
+At $\boldsymbol{q}=(0,\pi/2)$ the link centers of mass are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, and $\boldsymbol{g}_0=(0,-9.81,0)$, so
+$V(\boldsymbol{q})=9.81\,(0+\tfrac{1}{2})=4.905$. Its gradient: $y_1=\tfrac{1}{2}\sin q_1$ and $y_2=\sin q_1+\tfrac{1}{2}\sin(q_1+q_2)$, so
+$\partial(y_1+y_2)/\partial \boldsymbol{q}=(\tfrac{3}{2},0)$ and $\boldsymbol{g}(\boldsymbol{q})=(14.715,\,0)$: joint~1 holds both links with lever arms
+$\tfrac{1}{2}$ and $1$, while link~2 hangs vertically. \checkmark
 
 With $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$ (Section~\ref{sec:crba}) and $\boldsymbol{v}=(1,0)$,
-$T=\tfrac{1}{2}M_{11}=\tfrac{5}{6}$ and $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}=(\tfrac{5}{3},\tfrac{1}{3})$. Since $M_{11}=\tfrac{5}{3}+\cos q_2$ near
-here, $\partial T/\partial \boldsymbol{q}=(0,-\tfrac{1}{2})$.
+$T=\tfrac{1}{2}M_{11}=\tfrac{5}{6}$ and $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}=(\tfrac{5}{3},\tfrac{1}{3})$. Since $M_{11}(q_2)=\tfrac{5}{3}+\cos q_2$ and $M_{12}(q_2)=\tfrac{1}{3}+\tfrac{1}{2}\cos q_2$, we have
+$\partial T/\partial \boldsymbol{q}=(0,-\tfrac{1}{2})$ at $q_2=\pi/2$.
 
-The arm's $\boldsymbol{C}$ is the familiar one with $\eta=mlc\sin q_2=\tfrac{1}{2}$:
+With $\eta=mlc\sin q_2=\tfrac{1}{2}$, the passivity-preserving Coriolis matrix is
 \begin{equation}
-  \boldsymbol{C}=\begin{bmatrix}-\eta\dot{q}_2&-\eta(\dot{q}_1+\dot{q}_2)\\\eta\dot{q}_1&0\end{bmatrix},
-  \qquad \boldsymbol{C}\bigl|_{v=(1,0)}=\begin{bmatrix}0&-\tfrac{1}{2}\\\tfrac{1}{2}&0\end{bmatrix}.
+  \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})=\begin{bmatrix}-\eta\dot{q}_2&-\eta(\dot{q}_1+\dot{q}_2)\\\eta\dot{q}_1&0\end{bmatrix},
+  \qquad \boldsymbol{C}\bigl|_{\boldsymbol{v}=(1,0)}=\begin{bmatrix}0&-\tfrac{1}{2}\\\tfrac{1}{2}&0\end{bmatrix}.
 \end{equation}
 At $\boldsymbol{v}=(1,0)$, $\boldsymbol{C}\boldsymbol{v}=(0,\tfrac{1}{2})$ gives the centrifugal torque exerted on joint~2 by the rotation of link~1. Moreover,
-$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&-\tfrac{1}{2}\sin q_2\,\dot{q}_2\\-\tfrac{1}{2}\sin q_2\,\dot{q}_2&0\end{smallmatrix}\bigr]=0$ at this state, so $\boldsymbol{C}$ itself is
+$\dot{\boldsymbol{M}}=\bigl[\begin{smallmatrix}-\sin q_2\,\dot{q}_2&-\tfrac{1}{2}\sin q_2\,\dot{q}_2\\-\tfrac{1}{2}\sin q_2\,\dot{q}_2&0\end{smallmatrix}\bigr]=\boldsymbol{0}$ at $\dot{q}_2=0$, so $\boldsymbol{C}$ itself is
 skew-symmetric, consistent with $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ being skew-symmetric. \checkmark
 \end{workedexample}

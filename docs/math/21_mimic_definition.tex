@@ -17,7 +17,7 @@ joint with a smaller body index; a chain of mimics is resolved when the model is
 
 \subsection{Definition and conventions}
 
-A mimic joint $m$ follows a source joint $s$ through
+A mimic joint $m$ (as specified by the URDF \texttt{<mimic>} element~\cite{urdfspec} and supported in Pinocchio~\cite{pinocchio}) follows a source joint $s$ through
 \begin{equation}
   q_m=\kappa\,q_s+\beta,\qquad \dot{q}_m=\kappa\,\dot{q}_s,\qquad \ddot{q}_m=\kappa\,\ddot{q}_s .
   \label{eq:guide-mimic-def}
@@ -95,7 +95,7 @@ for $i = 1, \dots, N_b$:
         $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}}) \leftarrow (\boldsymbol{q}_i, \boldsymbol{v}_i, \boldsymbol{a}_i)$
     compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$, ${}^{i}\!\boldsymbol{\mathcal{V}}_i$, ${}^{i}\!\boldsymbol{\mathcal{C}}_i$, ${}^{i}\!\boldsymbol{\mathcal{A}}_i$, and ${}^{i}\!\boldsymbol{\mathcal{F}}_i$ using $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}})$
 
-# RNEA backward pass + deferred mimic torque folding (eq.~\eqref{eq:guide-mimic-rnea})
+# RNEA backward pass + deferred mimic torque folding
 for $i = N_b, \dots, 1$:
     if body $i$ is independent:  $\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
     if $\pi(i) > 0$:             ${}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$

@@ -24,7 +24,7 @@ the range of $\boldsymbol{G}$.
 The solution $(\boldsymbol{a},\boldsymbol{\lambda})$ of the constrained dynamics is the zero of
 \begin{equation}
   \boldsymbol{R}_1(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau};\boldsymbol{a},\boldsymbol{\lambda})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})-\boldsymbol{\tau} ,\qquad
-  \boldsymbol{R}_2(\boldsymbol{q},\boldsymbol{v};\boldsymbol{a})=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\mathcal{C}}(\boldsymbol{q},\boldsymbol{v}) ,
+  \boldsymbol{R}_2(\boldsymbol{q},\boldsymbol{v};\boldsymbol{a})=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v}) ,
   \label{eq:constraint-residuals}
 \end{equation}
 with $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})=\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ the inverse dynamics with contacts and
@@ -74,11 +74,11 @@ At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
   Baumgarte term below.
 \end{itemize}
 
-\paragraph{The Baumgarte term.} Write $\boldsymbol{\mathcal{C}}_c=\boldsymbol{Q}_c\boldsymbol{P}_c\boldsymbol{g}_c$ with $\boldsymbol{g}_c=\boldsymbol{K}_d\boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\boldsymbol{e}_c$ in the frame
+\paragraph{The Baumgarte term.} Write $\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\boldsymbol{P}_c\boldsymbol{g}_c$ with $\boldsymbol{g}_c=\boldsymbol{K}_d\boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\boldsymbol{e}_c$ in the frame
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
 (equation~\eqref{eq:pose-tangent}), $\boldsymbol{\omega}_t$ its angular part and $\boldsymbol{v}_t$ its linear part. Then
 \begin{equation}
-  \delta\boldsymbol{\mathcal{C}}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr) ,\qquad
+  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr) ,\qquad
   \theta_c=\begin{cases}
     0 & \text{Local},\\
     \boldsymbol{\omega}_t\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{LocalWorldAligned, both parts},\\

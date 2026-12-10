@@ -133,7 +133,7 @@ joints.
 \label{sec:jacobian-world-derivation}
 
 Using the local--world coordinate dictionary of Section~\ref{sec:local-world-dictionary}, the same
-Jacobian can be expressed in three reference conventions. Let ${}^{W}\!\boldsymbol{T}_j = ({}^{W}\!\boldsymbol{R}_j, {}^{W}\!\boldsymbol{o}_j)$
+Jacobian can be expressed in three reference conventions~\cite{traversaro2016,carpentier2019,pinocchio}. Let ${}^{W}\!\boldsymbol{T}_j = ({}^{W}\!\boldsymbol{R}_j, {}^{W}\!\boldsymbol{o}_j)$
 be the world pose of joint body $j$ and ${}^{W}\!\boldsymbol{T}_T = ({}^{W}\!\boldsymbol{R}_T, {}^{W}\!\boldsymbol{o}_T)$
 be the world pose of target $T$. First rotate joint $j$'s motion-subspace column
 ${}^{j}\!\boldsymbol{\mathcal{S}}_{jk} = ({}^{j}\!\boldsymbol{\omega}_j, {}^{j}\!\boldsymbol{\nu}_j)$
@@ -283,7 +283,7 @@ example.
 \paragraph{Derivation.} Let $\boldsymbol{\mathcal{S}}=(\boldsymbol{\omega},\boldsymbol{v}_0)$ be the world-axes, world-origin column of a
 joint coordinate of body $j$ (equation~\eqref{eq:world-jacobian-column}). Moving that coordinate with unit rate moves every point $\boldsymbol{x}$ of
 the subtree of $j$ with velocity $\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}$, and nothing else. Summing over the
-bodies of the subtree with the weights $m_i/M$ (Section~\ref{sec:com}),
+bodies of the subtree with the weights $m_i/M$ (Section~\ref{sec:com}) gives the subtree-moment formula~\cite{orin2013,carpentier2019}
 \begin{equation}
   \boldsymbol{J}_{\mathrm{com},k}=\frac{1}{M}\sum_{i\in\mathrm{sub}(j)}m_i\bigl(\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}_i\bigr)
   =\frac{1}{M}\bigl(m_j\,\boldsymbol{v}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr),
