@@ -19,7 +19,7 @@ Dense: the closed-form $\boldsymbol{K}^{-1}$ applied to the dense residual deriv
 the range of $\boldsymbol{G}$.
 \end{ataglance}
 
-\subsection{The implicit function theorem}
+\subsection{Implicit-function setup}
 
 The solution $(\boldsymbol{a},\boldsymbol{\lambda})$ of the constrained dynamics is the zero of
 \begin{equation}
@@ -63,7 +63,9 @@ on $(\boldsymbol{a},\boldsymbol{\lambda})$ ($\boldsymbol{R}_1$ through the body 
 evaluated at the solution itself. The derivatives correspond to the converged solution; if a solve stops at the
 refinement limit, they are evaluated at the final iterate, as reflected by the reported residual.
 
-\subsection{The residuals' tangents}
+\subsection{Forward-mode constrained ABA-JVP}
+
+\subsubsection{The residuals' tangents}
 
 At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
 \begin{itemize}
@@ -104,7 +106,7 @@ $\delta \boldsymbol{e}=-[\boldsymbol{\omega}_t]_\times \boldsymbol{R}\transpose(
 by its right Jacobian's inverse, $\delta \boldsymbol{e}=\boldsymbol{J}_r^{-1}(\boldsymbol{e})t_f$ (Section~\ref{sec:manifolds}).
 \end{derivbox}
 
-\subsection{Solving with $\boldsymbol{K}$}
+\subsubsection{Solving with $\boldsymbol{K}$}
 
 Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $\boldsymbol{M}\boldsymbol{x}-\boldsymbol{J}_c\transpose \boldsymbol{y}=\boldsymbol{\mathcal{B}}_1$, $\boldsymbol{J}_c\boldsymbol{x}=\boldsymbol{\mathcal{B}}_2$, with
 $\boldsymbol{\mathcal{B}}_1=\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1$ in place of $\boldsymbol{\tau}-\boldsymbol{h}$ and $\boldsymbol{\mathcal{B}}_2=-\delta \boldsymbol{R}_2$ in place of the offsets. Both solvers solve it as
@@ -128,40 +130,37 @@ error contracts by $(\boldsymbol{I}+k\boldsymbol{G})^{-1}$ as in the primal, and
 \end{equation}
 with $\boldsymbol{G}$ factored once for every right-hand side, as in the direct solver.
 
-\subsection{Cotangents}
+\subsection{Reverse-mode constrained ABA-VJP}
 
-Let $\bar{\boldsymbol{a}}$ and $\bar{\boldsymbol{\lambda}}$ be the cotangents on the outputs $(\boldsymbol{a},\boldsymbol{\lambda})$.
-Just as ABA-VJP (Section~\ref{sec:aba-vjp}) avoided inverting $\boldsymbol{M}$ by introducing the adjoint vector $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$,
-here we eliminate $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ from the pairing $\bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}$
-by introducing an adjoint vector $\boldsymbol{w}=(\boldsymbol{w}_1,\boldsymbol{w}_2)$ that solves the transposed saddle-point system
-$\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$.
+Let $\bar{\boldsymbol{a}}\in\mathbb{R}^{n_v}$ and $\bar{\boldsymbol{\lambda}}\in\mathbb{R}^{n_c}$ be the incoming cotangents on the outputs $(\boldsymbol{a},\boldsymbol{\lambda})$. Just as ABA-VJP (Section~\ref{sec:aba-vjp}) eliminated $\delta\boldsymbol{a}$ via $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$, here we introduce an adjoint vector $\boldsymbol{w}=(\boldsymbol{w}_1,\boldsymbol{w}_2)$ solving the transposed saddle-point system $\boldsymbol{K}\transpose\boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$. Although $\boldsymbol{K}$ is non-symmetric, a sign change on the multiplier block reduces the transpose solve to the original forward system:
 
-\begin{derivbox}{Cotangent equations}
-\textbf{Step 1: substitute the adjoint vector.} Since $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})=\boldsymbol{K}\transpose\boldsymbol{w}$, moving $\boldsymbol{K}\transpose$ onto $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ and substituting equation~\eqref{eq:constraint-tangent} eliminates $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ completely:
-\begin{equation*}
-  \bar{\boldsymbol{a}}\transpose\delta \boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}
-  =\boldsymbol{w}\transpose \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
-  =\boldsymbol{w}_1\transpose\delta\boldsymbol{\tau}-\boldsymbol{w}_1\transpose\delta \boldsymbol{R}_1-\boldsymbol{w}_2\transpose\delta \boldsymbol{R}_2 .
-\end{equation*}
-
-\textbf{Step 2.} Read off the cotangents: $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and
-\begin{equation}
-  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_1+\frac{\partial \boldsymbol{R}_2}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose
-  \boldsymbol{w}_2\Bigr) .
-  \label{eq:constraint-cotangent}
-\end{equation}
-
-\textbf{Step 3: $\boldsymbol{K}\transpose$ is $\boldsymbol{K}$ with signs flipped.}
-$\boldsymbol{K}\transpose=\left[\begin{smallmatrix}\boldsymbol{M}&\boldsymbol{J}_c\transpose\\-\boldsymbol{J}_c&0\end{smallmatrix}\right]$, so $\boldsymbol{K}\transpose(\boldsymbol{w}_1,\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+
-\boldsymbol{J}_c\transpose \boldsymbol{w}_2,-\boldsymbol{J}_c\boldsymbol{w}_1)$, while $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose \boldsymbol{w}_2,\boldsymbol{J}_c\boldsymbol{w}_1)$. Hence
+\begin{proposition}[Reuse of the forward contact solver]
+\label{prop:saddle}
+If $\boldsymbol{J}_c$ has full row rank, the transposed KKT system $\boldsymbol{K}\transpose(\boldsymbol{w}_1,\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$ is equivalent to
 \begin{equation}
   \boldsymbol{K}\transpose\begin{bmatrix}\boldsymbol{w}_1\\\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\\bar{\boldsymbol{\lambda}}\end{bmatrix}
   \iff
-  \boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix} ,
+  \boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix},
   \label{eq:constraint-k-transpose}
 \end{equation}
-the tangent's solve with $\boldsymbol{\mathcal{B}}_1=\bar{\boldsymbol{a}}$ and $\boldsymbol{\mathcal{B}}_2=-\bar{\boldsymbol{\lambda}}$, on the same factors.
-\end{derivbox}
+and the input cotangents are $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and
+\begin{equation}
+  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})
+  = -\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_1
+  + \frac{\partial \boldsymbol{R}_2}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_2\Bigr).
+  \label{eq:constraint-cotangent}
+\end{equation}
+Hence~\eqref{eq:constraint-k-transpose} is solved directly with the cached factors of the forward contact solver---either direct Cholesky on the Delassus matrix $\boldsymbol{G}_f$ or proximal recursive ABA~\cite{carpentier2021}---and converges to the exact gradient for any proximal parameter $\mu>0$.
+\end{proposition}
+\begin{proof}
+Since $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})=\boldsymbol{K}\transpose\boldsymbol{w}$, moving $\boldsymbol{K}\transpose$ onto $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ and substituting equation~\eqref{eq:constraint-tangent} eliminates $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$:
+\begin{equation*}
+  \bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a} + \bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}
+  = \boldsymbol{w}\transpose\boldsymbol{K}\begin{bmatrix}\delta\boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
+  = \boldsymbol{w}_1\transpose\delta\boldsymbol{\tau} - \boldsymbol{w}_1\transpose\delta\boldsymbol{R}_1 - \boldsymbol{w}_2\transpose\delta\boldsymbol{R}_2,
+\end{equation*}
+which immediately yields $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and equation~\eqref{eq:constraint-cotangent}. Because $\boldsymbol{K}\transpose=\bigl[\begin{smallmatrix}\boldsymbol{M}&\boldsymbol{J}_c\transpose\\-\boldsymbol{J}_c&\boldsymbol{0}\end{smallmatrix}\bigr]$, we have $\boldsymbol{K}\transpose(\boldsymbol{w}_1,\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose\boldsymbol{w}_2,\,-\boldsymbol{J}_c\boldsymbol{w}_1)$ whereas $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose\boldsymbol{w}_2,\,\boldsymbol{J}_c\boldsymbol{w}_1)$, establishing~\eqref{eq:constraint-k-transpose}.
+\end{proof}
 
 The two products of equation~\eqref{eq:constraint-cotangent} are reverse passes that exist already:
 $\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ at $(\boldsymbol{a},\boldsymbol{\lambda})$, including the
@@ -176,8 +175,8 @@ and project it, $\bar{\boldsymbol{g}}\to \boldsymbol{P}_c\bar{\boldsymbol{g}}$. 
   so the pose cotangent gains $(s\times \boldsymbol{e},\ s)$;
 \item $\boldsymbol{K}_p$, wrench: the pose cotangent gains $\boldsymbol{J}_r^{-\mathsf T}(\boldsymbol{e})\,\boldsymbol{K}_p\bar{\boldsymbol{g}}$;
 \item the turn: by $m\transpose(t\times \boldsymbol{x})=t\transpose(\boldsymbol{x}\times^*m)$, the pose cotangent gains $(\boldsymbol{P}_c\boldsymbol{g}_c)\times^*\bar{\boldsymbol{g}}$ for World and
-  its torque $\boldsymbol{\mathcal{C}}_{\mathrm{ang}}\times\bar{\boldsymbol{g}}_{\mathrm{ang}}+\boldsymbol{\mathcal{C}}_{\mathrm{lin}}\times\bar{\boldsymbol{g}}_{\mathrm{lin}}$ for
-  LocalWorldAligned, with $\boldsymbol{\mathcal{C}}=\boldsymbol{P}_c\boldsymbol{g}_c$.
+  its torque $\boldsymbol{\gamma}_{\mathrm{ang}}\times\bar{\boldsymbol{g}}_{\mathrm{ang}}+\boldsymbol{\gamma}_{\mathrm{lin}}\times\bar{\boldsymbol{g}}_{\mathrm{lin}}$ for
+  LocalWorldAligned, with $\boldsymbol{\gamma}=\boldsymbol{P}_c\boldsymbol{g}_c$.
 \end{itemize}
 The pose cotangents reach $\bar{\boldsymbol{q}}$ through the reduction~\eqref{eq:pose-cotangent}, with the contact accelerations'
 own.
@@ -228,7 +227,7 @@ $(\bar{\boldsymbol{q}}_2, \bar{\boldsymbol{v}}_2) \leftarrow$ contact-accelerati
 return $\bar{\boldsymbol{q}} \leftarrow -(\bar{\boldsymbol{q}}_1 + \bar{\boldsymbol{q}}_2)$,   $\bar{\boldsymbol{v}} \leftarrow -(\bar{\boldsymbol{v}}_1 + \bar{\boldsymbol{v}}_2)$,   $\bar{\boldsymbol{\tau}}$
 \end{lstlisting}
 
-\subsection{Dense derivatives}
+\subsection{Dense constrained ABA derivatives}
 
 \paragraph{The inverse.} Write $\boldsymbol{\mathcal{W}}=\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose$ and $\boldsymbol{G}=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{\mathcal{W}}$.
 In the contacts' frames, equation~\eqref{eq:constraint-k-direct} solves $\boldsymbol{K}(\boldsymbol{x},\boldsymbol{y}_f)=(\boldsymbol{b}_1,\boldsymbol{b}_2)$ explicitly as

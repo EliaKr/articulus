@@ -1,26 +1,9 @@
-\section{ABA-JVP: forward-mode forward dynamics}
+\subsection{Forward-mode ABA-JVP}
 \label{sec:aba-jvp}
 
-\begin{ataglance}
-\textbf{Goal.} Given one tangent direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$ (and
-optional external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), compute the forward-dynamics
-acceleration tangent $\delta\ddot{\boldsymbol{q}}$ directly in $O(N_b)$, without assembling $\boldsymbol{M}$,
-$\boldsymbol{M}^{-1}$, or any dense Jacobian.
+Given one tangent direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$ (and optional external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), ABA-JVP computes $\delta\boldsymbol{a}$ directly in $O(N_b)$ without assembling $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, or any dense Jacobian: one RNEA-JVP call at $\boldsymbol{a}^*$ (with $\delta\boldsymbol{a}=\boldsymbol{0}$) produces the residual $\boldsymbol{g}$, and two lightweight $O(N_b)$ sweeps reusing ABA's cached factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ apply $\boldsymbol{M}(\boldsymbol{q})^{-1}$ to $\delta\boldsymbol{\tau}-\boldsymbol{g}$.
 
-\textbf{Picture.} Forward dynamics satisfies the implicit identity
-$\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$. Differentiating that
-identity avoids differentiating ABA's articulated-inertia elimination altogether: one RNEA-JVP
-call at $\boldsymbol{a}^*$ (with $\delta\boldsymbol{a}=0$) produces the residual $\boldsymbol{g}$, and two
-lightweight sweeps reusing ABA's already-factored $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ apply
-$\boldsymbol{M}(\boldsymbol{q})^{-1}$ to $\delta\boldsymbol{\tau}-\boldsymbol{g}$.
-
-\textbf{You need.} ABA (Section~\ref{sec:aba}) and RNEA-JVP (Section~\ref{sec:rnea-jvp}).
-
-\textbf{Remember.} $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g})$
-where $\boldsymbol{g}$ is evaluated at the ABA-consistent acceleration $\boldsymbol{a}^*$, never at $\boldsymbol{a}=0$.
-\end{ataglance}
-
-\subsection{Implicit-function residual and matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve}
+\subsubsection{Implicit-function residual and matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve}
 
 Rather than differentiating ABA's recursive Schur complements line by line, we exploit the defining
 equilibrium identity that connects forward and inverse dynamics. For every state and torque
@@ -78,7 +61,7 @@ as in equation~\eqref{eq:aba-reduction}. Next, a forward sweep mirrors equation~
 with the root tangent held at $0$; any nonzero root-acceleration tangent, such as a gravity-direction
 perturbation, enters through $\boldsymbol{g}$ rather than this solve.
 
-\subsection{The two matrix-free mass-solve sweeps}
+\subsubsection{The two matrix-free mass-solve sweeps}
 
 For a body with local joint block, use the primal ABA factors $\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i$
 and initialize a spatial force $\boldsymbol{\mathcal{B}}_i=0$ at each body. From leaves to root,
@@ -101,7 +84,7 @@ division or a solve against the retained small factor, rather than a
 requirement to construct a matrix inverse. Mimic models use the analogous
 clustered right-hand-side solve of Section~\ref{sec:guide-mimic-jvp}.
 
-\subsection{ABA-JVP pseudocode}
+\subsubsection{ABA-JVP pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-JVP and reusable $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ solve in $O(N_b)$}]
 # --- Helper: MassSolve($\boldsymbol{r};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$) $\to \boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ ---

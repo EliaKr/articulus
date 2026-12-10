@@ -1,7 +1,32 @@
-\section{Identities any correct implementation must satisfy}
+\section{Verification identities}
 \label{sec:tests}
 
-The most effective tests verify mathematical invariants rather than hardcoded numerical outputs.
+The most effective tests verify mathematical invariants rather than hardcoded
+numerical outputs. Table~\ref{tab:verification-oracles} gives a quick map of
+the primary algebraic and differential oracles; the subsections below list the
+detailed checks by subsystem.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Subsystem} & \textbf{Primary algebraic oracle} & \textbf{Differential / secondary check} \\
+\midrule
+Lie groups & $\log(\Exp(\boldsymbol{\mathcal{X}}))=\boldsymbol{\mathcal{X}}$, $\boldsymbol{T}\boldsymbol{T}^{-1}=\boldsymbol{I}$ & Near $0$, near $\pi$, $\pm\boldsymbol{q}$ equivalence \\
+Spatial algebra & $((\Ad{\boldsymbol{T}})\transpose\boldsymbol{\mathcal{F}})\transpose\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{F}}\transpose(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{V}})$ & $\boldsymbol{\mathcal{I}}=\boldsymbol{\mathcal{I}}\transpose\succ 0$ \\
+Kinematics & $\boldsymbol{\mathcal{V}}_T=\boldsymbol{J}_T\boldsymbol{v}$, $\dot{\boldsymbol{\mathcal{V}}}_T=\boldsymbol{J}_T\boldsymbol{a}+\dot{\boldsymbol{J}}_T\boldsymbol{v}$ & Manifold FD on $\operatorname{integrate}$ \\
+RNEA / ABA / CRBA & $\mathrm{ABA}(\boldsymbol{q},\boldsymbol{v},\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}))=\boldsymbol{a}$ & $\boldsymbol{M}_{:,k}=\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{0},\boldsymbol{e}_k)-\boldsymbol{g}$ \\
+$\boldsymbol{M}^{-1}$ / Coriolis & $\boldsymbol{M}\boldsymbol{M}^{-1}=\boldsymbol{I}$, $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew & $\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ \\
+Centroidal & $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{v}$, $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$ & Linear part $= m_{\mathrm{tot}}\ddot{\boldsymbol{c}}$ \\
+Constrained / Mimic & $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\gamma}=\boldsymbol{0}$, $\boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G}$ & Direct vs.\ proximal; independent model \\
+Dense / JVP / VJP & $\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}=\bar{\boldsymbol{x}}\transpose\delta\boldsymbol{x}$ (adjoint pairing) & Central manifold FD ($\approx \epsilon^{1/3}$) \\
+\bottomrule
+\end{tabular}
+\caption{Core verification oracles across Articulus's test suite.}
+\label{tab:verification-oracles}
+\end{table}
 
 \subsection{Manifold properties}
 
@@ -126,6 +151,33 @@ family, mimic joints) and on a hand-checked two-link chain:
     product at $\boldsymbol{x}=\boldsymbol{e}_k$, and every VJP the adjoint of its JVP;
   \item the pieces on their own: the Lie derivatives against differences of a body turned by $\Exp(\varepsilon \boldsymbol{w})$,
     $\boldsymbol{\rho}$ as their adjoint, $\boldsymbol{B}+\boldsymbol{B}\transpose=\dot{\boldsymbol{\mathcal{I}}}$ and $\boldsymbol{B}\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$.
+\end{itemize}
+
+\subsection{Contacts and constrained dynamics}
+
+For arbitrary combinations of point (3D) and wrench (6D) contacts in Local,
+LocalWorldAligned, and World conventions:
+\begin{itemize}
+  \item the direct Delassus solve and the proximal recursive ABA solve agree to
+    solver tolerance and satisfy both
+    $\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}=\boldsymbol{\tau}$
+    and $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\gamma}=\boldsymbol{0}$;
+  \item impact updates satisfy $\boldsymbol{M}(\boldsymbol{v}^+-\boldsymbol{v})=\boldsymbol{J}_c\transpose\boldsymbol{\Lambda}$
+    and the post-impact velocity constraint $\boldsymbol{J}_c\boldsymbol{v}^+=-e\,\boldsymbol{J}_c\boldsymbol{v}$;
+  \item constrained JVP and VJP match central manifold finite differences and
+    satisfy the exact adjoint pairing $\bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}+\bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}=\bar{\boldsymbol{q}}\transpose\delta\boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta\boldsymbol{v}+\bar{\boldsymbol{\tau}}\transpose\delta\boldsymbol{\tau}$
+    (Proposition~\ref{prop:saddle}).
+\end{itemize}
+
+\subsection{Differentiable simulation steps and rollouts}
+
+\begin{itemize}
+  \item One semi-implicit Euler $\mathrm{StepJVP}$ matches the dense blocks~\eqref{eq:learning-transition-blocks},
+    and $\mathrm{StepVJP}$ satisfies the exact adjoint pairing with $\mathrm{StepJVP}$.
+  \item Short open-loop and closed-loop rollouts agree between forward rollout
+    sensitivities~\eqref{eq:learning-rollout-jvp}, backward BPTT
+    adjoints~\eqref{eq:learning-policy-vjp}, and central finite differences of
+    the scalar objective $L$ (re-evaluating $\pi_\theta$ at every step).
 \end{itemize}
 
 \subsection{Representation-changing transformations}

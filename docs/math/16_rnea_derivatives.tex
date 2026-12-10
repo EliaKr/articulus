@@ -1,7 +1,17 @@
-\section{Dense derivatives of RNEA}
+\section{Inverse dynamics (RNEA) derivatives}
 \label{sec:rnea-derivatives}
 
-\subsection{Step 1: rigid perturbations}
+\begin{ataglance}
+\textbf{Goal.} Differentiate inverse dynamics $\boldsymbol{\tau}=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{g}_0,\boldsymbol{\mathcal{F}}_{\mathrm{ext}})$ in all three modes: dense $n_v\times n_v$ Jacobians $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$ (note $\partial\boldsymbol{\tau}/\partial\boldsymbol{a}=\boldsymbol{M}$), forward-mode JVP $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{a})\mapsto\delta\boldsymbol{\tau}$ in $O(N_b)$, and reverse-mode VJP $\bar{\boldsymbol{\tau}}\mapsto(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}})$ in $O(N_b)$.
+
+\textbf{Picture.} Dense RNEA derivatives work in world axes where rigid-subtree perturbations cancel cleanly~\cite{carpentier2018,singh2022}. Matrix-free RNEA-JVP and RNEA-VJP stay in body-local frames and apply Lemma~\ref{lem:edge} at every parent--child transport, matching the $O(N_b)$ cost and memory of primal RNEA.
+
+\textbf{You need.} RNEA (Section~\ref{sec:rnea}) and the transport lemma and world-frame identities of Section~\ref{sec:derivative-products}.
+\end{ataglance}
+
+\subsection{Dense RNEA derivatives}
+
+\subsubsection{Step 1: rigid perturbations}
 
 \begin{lemma}[Lie derivatives under a joint perturbation]
 Perturb $q_k\to q_k+\varepsilon$. Everything attached rigidly to the subtree
@@ -67,7 +77,7 @@ follows $\boldsymbol{\mathcal{F}}'=\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\bo
 $\boldsymbol{\mathcal{I}}'=\boldsymbol{\Phi}_\varepsilon^{-\mathsf T}\boldsymbol{\mathcal{I}}\,\boldsymbol{\Phi}_\varepsilon^{-1}=\boldsymbol{\mathcal{I}}+\varepsilon\bigl([\boldsymbol{\mathcal{S}}_k]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{S}}_k]_\times\bigr)+O(\varepsilon^2)$.
 \end{derivbox}
 
-\subsection{Step 2: derivatives of velocity and acceleration}
+\subsubsection{Step 2: derivatives of velocity and acceleration}
 
 \paragraph{Velocity.} Only the columns $j$ with $b(j)$ at or below $b(k)$ (including
 the other columns of $b(k)$ itself) rotate, so for $i\in\operatorname{sub}(b(k))$, with
@@ -155,7 +165,7 @@ $\sum_j(\boldsymbol{\mathcal{S}}_k\times \boldsymbol{\mathcal{S}}_j)\dot{q}_j=\b
 which is equation~\eqref{eq:guide-da-dv}.
 \end{derivbox}
 
-\subsection{Step 3: derivative of the body force}
+\subsubsection{Step 3: derivative of the body force}
 
 For $i\in\operatorname{sub}(b(k))$, write the derivatives as the rigid Lie
 derivative plus a \emph{defect} that does not depend on $i$:
@@ -239,7 +249,7 @@ equation~\eqref{eq:guide-df-dq}. Since $\boldsymbol{\mathcal{I}}_i(\delta v_k\ti
 $\delta v_k\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)+\boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\delta v_k)=\boldsymbol{B}_i\delta v_k$, one gets $\boldsymbol{h}_{i,k}=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+(\boldsymbol{B}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times)\delta v_k=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{C}}_{0,k}+\boldsymbol{C}_i\delta v_k$.
 \end{derivbox}
 
-\subsection{Step 4: the cancellation and the entries}
+\subsubsection{Step 4: the cancellation and the entries}
 
 Let $k\preceq j$ (coordinate $k$ at or above $j$). Then every body of
 $\operatorname{sub}(b(j))$ is in $\operatorname{sub}(b(k))$ and $\boldsymbol{\mathcal{S}}_j$ itself moves
@@ -333,7 +343,7 @@ Write $\tau_j=\boldsymbol{\mathcal{S}}_j\transpose \boldsymbol{\mathcal{F}}_j$ w
 \end{enumerate}
 \end{derivbox}
 
-\subsection{The algorithm}
+\subsubsection{Dense RNEA derivative algorithm}
 
 Two sweeps, both in the world frame and both after the ordinary velocity and
 acceleration recursions:

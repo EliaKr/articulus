@@ -1,152 +1,203 @@
-\section{Differentials, JVPs, and adjoints}
+\section{Differentials, adjoints, dense Jacobians, and joint transport}
 \label{sec:derivative-products}
+\label{sec:guide-derivatives}
 
-The derivative of a robot algorithm is a linear map between perturbations.
-Materializing its Jacobian matrix is one way to apply that map; propagating a
-tangent direction forward or pulling a loss differential backward are two others.
-This section defines those operations before deriving their tree recursions.
+\begin{ataglance}
+\textbf{Goal.} Establish the unified mathematical foundation for every analytical derivative in Part~\ref{part:derivatives}: right-trivialized manifold differentials, the three differentiation modes (dense Jacobians, forward-mode JVPs, and reverse-mode VJPs), the single local transport lemma that generates all tree recursions, and the world-frame spatial identities used by dense dynamics Jacobians.
 
-\subsection{The differential and its coordinate convention}
+\textbf{Picture.} The derivative of any robot algorithm is a linear map $\delta\boldsymbol{x}\mapsto\delta\boldsymbol{y}$. Assembling its matrix $\boldsymbol{J}_F$ (dense) suits trajectory optimization when all columns are needed; propagating one tangent $\delta\boldsymbol{x}$ forward (JVP) suits few-parameter sensitivities; pulling one loss cotangent $\bar{\boldsymbol{y}}$ backward (VJP) suits scalar-loss backpropagation in $O(N_b)$ without ever forming $\boldsymbol{J}_F$.
 
-Let $\boldsymbol{y}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ with $\boldsymbol{q}\in\mathcal{Q}$ and Euclidean output $\boldsymbol{y}\in\R^m$.
-Choose the same body-local perturbation used by integration and hold the
-components of $\boldsymbol{v}$ and $\boldsymbol{u}$ fixed when differentiating $\boldsymbol{q}$. Define
+\textbf{You need.} Configuration manifolds (Section~\ref{sec:manifolds}), spatial algebra (Section~\ref{sec:spatial}), and the local--world dictionary (Section~\ref{sec:local-world-dictionary}).
+
+\textbf{Remember.} Right perturbations $\boldsymbol{q}\oplus\varepsilon\delta\boldsymbol{q}$ keep all tangents and cotangents in minimal $n_v$-dimensional coordinates; JVP and VJP satisfy the duality pairing $\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y} = \bar{\boldsymbol{x}}\transpose\delta\boldsymbol{x}$; Lemma~\ref{lem:edge} differentiates both parent--child motion and child--parent force transport in one formula.
+\end{ataglance}
+
+\subsection{Manifold differentials and right-trivialized coordinates}
+
+Let $\boldsymbol{y}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ be a robot algorithm with configuration $\boldsymbol{q}\in\mathcal{Q}$ (a product of Lie groups, e.g.\ $\SE(3)$ for a floating base), Euclidean inputs $\boldsymbol{v},\boldsymbol{u}$, and output $\boldsymbol{y}\in\mathbb{R}^m$. Following the right (body-local) trivialization of Section~\ref{sec:manifolds}~\cite{sola2018,bloesch2016}, we perturb $\boldsymbol{q}$ via $\boldsymbol{q}\oplus\varepsilon\delta\boldsymbol{q} := \boldsymbol{q}\Exp(\varepsilon\delta\boldsymbol{q})$ while holding the components of $\boldsymbol{v}$ and $\boldsymbol{u}$ fixed. The \emph{differential} (pushforward) of $F$ is
 \begin{equation}
-  \delta \boldsymbol{y}=\left.\frac{d}{d\varepsilon}\right|_0
-    F(\boldsymbol{q}\oplus\varepsilon\delta \boldsymbol{q},\boldsymbol{v}+\varepsilon\delta \boldsymbol{v},
-      \boldsymbol{u}+\varepsilon\delta \boldsymbol{u})
-    =F_q\delta \boldsymbol{q}+F_v\delta \boldsymbol{v}+F_u\delta \boldsymbol{u}.
+  \delta \boldsymbol{y} = \left.\frac{d}{d\varepsilon}\right|_{0}
+    F(\boldsymbol{q}\oplus\varepsilon\delta \boldsymbol{q},\, \boldsymbol{v}+\varepsilon\delta \boldsymbol{v},\, \boldsymbol{u}+\varepsilon\delta \boldsymbol{u})
+    = F_q\,\delta\boldsymbol{q} + F_v\,\delta\boldsymbol{v} + F_u\,\delta\boldsymbol{u}.
   \label{eq:product-differential}
 \end{equation}
-Here $F_q$ has $n_v$ columns, regardless of the storage dimension $n_q$.
-For a group-valued output $Y$, its tangent is defined by
-$F(\boldsymbol{x}\oplus\varepsilon\delta \boldsymbol{x})=Y\Exp(\varepsilon\delta \boldsymbol{y})+O(\varepsilon^2)$;
-subtracting quaternion coefficients would define a different map.
+Because $\delta\boldsymbol{q}\in\mathbb{R}^{n_v}$ lives in the minimal tangent space, $F_q$ always has $n_v$ columns regardless of the storage dimension $n_q$ (for a floating base, $F_q$ differentiates with respect to a 6D body-frame twist perturbation rather than 7 quaternion/position coordinates). For a group-valued output $Y\in\mathcal{G}$, its tangent $\delta\boldsymbol{y}$ is defined by $F(\boldsymbol{x}\oplus\varepsilon\delta\boldsymbol{x}) = Y\Exp(\varepsilon\delta\boldsymbol{y}) + O(\varepsilon^2)$.
 
-The velocity and acceleration outputs of the dynamics are represented as
-component vectors in the joint tangent layout, so their variations are
-ordinary Euclidean variations of those components. This convention fixes the
-meaning of every partial derivative used below.
+\subsection{Dense Jacobians, forward-mode JVPs, and reverse-mode VJPs}
 
-\subsection{One direction: the JVP}
+Concatenating all input perturbations into $\delta\boldsymbol{x}=(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{u})$, equation~\eqref{eq:product-differential} defines a linear operator $\boldsymbol{J}_F = \begin{bmatrix}F_q & F_v & F_u\end{bmatrix}$. Every subsequent section in Part~\ref{part:derivatives} organizes its algorithms around three ways to evaluate or apply $\boldsymbol{J}_F$ (Figure~\ref{fig:deriv-modes} and Table~\ref{tab:deriv-modes}):
 
-Concatenate the input directions as $\delta \boldsymbol{x}=(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{u})$.
-Then equation~\eqref{eq:product-differential} is the Jacobian--vector product
-$\delta \boldsymbol{y}=\boldsymbol{J}_F\delta \boldsymbol{x}$. For a composition $F=H\circ G$,
-\begin{equation}
-  \delta \boldsymbol{z}=\boldsymbol{J}_G\delta \boldsymbol{x},\qquad \delta \boldsymbol{y}=\boldsymbol{J}_H\delta \boldsymbol{z}.
-  \label{eq:product-forward-chain}
-\end{equation}
-The tangent direction propagates in the same dependency order as the primal values.
-Neither matrix in this equation needs to be constructed: each local differential
-is applied as its intermediate value is computed.
+\begin{itemize}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{Dense Jacobian ($\boldsymbol{J}_F$).} Materializes all $m\times n_v$ entries of $F_q, F_v, F_u$ at once, typically in world axes where rigid-body perturbations cancel cleanly~\cite{carpentier2018,singh2022}. Ideal when all columns are needed (e.g.\ trajectory optimization or SQP linearizations), at $O(n_v^2)$ memory per robot.
+  \item \textbf{Forward-mode JVP ($\delta\boldsymbol{y} = \boldsymbol{J}_F\,\delta\boldsymbol{x}$).} Propagates a chosen input tangent $\delta\boldsymbol{x}$ forward in the exact same dependency order as the primal pass. For a composition $F = H\circ G$,
+  \begin{equation}
+    \delta\boldsymbol{z} = \boldsymbol{J}_G\,\delta\boldsymbol{x},
+    \qquad
+    \delta\boldsymbol{y} = \boldsymbol{J}_H\,\delta\boldsymbol{z}.
+    \label{eq:product-forward-chain}
+  \end{equation}
+  Neither $\boldsymbol{J}_G$ nor $\boldsymbol{J}_H$ is formed; each local differential is applied on the fly in $O(N_b)$ time and memory. Multi-tangent JVPs propagate $k$ directions simultaneously while sharing one primal factorization.
+  \item \textbf{Reverse-mode VJP ($\bar{\boldsymbol{x}} = \boldsymbol{J}_F\transpose\,\bar{\boldsymbol{y}}$).} A cotangent $\bar{\boldsymbol{y}}\in\mathbb{R}^m$ represents a linear functional $\delta\boldsymbol{y}\mapsto\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}$ (for a scalar loss $\mathcal{L}(\boldsymbol{y})$, $\bar{\boldsymbol{y}}=\partial\mathcal{L}/\partial\boldsymbol{y}$). The \emph{adjoint} (pullback) is uniquely defined by the duality pairing holding for \emph{every} tangent $\delta\boldsymbol{x}$:
+  \begin{equation}
+    \bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}
+      = \bar{\boldsymbol{q}}\transpose\delta\boldsymbol{q} + \bar{\boldsymbol{v}}\transpose\delta\boldsymbol{v} + \bar{\boldsymbol{u}}\transpose\delta\boldsymbol{u},
+    \qquad
+    (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{u}})
+      = (F_q\transpose\bar{\boldsymbol{y}},\, F_v\transpose\bar{\boldsymbol{y}},\, F_u\transpose\bar{\boldsymbol{y}}).
+    \label{eq:product-adjoint}
+  \end{equation}
+  For $F = H\circ G$, the adjoint reverses dependency order:
+  \begin{equation}
+    \bar{\boldsymbol{z}} = \boldsymbol{J}_H\transpose\bar{\boldsymbol{y}},
+    \qquad
+    \bar{\boldsymbol{x}} = \boldsymbol{J}_G\transpose\bar{\boldsymbol{z}},
+    \label{eq:product-reverse-chain}
+  \end{equation}
+  and whenever multiple downstream paths read the same intermediate variable, their cotangents \emph{add}. No metric on $\mathcal{Q}$ is needed to define this pullback.
+\end{itemize}
 
-For example, $\boldsymbol{y}=\boldsymbol{A}(\boldsymbol{x})\boldsymbol{b}(\boldsymbol{x})$ has
-$\delta \boldsymbol{y}=(\delta \boldsymbol{A})\boldsymbol{b}+\boldsymbol{A}\delta \boldsymbol{b}$. The symbol $\delta \boldsymbol{A}$ can itself be a structured operator, such as the differential of a spatial transform,
-without storing a three-index derivative tensor of $\boldsymbol{A}$.
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      font=\scriptsize,
+      box/.style={draw=black!65,rounded corners=2.5pt,align=center,inner sep=3.5pt,minimum height=18pt},
+      fwd/.style={box,fill=blue!7!white,draw=blue!55!black},
+      bad/.style={box,fill=red!7!white,draw=red!55!black},
+      good/.style={box,fill=teal!10!white,draw=teal!60!black,line width=0.7pt},
+      arr/.style={->,thick,gray!65!black,shorten >=2pt,shorten <=2pt},
+      lab/.style={font=\footnotesize\bfseries,anchor=west},
+      cost/.style={font=\scriptsize,anchor=west,align=left,text=gray!45!black}]
 
-\subsection{One loss differential: the VJP}
+    % (a) Dense
+    \node[lab] at (0, 0) {(a) Dense Jacobian};
+    \node[fwd,anchor=north west] (a1) at (0, -0.25) {Primal dynamics\\$\boldsymbol{a}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$};
+    \node[bad,right=10pt of a1] (a2) {Build $\partial\boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$\\three $n_v\times n_v$ matrices};
+    \node[box,right=10pt of a2] (a3) {Contract\\with $\bar{\boldsymbol{a}}$};
+    \draw[arr] (a1) -- (a2); \draw[arr] (a2) -- (a3);
+    \node[cost,right=8pt of a3] {Memory $O(n_v^2)$\\per robot/step};
 
-A cotangent $\bar{\boldsymbol{y}}$ is the linear functional $\delta \boldsymbol{y}\mapsto\bar{\boldsymbol{y}}\transpose\delta \boldsymbol{y}$.
-Given $\bar{\boldsymbol{y}}$, define the input cotangents by equality for \emph{every}
-input direction:
-\begin{equation}
-  \bar{\boldsymbol{y}}\transpose\delta \boldsymbol{y}
-    =\bar{\boldsymbol{q}}\transpose\delta \boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta \boldsymbol{v}+\bar{\boldsymbol{u}}\transpose\delta \boldsymbol{u},
-  \qquad
-  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{u}})
-    =(F_q\transpose\bar{\boldsymbol{y}},F_v\transpose\bar{\boldsymbol{y}},F_u\transpose\bar{\boldsymbol{y}}).
-  \label{eq:product-adjoint}
-\end{equation}
-This is the transpose action, conventionally called a vector--Jacobian
-product (VJP), with cotangents written as columns. If $\bar{\boldsymbol{y}}=dL/d\boldsymbol{y}$,
-the returned cotangents are the components of $d(L\circ F)$.
-No metric on the configuration manifold is needed to define this pullback.
+    % (b) Traced AD
+    \node[lab] at (0, -1.55) {(b) Traced AD};
+    \node[fwd,anchor=north west] (b1) at (0, -1.80) {Primal dynamics\\(as array ops)};
+    \node[bad,right=10pt of b1] (b2) {Record tape of all\\intermediate tensors};
+    \node[box,right=10pt of b2] (b3) {Replay tape\\in reverse};
+    \draw[arr] (b1) -- (b2); \draw[arr] (b2) -- (b3);
+    \node[cost,right=8pt of b3] {Tape grows with\\depth, batch, horizon};
 
-For the same composition as above,
-\begin{equation}
-  \bar{\boldsymbol{z}}=\boldsymbol{J}_H\transpose\bar{\boldsymbol{y}},\qquad
-  \bar{\boldsymbol{x}}=\boldsymbol{J}_G\transpose\bar{\boldsymbol{z}}.
-  \label{eq:product-reverse-chain}
-\end{equation}
-Thus dependencies are visited in reverse order. When several outputs read
-the same input, their cotangents \emph{add}; replacing an accumulated
-cotangent would discard a path through the computation.
+    % (c) Matrix-free analytical
+    \node[lab,text=teal!65!black] at (0, -3.10) {(c) Articulus: matrix-free analytical (JVP / VJP)};
+    \node[fwd,anchor=north west] (c1) at (0, -3.35) {Primal dynamics\\$O(N_b)$ sweep};
+    \node[good,right=10pt of c1,text width=5.1cm] (c2) {One analytical $O(N_b)$ tree sweep\\reusing cached factors: $\bar{\boldsymbol{a}}\mapsto(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$};
+    \draw[arr,teal!65!black] (c1) -- (c2);
+    \node[cost,right=8pt of c2,text=teal!60!black] {Memory $O(N_b)$,\\no tape, no JIT};
+  \end{tikzpicture}
+  \caption{Three strategies for backpropagating a loss gradient $\bar{\boldsymbol{a}}$ through robot dynamics.
+  Dense Jacobians (a) materialize $O(n_v^2)$ intermediate matrices and traced AD (b) stores a full operation tape,
+  whereas Articulus's matrix-free analytical recursions (c) map $\bar{\boldsymbol{a}}$ directly to input gradients in
+  $O(N_b)$ time and memory while reusing forward-pass factors.}
+  \label{fig:deriv-modes}
+\end{figure}
 
-\begin{workedexample}{A shared intermediate}
-Let $\boldsymbol{z}=G(\boldsymbol{x})$ and $\boldsymbol{y}=H(\boldsymbol{z})+\boldsymbol{K}(\boldsymbol{z})$. Its tangent is
-$\delta \boldsymbol{y}=(\boldsymbol{J}_H+\boldsymbol{J}_K)\boldsymbol{J}_G\delta \boldsymbol{x}$. Pairing with $\bar{\boldsymbol{y}}$ gives
-$\bar{\boldsymbol{z}}=\boldsymbol{J}_H\transpose\bar{\boldsymbol{y}}+\boldsymbol{J}_K\transpose\bar{\boldsymbol{y}}$, then
-$\bar{\boldsymbol{x}}=\boldsymbol{J}_G\transpose\bar{\boldsymbol{z}}$. A tree's shared parent state follows exactly
-this rule when the cotangents from its children are accumulated.
-\end{workedexample}
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Mode} & \textbf{Computes} & \textbf{Cost / memory} & \textbf{Primary use case}\\
+    \midrule
+    Dense & Full $\partial\boldsymbol{y}/\partial\boldsymbol{x}\in\mathbb{R}^{m\times n_v}$ & $O(N_b \bar{d})$--$O(N_b n_v)$ / $O(n_v^2)$ & Trajectory opt., SQP, MPC\\
+    JVP (forward) & $\delta\boldsymbol{y} = \boldsymbol{J}_F\,\delta\boldsymbol{x}$ ($k$ tangents) & $O(k N_b)$ / $O(N_b)$ & Few params, Gauss--Newton\\
+    VJP (reverse) & $\bar{\boldsymbol{x}} = \boldsymbol{J}_F\transpose\,\bar{\boldsymbol{y}}$ & $O(N_b)$ / $O(N_b)$ & Scalar loss, BPTT, RL\\
+    \bottomrule
+  \end{tabular}
+  \caption{The three analytical differentiation modes provided across Part~\ref{part:derivatives}.}
+  \label{tab:deriv-modes}
+\end{table}
 
-\subsection{Reusable local rules}
-
-For vectors $\boldsymbol{x},\boldsymbol{y},\boldsymbol{z}$ and a matrix $\boldsymbol{A}$, use the Euclidean and Frobenius
-pairings. Directly differentiating and collecting coefficients gives
+\paragraph{Reusable local and implicit-solve rules.}
+By directly differentiating and collecting coefficients in the duality pairing~\eqref{eq:product-adjoint}, elementary operations satisfy
 \begin{align}
- \boldsymbol{z}=\boldsymbol{x}+\boldsymbol{y} &: \quad \delta \boldsymbol{z}=\delta \boldsymbol{x}+\delta \boldsymbol{y},
-       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{\boldsymbol{z}},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{\boldsymbol{z}},\\
- \boldsymbol{z}=\boldsymbol{A}\boldsymbol{x} &: \quad \delta \boldsymbol{z}=(\delta \boldsymbol{A})\boldsymbol{x}+\boldsymbol{A}\delta \boldsymbol{x},
-       & \bar{\boldsymbol{A}}\mathrel{+}=\bar{\boldsymbol{z}} \boldsymbol{x}\transpose,\quad
-         \bar{\boldsymbol{x}}\mathrel{+}=\boldsymbol{A}\transpose\bar{\boldsymbol{z}},\\
- s=\boldsymbol{x}\transpose \boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\transpose\delta \boldsymbol{x}+\boldsymbol{x}\transpose\delta \boldsymbol{y},
-       & \bar{\boldsymbol{x}}\mathrel{+}=\bar{s}\,\boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{s}\,\boldsymbol{x}.
- \label{eq:product-local-rules}
+  \boldsymbol{z}=\boldsymbol{x}+\boldsymbol{y} &: \quad \delta\boldsymbol{z}=\delta\boldsymbol{x}+\delta\boldsymbol{y},
+    & \bar{\boldsymbol{x}}\mathrel{+}=\bar{\boldsymbol{z}},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{\boldsymbol{z}},\\
+  \boldsymbol{z}=\boldsymbol{A}\boldsymbol{x} &: \quad \delta\boldsymbol{z}=(\delta\boldsymbol{A})\boldsymbol{x}+\boldsymbol{A}\delta\boldsymbol{x},
+    & \bar{\boldsymbol{A}}\mathrel{+}=\bar{\boldsymbol{z}}\boldsymbol{x}\transpose,\quad \bar{\boldsymbol{x}}\mathrel{+}=\boldsymbol{A}\transpose\bar{\boldsymbol{z}},\\
+  s=\boldsymbol{x}\transpose\boldsymbol{y} &: \quad \delta s=\boldsymbol{y}\transpose\delta\boldsymbol{x}+\boldsymbol{x}\transpose\delta\boldsymbol{y},
+    & \bar{\boldsymbol{x}}\mathrel{+}=\bar{s}\,\boldsymbol{y},\quad \bar{\boldsymbol{y}}\mathrel{+}=\bar{s}\,\boldsymbol{x}.
+  \label{eq:product-local-rules}
 \end{align}
-For a solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$, differentiate the \emph{equation} $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$:
+For any linear solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$, differentiating the \emph{equation} rather than the solver iterations gives the implicit-differentiation rule:
 \begin{equation}
-  \boldsymbol{A}\delta \boldsymbol{z}=\delta \boldsymbol{b}-(\delta \boldsymbol{A})\boldsymbol{z},\qquad
-  \boldsymbol{A}\transpose \boldsymbol{w}=\bar{\boldsymbol{z}},\qquad
-  \bar{\boldsymbol{b}}\mathrel{+}=\boldsymbol{w},\quad \bar{\boldsymbol{A}}\mathrel{+}=-\boldsymbol{w}\boldsymbol{z}\transpose.
+  \boldsymbol{A}\,\delta\boldsymbol{z} = \delta\boldsymbol{b} - (\delta\boldsymbol{A})\boldsymbol{z},
+  \qquad
+  \boldsymbol{A}\transpose\boldsymbol{w} = \bar{\boldsymbol{z}},
+  \qquad
+  \bar{\boldsymbol{b}}\mathrel{+}=\boldsymbol{w},
+  \quad
+  \bar{\boldsymbol{A}}\mathrel{+}=-\boldsymbol{w}\boldsymbol{z}\transpose,
   \label{eq:product-solve-rule}
 \end{equation}
-Indeed $\bar{\boldsymbol{z}}\transpose\delta \boldsymbol{z}=\boldsymbol{w}\transpose\delta \boldsymbol{b}-\boldsymbol{w}\transpose(\delta \boldsymbol{A})\boldsymbol{z}$.
-In a rigid-body solve, neither $\bar{\boldsymbol{A}}$ nor $\delta \boldsymbol{A}$ needs to be
-materialized: differentiate the structured residual with the solution held
-fixed. This is the mechanism behind ABA and the constrained dynamics.
+verified directly by $\bar{\boldsymbol{z}}\transpose\delta\boldsymbol{z} = \boldsymbol{w}\transpose\boldsymbol{A}\delta\boldsymbol{z} = \boldsymbol{w}\transpose\delta\boldsymbol{b} - \boldsymbol{w}\transpose(\delta\boldsymbol{A})\boldsymbol{z}$. Neither $\delta\boldsymbol{A}$ nor $\bar{\boldsymbol{A}}$ is materialized: we differentiate the structured residual with the solution $\boldsymbol{z}$ held fixed and reuse $\boldsymbol{A}$'s forward factorization. This single principle underpins ABA derivatives (Section~\ref{sec:aba-derivatives}) and constrained-dynamics derivatives (Section~\ref{sec:constrained-derivatives}).
 
-\subsection{What matrix-free computation does and does not save}
+\subsection{Transport across a perturbed joint}
 
-For bounded joint dimension, RNEA and its single-direction recursions
-have $O(N_b)$ work and $O(N_b)$ intermediate storage. A full dense derivative
-has $O(n_v^2)$ output entries even if its construction exploits the tree.
-An individual JVP or VJP removes the need to construct and store that output.
-For a dense $r\times n_v$ quantity such as a Jacobian or a momentum map,
-the primal output and its cotangent still have size $r\times n_v$:
-bypassing the derivative tensor still leaves the primal matrix to be stored and passed.
+Every recursive tree algorithm in Parts~III--VI relies on two primitive edge operations: transporting a spatial motion from parent $\pi(i)$ to child $i$ via $\Ad{\boldsymbol{T}_i}$ (where $\boldsymbol{T}_i = {}^{i}\!\boldsymbol{T}_{\pi(i)}$), and transporting a spatial force from child $i$ to parent $\pi(i)$ via $(\Ad{\boldsymbol{T}_i})\transpose$. The following lemma gives both their forward-mode differentials and their reverse-mode configuration gradients in one compact formula.
 
-There is no hardware-independent number of directions at which dense
-derivatives become preferable. Compare preparation plus $k$ product calls
-against dense construction plus $k$ contractions, including storage and data
-movement. A JVP propagates one chosen input direction to every output; a VJP
-pulls one output cotangent back to every input. Their usefulness depends on
-the quantities needed by the surrounding computation.
+\begin{lemma}[Transport across a perturbed joint]
+\label{lem:edge}
+Let $\boldsymbol{\xi}_i := \boldsymbol{\mathcal{S}}_i\delta\boldsymbol{q}_i$ be the body-local perturbation twist of joint $i$. For a parent spatial motion $\boldsymbol{\mathcal{V}}$ and a child spatial force $\boldsymbol{\mathcal{F}}$,
+\begin{align}
+  \delta(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}) &= \Ad{\boldsymbol{T}_i}\delta\boldsymbol{\mathcal{V}} - \boldsymbol{\xi}_i \times (\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}), \label{eq:edge-motion}\\
+  \delta\bigl((\Ad{\boldsymbol{T}_i})\transpose\boldsymbol{\mathcal{F}}\bigr) &= (\Ad{\boldsymbol{T}_i})\transpose(\delta\boldsymbol{\mathcal{F}} + \boldsymbol{\xi}_i \times^* \boldsymbol{\mathcal{F}}). \label{eq:edge-force}
+\end{align}
+In reverse mode, both transports contribute to the configuration gradient in the exact same form:
+\begin{equation}
+  \bar{\boldsymbol{q}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{W}} \times^* \boldsymbol{\mathcal{X}}),
+  \label{eq:edge-vjp}
+\end{equation}
+with $(\boldsymbol{\mathcal{W}},\boldsymbol{\mathcal{X}}) = (\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}},\, \bar{\boldsymbol{\mathcal{Z}}})$ for motion transport and $(\boldsymbol{\mathcal{W}},\boldsymbol{\mathcal{X}}) = (\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{Z}}},\, \boldsymbol{\mathcal{F}})$ for force transport, where $\bar{\boldsymbol{\mathcal{Z}}}$ is the incoming cotangent of the transported quantity.
+\end{lemma}
+\begin{proof}
+Under right perturbation $\boldsymbol{q}_i\oplus\varepsilon\delta\boldsymbol{q}_i$, the parent-to-child transform perturbs as $\boldsymbol{T}_i(\varepsilon) = \Exp(-\varepsilon\hat{\boldsymbol{\xi}}_i)\boldsymbol{T}_i$, so $\tfrac{d}{d\varepsilon}|_0 \Ad{\boldsymbol{T}_i} = -[\boldsymbol{\xi}_i]_\times \Ad{\boldsymbol{T}_i}$; the product rule immediately yields~\eqref{eq:edge-motion}. Transposing and using $[\boldsymbol{\xi}_i]_{\times^*} = -[\boldsymbol{\xi}_i]_\times\transpose$ (equation~\eqref{eq:cross-duality}) yields~\eqref{eq:edge-force}. For~\eqref{eq:edge-vjp}, extract the $\delta\boldsymbol{q}_i$ coefficient of $\bar{\boldsymbol{\mathcal{Z}}}\transpose\delta\boldsymbol{\mathcal{Z}}$: for motion transport, $-\bar{\boldsymbol{\mathcal{Z}}}\transpose(\boldsymbol{\xi}_i\times\boldsymbol{\mathcal{W}}) = -\boldsymbol{\xi}_i\transpose(\boldsymbol{\mathcal{W}}\times^*\bar{\boldsymbol{\mathcal{Z}}})$ by spatial cross-product duality; for force transport, $\bar{\boldsymbol{\mathcal{Z}}}\transpose(\Ad{\boldsymbol{T}_i})\transpose(\boldsymbol{\xi}_i\times^*\boldsymbol{\mathcal{F}}) = (\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{Z}}})\transpose(\boldsymbol{\xi}_i\times^*\boldsymbol{\mathcal{F}}) = -\boldsymbol{\xi}_i\transpose\bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{Z}}})\times^*\boldsymbol{\mathcal{F}}\bigr)$. Substituting $\boldsymbol{\xi}_i = \boldsymbol{\mathcal{S}}_i\delta\boldsymbol{q}_i$ completes the proof.
+\end{proof}
 
-Analytical first derivatives of a Jacobian or a time-varying momentum map
-can involve second derivatives of an underlying pose or momentum
-function, but the library is limited to these fixed first-order operators
-rather than arbitrary higher-order differentiation.
+\subsection{World-frame recursions and spatial Jacobi identities}
+\label{sec:derivation-aids}
+
+While matrix-free JVPs and VJPs run naturally in local body frames via Lemma~\ref{lem:edge}, \emph{dense} dynamics Jacobians~\cite{carpentier2018,singh2022} are cleanest in world axes at the world origin (Section~\ref{sec:local-world-dictionary}). Writing $k\preceq j$ when body $b(k)$ is an ancestor of or equal to $b(j)$ and $\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\boldsymbol{g}_0)$, the world-frame RNEA equations read
+\begin{equation}
+  \boldsymbol{\mathcal{V}}_i = \sum_{k\in\operatorname{path}(i)} \boldsymbol{\mathcal{S}}_k \dot{q}_k,
+  \qquad
+  \boldsymbol{\mathcal{A}}_i = \boldsymbol{\mathcal{A}}_0 + \sum_{k\in\operatorname{path}(i)}\Bigl[\boldsymbol{\mathcal{S}}_k\ddot{q}_k + (\boldsymbol{\mathcal{V}}_{b(k)}\times\boldsymbol{\mathcal{S}}_k)\dot{q}_k\Bigr],
+  \qquad
+  \tau_j = \boldsymbol{\mathcal{S}}_j\transpose \sum_{i\in\operatorname{sub}(b(j))} \boldsymbol{\mathcal{F}}_i,
+\end{equation}
+where $\boldsymbol{\mathcal{F}}_i = \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i + \boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i) - \boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$ and every body-fixed world column evolves as $\dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_{b(k)}\times\boldsymbol{\mathcal{S}}_k$. Two standing assumptions hold across all dynamics derivatives: (i) each joint's local motion subspace $\boldsymbol{\mathcal{S}}$ is constant in its body frame, and (ii) non-contact external wrenches are constant in their body frames (state-dependent contact wrenches are handled in Section~\ref{sec:contact-derivatives}).
+
+\begin{derivbox}{The two spatial Jacobi identities}
+Dense dynamics derivations repeatedly use the motion and force Jacobi identities:
+\begin{equation*}
+  \boldsymbol{x}\times(\boldsymbol{y}\times\boldsymbol{z}) = (\boldsymbol{x}\times\boldsymbol{y})\times\boldsymbol{z} + \boldsymbol{y}\times(\boldsymbol{x}\times\boldsymbol{z}),
+  \qquad
+  (\boldsymbol{x}\times\boldsymbol{y})\times^*\boldsymbol{h} = \boldsymbol{x}\times^*(\boldsymbol{y}\times^*\boldsymbol{h}) - \boldsymbol{y}\times^*(\boldsymbol{x}\times^*\boldsymbol{h}).
+\end{equation*}
+\textbf{Motion version.} Identifying a spatial motion $\boldsymbol{x}=(\boldsymbol{\omega}_x,\boldsymbol{v}_x)$ with $\hat{\boldsymbol{x}}=\bigl[\begin{smallmatrix}\skewmat{\boldsymbol{\omega}_x}&\boldsymbol{v}_x\\\boldsymbol{0}&0\end{smallmatrix}\bigr]\in\mathfrak{se}(3)$ gives $[\hat{\boldsymbol{x}},\hat{\boldsymbol{y}}] = \widehat{\boldsymbol{x}\times\boldsymbol{y}}$, so the motion identity is the Lie-algebra Jacobi identity from associativity of matrix multiplication.
+
+\textbf{Force version.} Writing $\mathrm{ad}_{\boldsymbol{x}}=[\boldsymbol{x}]_\times$, the motion identity reads $\mathrm{ad}_{\boldsymbol{x}\times\boldsymbol{y}} = \mathrm{ad}_{\boldsymbol{x}}\mathrm{ad}_{\boldsymbol{y}} - \mathrm{ad}_{\boldsymbol{y}}\mathrm{ad}_{\boldsymbol{x}}$. Transposing and substituting $\mathrm{ad}^*_{\boldsymbol{x}} = [\boldsymbol{x}]_{\times^*} = -\mathrm{ad}_{\boldsymbol{x}}\transpose$ gives $\mathrm{ad}^*_{\boldsymbol{x}\times\boldsymbol{y}} = \mathrm{ad}^*_{\boldsymbol{x}}\mathrm{ad}^*_{\boldsymbol{y}} - \mathrm{ad}^*_{\boldsymbol{y}}\mathrm{ad}^*_{\boldsymbol{x}}$.
+\end{derivbox}
 
 \subsection{Three complementary correctness checks}
 
-\textbf{Directional difference.} Perturb $\boldsymbol{q}$ with integration and the
-Euclidean inputs by addition. For Euclidean output,
-\begin{equation}
-  \boldsymbol{J}_F\delta \boldsymbol{x}\approx
-  \frac{F(\boldsymbol{x}\oplus\varepsilon\delta \boldsymbol{x})-F(\boldsymbol{x}\oplus(-\varepsilon\delta \boldsymbol{x}))}{2\varepsilon}.
-  \label{eq:product-finite-difference}
-\end{equation}
-For a group-valued output, replace each subtraction by a difference in the
-same tangent chart at the unperturbed output. Decrease $\varepsilon$ over
-a range: truncation error initially falls, then cancellation dominates.
-
-\textbf{Dense contraction.} When a separately derived dense derivative
-exists, compare its products with the recursive JVP and VJP.
-
-\textbf{Adjoint identity.} Compare both sides of
-equation~\eqref{eq:product-adjoint} for independent random directions and
-cotangents. This tests the transposition without a finite-difference step.
-It is complementary to a directional difference: a JVP and VJP can be
-mutually adjoint while sharing an incorrect primal linearization.
+Every analytical derivative in Articulus is verified by three independent checks:
+\begin{enumerate}[leftmargin=2em,itemsep=2pt]
+  \item \textbf{Directional finite difference:} Compare $\boldsymbol{J}_F\delta\boldsymbol{x}$ against the central manifold difference
+  \begin{equation}
+    \boldsymbol{J}_F\delta\boldsymbol{x} \approx
+    \frac{F(\boldsymbol{x}\oplus\varepsilon\delta\boldsymbol{x}) - F(\boldsymbol{x}\oplus(-\varepsilon\delta\boldsymbol{x}))}{2\varepsilon},
+    \label{eq:product-finite-difference}
+  \end{equation}
+  using a group difference in the tangent chart at $F(\boldsymbol{x})$ for manifold-valued outputs.
+  \item \textbf{Dense contraction:} Whenever a dense derivative exists, verify that contracting $\boldsymbol{J}_F$ with $\delta\boldsymbol{x}$ or $\bar{\boldsymbol{y}}$ matches the matrix-free JVP and VJP to machine precision.
+  \item \textbf{Adjoint identity:} Verify $\bar{\boldsymbol{y}}\transpose(\boldsymbol{J}_F\delta\boldsymbol{x}) = (\boldsymbol{J}_F\transpose\bar{\boldsymbol{y}})\transpose\delta\boldsymbol{x}$ (equation~\eqref{eq:product-adjoint}) on random tangents and cotangents, testing transposition directly without finite-difference truncation error.
+\end{enumerate}

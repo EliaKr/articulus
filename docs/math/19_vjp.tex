@@ -1,30 +1,10 @@
-\section{RNEA-VJP: reverse-mode inverse dynamics}
+\subsection{Reverse-mode RNEA-VJP}
 \label{sec:guide-vjp}
 \label{sec:rnea-vjp}
 
-\begin{ataglance}
-\textbf{Goal.} Given one cotangent $\bar{\boldsymbol{\tau}}$ on RNEA's output, compute
-$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}})$ directly in $O(N_b)$, without ever
-assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, or $\boldsymbol{M}$.
+Given one output cotangent $\bar{\boldsymbol{\tau}}$, RNEA-VJP computes $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{a}})$ directly in $O(N_b)$ without assembling $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}$, $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$, or $\boldsymbol{M}$ (see also Qiao et al.~\cite{qiao2021} for spatial-operator adjoints). It reverses each RNEA tree pass and accumulates configuration gradients via Lemma~\ref{lem:edge} (equation~\eqref{eq:edge-vjp}) at every parent--child transport. Reverse-mode ABA-VJP pairs this sweep with a matrix-free mass solve in Section~\ref{sec:aba-vjp}.
 
-\textbf{Picture.} The reverse-mode companion to Section~\ref{sec:rnea-jvp}. Where RNEA-JVP
-carries a tangent companion forward alongside each primal quantity, RNEA-VJP carries a
-\emph{cotangent} companion backward through the same recursion, one pass at a time, with
-every step the exact transpose of the primal step it reverses
-(equation~\eqref{eq:guide-jvp-identities}).
-
-\textbf{When to prefer it.} Exactly the JVP trade-off, mirrored: a VJP is the natural primitive
-when a scalar (or few-dimensional) loss downstream of RNEA is differentiated with respect to
-many inputs at once --- backpropagation's usual regime. Reverse-mode forward dynamics (ABA-VJP)
-builds directly on this sweep in Section~\ref{sec:aba-vjp}.
-\end{ataglance}
-
-Analytical adjoints of articulated dynamics and spatial operators are also
-developed by Qiao et al.~\cite{qiao2021}. Here the derivation develops the
-RNEA pullback directly by pairing, using the same conventions as the JVPs;
-Section~\ref{sec:aba-vjp} then pairs it with the matrix-free mass solve to obtain ABA-VJP.
-
-\subsection{Local-frame cotangent recursion}
+\subsubsection{Local-frame cotangent recursion}
 
 Every primal pass RNEA runs (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
 \eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) is, for the purposes of reversal,
@@ -73,7 +53,7 @@ already final at that point in a leaves~$\to$~root sweep). $\bar{\boldsymbol{\ma
 accumulated -- own seed plus equation~\eqref{eq:guide-vjp-force}'s broadcast from the parent --
 before \eqref{eq:guide-vjp-bias} reads it, which the root~$\to$~leaves order guarantees.
 
-\subsection{Reverse rules by inner-product pairing}
+\subsubsection{Reverse rules by inner-product pairing}
 
 Initialize all internal cotangents to zero.
 Throughout this derivation, $\boldsymbol{\mathcal{F}}_i$ denotes the accumulated subtree force
@@ -180,7 +160,7 @@ and every $\bar{\boldsymbol{q}}_i,\bar{\boldsymbol{v}}_i,\bar{\boldsymbol{a}}_i$
 scaled by $\kappa_m$ and accumulated into its source joint's column---directly
 the adjoint of the forward map in equation~\eqref{eq:guide-mimic-def}.
 
-\subsection{RNEA-VJP pseudocode}
+\subsubsection{RNEA-VJP pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free RNEA-VJP in $O(N_b)$}]
 # RNEA-VJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a};\, \bar{\boldsymbol{\tau}}$)

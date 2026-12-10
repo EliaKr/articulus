@@ -211,56 +211,44 @@ and the direct inverse mass matrix $\boldsymbol{M}_r^{-1}$.
 \clearpage
 \part{Analytical derivatives}
 \label{part:derivatives}
+\label{part:dense-derivatives}
+\label{part:extension-derivatives}
 
 \begin{ataglance}[Analytical derivatives at a glance]
-\textbf{What this part does.} It develops Articulus's matrix-free analytical differentiation
-framework --- forward-mode Jacobian--vector products (JVPs) and reverse-mode vector--Jacobian
-products (VJPs) --- across geometry, configuration operations, kinematics, inverse and forward
-dynamics (RNEA-JVP, ABA-JVP, RNEA-VJP, ABA-VJP), mass-matrix products, and energy, Coriolis, and
-centroidal quantities. Dense dynamics Jacobians follow in Part~\ref{part:dense-derivatives}, and
-contact, constrained-dynamics, and mimic derivatives follow in
-Part~\ref{part:extension-derivatives}.
+\textbf{What this part does.} It develops Articulus's analytical differentiation framework in all
+three modes --- dense Jacobians, forward-mode Jacobian--vector products (JVPs), and reverse-mode
+vector--Jacobian products (VJPs) --- organized in the exact same order as the forward algorithms of
+Parts~II--VI. After a shared background on manifold differentials, adjoints, and the joint-transport
+lemma (Lemma~\ref{lem:edge}), each section pairs dense, JVP, and VJP derivations for geometry and
+configuration operations, kinematics and Jacobians, RNEA, ABA, mass-matrix products, energies/Coriolis/centroidal
+quantities, contacts, constrained dynamics (Proposition~\ref{prop:saddle}), and mimic joints.
 \end{ataglance}
 
+% Background: differentials, adjoints, dense Jacobians, and joint transport (Lemma)
 \input{math/15a_derivative_products.tex}
+
+% Geometry & configuration derivatives (matches Part II)
 \input{math/06_differentiating.tex}
 \input{math/06a_configuration_derivatives.tex}
+
+% Kinematics, CoM, and Jacobian derivatives (matches Part III)
 \input{math/20a_kinematics_derivatives.tex}
+
+% Inverse dynamics (RNEA) derivatives: Dense, JVP, VJP (matches Section 12)
+\input{math/16_rnea_derivatives.tex}
 \input{math/18_jvp.tex}
-\input{math/18b_aba_jvp.tex}
 \input{math/19_vjp.tex}
+
+% Forward dynamics (ABA) derivatives: Dense, JVP, VJP (matches Section 14)
+\input{math/17_aba_derivatives.tex}
+\input{math/18b_aba_jvp.tex}
 \input{math/19b_aba_vjp.tex}
+
+% Mass-matrix products & energies/Coriolis/centroidal derivatives (matches Sections 13, 15, 17-18)
 \input{math/20_mass_matrix_products.tex}
 \input{math/20b_quantity_derivatives.tex}
 
-\clearpage
-\part{Dense dynamics derivatives}
-\label{part:dense-derivatives}
-
-\begin{ataglance}[Dense dynamics derivatives at a glance]
-\textbf{What this part does.} When all columns of $\partial\boldsymbol{\tau}/\partial(\boldsymbol{q},\boldsymbol{v})$
-or $\partial\boldsymbol{a}/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ are needed at once (for
-example in trajectory optimization or whole-body SQP), world-frame rigid-perturbation sweeps assemble
-the full $n_v\times n_v$ Jacobians directly, and fused ABA derivatives reuse the primal ABA factors
-and $\boldsymbol{M}^{-1}$ with a sparsity-aware chain rule.
-\end{ataglance}
-
-\input{math/15_derivatives_preliminaries.tex}
-\input{math/16_rnea_derivatives.tex}
-\input{math/17_aba_derivatives.tex}
-
-\clearpage
-\part{Derivatives of contacts, constraints, and mimic joints}
-\label{part:extension-derivatives}
-
-\begin{ataglance}[Derivatives of contacts, constraints, and mimic joints at a glance]
-\textbf{What this part does.} It derives both matrix-free (JVP/VJP) and dense analytical derivatives
-for the structural extensions of Parts~\ref{part:extensions} and~\ref{part:mimic}: contact forces
-and residuals (including world-frame rotation terms), constrained ABA and impact impulses (via the
-implicit function theorem on the saddle-point system $\boldsymbol{K}$), and mimic-joint projection
-and clustered RHS-only solves.
-\end{ataglance}
-
+% Contacts, constrained dynamics (Proposition), and mimic derivatives (matches Parts V-VI)
 \input{math/20c0_contact_derivatives.tex}
 \input{math/20c_constrained_derivatives.tex}
 \input{math/23_mimic_derivatives.tex}

@@ -1,10 +1,21 @@
-\section{Dense derivatives of ABA}
+\section{Forward dynamics (ABA) derivatives}
 \label{sec:aba-derivatives}
+
+\begin{ataglance}
+\textbf{Goal.} Differentiate forward dynamics $\boldsymbol{a}^*=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ in all three modes: dense $n_v\times n_v$ Jacobians $\partial\boldsymbol{a}^*/\partial(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, forward-mode JVP $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})\mapsto\delta\boldsymbol{a}$ in $O(N_b)$, and reverse-mode VJP $\bar{\boldsymbol{a}}\mapsto(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ in $O(N_b)$.
+
+\textbf{Picture.} Rather than differentiating ABA's articulated-inertia eliminations line by line, all three modes differentiate the defining implicit equilibrium $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*)=\boldsymbol{\tau}$ (equation~\eqref{eq:product-solve-rule}). Dense ABA derivatives contract $-\boldsymbol{M}^{-1}$ against the dense RNEA Jacobians~\cite{carpentier2018}; matrix-free ABA-JVP and ABA-VJP combine one RNEA-JVP/VJP pass at $\boldsymbol{a}^*$ with one $O(N_b)$ matrix-free $\boldsymbol{M}^{-1}$ solve reusing ABA's cached factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$.
+
+\textbf{You need.} ABA (Section~\ref{sec:aba}), direct $\boldsymbol{M}^{-1}$ (Section~\ref{sec:guide-minv}), and RNEA derivatives (Section~\ref{sec:rnea-derivatives}).
+
+\textbf{Remember.} Always evaluate the RNEA derivative at the ABA-consistent acceleration $\boldsymbol{a}^*$, never at $\boldsymbol{a}=\boldsymbol{0}$.
+\end{ataglance}
+
+\subsection{Dense ABA derivatives}
 
 Forward dynamics computes $\boldsymbol{a}^*=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ through a
 three-pass Schur-complement recursion. Differentiating those articulated-inertia eliminations
-line by line would be complicated and unnecessary. Instead, just as in the matrix-free ABA-JVP of
-Section~\ref{sec:aba-jvp}, we differentiate the \emph{defining equilibrium relation} that forward
+line by line would be complicated and unnecessary. Instead, we differentiate the \emph{defining equilibrium relation} that forward
 dynamics solves: for every $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, the acceleration
 $\boldsymbol{a}^*(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ is the unique root of the inverse-dynamics residual
 \begin{equation}

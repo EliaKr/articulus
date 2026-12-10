@@ -1,7 +1,7 @@
 \section{Mimic-joint CRBA and analytical derivatives}
 \label{sec:guide-mimic-crba-proj}
 
-\subsection{Tree layout and projection}
+\subsection{Dense mimic derivatives (CRBA and RNEA/ABA projection)}
 
 CRBA and the derivatives have no elimination to embed, so they use the projection
 $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$ of the reduced dynamics~\eqref{eq:guide-mimic-reduced} directly. The plain algorithm
@@ -43,7 +43,7 @@ for each tree coordinate pair $(i, j)$ with $\tilde{X}_{ij} \neq 0$:
 #   4. $\partial\boldsymbol{a}/\partial\boldsymbol{q} \leftarrow -\boldsymbol{M}_r^{-1}(\partial\boldsymbol{\tau}_r/\partial\boldsymbol{q})$,   $\partial\boldsymbol{a}/\partial\boldsymbol{v} \leftarrow -\boldsymbol{M}_r^{-1}(\partial\boldsymbol{\tau}_r/\partial\boldsymbol{v})$
 \end{lstlisting}
 
-\subsection{ABA-JVP by constraint embedding}
+\subsection{Forward-mode mimic ABA-JVP}
 \label{sec:guide-mimic-jvp}
 
 Equation~\eqref{eq:guide-mimic-reduced} is $\boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}$, the same affine
@@ -138,7 +138,7 @@ ABA-JVP of Section~\ref{sec:aba-jvp} does, just over the cluster elimination tre
 plain one. This is the same trade the rest of this section already makes for the primal mimic ABA
 (the constraint-embedding recursion instead of one Lagrange multiplier per mimic joint).
 
-\subsection{ABA-VJP by constraint embedding}
+\subsection{Reverse-mode mimic ABA-VJP}
 \label{sec:guide-mimic-aba-vjp}
 
 The identities of Section~\ref{sec:aba-vjp} hold unchanged in the independent coordinates $\boldsymbol{y}$: with

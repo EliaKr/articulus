@@ -1,143 +1,175 @@
 \section{A compact formula reference}
 \label{sec:reference}
 
-For implementation work, the most frequently used equations are grouped below by topic.
+This appendix collects Articulus's core equations in one place, grouped to
+match Parts~I--VIII and using the unified notation of the guide. Every entry
+links back to the section, lemma, or proposition where it is derived.
 
-{\small
-\allowdisplaybreaks
+% -----------------------------------------------------------------------------
+\subsection{Lie groups, configuration manifolds, and spatial algebra}
+% -----------------------------------------------------------------------------
 
-\paragraph{Spatial transforms, kinematics, Jacobians, and center of mass.}
-\begin{align*}
-  {}^{P}\!\boldsymbol{x}&={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}
-    +{}^{P}\!\boldsymbol{t}_C,
-  \qquad
-  {}^{C}\!\boldsymbol{\mathcal{V}}=\Ad{{}^{C}\!\boldsymbol{T}_P}\,{}^{P}\!\boldsymbol{\mathcal{V}},
-  \qquad
-  {}^{P}\!\boldsymbol{\mathcal{F}}=(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}},\\
-  {}^{C}\!\boldsymbol{\omega}&={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega},
-  \qquad
-  {}^{C}\!\boldsymbol{\nu}={}^{C}\!\boldsymbol{R}_P
-    \bigl({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\bigr),\\
-  {}^{i}\!\boldsymbol{\mathcal{V}}_i&=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}
-    +{}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i,\\
-  {}^{i}\!\boldsymbol{\mathcal{A}}_i&=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}
-    +{}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{a}_i+{}^{i}\!\boldsymbol{\mathcal{V}}_i\times({}^{i}\!\boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i),\\
-  {}^{T}\!\boldsymbol{\mathcal{V}}_T&={}^{T}\!\boldsymbol{J}_T\boldsymbol{v},
-  \qquad
-  {}^{W}\!\boldsymbol{J}_{T,jk}^{\mathrm{LWA}}=
-  \twist{{}^{W}\!\boldsymbol{\omega}_j}{{}^{W}\!\boldsymbol{\nu}_j
-      +({}^{W}\!\boldsymbol{o}_j-{}^{W}\!\boldsymbol{o}_T)
-        \times{}^{W}\!\boldsymbol{\omega}_j},\\
-  \boldsymbol{x}_{\mathrm{com}}&=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\bigl({}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\boldsymbol{c}_i\bigr),
-  \qquad
-  \boldsymbol{J}_{\mathrm{com},k}=\frac{1}{m_{\mathrm{tot}}}(m_j \boldsymbol{\nu}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j),\\
-  \dot{\boldsymbol{\mathcal{S}}}&=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}},
-  \qquad
-  \dot{\boldsymbol{J}}^{T}_k=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}^{T}_k,
-  \qquad
-  \frac{d\boldsymbol{\mathcal{V}}}{dt}=\boldsymbol{J}\,\boldsymbol{a}+\dot{\boldsymbol{J}}\,\boldsymbol{v}.
-\end{align*}
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Quantity} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+$\SO(3)$ exponential & $\Exp(\boldsymbol{\theta})=\boldsymbol{I}_3+\frac{\sin\theta}{\theta}[\boldsymbol{\theta}]_\times+\frac{1-\cos\theta}{\theta^2}[\boldsymbol{\theta}]_\times^2$ & Sec.~\ref{sec:manifolds} \\
+$\SO(3)$ right Jacobian & $\boldsymbol{J}_r(\boldsymbol{\theta})=\boldsymbol{I}_3-\frac{1-\cos\theta}{\theta^2}[\boldsymbol{\theta}]_\times+\frac{\theta-\sin\theta}{\theta^3}[\boldsymbol{\theta}]_\times^2$ & Sec.~\ref{sec:manifolds} \\
+Right perturbation & $\boldsymbol{q}\oplus\varepsilon\delta\boldsymbol{q}:=\boldsymbol{q}\Exp(\varepsilon\delta\boldsymbol{q})$ \quad ($\delta\boldsymbol{q}\in\mathbb{R}^{n_v}$) & Sec.~\ref{sec:manifolds} \\
+Point transform & ${}^{P}\!\boldsymbol{x}={}^{P}\!\boldsymbol{R}_C\,{}^{C}\!\boldsymbol{x}+{}^{P}\!\boldsymbol{t}_C$ & Sec.~\ref{sec:spatial} \\
+Motion / force transport & ${}^{C}\!\boldsymbol{\mathcal{V}}=\Ad{{}^{C}\!\boldsymbol{T}_P}\,{}^{P}\!\boldsymbol{\mathcal{V}}$,\quad ${}^{P}\!\boldsymbol{\mathcal{F}}=(\Ad{{}^{C}\!\boldsymbol{T}_P})\transpose{}^{C}\!\boldsymbol{\mathcal{F}}$ & Sec.~\ref{sec:spatial} \\
+Twist transport & ${}^{C}\!\boldsymbol{\omega}={}^{C}\!\boldsymbol{R}_P\,{}^{P}\!\boldsymbol{\omega}$,\quad ${}^{C}\!\boldsymbol{\nu}={}^{C}\!\boldsymbol{R}_P\bigl({}^{P}\!\boldsymbol{\nu}-{}^{P}\!\boldsymbol{r}_C\times{}^{P}\!\boldsymbol{\omega}\bigr)$ & Sec.~\ref{sec:spatial} \\
+Spatial cross products & $[\boldsymbol{\mathcal{V}}]_\times=\begin{bmatrix}[\boldsymbol{\omega}]_\times & \boldsymbol{0}\\ [\boldsymbol{\nu}]_\times & [\boldsymbol{\omega}]_\times\end{bmatrix}$,\quad $[\boldsymbol{\mathcal{V}}]_{\times^*}=-[\boldsymbol{\mathcal{V}}]_\times\transpose$ & Sec.~\ref{sec:spatial} \\
+Spatial inertia & $\boldsymbol{\mathcal{I}}=\begin{bmatrix}\boldsymbol{I}_C+m[\boldsymbol{c}]_\times\transpose[\boldsymbol{c}]_\times & m[\boldsymbol{c}]_\times\\ m[\boldsymbol{c}]_\times\transpose & m\boldsymbol{I}_3\end{bmatrix}$ & Sec.~\ref{sec:spatial} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\paragraph{Inverse dynamics (RNEA), mass matrix (CRBA), forward dynamics (ABA), and $\boldsymbol{M}^{-1}$.}
-\begin{align*}
-  {}^{i}\!\boldsymbol{\mathcal{F}}_i&={}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{A}}_i
-    +{}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*({}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{V}}_i)
-    -{}^{i}\!\boldsymbol{\mathcal{F}}_{\mathrm{ext},i},
-  \qquad
-  \boldsymbol{\tau}_i={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i,\\
-  {}^{i}\!\boldsymbol{\mathcal{I}}_i^c&={}^{i}\!\boldsymbol{\mathcal{I}}_i+\sum_{j\in\mathrm{children}(i)}
-    (\Ad{{}^{j}\!\boldsymbol{T}_i})\transpose{}^{j}\!\boldsymbol{\mathcal{I}}_j^c\Ad{{}^{j}\!\boldsymbol{T}_i},\\
-  {}^{i}\!\boldsymbol{\mathcal{F}}_i&={}^{i}\!\boldsymbol{\mathcal{I}}_i^c{}^{i}\!\boldsymbol{\mathcal{S}}_i,
-  \qquad
-  \boldsymbol{M}_{ii}={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i,
-  \qquad
-  \boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l\quad(b(k)\preceq b(l),\ \text{world frame}),\\
-  \boldsymbol{M}_{ji}&={}^{j}\!\boldsymbol{\mathcal{S}}_j\transpose\bigl(
-    (\Ad{{}^{k}\!\boldsymbol{T}_{\pi(k)}})\transpose\cdots
-    (\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i\bigr)=\boldsymbol{M}_{ij}\transpose\quad(j\ \text{an ancestor of}\ i),\\
-  \boldsymbol{\mathcal{U}}_i&=\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i,
-  \qquad
-  \boldsymbol{D}_i=\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{U}}_i,
-  \qquad
-  \boldsymbol{u}_i=\boldsymbol{\tau}_i-\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i^A,\\
-  \boldsymbol{\mathcal{I}}_i^r&=\boldsymbol{\mathcal{I}}_i^A-\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose,
-  \qquad
-  \boldsymbol{\mathcal{B}}_i^r=\boldsymbol{\mathcal{B}}_i^A+\boldsymbol{\mathcal{I}}_i^r\boldsymbol{\mathcal{C}}_i+\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{u}_i,\\
-  {}^{i}\!\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}&=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}
-    +{}^{i}\!\boldsymbol{\mathcal{C}}_i,
-  \qquad
-  \boldsymbol{a}_i^{\mathrm{joint}}=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}),
-  \qquad
-  \boldsymbol{\mathcal{A}}_i=\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}+\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i^{\mathrm{joint}},\\
-  (\boldsymbol{M}^{-1})_{ic}&=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{G}_i^{(c)}-\boldsymbol{D}_i^{-1}(\boldsymbol{\mathcal{U}}^W_i)\transpose \boldsymbol{P}_{\pi(i)}^{(c)}.
-\end{align*}
+% -----------------------------------------------------------------------------
+\subsection{Forward kinematics, Jacobians, and center of mass}
+% -----------------------------------------------------------------------------
 
-\paragraph{Joint dynamics, Coriolis matrix, energies, and centroidal dynamics.}
-\begin{align*}
-  \boldsymbol{\tau}&=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}+\boldsymbol{A}\boldsymbol{a}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\,\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2+s^2}},
-  \qquad
-  \boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q}),
-  \qquad
-  \boldsymbol{g}=\boldsymbol{\mathcal{A}}_W\transpose \boldsymbol{\mathcal{A}}_0=\nabla V,\\
-  V&=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c},
-  \qquad
-  T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v},
-  \qquad
-  \frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\transpose\bigl(\boldsymbol{\mathcal{U}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr),\\
-  \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{y}&=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{y})+\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr),\\
-  \boldsymbol{C}&=\sum_i\boldsymbol{J}_i\transpose(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i),
-  \qquad
-  \dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose,\\
-  \boldsymbol{\mathcal{H}}_G&=\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{v}=(\boldsymbol{\ell}-\boldsymbol{c}\times \boldsymbol{p},\ \boldsymbol{p}),
-  \qquad
-  \dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v},
-  \qquad
-  \dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}=\partial_q(\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{x})[\boldsymbol{w}].
-\end{align*}
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Quantity} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+Body velocity & ${}^{i}\!\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}+{}^{i}\!\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$ & Sec.~\ref{sec:fk} \\
+Body acceleration & ${}^{i}\!\boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}{}^{\pi(i)}\!\boldsymbol{\mathcal{A}}_{\pi(i)}+{}^{i}\!\boldsymbol{\mathcal{S}}_i\boldsymbol{a}_i+{}^{i}\!\boldsymbol{\mathcal{V}}_i\times({}^{i}\!\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i)$ & Sec.~\ref{sec:fk} \\
+Geometric Jacobian & ${}^{T}\!\boldsymbol{\mathcal{V}}_T={}^{T}\!\boldsymbol{J}_T\boldsymbol{v}$,\quad $\frac{d\boldsymbol{\mathcal{V}}}{dt}=\boldsymbol{J}\boldsymbol{a}+\dot{\boldsymbol{J}}\boldsymbol{v}$ & Sec.~\ref{sec:jacobians} \\
+LWA Jacobian col.\ $k$ & ${}^{W}\!\boldsymbol{J}_{T,jk}^{\mathrm{LWA}}=\twist{{}^{W}\!\boldsymbol{\omega}_j}{{}^{W}\!\boldsymbol{\nu}_j+({}^{W}\!\boldsymbol{o}_j-{}^{W}\!\boldsymbol{o}_T)\times{}^{W}\!\boldsymbol{\omega}_j}$ & Sec.~\ref{sec:jacobians} \\
+Jacobian time deriv. & $\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times\boldsymbol{\mathcal{S}}$,\quad $\dot{\boldsymbol{J}}^T_k=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times\boldsymbol{J}^T_k$ & Sec.~\ref{sec:jacobian-derivative} \\
+Center of mass & $\boldsymbol{x}_{\mathrm{com}}=\frac{1}{m_{\mathrm{tot}}}\sum_i m_i\bigl({}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\boldsymbol{c}_i\bigr)$ & Sec.~\ref{sec:com} \\
+CoM Jacobian col.\ $k$ & $\boldsymbol{J}_{\mathrm{com},k}=\frac{1}{m_{\mathrm{tot}}}\bigl(m_j\boldsymbol{\nu}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr)$ & Sec.~\ref{sec:jacobians} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\paragraph{Contacts, constrained dynamics, and mimic joints.}
-\begin{align*}
-  \boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}&=\boldsymbol{\tau},
-  \qquad
-  \boldsymbol{r}+\boldsymbol{\mathcal{C}}=\boldsymbol{0},
-  \qquad
-  \boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose+\epsilon\boldsymbol{I},\\
-  \boldsymbol{G}_f\boldsymbol{\lambda}_f&=-\boldsymbol{\rho}_{\mathrm{free}},
-  \qquad
-  \boldsymbol{a}=\boldsymbol{a}_{\mathrm{free}}+\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{\lambda}_f,
-  \qquad
-  \boldsymbol{M}\Delta\boldsymbol{v}=\boldsymbol{J}_c\transpose\boldsymbol{\Lambda},\\
-  q_m&=\kappa q_s+\beta,
-  \qquad
-  \boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G},
-  \qquad
-  \boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}.
-\end{align*}
+% -----------------------------------------------------------------------------
+\subsection{Core dynamics: RNEA, CRBA, ABA, and \texorpdfstring{$\boldsymbol{M}^{-1}$}{M inverse}}
+% -----------------------------------------------------------------------------
 
-\paragraph{Matrix-free and dense analytical derivatives.}
-\begin{align*}
-  \delta(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{M}})&=\Ad{\boldsymbol{T}_i}\delta\boldsymbol{\mathcal{M}}-\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{M}}),\\
-  \delta\bigl((\Ad{\boldsymbol{T}_i})\transpose\boldsymbol{\mathcal{F}}\bigr)&=(\Ad{\boldsymbol{T}_i})\transpose(\delta\boldsymbol{\mathcal{F}}+\boldsymbol{\mathcal{D}}_i\times^*\boldsymbol{\mathcal{F}}),\\
-  \delta\ddot{\boldsymbol{q}}&=\boldsymbol{M}(\boldsymbol{q})^{-1}(\delta\boldsymbol{\tau}-\boldsymbol{g}),
-  \qquad
-  \bar{\boldsymbol{\tau}}=\boldsymbol{z}=\boldsymbol{M}(\boldsymbol{q})^{-1}\bar{\boldsymbol{a}},
-  \qquad
-  (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\mathrm{RNEA\text{-}VJP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\boldsymbol{z}),\\
-  \frac{\partial\tau_j}{\partial q_k}&=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{\mathcal{C}}_{0,k}+\bigl((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\bigr)\transpose\delta\boldsymbol{\mathcal{V}}_k,
-  \qquad
-  \frac{\partial\tau_j}{\partial v_k}=\bigl((\boldsymbol{C}^c_j)\transpose \boldsymbol{\mathcal{S}}_j\bigr)\transpose \boldsymbol{\mathcal{S}}_k-(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose \boldsymbol{e}_k
-  \quad(k\preceq j),\\
-  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{x}}&=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{x}}\Big|_{\boldsymbol{a}=\boldsymbol{a}^*}\quad(\boldsymbol{x}\in\{\boldsymbol{q},\boldsymbol{v}\}),
-  \qquad
-  \frac{\partial \boldsymbol{a}}{\partial\boldsymbol{\tau}}=\boldsymbol{M}^{-1},\\
-  \boldsymbol{K}\begin{bmatrix}\delta\boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}&=\begin{bmatrix}\delta\boldsymbol{\tau}-\delta\boldsymbol{R}_1\\-\delta\boldsymbol{R}_2\end{bmatrix},
-  \qquad
-  \boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix},\\
-  \delta \boldsymbol{J}_k&=-\boldsymbol{\mathcal{X}}_k\times \boldsymbol{J}_k\ (\text{target axes}),
-  \qquad
-  \delta \boldsymbol{\mathcal{I}}=[\boldsymbol{w}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{w}]_\times,
-  \qquad
-  \operatorname{tr}(\bar{\boldsymbol{\mathcal{I}}}\transpose\delta \boldsymbol{\mathcal{I}})=\boldsymbol{w}\transpose\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}}).
-\end{align*}
-}
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Algorithm / step} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+RNEA net wrench & ${}^{i}\!\boldsymbol{\mathcal{F}}_i={}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{A}}_i+{}^{i}\!\boldsymbol{\mathcal{V}}_i\times^*({}^{i}\!\boldsymbol{\mathcal{I}}_i{}^{i}\!\boldsymbol{\mathcal{V}}_i)-{}^{i}\!\boldsymbol{\mathcal{F}}_{\mathrm{ext},i}$ & Sec.~\ref{sec:rnea} \\
+RNEA torque & $\boldsymbol{\tau}_i={}^{i}\!\boldsymbol{\mathcal{S}}_i\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i$,\quad ${}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)}\mathrel{+}=(\Ad{\boldsymbol{T}_i})\transpose{}^{i}\!\boldsymbol{\mathcal{F}}_i$ & Sec.~\ref{sec:rnea} \\
+CRBA composite inertia & ${}^{i}\!\boldsymbol{\mathcal{I}}_i^c={}^{i}\!\boldsymbol{\mathcal{I}}_i+\sum_{j\in\mathrm{ch}(i)}(\Ad{{}^{j}\!\boldsymbol{T}_i})\transpose{}^{j}\!\boldsymbol{\mathcal{I}}_j^c\Ad{{}^{j}\!\boldsymbol{T}_i}$ & Sec.~\ref{sec:crba} \\
+CRBA mass blocks & $\boldsymbol{M}_{kl}=\boldsymbol{\mathcal{S}}_k\transpose\boldsymbol{\mathcal{I}}^c_{b(l)}\boldsymbol{\mathcal{S}}_l\ \ (b(k)\preceq b(l))$,\quad $\boldsymbol{M}_{ji}=\boldsymbol{M}_{ij}\transpose$ & Sec.~\ref{sec:crba} \\
+ABA joint projection & $\boldsymbol{\mathcal{U}}_i=\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i$,\quad $\boldsymbol{D}_i=\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{U}}_i$,\quad $\boldsymbol{u}_i=\boldsymbol{\tau}_i-\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{B}}_i^A$ & Sec.~\ref{sec:aba} \\
+ABA subtree reduction & $\boldsymbol{\mathcal{I}}_i^r=\boldsymbol{\mathcal{I}}_i^A-\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{U}}_i\transpose$,\quad $\boldsymbol{\mathcal{B}}_i^r=\boldsymbol{\mathcal{B}}_i^A+\boldsymbol{\mathcal{I}}_i^r\boldsymbol{\mathcal{C}}_i+\boldsymbol{\mathcal{U}}_i\boldsymbol{D}_i^{-1}\boldsymbol{u}_i$ & Sec.~\ref{sec:aba} \\
+ABA forward pass & $\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}}=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}+\boldsymbol{\mathcal{C}}_i$,\quad $\boldsymbol{a}_i=\boldsymbol{D}_i^{-1}(\boldsymbol{u}_i-\boldsymbol{\mathcal{U}}_i\transpose\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}})$ & Sec.~\ref{sec:aba} \\
+Analytical $\boldsymbol{M}^{-1}$ & $(\boldsymbol{M}^{-1})_{ic}=-\boldsymbol{D}_i^{-1}\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{G}_i^{(c)}-\boldsymbol{D}_i^{-1}(\boldsymbol{\mathcal{U}}_i^W)\transpose\boldsymbol{P}_{\pi(i)}^{(c)}$ & Sec.~\ref{sec:guide-minv} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
+% -----------------------------------------------------------------------------
+\subsection{Joint dynamics, Coriolis, energies, and centroidal dynamics}
+% -----------------------------------------------------------------------------
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Quantity} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+Joint-level model & $\boldsymbol{\tau}=(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{a}+\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}+\boldsymbol{D}\boldsymbol{v}+\boldsymbol{F}\frac{\boldsymbol{v}}{\sqrt{\boldsymbol{v}^2+s^2}}$ & Sec.~\ref{sec:joint-dynamics} \\
+Potential \& gravity & $V=-m_{\mathrm{tot}}\,\boldsymbol{g}_0\transpose\boldsymbol{c}$,\quad $\boldsymbol{g}(\boldsymbol{q})=\nabla V=\boldsymbol{\mathcal{A}}_W\transpose\boldsymbol{\mathcal{A}}_0$ & Sec.~\ref{sec:nonlinear-effects} \\
+Kinetic energy & $T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$,\quad $\frac{\partial T}{\partial q_k}=-\boldsymbol{\mathcal{S}}_k\transpose\bigl(\boldsymbol{\mathcal{V}}_{b(k)}\times^*\boldsymbol{\mathcal{H}}_{b(k)}^C\bigr)$ & Sec.~\ref{sec:nonlinear-effects} \\
+Body Coriolis factor & $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{y}=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times\boldsymbol{y})+\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr)$ & Sec.~\ref{sec:nonlinear-effects} \\
+Coriolis matrix & $\boldsymbol{C}=\sum_i\boldsymbol{J}_i\transpose(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i)$,\quad $\dot{\boldsymbol{M}}=\boldsymbol{C}+\boldsymbol{C}\transpose$ & Sec.~\ref{sec:nonlinear-effects} \\
+Centroidal momentum & $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G(\boldsymbol{q})\boldsymbol{v}=(\boldsymbol{\ell}-\boldsymbol{c}\times\boldsymbol{p},\ \boldsymbol{p})$ & Sec.~\ref{sec:centroidal} \\
+Centroidal rate & $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$,\quad $\dot{\boldsymbol{\mathcal{A}}}_G(\boldsymbol{q},\boldsymbol{w})\boldsymbol{x}=\partial_q(\boldsymbol{\mathcal{A}}_G\boldsymbol{x})[\boldsymbol{w}]$ & Sec.~\ref{sec:centroidal} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\subsection{Contacts, constrained dynamics, and mimic joints}
+% -----------------------------------------------------------------------------
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Quantity} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+Constrained EOM & $\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}=\boldsymbol{\tau}$,\quad $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\gamma}=\boldsymbol{0}$ & Sec.~\ref{sec:constrained-dynamics} \\
+Delassus solve & $\boldsymbol{G}_f=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose+\epsilon\boldsymbol{I}$,\quad $\boldsymbol{G}_f\boldsymbol{\lambda}_f=-\boldsymbol{\rho}_{\mathrm{free}}$ & Sec.~\ref{sec:constrained-dynamics} \\
+Acceleration update & $\boldsymbol{a}=\boldsymbol{a}_{\mathrm{free}}+\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{\lambda}_f$ & Sec.~\ref{sec:constrained-dynamics} \\
+Impact dynamics & $\boldsymbol{M}(\boldsymbol{v}^+-\boldsymbol{v})=\boldsymbol{J}_c\transpose\boldsymbol{\Lambda}$,\quad $\boldsymbol{G}\boldsymbol{\Lambda}=-(1+e)\boldsymbol{J}_c\boldsymbol{v}$ & Sec.~\ref{sec:constrained-dynamics} \\
+Mimic reduction & $q_m=\kappa q_s+\beta$,\quad $\boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G}$,\quad $\boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}$ & Sec.~\ref{sec:guide-mimic} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\subsection{Analytical derivatives: Dense, JVP, and VJP}
+% -----------------------------------------------------------------------------
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Operation} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+Duality pairing & $\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}=\bar{\boldsymbol{q}}\transpose\delta\boldsymbol{q}+\bar{\boldsymbol{v}}\transpose\delta\boldsymbol{v}+\bar{\boldsymbol{u}}\transpose\delta\boldsymbol{u}$ & Sec.~\ref{sec:derivative-products} \\
+Implicit solve $\boldsymbol{A}\boldsymbol{z}=\boldsymbol{b}$ & $\boldsymbol{A}\delta\boldsymbol{z}=\delta\boldsymbol{b}-(\delta\boldsymbol{A})\boldsymbol{z}$;\quad $\boldsymbol{A}\transpose\boldsymbol{w}=\bar{\boldsymbol{z}}$,\ $\bar{\boldsymbol{b}}\mathrel{+}=\boldsymbol{w}$,\ $\bar{\boldsymbol{A}}\mathrel{+}=-\boldsymbol{w}\boldsymbol{z}\transpose$ & Sec.~\ref{sec:derivative-products} \\
+Joint transport (fwd) & $\delta(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}})=\Ad{\boldsymbol{T}_i}\delta\boldsymbol{\mathcal{V}}-\boldsymbol{\xi}_i\times(\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}})$\quad ($\boldsymbol{\xi}_i=\boldsymbol{\mathcal{S}}_i\delta\boldsymbol{q}_i$) & Lem.~\ref{lem:edge} \\
+Force transport (fwd) & $\delta((\Ad{\boldsymbol{T}_i})\transpose\boldsymbol{\mathcal{F}})=(\Ad{\boldsymbol{T}_i})\transpose(\delta\boldsymbol{\mathcal{F}}+\boldsymbol{\xi}_i\times^*\boldsymbol{\mathcal{F}})$ & Lem.~\ref{lem:edge} \\
+Transport (rev) & $\bar{\boldsymbol{q}}_i\mathrel{+}=-\boldsymbol{\mathcal{S}}_i\transpose(\boldsymbol{\mathcal{W}}\times^*\boldsymbol{\mathcal{X}})$ & Lem.~\ref{lem:edge} \\
+Dense RNEA ($k\preceq j$) & $\frac{\partial\tau_j}{\partial q_k}=(\boldsymbol{\mathcal{I}}^c_j\boldsymbol{\mathcal{S}}_j)\transpose\boldsymbol{\mathcal{C}}_{0,k}+((\boldsymbol{C}^c_j)\transpose\boldsymbol{\mathcal{S}}_j)\transpose\delta\boldsymbol{\mathcal{V}}_k$ & Sec.~\ref{sec:rnea-derivatives} \\
+Dense ABA & $\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{x}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial\boldsymbol{x}}\big|_{\boldsymbol{a}=\boldsymbol{a}^*}$ ($\boldsymbol{x}\in\{\boldsymbol{q},\boldsymbol{v}\}$),\quad $\frac{\partial\boldsymbol{a}}{\partial\boldsymbol{\tau}}=\boldsymbol{M}^{-1}$ & Sec.~\ref{sec:aba-derivatives} \\
+ABA-JVP / ABA-VJP & $\delta\boldsymbol{a}=\boldsymbol{M}^{-1}(\delta\boldsymbol{\tau}-\delta\boldsymbol{\tau}_{\mathrm{RNEA}})$;\quad $\bar{\boldsymbol{\tau}}=\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$,\ $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\mathrm{RNEA\text{-}VJP}(\boldsymbol{z})$ & Sec.~\ref{sec:aba-derivatives} \\
+Constrained JVP & $\boldsymbol{K}\begin{bmatrix}\delta\boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\begin{bmatrix}\delta\boldsymbol{\tau}-\delta\boldsymbol{R}_1\\-\delta\boldsymbol{R}_2\end{bmatrix}$ & Sec.~\ref{sec:constrained-derivatives} \\
+Constrained VJP & $\boldsymbol{K}\begin{bmatrix}\boldsymbol{w}_1\\-\boldsymbol{w}_2\end{bmatrix}=\begin{bmatrix}\bar{\boldsymbol{a}}\\-\bar{\boldsymbol{\lambda}}\end{bmatrix}$,\quad $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$,\ $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\partial\boldsymbol{R}_1\transpose\boldsymbol{w}_1-\partial\boldsymbol{R}_2\transpose\boldsymbol{w}_2$ & Prop.~\ref{prop:saddle} \\
+Inertia Lie deriv. & $\delta\boldsymbol{\mathcal{I}}=[\boldsymbol{w}]_{\times^*}\boldsymbol{\mathcal{I}}-\boldsymbol{\mathcal{I}}[\boldsymbol{w}]_\times$,\quad $\operatorname{tr}(\bar{\boldsymbol{\mathcal{I}}}\transpose\delta\boldsymbol{\mathcal{I}})=\boldsymbol{w}\transpose\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}},\boldsymbol{\mathcal{I}})$ & Sec.~\ref{sec:quantity-derivatives} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\subsection{Differentiable simulation step and BPTT}
+% -----------------------------------------------------------------------------
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.28}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{9.3cm}l@{}}
+\toprule
+\textbf{Operation} & \textbf{Formula} & \textbf{Ref.} \\
+\midrule
+Semi-implicit step & $\boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$,\quad $\boldsymbol{v}^+=\boldsymbol{v}+\Delta t\,\boldsymbol{a}$,\quad $\boldsymbol{q}^+=\operatorname{integrate}(\boldsymbol{q},\boldsymbol{v}^+,\Delta t)$ & Sec.~\ref{sec:simulation-learning} \\
+Integration diff. & $\delta\boldsymbol{q}^+=\boldsymbol{G}_q\delta\boldsymbol{q}+\boldsymbol{G}_v\delta\boldsymbol{v}^+$,\quad $\boldsymbol{G}_q=\Ad{\Exp(-\Delta t\,\boldsymbol{v}^+)}$,\ $\boldsymbol{G}_v=\Delta t\,\boldsymbol{J}_r(\Delta t\,\boldsymbol{v}^+)$ & Sec.~\ref{sec:simulation-learning} \\
+StepVJP & $\boldsymbol{b}=\bar{\boldsymbol{v}}^++\boldsymbol{G}_v\transpose\bar{\boldsymbol{q}}^+$,\quad $\bar{\boldsymbol{q}}=\boldsymbol{G}_q\transpose\bar{\boldsymbol{q}}^++\boldsymbol{F}_q\transpose(\Delta t\,\boldsymbol{b})$,\quad $\bar{\boldsymbol{v}}=\boldsymbol{b}+\boldsymbol{F}_v\transpose(\Delta t\,\boldsymbol{b})$ & Sec.~\ref{sec:simulation-learning} \\
+Closed-loop BPTT & $\boldsymbol{g}_t=\nabla_u\ell_t+\boldsymbol{S}_{t,u}\transpose\bar{\boldsymbol{x}}_{t+1}$,\quad $\bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose\bar{\boldsymbol{x}}_{t+1}+\boldsymbol{\pi}_x\transpose\boldsymbol{g}_t$,\quad $\bar{\boldsymbol{\theta}}=\sum_t\boldsymbol{\pi}_\theta\transpose\boldsymbol{g}_t$ & Sec.~\ref{sec:simulation-learning} \\
+\bottomrule
+\end{tabular}
+\end{table}

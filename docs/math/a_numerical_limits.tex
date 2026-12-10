@@ -1,6 +1,33 @@
 \section{Numerical limits}
 \label{sec:numerics}
 
+Floating-point evaluation of Lie-group maps, tree factorizations, and contact
+solvers requires explicit guards against catastrophic cancellation, removable
+singularities, and ill-conditioned pivots~\cite{higham2002,goldberg1991}.
+Table~\ref{tab:numerical-guards} summarizes the main guards used across
+Articulus; the subsections below document their derivation.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Location} & \textbf{Hazard} & \textbf{Guard / reformulation} & \textbf{Ref.} \\
+\midrule
+$\SO(3)/\SE(3)$ $\Exp, \boldsymbol{J}_r$ & $0/0$ as $\theta\to 0$ & Taylor series for $\theta^2 < \sqrt{\epsilon}$ & Sec.~\ref{sec:numerics} \\
+$1-\cos\theta$ away from $0$ & Cancellation & Half-angle $2\sin^2(\theta/2)$ & Sec.~\ref{sec:numerics} \\
+$\SO(3)$ $\log$ near $\theta=\pi$ & Skew part $\to \boldsymbol{0}$ & Diagonal axis recovery~\cite{shepperd1978,markley2008} & Sec.~\ref{sec:numerics} \\
+ABA pivot $\boldsymbol{D}_i$ & Subtree roundoff & Scale-aware per-body floor $\tau_i$ & Sec.~\ref{sec:aba-positive-definite} \\
+Coulomb friction & Non-smooth $\operatorname{sign}(v)$ & Hyperbolic $v/\sqrt{v^2+s^2}$ & Sec.~\ref{sec:joint-dynamics} \\
+Delassus solve $\boldsymbol{G}_f$ & Redundant contacts & Compliance $\epsilon\boldsymbol{I}$ / proximal $\mu>0$ & Sec.~\ref{sec:constrained-dynamics} \\
+\bottomrule
+\end{tabular}
+\caption{Numerical safeguards used across Articulus's geometry, dynamics, and
+contact kernels ($\epsilon$ denotes machine epsilon for the active scalar type).}
+\label{tab:numerical-guards}
+\end{table}
+
 \subsection{Small-angle limits}
 
 The expressions
@@ -16,7 +43,7 @@ half-angle identities that do not cancel ($1-\cos\theta=2\sin^2(\theta/2)$). The
 same principle is used for $\SO(3)$ logs and $\SE(3)$ translational logs; rewriting an
 expression algebraically to avoid cancellation is the standard remedy~\cite{higham2002,goldberg1991}.
 
-\subsection{Near-$\pi$ rotations}
+\subsection{Near-\texorpdfstring{$\pi$}{pi} rotations}
 
 At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
 implementation based only on $\boldsymbol{\mathcal{S}}/\norm{\boldsymbol{\mathcal{S}}}$ is therefore singular exactly at a

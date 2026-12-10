@@ -1,25 +1,10 @@
-\section{RNEA-JVP: forward-mode inverse dynamics}
+\subsection{Forward-mode RNEA-JVP}
 \label{sec:guide-jvp}
 \label{sec:rnea-jvp}
 
-\begin{ataglance}
-\textbf{Goal.} Given one tangent direction $(\delta \boldsymbol{q},\delta \boldsymbol{v},\delta \boldsymbol{a})$ (and optional
-external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), compute $\delta\boldsymbol{\tau}$ of inverse dynamics
-directly in $O(N_b)$, without ever assembling $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ or $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$.
+Given one tangent direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{a})$ (and optional external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), RNEA-JVP computes $\delta\boldsymbol{\tau}$ directly in $O(N_b)$ without assembling $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}$ or $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$. Staying in body-local frames, it applies Lemma~\ref{lem:edge} (equations~\eqref{eq:edge-motion}--\eqref{eq:edge-force}) at every parent--child transport and the product rule elsewhere, carrying one tangent companion alongside each primal spatial quantity. Forward-mode ABA-JVP reuses this exact recursion in Section~\ref{sec:aba-jvp}.
 
-\textbf{Picture.} Dense derivatives (Part~\ref{part:dense-derivatives}) differentiate one coordinate $k$ at a time and assemble the
-results into a matrix, in world axes, to get every column cheaply at once. A Jacobian--vector
-product (JVP) instead carries a second, lighter spatial quantity --- the directional derivative
-itself --- alongside each body's primal velocity, acceleration, and force, through the \emph{same}
-local-frame tree pass RNEA already runs, for a general linear combination of coordinates at once.
-
-\textbf{When to prefer it.} One or a few input directions, rather than an entire linearization.
-For ordinary trees with bounded joint dimension, one RNEA-JVP costs $O(N_b)$ work, compared with
-up to $O(N_bn_v)$ to construct a dense derivative and $O(n_v^2)$ per dense contraction. Forward-mode
-forward dynamics (ABA-JVP) reuses this exact recursion in Section~\ref{sec:aba-jvp}.
-\end{ataglance}
-
-\subsection{Local-frame tangent recursion}
+\subsubsection{Local-frame tangent recursion}
 
 Unlike the dense derivative's world-frame sweep, the JVP stays in each body's own local frame and mirrors
 RNEA's own recursion (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
@@ -51,7 +36,7 @@ the single-body force that $\boldsymbol{\mathcal{F}}_i$ denotes in Section~\ref{
 $\delta\,{}^0\boldsymbol{\mathcal{A}}_0$ (e.g.\ a gravity-direction perturbation) is added at the
 base exactly as the primal $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ is; it is otherwise zero.
 
-\subsection{RNEA tangent recursion}
+\subsubsection{RNEA tangent recursion}
 
 Hold the body inertias, joint subspaces, and model parameters fixed. The
 joint types considered here have constant body-local subspaces $\boldsymbol{\mathcal{S}}_i$.
@@ -127,7 +112,7 @@ motion transform $\boldsymbol{T}_i(\varepsilon) = {}^{i}\!\boldsymbol{T}_{\pi(i)
 Taking the adjoint yields $\Ad{\boldsymbol{T}_i(\varepsilon)} = \Ad{\Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)}\Ad{\boldsymbol{T}_i}$,
 and since $\frac{d}{d\varepsilon}\big|_0 \Ad{\Exp(-\varepsilon\hat{\boldsymbol{\mathcal{D}}}_i)} = -\boldsymbol{\mathcal{D}}_i\times$,
 differentiating at $\varepsilon=0$ produces $\delta[\Ad{\boldsymbol{T}_i}m] = -\boldsymbol{\mathcal{D}}_i\times(\Ad{\boldsymbol{T}_i}m)$.
-(In world coordinates, the same mechanism yields the rigid-subtree Lie-derivative lemma used in Part~\ref{part:dense-derivatives}.)
+(In world coordinates, the same mechanism yields the rigid-subtree Lie-derivative lemma used in the dense RNEA derivation above.)
 
 \textbf{Force.} Follows from the motion identity and power duality~\eqref{eq:cross-duality} alone,
 with no further assumption. For any fixed $m$, pair both sides of
@@ -151,7 +136,7 @@ placements cannot distinguish them.
 \end{derivbox}
 
 
-\subsection{RNEA-JVP pseudocode}
+\subsubsection{RNEA-JVP pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free RNEA-JVP in $O(N_b)$}]
 # RNEA-JVP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a};\, \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}, \delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$)
@@ -173,7 +158,7 @@ for $i = N_b, \dots, 1$:                                # backward primal + tang
 add joint-local armature, damping, and friction terms to $\boldsymbol{\tau}$ and $\delta\boldsymbol{\tau}$
 \end{lstlisting}
 
-\subsection{Derivatives with respect to external forces}
+\subsubsection{Derivatives with respect to external forces}
 
 The analytical derivatives above hold external forces fixed, so they do not contain
 $\partial\boldsymbol{\tau}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$ or $\partial\ddot{\boldsymbol{q}}/\partial \boldsymbol{\mathcal{F}}^{\mathrm{ext}}$. No separate recursion is needed: by virtual

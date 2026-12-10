@@ -1,26 +1,9 @@
-\section{ABA-VJP: reverse-mode forward dynamics}
+\subsection{Reverse-mode ABA-VJP}
 \label{sec:aba-vjp}
 
-\begin{ataglance}
-\textbf{Goal.} Given one cotangent $\bar{\boldsymbol{a}}$ on ABA's output acceleration, compute
-$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ directly in $O(N_b)$, without
-assembling $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, or any dense Jacobian.
+Given one output cotangent $\bar{\boldsymbol{a}}$, ABA-VJP computes $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ directly in $O(N_b)$ without assembling $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, or any dense Jacobian: solve $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}=\bar{\boldsymbol{a}}$ using the exact matrix-free $\boldsymbol{M}^{-1}$ sweep above (reusing ABA's cached factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$), set $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$, and feed $\boldsymbol{z}$ into RNEA-VJP (Section~\ref{sec:rnea-vjp}) at $\boldsymbol{a}^*$, negating $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$.
 
-\textbf{Picture.} Solve $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{z}=\bar{\boldsymbol{a}}$ using
-the exact matrix-free $\boldsymbol{M}^{-1}$ sweep of Section~\ref{sec:aba-jvp} (reusing ABA's
-retained factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$), set $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$,
-and feed $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$ into RNEA-VJP (Section~\ref{sec:rnea-vjp}) at the
-ABA-consistent acceleration $\boldsymbol{a}^*$, negating $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})$.
-
-\textbf{You need.} ABA (Section~\ref{sec:aba}), the matrix-free mass solve (Section~\ref{sec:aba-jvp}),
-and RNEA-VJP (Section~\ref{sec:rnea-vjp}).
-
-\textbf{Remember.} $\bar{\boldsymbol{\tau}}=\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$,
-$(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-\mathrm{RNEA\text{-}VJP}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}^*;\,\boldsymbol{z})$,
-and primal ABA's articulated bias force is \emph{not} interchangeable with RNEA's accumulated subtree force.
-\end{ataglance}
-
-\subsection{Implicit-function dualization}
+\subsubsection{Implicit-function dualization}
 
 To obtain the reverse-mode pullback of $\boldsymbol{a}^*=\operatorname{ABA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ for a
 given output cotangent $\bar{\boldsymbol{a}}$, we want $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$
@@ -71,7 +54,7 @@ RHS-only pass (Section~\ref{sec:guide-mimic-aba-vjp}), and RNEA-VJP's own mimic 
 needs no cluster-specific variant, since it already works per body, independent of whether the
 mass solve that produced its $\bar{\boldsymbol{\tau}}$ seed was clustered or not.
 
-\subsection{Preparation, reuse, and complexity}
+\subsubsection{Preparation, reuse, and complexity}
 
 A complete RNEA VJP needs the primal placements, velocities, accelerations,
 and accumulated subtree forces. A complete ABA VJP additionally uses
@@ -88,7 +71,7 @@ quantities inside a derivative evaluation should be distinguished from
 retaining them across an external framework's separate forward and
 backward calls; recomputation is also possible and changes the timing.
 
-\subsection{ABA-VJP pseudocode}
+\subsubsection{ABA-VJP pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-VJP in $O(N_b)$ reusing ABA factors}]
 # ABA-VJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau};\, \bar{\boldsymbol{a}}$)

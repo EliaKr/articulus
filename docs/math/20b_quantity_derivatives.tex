@@ -117,7 +117,7 @@ $\bar{\boldsymbol{y}}\transpose \boldsymbol{C}\transpose \boldsymbol{x}=\boldsym
 $\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{x}$ differentiated in $\boldsymbol{q}$ is second order, and differentiates the program that computes
 equation~\eqref{eq:centroidal-trilinear} once more, still without a tensor.
 
-\subsection{The dense matrices}
+\subsection{Dense derivatives of $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$, and $\dot{\boldsymbol{\mathcal{A}}}_G$}
 
 $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_W$ and $\dot{\boldsymbol{\mathcal{A}}}_W$ are all assembled from the same per-body pieces. With $\boldsymbol{\mathcal{F}}_k=\boldsymbol{\mathcal{I}}^c\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c\boldsymbol{\mathcal{S}}_k$ and
 $\boldsymbol{\mathcal{H}}_k=\boldsymbol{B}^{c\mathsf T}\boldsymbol{\mathcal{S}}_k$ on the composites of $b(k)$, and $\dot{\boldsymbol{\mathcal{I}}}_i=\boldsymbol{B}_i+\boldsymbol{B}_i\transpose$,
@@ -215,7 +215,7 @@ pull output seeds $(\bar{\boldsymbol{\mathcal{A}}}_G, \bar{\dot{\boldsymbol{\mat
 #                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\Phi}_{b(l)}$ (eq.~\eqref{eq:dense-duals}--\eqref{eq:rigid-dual})
 \end{lstlisting}
 
-\subsection{The centroidal dynamics}
+\subsection{Dense centroidal dynamics derivatives}
 
 A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $\boldsymbol{\mathcal{S}}_k$.
 To see how the subtree's total momentum and Newton--Euler force respond in body $b$'s own frame, split the
@@ -258,7 +258,7 @@ $\boldsymbol{C}$ depends on $\boldsymbol{q}$ through $\sin q_2$ and $\boldsymbol
 second is not. \checkmark
 \end{workedexample}
 
-\subsection{Differentiating a Coriolis product explicitly}
+\subsection{JVP and VJP of matrix-free Coriolis products}
 
 The primal product of equation~\eqref{eq:coriolis-matvec} uses the fields
 $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{Y}}_i$, and $\boldsymbol{\mathcal{A}}_i$ for inputs $(\boldsymbol{v},\boldsymbol{x})$. Its tangent follows four steps.
@@ -323,7 +323,7 @@ for $i = N_b, \dots, 1$:
 $(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \cdot) \leftarrow \mathrm{CoriolisProductVJP}(\boldsymbol{q}, \boldsymbol{v}, \bar{\boldsymbol{z}};\; \text{seed } \boldsymbol{x})$,   $\bar{\boldsymbol{x}} \leftarrow \boldsymbol{C}(\boldsymbol{q}, \boldsymbol{v})\bar{\boldsymbol{z}}$
 \end{lstlisting}
 
-\subsection{Momentum-map products and their transposes}
+\subsection{JVP and VJP of matrix-free centroidal products}
 
 Let $\boldsymbol{\mathcal{A}}(\boldsymbol{q})$ denote either the world-origin map or the centroidal map.
 For $\boldsymbol{y}=\boldsymbol{\mathcal{A}}(\boldsymbol{q})\boldsymbol{x}$,

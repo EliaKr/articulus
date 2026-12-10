@@ -22,7 +22,7 @@ single rotation term is the only new piece in the tangents, cotangents, and dens
 $\partial\tau_j/\partial q_k\mathrel{+}=\boldsymbol{J}_{f,j}\transpose(\boldsymbol{J}_{f,k}\times^*\boldsymbol{\lambda}_f)$.
 \end{ataglance}
 
-\subsection{Contact tangents}
+\subsection{Forward-mode contact JVP}
 
 Along $\delta\boldsymbol{\lambda}$ the frame wrench changes by the same map,
 equation~\eqref{eq:contact-frame-wrench} applied to $\delta\boldsymbol{\lambda}$. Along $\delta \boldsymbol{q}$ a Local force is fixed in its
@@ -45,7 +45,7 @@ The residual's tangents carry $t_f$ through $\boldsymbol{E}$ and the transform: 
 $\delta(\boldsymbol{E}\transpose \boldsymbol{x})=\boldsymbol{E}\transpose(\delta \boldsymbol{x}+\boldsymbol{\omega}_t\times \boldsymbol{x})$, and $\delta(\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{\mathcal{A}})=\Ad{{}^W\boldsymbol{T}_f}(\delta \boldsymbol{\mathcal{A}}+t_f\times \boldsymbol{\mathcal{A}})$, with
 $\delta \boldsymbol{\mathcal{V}}$ and $\delta \boldsymbol{\mathcal{A}}$ from the forward passes of RNEA-JVP.
 
-\subsection{Contact cotangents}
+\subsection{Reverse-mode contact VJP}
 
 RNEA subtracts the external wrenches, so the cotangent of body $b$'s contact wrench is
 $\bar{m}_b=-\bar{\boldsymbol{\mathcal{F}}}_b$, the force cotangent of RNEA-VJP (Section~\ref{sec:guide-vjp}). Then $\bar{\boldsymbol{\lambda}}_f=\Ad{{}^f\boldsymbol{T}_b}\,\bar{m}_b$, and $\bar{\boldsymbol{\lambda}}$ is the adjoint of~\eqref{eq:contact-frame-wrench}: $\bar{\boldsymbol{\lambda}}_f$ itself (Local),
@@ -64,7 +64,7 @@ $-\boldsymbol{\mathcal{S}}_i\transpose\bigl((\Ad{\boldsymbol{T}_i}\bar{\boldsymb
 cotangents of the bodies' velocities and accelerations, which RNEA-VJP's reverse passes take to $\bar{\boldsymbol{q}}$, $\bar{\boldsymbol{v}}$ and
 $\bar{\boldsymbol{a}}$.
 
-\subsection{Dense derivatives}
+\subsection{Dense contact derivatives}
 
 $\partial\boldsymbol{\tau}/\partial\boldsymbol{\lambda}=-\boldsymbol{J}_c\transpose$ and
 $\partial \boldsymbol{a}/\partial\boldsymbol{\lambda}=\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose$ are compositions of $\boldsymbol{J}_c$ (Section~\ref{sec:contacts}) and $\boldsymbol{M}^{-1}$, so they are not
