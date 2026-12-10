@@ -3,7 +3,6 @@
 Full runnable programs (run from the repository root):
 [`04_dynamics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/04_dynamics.py) ·
 [`04_dynamics.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/04_dynamics.cpp).
-The code blocks below run continuously when copied in order.
 
 The equations of motion of a robot are
 
@@ -21,7 +20,7 @@ $$
 | $\boldsymbol{J}_B(\boldsymbol{q})$ | the Jacobian of body $B$, in its own frame (`LOCAL`) | 6 x `nv` |
 
 Without external forces the sum is zero. Contacts are external forces too, but forces that Articulus can
-compute for you ([Contacts](../guides/contacts.md), [lesson 11](11-contacts.md)).
+compute for you ([Contacts](../guides/contacts.md), [tutorial 11](11-contacts.md)).
 
 ## Setup
 
@@ -130,7 +129,7 @@ derivatives ([Simulation steps](../guides/simulation.md)).
 
 ## Next
 
-- [Lesson 5](05-derivatives.md): derivatives.
+- [Tutorial 5](05-derivatives.md): derivatives.
 - [Nonlinear effects, Coriolis and centroidal dynamics](../guides/centroidal.md),
   [Contacts](../guides/contacts.md), [Constrained dynamics](../guides/constrained-dynamics.md) and
   [Armature, damping and friction](../guides/joint-dynamics.md).

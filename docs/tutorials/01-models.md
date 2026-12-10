@@ -7,7 +7,6 @@ algorithm takes the model as its first argument.
 Full runnable programs (run from the repository root):
 [`01_models.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/01_models.py) ·
 [`01_models.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/01_models.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Load a URDF
 
@@ -54,7 +53,7 @@ body  3 FL_thigh   joint revolute q[8] v[7]
 - **Every body has one joint** to its parent. Its coordinates start at `q_index[body]` in the
   configuration `q` and at `v_index[body]` in the velocity `v`. The free-floating base takes 7 entries of
   `q` (a quaternion and a position) but only 6 of `v` (an angular and a linear velocity): that is why
-  `nq = 19` and `nv = 18`. [Lesson 2](02-configurations.md) is about this difference.
+  `nq = 19` and `nv = 18`. [Tutorial 2](02-configurations.md) is about this difference.
 - **Gravity** is part of the model, `(0, 0, -9.81)` by default.
 
 ## Frames
@@ -73,7 +72,7 @@ body  3 FL_thigh   joint revolute q[8] v[7]
 
 URDF links connected by fixed joints (a foot, a camera, a sensor) do not move relative to their parent,
 so the loader merges them into it and keeps each one as a **frame**: a named placement on a body. Frames
-are where you ask for positions, velocities and Jacobians ([lesson 3](03-kinematics.md)). The loader also
+are where you ask for positions, velocities and Jacobians ([tutorial 3](03-kinematics.md)). The loader also
 adds one frame per visual and collision geometry.
 
 ## Build a model in code
@@ -97,5 +96,5 @@ Models do not have to come from a file. A double pendulum swinging about the y a
 
 ## Next
 
-- [Lesson 2](02-configurations.md): configurations and velocities.
+- [Tutorial 2](02-configurations.md): configurations and velocities.
 - [Models and URDF](../guides/models.md) in the guides: every loader option, mimic joints, the joint types.

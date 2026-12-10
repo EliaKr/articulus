@@ -5,7 +5,6 @@ Kinematics answers where everything is and how fast it moves, given `q` and `v`.
 Full runnable programs (run from the repository root):
 [`03_kinematics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.py) ·
 [`03_kinematics.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/03_kinematics.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -133,6 +132,6 @@ In C++ you always pass a workspace; in Python every model has a default one, and
 
 ## Next
 
-- [Lesson 4](04-dynamics.md): dynamics.
+- [Tutorial 4](04-dynamics.md): dynamics.
 - [One robot on the CPU](../guides/cpu.md): every kinematics function, the Jacobian time derivatives.
 - [Frames and conventions](../concepts/frames.md): the exact conventions of poses, motions and forces.

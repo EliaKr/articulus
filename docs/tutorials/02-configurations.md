@@ -6,7 +6,6 @@ base they do not even have the same size. Getting this right once saves a lot of
 Full runnable programs (run from the repository root):
 [`02_configurations.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/02_configurations.py) ·
 [`02_configurations.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/02_configurations.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -96,10 +95,10 @@ solver or a cost):
 
 Every derivative "with respect to `q`" in Articulus is taken along these tangent directions, so it has
 `nv` columns, not `nq`. A small change `dq` of the configuration is a vector of size `nv`, applied with
-`integrate(q, dq, 1)`. [Lesson 5](05-derivatives.md) uses exactly that to check a derivative.
+`integrate(q, dq, 1)`. [Tutorial 5](05-derivatives.md) uses exactly that to check a derivative.
 
 ## Next
 
-- [Lesson 3](03-kinematics.md): kinematics, frames and Jacobians.
+- [Tutorial 3](03-kinematics.md): kinematics, frames and Jacobians.
 - [Configurations and manifolds](../concepts/configurations.md): every joint's layout, and the derivatives
   of `integrate`, `difference` and `interpolate`.

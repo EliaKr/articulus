@@ -5,12 +5,11 @@ integration, the loss. `torch.compile` turns the whole function, forward and bac
 graph. Every `articulus.torch` op traces into it without a graph break, so the Articulus calls stay native
 while PyTorch compiles everything around them.
 
-Like [lesson 9](09-pytorch.md), this lesson uses the Panda arm, whose configuration is a plain tensor. It
+Like [tutorial 9](09-pytorch.md), this tutorial uses the Panda arm, whose configuration is a plain tensor. It
 needs PyTorch 2 (`pip install torch`).
 
 Full runnable program (run from the repository root):
 [`13_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_compile.py).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -53,7 +52,7 @@ compiled function gives what the eager one gives:
 
 ## Train with it
 
-The compiled function is used like the eager one. Lesson 9's training loop, compiled, reaches the same
+The compiled function is used like the eager one. Tutorial 9's training loop, compiled, reaches the same
 loss:
 
 === "Python"

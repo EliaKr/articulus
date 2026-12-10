@@ -7,7 +7,7 @@ A legged robot stands, walks and pushes through its contacts. Articulus handles 
 | **Given forces** | the contact forces $\boldsymbol{\lambda}$ | the dynamics with $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ added | `rnea`, `aba` and their derivatives, with `contacts=` |
 | **Constrained dynamics** | the contacts that hold | the accelerations **and** the forces that keep the contacts still | `constrained_aba`, `impulse_dynamics` |
 
-Both solve the equation of motion of [lesson 4](04-dynamics.md), with the contacts' forces as external
+Both solve the equation of motion of [tutorial 4](04-dynamics.md), with the contacts' forces as external
 forces:
 
 $$
@@ -25,8 +25,6 @@ Full runnable programs (run from the repository root):
 [`11_contacts.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.py) ·
 [`11_contacts.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.cpp) ·
 [`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu).
-The Python blocks below run continuously when copied in order (the C++ CPU and CUDA sections come from
-`11_contacts.cpp` and `11_contacts_cuda.cu`, respectively).
 
 ## Setup
 
@@ -67,7 +65,7 @@ or `WORLD`.
 ## Given forces
 
 When you compute the forces yourself (a spring-damper ground model, a force sensor, a whole-body QP), pass
-them to the dynamics. They enter like the external forces of lesson 4:
+them to the dynamics. They enter like the external forces of tutorial 4:
 
 === "Python"
 
@@ -173,7 +171,7 @@ once, and every call uses them until `clear_contacts` (full CUDA C++ program:
 ## Avoiding copies
 
 The contact set is small and uploaded once; the forces and the state change at every step, so that is
-where copies add up. The ways around them are those of lessons [7](07-simd.md#copies-and-how-to-avoid-them)
+where copies add up. The ways around them are those of tutorials [7](07-simd.md#copies-and-how-to-avoid-them)
 and [8](08-cuda.md#copies-and-how-to-avoid-them):
 
 | | Copies | Copy-free |
@@ -203,7 +201,7 @@ and [8](08-cuda.md#copies-and-how-to-avoid-them):
 
 ## Next
 
-- [Lesson 12](12-parameters.md): different masses, gravity and friction for every robot.
+- [Tutorial 12](12-parameters.md): different masses, gravity and friction for every robot.
 - [Contacts](../guides/contacts.md) and [Constrained dynamics](../guides/constrained-dynamics.md): every
   option.
 - [Simulation steps](../guides/simulation.md): a whole constrained step, with its derivatives.

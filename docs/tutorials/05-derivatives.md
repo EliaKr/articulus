@@ -7,7 +7,6 @@ differences, and with no automatic differentiation framework involved.
 Full runnable programs (run from the repository root):
 [`05_derivatives.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/05_derivatives.py) ·
 [`05_derivatives.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/05_derivatives.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -49,7 +48,7 @@ second scratch object next to the `Workspace` ([Workspaces](../concepts/workspac
 
 ## Checking a derivative
 
-The derivative in `q` is taken along the tangent directions of [lesson 2](02-configurations.md), so a
+The derivative in `q` is taken along the tangent directions of [tutorial 2](02-configurations.md), so a
 finite-difference check moves `q` with `integrate`:
 
 === "Python"
@@ -98,7 +97,7 @@ $$
 ## Derivatives with respect to external forces
 
 External forces enter the equation of motion linearly, through $\boldsymbol{J}_B^{\mathsf T} \boldsymbol{\mathcal{F}}_B$
-([lesson 4](04-dynamics.md)). Their derivatives follow directly from virtual work:
+([tutorial 4](04-dynamics.md)). Their derivatives follow directly from virtual work:
 
 $$
 \frac{\partial \boldsymbol{\tau}}{\partial \boldsymbol{\mathcal{F}}_B} = -\boldsymbol{J}_B(\boldsymbol{q})^{\mathsf T}, \qquad
@@ -167,11 +166,11 @@ the derivatives of the step are built in ([Simulation steps](../guides/simulatio
 ## When not to build the matrices
 
 A dense derivative costs `nv` times more than the dynamics themselves, and most of its uses only
-multiply it with a vector: a Newton step, a gradient, a sensitivity along one direction. The next lesson
+multiply it with a vector: a Newton step, a gradient, a sensitivity along one direction. The next tutorial
 computes those products directly, at a cost close to the dynamics alone.
 
 ## Next
 
-- [Lesson 6](06-jvp-vjp.md): JVPs and VJPs.
+- [Tutorial 6](06-jvp-vjp.md): JVPs and VJPs.
 - [Dense derivatives](../differentiation/dense.md) in the Differentiation section: every option and
   backend.

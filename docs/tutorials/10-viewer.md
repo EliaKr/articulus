@@ -12,7 +12,6 @@ The viewer is optional: Python wheels include it, and C++ builds need `-DARTICUL
 Full runnable programs (run from the repository root):
 [`10_viewer.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.py) ·
 [`10_viewer.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Open a viewer
 
@@ -77,5 +76,5 @@ that move independently:
 
 ## Next
 
-- [Lesson 11](11-contacts.md): contacts and constrained dynamics.
+- [Tutorial 11](11-contacts.md): contacts and constrained dynamics.
 - [Viewer](../guides/viewer.md): every option of the viewer.

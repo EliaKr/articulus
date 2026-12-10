@@ -7,7 +7,6 @@ doubles or 8 floats with AVX2) and spreads the packs over threads.
 Full runnable programs (run from the repository root):
 [`07_simd.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/07_simd.py) ·
 [`07_simd.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/07_simd.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -137,5 +136,5 @@ The derivatives, JVPs and VJPs have the same batch versions, with one direction 
 ## Next
 
 - [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
-- [Lesson 8](08-cuda.md): the same on a GPU.
+- [Tutorial 8](08-cuda.md): the same on a GPU.
 - [SIMD batches](../guides/simd.md): threads, memory, frames, and every batched algorithm.

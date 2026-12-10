@@ -15,7 +15,6 @@ Both cost about two to three times the algorithm itself, instead of about `nv` t
 Full runnable programs (run from the repository root):
 [`06_jvp_vjp.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/06_jvp_vjp.py) ·
 [`06_jvp_vjp.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/06_jvp_vjp.cpp).
-The code blocks below run continuously when copied in order.
 
 ## Setup
 
@@ -46,7 +45,7 @@ The code blocks below run continuously when copied in order.
     ```
 
 `rnea_jvp` returns `tau` itself and its change `dtau` along `(dq, dv, da)`. Like every derivative in `q`,
-`dq` has `nv` entries ([lesson 2](02-configurations.md)).
+`dq` has `nv` entries ([tutorial 2](02-configurations.md)).
 
 ## VJP: every input at once
 
@@ -125,7 +124,7 @@ where $\boldsymbol{q} \oplus \epsilon\,\delta \boldsymbol{q}$ is `integrate(q, d
     --8<-- "docs/tutorials/code/06_jvp_vjp.cpp:gradient"
     ```
 
-Chained over the steps of a rollout, this is backpropagation through time; [lesson 9](09-pytorch.md)
+Chained over the steps of a rollout, this is backpropagation through time; [tutorial 9](09-pytorch.md)
 lets PyTorch do the chaining.
 
 ## Which one to use
@@ -140,6 +139,6 @@ See the [coverage table](../differentiation/coverage.md) for which algorithms pr
 
 ## Next
 
-- [Lesson 7](07-simd.md): many robots on the CPU.
+- [Tutorial 7](07-simd.md): many robots on the CPU.
 - The [Differentiation](../differentiation/index.md) section: JVPs and VJPs of kinematics, contacts,
   constrained dynamics and simulation steps.

@@ -6,7 +6,6 @@ the same algorithms and the same batch layout as the CPU.
 Full runnable programs (run from the repository root):
 [`08_cuda.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.py) ·
 [`08_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.cu).
-The code blocks below run continuously when copied in order.
 
 ## A model and a batch on the device
 
@@ -109,11 +108,11 @@ bound batch does the same with its arrays:
     --8<-- "docs/tutorials/code/08_cuda.cu:bind"
     ```
 
-[Lesson 9](09-pytorch.md) does all of this for you inside PyTorch.
+[Tutorial 9](09-pytorch.md) does all of this for you inside PyTorch.
 
 ## Next
 
 - [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
-- [Lesson 9](09-pytorch.md): PyTorch.
+- [Tutorial 9](09-pytorch.md): PyTorch.
 - [CUDA batches](../guides/cuda.md): streams, CUDA graphs, launch configuration, and every function.
 - [FAQ: CPU, SIMD or CUDA?](../faq.md#which-backend-should-i-use)

@@ -1,4 +1,4 @@
-// Small helpers shared by the C++ tutorial programs, so that each lesson can print and check its
+// Small helpers shared by the C++ tutorial programs, so that each tutorial can print and check its
 // results in one line, like its Python twin does with NumPy. They are not part of Articulus.
 #pragma once
 

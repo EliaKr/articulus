@@ -1,14 +1,13 @@
 # 9. PyTorch
 
 `articulus.torch` turns the batched algorithms into ordinary differentiable PyTorch operations, on CPU
-and CUDA tensors. Their gradients come from the analytical VJPs of [lesson 6](06-jvp-vjp.md), not from
+and CUDA tensors. Their gradients come from the analytical VJPs of [tutorial 6](06-jvp-vjp.md), not from
 tracing the algorithm in PyTorch, so a backward pass costs about as much as the forward one.
 
 PyTorch is not a dependency of Articulus: install it separately (`pip install torch`).
 
 Full runnable program (run from the repository root):
 [`09_pytorch.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/09_pytorch.py).
-The code blocks below run continuously when copied in order.
 
 ## Dynamics as a tensor operation
 
@@ -18,7 +17,7 @@ The code blocks below run continuously when copied in order.
     --8<-- "docs/tutorials/code/09_pytorch.py:aba"
     ```
 
-The tensors are `(batch, dims)`, like every batch in Articulus. This lesson uses the Panda arm because
+The tensors are `(batch, dims)`, like every batch in Articulus. This tutorial uses the Panda arm because
 its configuration is a plain vector; for a floating base, the quaternion needs a wrapper,
 `at.Configuration`, that gives its gradient the right shape ([PyTorch guide](../guides/pytorch.md)).
 
@@ -92,7 +91,7 @@ between GPU buffers either.
 ## Next
 
 - [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
-- [Lesson 10](10-viewer.md): the viewer.
+- [Tutorial 10](10-viewer.md): the viewer.
 - [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`
   and CUDA graphs.
 - [Differentiation in ML pipelines](../differentiation/ml.md).

@@ -17,8 +17,6 @@ Full runnable programs (run from the repository root):
 [`12_parameters.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.py) ·
 [`12_parameters.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.cpp) ·
 [`12_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters_cuda.cu).
-The Python blocks below run continuously when copied in order (the C++ CPU and CUDA sections come from
-`12_parameters.cpp` and `12_parameters_cuda.cu`, respectively).
 
 ## Setup
 
@@ -163,5 +161,5 @@ others, and pass it with `workspace=`. CUDA tensors take the device path, with n
 
 ## Next
 
-- [Lesson 13](13-compile.md): compiling with `torch.compile`.
+- [Tutorial 13](13-compile.md): compiling with `torch.compile`.
 - [Per-robot parameters](../guides/parameters.md) in the guides.
