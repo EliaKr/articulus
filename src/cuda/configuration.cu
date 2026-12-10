@@ -461,6 +461,58 @@ namespace articulus::cuda
         }
 
         template <class T>
+        __global__ void integrate_jvp_group_kernel(ModelView<T> model, int batch_size, int count,
+            const T* q, const T* v, T dt, const T* dq, const T* dv, T* q_next, T* dq_next)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= batch_size * count) {
+                return;
+            }
+            const int robot = row / count;
+            const int tangent = row % count;
+            articulus::detail::algorithm_core::integrate_jvp(model, robot_entry(q, robot, model.nq),
+                robot_entry(v, robot, model.nv), dt, robot_entry(dq, row, model.nv),
+                robot_entry(dv, row, model.nv),
+                tangent == 0 ? robot_entry(q_next, robot, model.nq) : static_cast<T*>(nullptr),
+                robot_entry(dq_next, row, model.nv));
+        }
+
+        template <class T>
+        __global__ void difference_jvp_group_kernel(ModelView<T> model, int batch_size, int count,
+            const T* q_from, const T* q_to, const T* dq_from, const T* dq_to, T* v, T* dv)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= batch_size * count) {
+                return;
+            }
+            const int robot = row / count;
+            const int tangent = row % count;
+            articulus::detail::algorithm_core::difference_jvp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq),
+                robot_entry(dq_from, row, model.nv), robot_entry(dq_to, row, model.nv),
+                tangent == 0 ? robot_entry(v, robot, model.nv) : static_cast<T*>(nullptr),
+                robot_entry(dv, row, model.nv));
+        }
+
+        template <class T>
+        __global__ void interpolate_jvp_group_kernel(ModelView<T> model, int batch_size, int count,
+            const T* q_from, const T* q_to, T alpha, const T* dq_from, const T* dq_to, T dalpha,
+            T* q, T* dq)
+        {
+            const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (row >= batch_size * count) {
+                return;
+            }
+            const int robot = row / count;
+            const int tangent = row % count;
+            articulus::detail::algorithm_core::interpolate_jvp(model,
+                robot_entry(q_from, robot, model.nq), robot_entry(q_to, robot, model.nq), alpha,
+                robot_entry(dq_from, row, model.nv), robot_entry(dq_to, row, model.nv), dalpha,
+                tangent == 0 ? robot_entry(q, robot, model.nq) : static_cast<T*>(nullptr),
+                robot_entry(dq, row, model.nv));
+        }
+
+        template <class T>
         __global__ void interpolate_vjp_kernel(ModelView<T> model, int batch_size, const T* q_from,
             const T* q_to, T alpha, const T* q_bar, T* q_from_bar, T* q_to_bar, T* alpha_bar)
         {
@@ -854,6 +906,92 @@ namespace articulus::cuda
             view, batch.batch_size(), q_from, q_to, alpha, dq_dq_from, dq_dq_to, dq_dalpha);
     }
 
+    template <class T>
+    void integrate_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q, const T* v, T dt,
+        const TangentGroup<T>& tangents, T* q_next, T* dq_next, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "integrate_jvp");
+        const ModelView<T> view = model.view();
+        const int robots = batch.batch_size();
+        const int count = tangents.count;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * robots;
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * robots;
+        batch.validate_model(model);
+        articulus::detail::require_finite(dt, "integration timestep");
+        if (q_next != nullptr) {
+            require_device_buffer(q, nq, "q input");
+        }
+        require_device_buffer(v, nv, "v input");
+        require_device_buffer(dq_next, nv * static_cast<std::size_t>(count), "dq output");
+#endif
+        if (robots == 0) {
+            return;
+        }
+        constexpr int block = 128;
+        const int total = robots * count;
+        const unsigned blocks = static_cast<unsigned>((total + block - 1) / block);
+        integrate_jvp_group_kernel<T><<<blocks, block, 0, stream>>>(
+            view, robots, count, q, v, dt, tangents.dq, tangents.dv, q_next, dq_next);
+        detail::check(cudaGetLastError(), "integrate tangent group kernel launch");
+    }
+
+    template <class T>
+    void difference_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, const TangentGroup<T>& tangents, T* v, T* dv, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "difference_jvp");
+        const ModelView<T> view = model.view();
+        const int robots = batch.batch_size();
+        const int count = tangents.count;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * robots;
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * robots;
+        batch.validate_model(model);
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dv, nv * static_cast<std::size_t>(count), "dv output");
+#endif
+        if (robots == 0) {
+            return;
+        }
+        constexpr int block = 128;
+        const int total = robots * count;
+        const unsigned blocks = static_cast<unsigned>((total + block - 1) / block);
+        difference_jvp_group_kernel<T><<<blocks, block, 0, stream>>>(
+            view, robots, count, q_from, q_to, tangents.dq_from, tangents.dq_to, v, dv);
+        detail::check(cudaGetLastError(), "difference tangent group kernel launch");
+    }
+
+    template <class T>
+    void interpolate_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
+        const T* q_to, T alpha, const TangentGroup<T>& tangents, T* q, T* dq, cudaStream_t stream)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "interpolate_jvp");
+        const ModelView<T> view = model.view();
+        const int robots = batch.batch_size();
+        const int count = tangents.count;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const std::size_t nq = static_cast<std::size_t>(view.nq) * robots;
+        const std::size_t nv = static_cast<std::size_t>(view.nv) * robots;
+        batch.validate_model(model);
+        articulus::detail::require_finite(alpha, "interpolation parameter");
+        articulus::detail::require_finite(tangents.dalpha, "interpolation parameter tangent");
+        require_device_buffer(q_from, nq, "q_from input");
+        require_device_buffer(q_to, nq, "q_to input");
+        require_device_buffer(dq, nv * static_cast<std::size_t>(count), "dq output");
+#endif
+        if (robots == 0) {
+            return;
+        }
+        constexpr int block = 128;
+        const int total = robots * count;
+        const unsigned blocks = static_cast<unsigned>((total + block - 1) / block);
+        interpolate_jvp_group_kernel<T><<<blocks, block, 0, stream>>>(view, robots, count, q_from,
+            q_to, alpha, tangents.dq_from, tangents.dq_to, tangents.dalpha, q, dq);
+        detail::check(cudaGetLastError(), "interpolate tangent group kernel launch");
+    }
+
     template void integrate<float>(const DeviceModel<float>&, Batch<float>&, const float*,
         const float*, float, float*, cudaStream_t);
     template void integrate<double>(const DeviceModel<double>&, Batch<double>&, const double*,
@@ -902,7 +1040,13 @@ namespace articulus::cuda
     template void interpolate_vjp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,      \
         const T*, T*, T*, T*, cudaStream_t);                                                       \
     template void interpolate_derivatives<T>(                                                      \
-        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, T*, T*, cudaStream_t);
+        const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, T*, T*, cudaStream_t);        \
+    template void integrate_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,        \
+        const TangentGroup<T>&, T*, T*, cudaStream_t);                                             \
+    template void difference_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*,          \
+        const TangentGroup<T>&, T*, T*, cudaStream_t);                                             \
+    template void interpolate_jvp<T>(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T,      \
+        const TangentGroup<T>&, T*, T*, cudaStream_t);
     ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE(float)
     ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE(double)
 #undef ARTICULUS_CUDA_CONFIGURATION_DERIVATIVES_INSTANTIATE

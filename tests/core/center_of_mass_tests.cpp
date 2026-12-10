@@ -317,6 +317,71 @@ namespace articulus_test::scalar_center_of_mass
         expect_near(dot(q_bar, dq), dot(bar, dJ), derivative_tolerance, "J_com VJP is the adjoint");
     }
 
+    void test_center_of_mass_tangent_group(const articulus::Model<double>& model)
+    {
+        const int nv = model.nv();
+        const std::size_t n = static_cast<std::size_t>(nv);
+        const int k = 4;
+        articulus::Workspace<double> workspace(model);
+        articulus::JvpWorkspace<double> jvp(model);
+        const std::vector<double> q0 = random_configuration_of(model, 23);
+        const std::vector<double> v0 = random_vector(n, 3);
+        const std::vector<double> a0 = random_vector(n, 4);
+        const std::vector<double> dq = random_vector(n * k, 5);
+        const std::vector<double> dv = random_vector(n * k, 6);
+        const std::vector<double> da = random_vector(n * k, 7);
+
+        // center_of_mass_jacobian_jvp TangentGroup
+        std::vector<double> J_group(n * 3), dJ_group(n * 3 * k);
+        articulus::center_of_mass_jacobian_jvp(model, workspace, q0.data(),
+            articulus::TangentGroup<double>(k).with_dq(dq.data()), J_group.data(), dJ_group.data());
+        for (int j = 0; j < k; ++j) {
+            std::vector<double> J_ref(n * 3), dJ_ref(n * 3);
+            articulus::center_of_mass_jacobian_jvp(
+                model, workspace, q0.data(), dq.data() + j * nv, J_ref.data(), dJ_ref.data());
+            for (std::size_t i = 0; i < n * 3; ++i) {
+                expect_near(J_group[i], J_ref[i], derivative_tolerance, "J_com group primal");
+                expect_near(dJ_group[static_cast<std::size_t>(j) * n * 3 + i], dJ_ref[i],
+                    derivative_tolerance, "J_com group tangent");
+            }
+        }
+
+        // center_of_mass_jvp TangentGroup (position + velocity + acceleration)
+        articulus::Vec3<double> com_g, vel_g, acc_g;
+        std::vector<articulus::Vec3<double>> dcom_g(k), dvel_g(k), dacc_g(k);
+        articulus::center_of_mass_jvp(model, workspace, jvp, q0.data(), v0.data(), a0.data(),
+            articulus::TangentGroup<double>(k)
+                .with_dq(dq.data())
+                .with_dv(dv.data())
+                .with_da(da.data()),
+            com_g, vel_g, acc_g, dcom_g.data(), dvel_g.data(), dacc_g.data());
+
+        // Position-only and position+velocity overloads
+        articulus::Vec3<double> com_p, com_pv, vel_pv;
+        std::vector<articulus::Vec3<double>> dcom_p(k), dcom_pv(k), dvel_pv(k);
+        articulus::center_of_mass_jvp(model, workspace, jvp, q0.data(),
+            articulus::TangentGroup<double>(k).with_dq(dq.data()), com_p, dcom_p.data());
+        articulus::center_of_mass_jvp(model, workspace, jvp, q0.data(), v0.data(),
+            articulus::TangentGroup<double>(k).with_dq(dq.data()).with_dv(dv.data()), com_pv,
+            vel_pv, dcom_pv.data(), dvel_pv.data());
+
+        for (int j = 0; j < k; ++j) {
+            articulus::Vec3<double> com_r, vel_r, acc_r, dcom_r, dvel_r, dacc_r;
+            articulus::center_of_mass_jvp(model, workspace, jvp, q0.data(), v0.data(), a0.data(),
+                dq.data() + j * nv, dv.data() + j * nv, da.data() + j * nv, com_r, vel_r, acc_r,
+                dcom_r, dvel_r, dacc_r);
+            expect_vec_near(com_g, com_r, derivative_tolerance, "com group primal");
+            expect_vec_near(vel_g, vel_r, derivative_tolerance, "com_vel group primal");
+            expect_vec_near(acc_g, acc_r, derivative_tolerance, "com_acc group primal");
+            expect_vec_near(dcom_g[j], dcom_r, derivative_tolerance, "dcom group");
+            expect_vec_near(dvel_g[j], dvel_r, derivative_tolerance, "dcom_vel group");
+            expect_vec_near(dacc_g[j], dacc_r, derivative_tolerance, "dcom_acc group");
+            expect_vec_near(dcom_p[j], dcom_r, derivative_tolerance, "dcom pos-only group");
+            expect_vec_near(dcom_pv[j], dcom_r, derivative_tolerance, "dcom pv group");
+            expect_vec_near(dvel_pv[j], dvel_r, derivative_tolerance, "dcom_vel pv group");
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -344,6 +409,10 @@ namespace articulus_test::scalar_center_of_mass
                 [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>()); } },
             { "center_of_mass_jacobian_mimic_floating",
                 [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>(true)); } },
+            { "center_of_mass_tangent_group",
+                [] { test_center_of_mass_tangent_group(models::branching_tree<double>()); } },
+            { "center_of_mass_tangent_group_mimic_floating",
+                [] { test_center_of_mass_tangent_group(simd_mimic::make_model<double>(true)); } },
         };
     }
 

@@ -30,6 +30,7 @@
 
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/detail/core/configuration_derivatives.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus
 {
@@ -168,6 +169,118 @@ namespace articulus
         detail::require_buffer(dq, static_cast<std::size_t>(model.nv()), "dq output");
 #endif
         interpolate_jvp(model.view(), q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq);
+    }
+
+    /**
+     * @brief Multi-tangent `integrate_jvp` sharing one primal evaluation.
+     *
+     * `dq_next` has `tangents.count * nv` entries; `q_next` has `nq` entries (nullable).
+     */
+    template <class T>
+    void integrate_jvp(const ModelView<T>& model, const T* q, const T* v, T dt,
+        const TangentGroup<T>& tangents, T* q_next, T* dq_next)
+    {
+        detail::require_tangent_count(tangents.count, "integrate_jvp");
+        for (int j = 0; j < tangents.count; ++j) {
+            integrate_jvp(model, q, v, dt, tangents.dq_at(j, model.nv), tangents.dv_at(j, model.nv),
+                j == 0 ? q_next : static_cast<T*>(nullptr),
+                dq_next + static_cast<std::size_t>(j) * model.nv);
+        }
+    }
+
+    /** @overload */
+    template <class T>
+    void integrate_jvp(const Model<T>& model, const T* q, const T* v, T dt,
+        const TangentGroup<T>& tangents, T* q_next, T* dq_next)
+    {
+        detail::require_tangent_count(tangents.count, "integrate_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite(dt, "integration timestep");
+        if (q_next != nullptr) {
+            detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        }
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_buffer(
+            dq_next, static_cast<std::size_t>(tangents.count) * model.nv(), "dq output");
+#endif
+        integrate_jvp(model.view(), q, v, dt, tangents, q_next, dq_next);
+    }
+
+    /**
+     * @brief Multi-tangent `difference_jvp` sharing one primal evaluation.
+     *
+     * Uses `tangents.dq_from` and `tangents.dq_to`; `dv` has `tangents.count * nv` entries.
+     */
+    template <class T>
+    void difference_jvp(const ModelView<T>& model, const T* q_from, const T* q_to,
+        const TangentGroup<T>& tangents, T* v, T* dv)
+    {
+        detail::require_tangent_count(tangents.count, "difference_jvp");
+        for (int j = 0; j < tangents.count; ++j) {
+            const T* dq_from_j = tangents.dq_from != nullptr
+                ? tangents.dq_from + static_cast<std::size_t>(j) * model.nv
+                : nullptr;
+            const T* dq_to_j = tangents.dq_to != nullptr
+                ? tangents.dq_to + static_cast<std::size_t>(j) * model.nv
+                : nullptr;
+            difference_jvp(model, q_from, q_to, dq_from_j, dq_to_j,
+                j == 0 ? v : static_cast<T*>(nullptr), dv + static_cast<std::size_t>(j) * model.nv);
+        }
+    }
+
+    /** @overload */
+    template <class T>
+    void difference_jvp(const Model<T>& model, const T* q_from, const T* q_to,
+        const TangentGroup<T>& tangents, T* v, T* dv)
+    {
+        detail::require_tangent_count(tangents.count, "difference_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(
+            dv, static_cast<std::size_t>(tangents.count) * model.nv(), "dv output");
+#endif
+        difference_jvp(model.view(), q_from, q_to, tangents, v, dv);
+    }
+
+    /**
+     * @brief Multi-tangent `interpolate_jvp` sharing one primal evaluation.
+     *
+     * Uses `tangents.dq_from`, `tangents.dq_to`, and `tangents.dalpha`; `dq` has
+     * `tangents.count * nv` entries.
+     */
+    template <class T>
+    void interpolate_jvp(const ModelView<T>& model, const T* q_from, const T* q_to, T alpha,
+        const TangentGroup<T>& tangents, T* q, T* dq)
+    {
+        detail::require_tangent_count(tangents.count, "interpolate_jvp");
+        for (int j = 0; j < tangents.count; ++j) {
+            const T* dq_from_j = tangents.dq_from != nullptr
+                ? tangents.dq_from + static_cast<std::size_t>(j) * model.nv
+                : nullptr;
+            const T* dq_to_j = tangents.dq_to != nullptr
+                ? tangents.dq_to + static_cast<std::size_t>(j) * model.nv
+                : nullptr;
+            interpolate_jvp(model, q_from, q_to, alpha, dq_from_j, dq_to_j, tangents.dalpha,
+                j == 0 ? q : static_cast<T*>(nullptr), dq + static_cast<std::size_t>(j) * model.nv);
+        }
+    }
+
+    /** @overload */
+    template <class T>
+    void interpolate_jvp(const Model<T>& model, const T* q_from, const T* q_to, T alpha,
+        const TangentGroup<T>& tangents, T* q, T* dq)
+    {
+        detail::require_tangent_count(tangents.count, "interpolate_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite(alpha, "interpolation parameter");
+        detail::require_finite(tangents.dalpha, "interpolation parameter tangent");
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(
+            dq, static_cast<std::size_t>(tangents.count) * model.nv(), "dq output");
+#endif
+        interpolate_jvp(model.view(), q_from, q_to, alpha, tangents, q, dq);
     }
 
 } // namespace articulus

@@ -515,6 +515,87 @@ template <class T> void test_cuda_configuration_derivatives_match_scalar()
     expect_columns(*second, r.ddifference, nv, "difference_jvp without its value");
 }
 
+template <class T> void test_cuda_configuration_tangent_group()
+{
+    namespace cd = articulus_test::configuration_derivatives;
+    namespace cu = articulus::cuda;
+    using Array = articulus_test::DeviceArray<T>;
+    const auto model = cd::make_model<T>();
+    const int nq = model.nq(), nv = model.nv();
+    const int robots = 5;
+    const int k = 3;
+    const auto primals = cd::make_states<T>(robots, 0x51a7U);
+    const auto tangents = cd::make_states<T>(robots * k, 0x7a96U);
+
+    cu::DeviceModel<T> device_model(model);
+    cu::Batch<T> batch(device_model, robots);
+    Array q_from(primals.q_from), q_to(primals.q_to), v(primals.v);
+    Array dq_from(tangents.dq_from), dq_to(tangents.dq_to), dv(tangents.dv);
+    Array q_out(static_cast<std::size_t>(robots) * nq);
+    Array v_out(static_cast<std::size_t>(robots) * nv);
+    Array tan_out(static_cast<std::size_t>(robots) * k * nv);
+
+    const T tol = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+    const auto check_buf = [&](const Array& device, const std::vector<T>& expected,
+                               const char* label) {
+        const std::vector<T> actual = device.download();
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            expect_near(actual[i], expected[i], tol * (T(1) + std::abs(expected[i])), label);
+        }
+    };
+
+    std::vector<T> ref_q_next(static_cast<std::size_t>(robots) * nq);
+    std::vector<T> ref_dq_next(static_cast<std::size_t>(robots) * k * nv);
+    std::vector<T> ref_diff(static_cast<std::size_t>(robots) * nv);
+    std::vector<T> ref_ddiff(static_cast<std::size_t>(robots) * k * nv);
+    std::vector<T> ref_interp(static_cast<std::size_t>(robots) * nq);
+    std::vector<T> ref_dinterp(static_cast<std::size_t>(robots) * k * nv);
+    for (int r = 0; r < robots; ++r) {
+        const std::size_t q_off = static_cast<std::size_t>(r) * nq;
+        const std::size_t v_off = static_cast<std::size_t>(r) * nv;
+        const std::size_t t_off = static_cast<std::size_t>(r) * k * nv;
+        articulus::integrate_jvp(model, primals.q_from.data() + q_off, primals.v.data() + v_off,
+            T(cd::dt),
+            articulus::TangentGroup<T>(k)
+                .with_dq(tangents.dq_from.data() + t_off)
+                .with_dv(tangents.dv.data() + t_off),
+            ref_q_next.data() + q_off, ref_dq_next.data() + t_off);
+        articulus::difference_jvp(model, primals.q_from.data() + q_off,
+            primals.q_to.data() + q_off,
+            articulus::TangentGroup<T>(k)
+                .with_dq_from(tangents.dq_from.data() + t_off)
+                .with_dq_to(tangents.dq_to.data() + t_off),
+            ref_diff.data() + v_off, ref_ddiff.data() + t_off);
+        articulus::interpolate_jvp(model, primals.q_from.data() + q_off,
+            primals.q_to.data() + q_off, T(cd::alpha),
+            articulus::TangentGroup<T>(k)
+                .with_dq_from(tangents.dq_from.data() + t_off)
+                .with_dq_to(tangents.dq_to.data() + t_off)
+                .with_dalpha(T(cd::dalpha)),
+            ref_interp.data() + q_off, ref_dinterp.data() + t_off);
+    }
+
+    cu::integrate_jvp(device_model, batch, q_from.data, v.data, T(cd::dt),
+        cu::TangentGroup<T>(k).with_dq(dq_from.data).with_dv(dv.data), q_out.data, tan_out.data);
+    check_buf(q_out, ref_q_next, "CUDA integrate_jvp group primal");
+    check_buf(tan_out, ref_dq_next, "CUDA integrate_jvp group tangent");
+
+    cu::difference_jvp(device_model, batch, q_from.data, q_to.data,
+        cu::TangentGroup<T>(k).with_dq_from(dq_from.data).with_dq_to(dq_to.data), v_out.data,
+        tan_out.data);
+    check_buf(v_out, ref_diff, "CUDA difference_jvp group primal");
+    check_buf(tan_out, ref_ddiff, "CUDA difference_jvp group tangent");
+
+    cu::interpolate_jvp(device_model, batch, q_from.data, q_to.data, T(cd::alpha),
+        cu::TangentGroup<T>(k)
+            .with_dq_from(dq_from.data)
+            .with_dq_to(dq_to.data)
+            .with_dalpha(T(cd::dalpha)),
+        q_out.data, tan_out.data);
+    check_buf(q_out, ref_interp, "CUDA interpolate_jvp group primal");
+    check_buf(tan_out, ref_dinterp, "CUDA interpolate_jvp group tangent");
+}
+
 articulus_test::TestCases cuda_configuration_cases()
 {
     return {
@@ -540,5 +621,7 @@ articulus_test::TestCases cuda_configuration_cases()
             [] { test_cuda_configuration_derivatives_match_scalar<float>(); } },
         { "derivatives_match_scalar<double>",
             [] { test_cuda_configuration_derivatives_match_scalar<double>(); } },
+        { "tangent_group<float>", [] { test_cuda_configuration_tangent_group<float>(); } },
+        { "tangent_group<double>", [] { test_cuda_configuration_tangent_group<double>(); } },
     };
 }

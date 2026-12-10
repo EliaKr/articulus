@@ -444,6 +444,60 @@ namespace articulus_test::scalar_configuration
         }
     }
 
+    void test_derivative_tangent_group()
+    {
+        using T = double;
+        const auto model = cd::make_model<T>();
+        const int nq = model.nq(), nv = model.nv();
+        const int k = 4;
+        const auto states = cd::make_states<T>(k, 0x900dU);
+        const T* q_from = states.q_from.data();
+        const T* q_to = states.q_to.data();
+        const T* v = states.v.data();
+
+        std::vector<T> q_next(nq), dq_next(static_cast<std::size_t>(k) * nv);
+        articulus::integrate_jvp(model, q_from, v, T(cd::dt),
+            articulus::TangentGroup<T>(k).with_dq(states.dq_from.data()).with_dv(states.dv.data()),
+            q_next.data(), dq_next.data());
+
+        std::vector<T> diff(nv), ddiff(static_cast<std::size_t>(k) * nv);
+        articulus::difference_jvp(model, q_from, q_to,
+            articulus::TangentGroup<T>(k)
+                .with_dq_from(states.dq_from.data())
+                .with_dq_to(states.dq_to.data()),
+            diff.data(), ddiff.data());
+
+        std::vector<T> interp(nq), dinterp(static_cast<std::size_t>(k) * nv);
+        articulus::interpolate_jvp(model, q_from, q_to, T(cd::alpha),
+            articulus::TangentGroup<T>(k)
+                .with_dq_from(states.dq_from.data())
+                .with_dq_to(states.dq_to.data())
+                .with_dalpha(T(cd::dalpha)),
+            interp.data(), dinterp.data());
+
+        for (int j = 0; j < k; ++j) {
+            const std::size_t off = static_cast<std::size_t>(j) * nv;
+            std::vector<T> q_ref(nq), dq_ref(nv), d_ref(nv), dd_ref(nv), i_ref(nq), di_ref(nv);
+            articulus::integrate_jvp(model, q_from, v, T(cd::dt), states.dq_from.data() + off,
+                states.dv.data() + off, q_ref.data(), dq_ref.data());
+            articulus::difference_jvp(model, q_from, q_to, states.dq_from.data() + off,
+                states.dq_to.data() + off, d_ref.data(), dd_ref.data());
+            articulus::interpolate_jvp(model, q_from, q_to, T(cd::alpha),
+                states.dq_from.data() + off, states.dq_to.data() + off, T(cd::dalpha), i_ref.data(),
+                di_ref.data());
+            for (int c = 0; c < nq; ++c) {
+                expect_near(q_next[c], q_ref[c], 0.0, "integrate_jvp group primal");
+                expect_near(interp[c], i_ref[c], 0.0, "interpolate_jvp group primal");
+            }
+            for (int c = 0; c < nv; ++c) {
+                expect_near(dq_next[off + c], dq_ref[c], 1e-12, "integrate_jvp group tangent");
+                expect_near(diff[c], d_ref[c], 0.0, "difference_jvp group primal");
+                expect_near(ddiff[off + c], dd_ref[c], 1e-12, "difference_jvp group tangent");
+                expect_near(dinterp[off + c], di_ref[c], 1e-12, "interpolate_jvp group tangent");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -459,6 +513,7 @@ namespace articulus_test::scalar_configuration
             { "derivative_float_matches_double", [] { test_derivative_float_matches_double(); } },
             { "derivative_closed_forms", [] { test_derivative_closed_forms(); } },
             { "derivative_aliasing", [] { test_derivative_aliasing(); } },
+            { "derivative_tangent_group", [] { test_derivative_tangent_group(); } },
         };
     }
 

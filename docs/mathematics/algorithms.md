@@ -20,8 +20,8 @@ In the **JVP** column, **(MT)** marks algorithms that also support multi-tangent
 |---|---|---|---|---|---|
 | Forward kinematics, velocities, accelerations (`frame_kinematics`) | Direct | Adapted | Adapted (MT) | Adapted | [Luh et al. 1980](#luh1980), [Featherstone 2008](#featherstone2008), [Carpentier et al. 2019](#carpentier2019) |
 | Geometric Jacobians & $\dot{\boldsymbol{J}}$ (`body_jacobian`, `frame_jacobian`) | Direct | —<sup>1</sup> | Adapted (MT) | Adapted | [Whitney 1969](#whitney1969), [Orin & Schrader 1984](#orin1984), [Murray et al. 1994](#murray1994), [Singh et al. 2024](#singh2024) |
-| Center of mass, $\boldsymbol{J}_{\text{com}}$, $\dot{\boldsymbol{J}}_{\text{com}}$ (`center_of_mass`) | Adapted | $\boldsymbol{J}_{\text{com}}$ | Adapted | Adapted | [Featherstone 2008](#featherstone2008), [Carpentier et al. 2019](#carpentier2019) |
-| Configuration manifold ops (`integrate`, `difference`, `interpolate`) | Direct | Direct | Adapted | Adapted | [Solà et al. 2018](#sola2018), [Barfoot & Furgale 2014](#barfoot2014), [Barfoot 2017](#barfoot2017), [Iserles et al. 2000](#iserles2000) |
+| Center of mass, $\boldsymbol{J}_{\text{com}}$, $\dot{\boldsymbol{J}}_{\text{com}}$ (`center_of_mass`) | Adapted | $\boldsymbol{J}_{\text{com}}$ | Adapted (MT) | Adapted | [Featherstone 2008](#featherstone2008), [Carpentier et al. 2019](#carpentier2019) |
+| Configuration manifold ops (`integrate`, `difference`, `interpolate`) | Direct | Direct | Adapted (MT) | Adapted | [Solà et al. 2018](#sola2018), [Barfoot & Furgale 2014](#barfoot2014), [Barfoot 2017](#barfoot2017), [Iserles et al. 2000](#iserles2000) |
 
 ### Core dynamics and mass-matrix algorithms
 
