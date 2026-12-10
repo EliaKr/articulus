@@ -51,16 +51,16 @@ Rich multi-frequency sinusoidal excitation ($\omega_j = 1.2 + 0.35 j\,\text{rad/
 
 ### Regressor assembly and normal-equation solve
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/08_system_identification.cpp:identify"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/08_system_identification.py:identify"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/08_system_identification.cpp:identify"
     ```
 
 === "PyTorch"
@@ -84,16 +84,16 @@ Rich multi-frequency sinusoidal excitation ($\omega_j = 1.2 + 0.35 j\,\text{rad/
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_08_system_identification --samples 200 --noise 0.02
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/08_system_identification.py --samples 200 --noise 0.02
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_08_system_identification --samples 200 --noise 0.02
     ```
 
 === "PyTorch"

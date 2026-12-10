@@ -32,6 +32,12 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
 ### Zero-copy rollout patterns
 
+=== "Python"
+
+    ```python
+    --8<-- "examples/python/04_zero_copy_batched_rollouts.py:zero_copy"
+    ```
+
 === "C++ (SIMD)"
 
     ```cpp
@@ -42,12 +48,6 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
     ```cpp
     --8<-- "examples/cpp/04_zero_copy_batched_rollouts_cuda.cu:zero_copy"
-    ```
-
-=== "Python"
-
-    ```python
-    --8<-- "examples/python/04_zero_copy_batched_rollouts.py:zero_copy"
     ```
 
 === "PyTorch"
@@ -70,6 +70,12 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
 ## Try it
 
+=== "Python"
+
+    ```sh
+    python examples/python/04_zero_copy_batched_rollouts.py --robot go2 --robots 1024
+    ```
+
 === "C++ (SIMD)"
 
     ```sh
@@ -80,12 +86,6 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
     ```sh
     ./build/articulus_example_04_zero_copy_batched_rollouts_cuda --robot go2 --robots 4096
-    ```
-
-=== "Python"
-
-    ```sh
-    python examples/python/04_zero_copy_batched_rollouts.py --robot go2 --robots 1024
     ```
 
 === "PyTorch"

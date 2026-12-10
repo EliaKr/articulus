@@ -24,30 +24,30 @@ Visualize multiple distinct robots (a floating-base Go2/A1 quadruped and a fixed
 
 ### Scene construction
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:scene"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/09_multi_robot_viewer.py:scene"
     ```
 
-### Atomic multi-entity frame updates
-
 === "C++"
 
     ```cpp
-    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:update"
+    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:scene"
     ```
+
+### Atomic multi-entity frame updates
 
 === "Python"
 
     ```python
     --8<-- "examples/python/09_multi_robot_viewer.py:update"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/09_multi_robot_viewer.cpp:update"
     ```
 
 Without `--viewer`, the example runs the exact same 60 Hz manifold integration and limit-clamping loop headlessly, so it executes cleanly in CI environments without a browser or display.
@@ -67,16 +67,16 @@ Without `--viewer`, the example runs the exact same 60 Hz manifold integration a
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_09_multi_robot_viewer
-    ./build/articulus_example_09_multi_robot_viewer --viewer --collision
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/09_multi_robot_viewer.py
     python examples/python/09_multi_robot_viewer.py --viewer --collision
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_09_multi_robot_viewer
+    ./build/articulus_example_09_multi_robot_viewer --viewer --collision
     ```

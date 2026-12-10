@@ -59,16 +59,16 @@ $$
 
 ### Contact setup
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/03_contact_simulation.cpp:setup"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/03_contact_simulation.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/03_contact_simulation.cpp:setup"
     ```
 
 === "PyTorch"
@@ -79,16 +79,16 @@ $$
 
 ### Constrained step with external push
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/03_contact_simulation.cpp:step"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/03_contact_simulation.py:step"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/03_contact_simulation.cpp:step"
     ```
 
 === "PyTorch"
@@ -113,18 +113,18 @@ $$
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_03_contact_simulation
-    ./build/articulus_example_03_contact_simulation --solver recursive --viewer
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/03_contact_simulation.py --solver direct
     python examples/python/03_contact_simulation.py --solver recursive --viewer
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_03_contact_simulation
+    ./build/articulus_example_03_contact_simulation --solver recursive --viewer
     ```
 
 === "PyTorch"

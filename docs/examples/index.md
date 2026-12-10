@@ -26,18 +26,18 @@ examples in a browser in real time.
 
 ## Building and running
 
+=== "Python"
+
+    ```sh
+    python examples/python/06_jvp_gauss_newton_contacts.py
+    ```
+
 === "C++"
 
     ```sh
     cmake -S . -B build -DARTICULUS_BUILD_EXAMPLES=ON
     cmake --build build -j
     ./build/articulus_example_06_jvp_gauss_newton_contacts
-    ```
-
-=== "Python"
-
-    ```sh
-    python examples/python/06_jvp_gauss_newton_contacts.py
     ```
 
 === "PyTorch"

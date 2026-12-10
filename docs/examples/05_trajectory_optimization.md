@@ -65,30 +65,30 @@ In C++ and Python, `step_derivatives` computes all six $n_v \times n_v$ Jacobian
 
 ### Forward rollout
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/05_trajectory_optimization.cpp:forward"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/05_trajectory_optimization.py:forward"
     ```
 
-### Backward adjoint pass
-
 === "C++"
 
     ```cpp
-    --8<-- "examples/cpp/05_trajectory_optimization.cpp:backward"
+    --8<-- "examples/cpp/05_trajectory_optimization.cpp:forward"
     ```
+
+### Backward adjoint pass
 
 === "Python"
 
     ```python
     --8<-- "examples/python/05_trajectory_optimization.py:backward"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/05_trajectory_optimization.cpp:backward"
     ```
 
 ## Checks
@@ -106,16 +106,16 @@ In C++ and Python, `step_derivatives` computes all six $n_v \times n_v$ Jacobian
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_05_trajectory_optimization
-    ./build/articulus_example_05_trajectory_optimization --viewer
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/05_trajectory_optimization.py
     python examples/python/05_trajectory_optimization.py --viewer
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_05_trajectory_optimization
+    ./build/articulus_example_05_trajectory_optimization --viewer
     ```

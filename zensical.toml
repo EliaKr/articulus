@@ -135,7 +135,7 @@ nav = [
       "examples/07_vjp_contact_policy_friction.md",
       "examples/08_system_identification.md",
     ] },
-    { "PyTorch Features" = [
+    { "PyTorch" = [
       "examples/10_pytorch_domain_randomized_learning.md",
       "examples/11_pytorch_compile_and_cuda_graphs.md",
     ] },

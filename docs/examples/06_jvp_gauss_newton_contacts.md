@@ -72,16 +72,16 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 
 ### Multi-tangent contact JVP
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:jvp_step"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/06_jvp_gauss_newton_contacts.py:jvp_step"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:jvp_step"
     ```
 
 === "PyTorch"
@@ -92,16 +92,16 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 
 ### Levenberg–Marquardt update
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:lm_step"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/06_jvp_gauss_newton_contacts.py:lm_step"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/06_jvp_gauss_newton_contacts.cpp:lm_step"
     ```
 
 === "PyTorch"
@@ -125,16 +125,16 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_06_jvp_gauss_newton_contacts --batch 8 --steps 30 --iters 8
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/06_jvp_gauss_newton_contacts.py --batch 8 --steps 30 --iters 8
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_06_jvp_gauss_newton_contacts --batch 8 --steps 30 --iters 8
     ```
 
 === "PyTorch"

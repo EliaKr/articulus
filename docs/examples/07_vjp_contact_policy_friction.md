@@ -89,16 +89,16 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
 ### G1 single-leg contact setup
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:setup"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/07_vjp_contact_policy_friction.py:setup"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:setup"
     ```
 
 === "PyTorch"
@@ -109,16 +109,16 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
 ### 6-D wrench friction-cone penalty and cotangent $\bar{\boldsymbol{\lambda}}_t$
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:friction"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/07_vjp_contact_policy_friction.py:friction"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:friction"
     ```
 
 === "PyTorch"
@@ -129,16 +129,16 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
 ### Constrained-step VJP (C++ / Python) vs autograd (PyTorch)
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:vjp"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/07_vjp_contact_policy_friction.py:vjp"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/07_vjp_contact_policy_friction.cpp:vjp"
     ```
 
 === "PyTorch"
@@ -162,16 +162,16 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_07_vjp_contact_policy_friction --batch 8 --steps 35 --epochs 35
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/07_vjp_contact_policy_friction.py --batch 8 --steps 35 --epochs 35
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_07_vjp_contact_policy_friction --batch 8 --steps 35 --epochs 35
     ```
 
 === "PyTorch"

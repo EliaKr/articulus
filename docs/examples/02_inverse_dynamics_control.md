@@ -51,16 +51,16 @@ so each joint behaves like a critically damped second-order oscillator disturbed
 
 ### Control & simulation step
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/02_inverse_dynamics_control.cpp:control_step"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/02_inverse_dynamics_control.py:control_step"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/02_inverse_dynamics_control.cpp:control_step"
     ```
 
 Note the frame convention on `f_ext` / `load`: Articulus expects external wrenches in **each body's own local frame** (`[moment (3), force (3)]`). In C++, `poses[carrier].rotation.inverse().act(model.gravity() * payload)` rotates the world force into `panda_link7`; in Python, `pose[:3, :3].T @ (model.gravity * args.payload)` does the same.
@@ -81,16 +81,16 @@ Note the frame convention on `f_ext` / `load`: Articulus expects external wrench
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_02_inverse_dynamics_control
-    ./build/articulus_example_02_inverse_dynamics_control --payload 2.0 --viewer
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/02_inverse_dynamics_control.py
     python examples/python/02_inverse_dynamics_control.py --payload 2.0 --viewer
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_02_inverse_dynamics_control
+    ./build/articulus_example_02_inverse_dynamics_control --payload 2.0 --viewer
     ```

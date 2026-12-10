@@ -59,16 +59,16 @@ $$
 
 ### Core iteration
 
-=== "C++"
-
-    ```cpp
-    --8<-- "examples/cpp/01_inverse_kinematics.cpp:ik_step"
-    ```
-
 === "Python"
 
     ```python
     --8<-- "examples/python/01_inverse_kinematics.py:ik_step"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "examples/cpp/01_inverse_kinematics.cpp:ik_step"
     ```
 
 === "PyTorch"
@@ -94,20 +94,20 @@ Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_
 
 ## Try it
 
-=== "C++"
-
-    ```sh
-    ./build/articulus_example_01_inverse_kinematics
-    ./build/articulus_example_01_inverse_kinematics --position-only
-    ./build/articulus_example_01_inverse_kinematics --viewer
-    ```
-
 === "Python"
 
     ```sh
     python examples/python/01_inverse_kinematics.py
     python examples/python/01_inverse_kinematics.py --position-only
     python examples/python/01_inverse_kinematics.py --viewer
+    ```
+
+=== "C++"
+
+    ```sh
+    ./build/articulus_example_01_inverse_kinematics
+    ./build/articulus_example_01_inverse_kinematics --position-only
+    ./build/articulus_example_01_inverse_kinematics --viewer
     ```
 
 === "PyTorch"
