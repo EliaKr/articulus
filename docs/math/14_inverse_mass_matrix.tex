@@ -11,7 +11,7 @@
 
 The direct computation of $\boldsymbol{M}^{-1}$ on the kinematic tree is the algorithm of~\cite{carpentier2018minv} (implemented in Pinocchio~\cite{carpentier2019,pinocchio}), building on the sparse articulated-body factorization of $\boldsymbol{M}$ in~\cite{rodriguez1991,featherstone2005,jain2011}.
 
-\subsection{Why not invert CRBA's dense matrix}
+\subsection{Motivation: avoiding dense CRBA inversion}
 
 The inverse mass matrix $\boldsymbol{M}(\boldsymbol{q})^{-1}$ is required by operational-space control, Delassus-matrix assembly for contacts (Section~\ref{sec:constrained-dynamics}), and analytical derivatives of forward dynamics (Part~\ref{part:derivatives}). The straightforward approach---running CRBA to assemble $\boldsymbol{M}$ and then applying a dense Cholesky factorization and $n_v$ triangular solves---costs $O(n_v^3)$ and ignores the tree structure once $\boldsymbol{M}$ is formed.
 

@@ -216,7 +216,7 @@ Write $\boldsymbol{a}_b$ for the regular-joint acceleration and eliminate in thr
 
 In the forward pass ($b = 1,\dots,N_b$): form $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_b$; solve any variables eliminated at $b$ via equation~\eqref{eq:guide-mimic-yE} (variables in $O$ were already solved at ancestors); solve the regular joint (if any) via $\boldsymbol{a}_b = \boldsymbol{D}^{-1}(\boldsymbol{u}-\boldsymbol{\mathcal{U}}\transpose\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_b-\boldsymbol{W}\boldsymbol{y})$; and set $\boldsymbol{\mathcal{A}}_b = \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_b + \boldsymbol{\mathcal{S}}\boldsymbol{a}_b + \boldsymbol{C}\boldsymbol{y}$. Each leader outputs its $y_c$; mimic accelerations follow as $\kappa_b y_c$ without extra storage.
 
-\paragraph{Why it is exact.}
+\paragraph{Exactness of the reduced solve.}
 Delaying elimination of $y_c$ until $\mathrm{lca}(c)$ is the sole departure from plain ABA. Below the LCA, $y_c$ couples sibling subtrees so no single body owns its complete equation of motion; at the LCA, all contributions to $y_c$ have accumulated into one place. Between a cluster member and its LCA, $y_c$ behaves like an unsolved ancestor coordinate, and Lemma~\ref{lem:guide-mimic-bordered} keeps the linear form~\eqref{eq:guide-mimic-state} closed under every intermediate joint elimination.
 
 \paragraph{Cost.}

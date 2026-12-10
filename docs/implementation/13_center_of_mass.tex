@@ -1,43 +1,36 @@
-\section{Center of mass and Jacobian time derivatives}
+\section{Center of mass}
 \label{sec:guide-com}
 
 \begin{ataglance}
-\textbf{Goal.} Total mass, the COM state, the COM Jacobian and the time derivatives of the COM, body and
-frame Jacobians, on the scalar, SIMD and CUDA backends, mimic joints included.
+\textbf{Goal.} Total mass, center-of-mass position/velocity/acceleration, the
+CoM Jacobian $\boldsymbol{J}_{\mathrm{com}}$, its time derivative
+$\dot{\boldsymbol{J}}_{\mathrm{com}}$, and its configuration JVP/VJP on scalar,
+SIMD, and CUDA backends, mimic joints included.
 
-\textbf{Picture.} One backward pass gathers the mass and mass-weighted position (and velocity) of every
-subtree; one loop over the joint columns then assembles the COM Jacobian and its derivative. The body and
-frame derivatives walk the support path like the Jacobian and apply one cross product per column.
+\textbf{Picture.} One backward pass gathers the mass and mass-weighted position
+(and velocity) of every subtree; one loop over the joint columns then assembles
+$\boldsymbol{J}_{\mathrm{com}}$ and $\dot{\boldsymbol{J}}_{\mathrm{com}}$.
 
-\textbf{Derived in.} Math.~Section~\ref{math:sec:com} (subtree moments, Math.~equations~\eqref{math:eq:com-jacobian},
-\eqref{math:eq:column-rate}--\eqref{math:eq:local-rate}).
+\textbf{Derived in.} Math.~Section~\ref{math:sec:com} (subtree moments) and
+Math.~Section~\ref{math:sec:com-jacobian} (CoM Jacobian,
+Math.~equation~\eqref{math:eq:com-jacobian}).
 
-\textbf{Key rules.} The universe is excluded; the total mass is the sum of the \emph{own} link masses, never of the
-subtree masses; velocities are body-local in the cache and are rotated to the world where they are used; a mimic
-column is added to its source's column, scaled by the multiplier.
+\textbf{Key rules.} The universe is excluded; total mass is the sum of the
+\emph{own} link masses, never of the subtree masses; velocities are body-local
+in the cache and are rotated to the world where used; a mimic column is added
+to its source's column, scaled by the multiplier.
 \end{ataglance}
 
-\subsection{Files and contexts}
+\subsection{File and context}
 
-The algorithms are written once in \code{algorithm/detail/core} and reused by every backend:
-\begin{center}
-\small
-\begin{tabular}{@{}p{0.45\linewidth}p{0.45\linewidth}@{}}
-\toprule
-File & Contents\\
-\midrule
-\code{core/jacobian\_time\_derivative.hpp} & world column, world body velocity, and the
-body/frame $\dot{\boldsymbol{J}}$ in the three conventions\\
-\code{core/center\_of\_mass.hpp} & COM state, subtree moments, COM Jacobian and its derivative, and their tangents and cotangents in $\boldsymbol{q}$\\
-\bottomrule
-\end{tabular}
-\end{center}
-The generic $\dot{\boldsymbol{J}}$ needs only the Jacobian context plus one accessor, \code{velocity(body)}, forming
-\code{JacobianDerivativeContext}. The COM code extends it into \code{CenterOfMassContext} by adding link
-\code{mass} and \code{center}, cached \code{acceleration}, subtree scratch, and $3\times n_v$ output hooks. Each
-backend supplies both contexts: scalar wraps \code{Workspace}, SIMD wraps a pack's block, and CUDA wraps each
-thread's slice of the robot-major device arrays.
-The scratch is three per-body arrays (subtree mass, subtree moment and its rate); nothing is allocated per call.
+The shared implementation lives in \code{algorithm/detail/core/center\_of\_mass.hpp}
+and is reused by every backend. \code{CenterOfMassContext} extends
+\code{JacobianDerivativeContext} (Section~\ref{sec:guide-jacobian-derivatives})
+with link \code{mass} and \code{center}, cached \code{acceleration}, subtree
+scratch, and $3\times n_v$ output hooks. Each backend supplies this context:
+scalar wraps \code{Workspace}, SIMD wraps a pack's block, and CUDA wraps each
+thread's slice of the robot-major device arrays. The scratch is three per-body
+arrays (subtree mass, subtree moment, and its rate); nothing is allocated per call.
 
 \subsection{Pseudocode}
 
@@ -63,117 +56,72 @@ com_jacobian(c, out):                            # out is 3 x nv
 com_jacobian_derivative(c, out):
   inv = 1 / subtree_moments<true>(c);  clear(out);  V = world_velocity(body)
   for body ...:  for column ...:
-      sd = cross_motion(V, s)                    # ds/dt
+      sd = cross_motion(V, s)                    # ds/dt (or rate cache if valid)
       out[:, k] += (m*sd.v + sd.w x mu + s.w x dmu) * inv      # same mimic folding
-
-compute_joint_jacobian_rates(c):               # cache; needs the joint Jacobian cache and velocities
-  for body ...:  V = world_velocity(body)
-    for column in joint_columns(body) (and the mimic column): rate[body][column] = cross_motion(V, s)
-
-target_jacobian_derivative(c, target, reference, out):
-  clear(out);  V_T = world_velocity(target body);  r_T = target origin
-  for body = target; body >= 0; body = parent(body):
-    V = world_velocity(body)
-    for column in joint_columns(body):
-      s = world_column(body, column);  sd = rate cache if valid else cross_motion(V, s)
-      World:             out[k] += sd
-      LocalWorldAligned: out[k] += (sd.w, sd.v + sd.w x r_T + s.w x (V_T.v + V_T.w x r_T))
-      Local:             out[k] += Ad(T_T<-W) * sd  -  cross_motion(Ad(T_T<-W) * V_T, Ad(T_T<-W) * s)
-    if mimic(body): add the same value scaled by the multiplier to the source column
 \end{lstlisting}
-The output is cleared and every column is \emph{added}: a mimic body is visited before or after its source
-depending on the tree, so writing (as the plain Jacobian's regular columns do) would be overwritten.
+The output is cleared and every column is \emph{added}: a mimic body may be
+visited before or after its source depending on the tree, so overwriting (as a
+plain Jacobian's regular columns do) would clobber an earlier contribution.
 
-\subsection{State and caches}
+\subsection{State, caches, and pitfalls}
 
-The scalar and SIMD \code{(q, v)} overloads call the kinematics and velocity passes and then the algorithm. The
-overloads without \code{q} read the workspace and are validated: the COM Jacobian needs the body poses, every
-derivative additionally needs the body velocities (a workspace holding only poses is rejected, because the
-world velocities are read from the velocity cache). A valid joint-Jacobian cache (\code{compute\_jacobians}) is
-reused by every algorithm here. \code{compute\_jacobians\_time\_derivative} adds a second per-joint cache with the
-column rates $\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$ (same layout as the Jacobian cache), built after the
-Jacobian cache; when the cache is valid, the core reads it directly and skips
-forming the body's world velocity, otherwise computing the cross product from
-that velocity. Both caches are invalidated together by every recomputation of
-the poses, velocities, or accelerations. Because the rates depend on the cached
-velocities, a stale cache would silently return rates for the previous
-velocities; the tests verify invalidation by recomputing the velocities and
-comparing. The COM position, velocity, and acceleration always take the state and recompute the
-kinematics (there is no cached-state variant). None of the passes caches its own result on the scalar and SIMD
-backends: the outputs are the caller's buffers.
-
-The CUDA backend keeps its results in the batch, in buffers allocated on first use, with a validity flag each.
-Recomputing the body poses invalidates all of them. Recomputing the velocities invalidates the velocity-dependent
-ones (the COM velocity and acceleration, and both derivatives), and a new state invalidates everything, so a stale
-result can only be downloaded after an error, never silently. The kernels recompute the poses, velocities and
-accelerations only when the batch does not already hold them.
-
-\subsection{Pitfalls}
+The scalar and SIMD \code{(q, v)} overloads run forward kinematics (and
+velocities when needed) before the CoM pass. The cached-state overloads without
+\code{q} validate the workspace: $\boldsymbol{J}_{\mathrm{com}}$ requires body
+poses, while $\dot{\boldsymbol{J}}_{\mathrm{com}}$ additionally requires body
+velocities. A valid joint-Jacobian cache (\code{compute\_jacobians}) or
+joint-rate cache (\code{compute\_jacobians\_time\_derivative},
+Section~\ref{sec:guide-jacobian-derivatives}) is reused automatically when
+present. The CoM position, velocity, and acceleration entry points always take
+the state and recompute kinematics. On CUDA, CoM results live in lazily
+allocated batch buffers with per-result validity flags invalidated whenever new
+poses or velocities are computed.
 
 \begin{itemize}[leftmargin=2em]
-  \item \textbf{Total mass.} Sum the own masses in the initialization loop. Adding the accumulated subtree masses
-  while walking the backward pass counts every body once per ancestor (it made $\boldsymbol{J}_{\mathrm{com}}$ too small by the
-  depth factor and was caught by the first hand-checked test).
-  \item \textbf{Which velocity.} The local velocity at the target origin is obtained by transforming the world-origin
-  velocity (Math.~equation~\eqref{math:eq:local-rate}), not merely rotating its linear part into the target axes.
-  \item \textbf{Fixed bodies at the universe.} A body welded to the universe by fixed joints counts as mass here;
-  merge fixed joints when comparing against a library that lumps it into the universe.
-  \item \textbf{Validation.} The \code{Model} overloads validate the workspace, whereas the \code{ModelView} overloads
-  cannot. Passing a null pointer for an output requested by the call is treated as an error rather than a request to skip it.
+  \item \textbf{Total mass.} Sum the own link masses in the initialization loop.
+    Adding accumulated subtree masses during the backward pass counts every body
+    once per ancestor.
+  \item \textbf{Fixed bodies at the universe.} A body welded to the universe by
+    fixed joints still contributes mass; merge fixed joints when comparing
+    against a library that lumps it into the universe.
+  \item \textbf{Validation.} \code{Model} overloads validate the workspace,
+    whereas \code{ModelView} overloads cannot. A null output pointer is always
+    treated as an error rather than a request to skip the output.
 \end{itemize}
 
 \subsection{Derivatives in the configuration}
 
-The cotangent of the center of mass, $\bar{\boldsymbol{q}}=\boldsymbol{J}_{\mathrm{com}}\transpose \boldsymbol{c}$, is the torque of a uniform root acceleration
-$\boldsymbol{c}/m$ acting on each body's mass through its own Jacobian. Its tangent is the center-of-mass velocity at $\boldsymbol{v}=d\boldsymbol{q}$.
+The cotangent of the center of mass, $\bar{\boldsymbol{q}}=\boldsymbol{J}_{\mathrm{com}}\transpose \boldsymbol{c}$,
+is the torque of a uniform root acceleration $\boldsymbol{c}/m$ acting on each
+body's mass through its own Jacobian. Its tangent is the center-of-mass velocity
+evaluated at $\boldsymbol{v}=\delta\boldsymbol{q}$ (with multi-tangent overloads
+sharing the primal subtree pass across $K$ directions).
 
-A column of the center-of-mass Jacobian is $\boldsymbol{J}_k=\boldsymbol{R}_b a_k/M$, with $a_k=m_b\boldsymbol{\nu}_k+\boldsymbol{\omega}_k\times \boldsymbol{h}_b$ for the mass $m_b$ and
-first moment $\boldsymbol{h}_b$ of the subtree of $b$ in $b$'s axes and $\boldsymbol{\mathcal{S}}_k=(\boldsymbol{\omega}_k,\boldsymbol{\nu}_k)$. Only the joints strictly below $b$ change
-$\boldsymbol{h}_b$, and every joint from the root to $b$ turns its axes, so with $\boldsymbol{w}$ the angular tangent of $b$ in its axes,
+A column of the CoM Jacobian is $\boldsymbol{J}_k=\boldsymbol{R}_b a_k/M$, with
+$a_k=m_b\boldsymbol{\nu}_k+\boldsymbol{\omega}_k\times \boldsymbol{h}_b$ for the
+mass $m_b$ and first moment $\boldsymbol{h}_b$ of body $b$'s subtree in $b$'s
+axes and $\boldsymbol{\mathcal{S}}_k=(\boldsymbol{\omega}_k,\boldsymbol{\nu}_k)$.
+Only joints strictly below $b$ change $\boldsymbol{h}_b$, and every joint from
+the root to $b$ rotates its axes, so with $\boldsymbol{w}$ the angular tangent
+of $b$ in its axes,
 \begin{equation}
-  d\boldsymbol{J}_k=\boldsymbol{R}_b\,(\boldsymbol{w}\times a_k+\boldsymbol{\omega}_k\times d\boldsymbol{h}_b)/M,
+  \delta\boldsymbol{J}_k=\boldsymbol{R}_b\,(\boldsymbol{w}\times a_k+\boldsymbol{\omega}_k\times \delta\boldsymbol{h}_b)/M,
 \end{equation}
-which is $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=d\boldsymbol{q}$. For world cotangents $\boldsymbol{w}_k$ and world axes $\boldsymbol{e}_k=\boldsymbol{R}_b\boldsymbol{\omega}_k$, its adjoint is
+which equals $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=\delta\boldsymbol{q}$.
+For world cotangents $\boldsymbol{w}_k$ and world axes $\boldsymbol{e}_k=\boldsymbol{R}_b\boldsymbol{\omega}_k$,
+its adjoint is
 \begin{equation}
   \bar{q}_j=\boldsymbol{e}_j\transpose\sum_{k\succeq j}\boldsymbol{J}_k\times \boldsymbol{w}_k+\boldsymbol{J}_j\transpose\sum_{k\prec j}\boldsymbol{w}_k\times \boldsymbol{e}_k,
 \end{equation}
-over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back, in
-$O(N_b+n_v)$. The universe never contributes mass. Derived in Math.~equations~\eqref{math:eq:com-jacobian-tangent}
-and~\eqref{math:eq:com-jacobian-cotangent}.
+computed in one root-to-leaf pass and one leaf-to-root pass in $O(N_b+n_v)$
+(derived in Math.~equations~\eqref{math:eq:com-jacobian-tangent}
+and~\eqref{math:eq:com-jacobian-cotangent}).
 
 \subsection{Tests}
 
-Every path is checked against an independent oracle. The scalar tests compare each quantity with central finite
-differences along $\boldsymbol{q}(t)=\operatorname{integrate}(\boldsymbol{q},t\boldsymbol{v})$ (position, velocity, acceleration, the Jacobian and both
-derivatives; the local $\dot{\boldsymbol{J}}\boldsymbol{v}+\boldsymbol{J}\boldsymbol{a}$ against the spatial acceleration), on random trees with a fixed or floating base,
-all joint families and mimic joints, and with a hand-checked two-link chain. Pinocchio provides the external
-reference for a random chain, Go2, and the URDF assets, including a free-flyer base and the Panda and Talos
-mimic joints (compared through the independent-joint model at the expanded state, $\boldsymbol{J}_{\mathrm{red}}=\boldsymbol{J}_{\mathrm{full}}\boldsymbol{G}$).
-The SIMD and CUDA results are compared robot by robot with the scalar ones. The error tests cover null inputs and
-outputs, states that were not computed, out-of-range targets, unknown reference frames, foreign workspaces or
-batches, and (CUDA) result invalidation.
-
-
-\subsection{Cost, caches and the API surface}
-
-Everything is linear: $O(N_b+n_v)$ for the COM quantities, and $O(L)$ for a body or frame
-$\dot{\boldsymbol{J}}$ with support-path depth $L$ (plus the $O(N_b)$ kinematics of the \code{(q,v)}
-overloads). The scalar and SIMD backends offer, for each derivative, an overload that
-recomputes the poses and velocities from $(\boldsymbol{q},\boldsymbol{v})$ and one that reads the ones already in the
-workspace (validated: it fails if they were not computed, and body poses alone do not make
-the velocity-dependent results valid). A valid joint-Jacobian cache is reused. The CUDA
-backend reads and reuses the cached batch state the same way and keeps its results on the
-device for download; a new set of body poses invalidates every result and new velocities
-invalidate only the ones that depend on them.
-
-\paragraph{The joint-rate cache.} The counterpart of \code{compute\_\allowbreak jacobians} is
-\code{compute\_\allowbreak jacobians\_\allowbreak time\_\allowbreak derivative}: it stores, for every joint column, the world-origin
-column $\boldsymbol{\mathcal{S}}$ (building the Jacobian cache first if needed) and its rate
-$\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$ of Math.~equation~\eqref{math:eq:column-rate}. Both depend only on $(\boldsymbol{q},\boldsymbol{v})$ and not on the
-target, so with the cache a body or frame derivative reduces to the target-dependent part of
-Math.~equations~\eqref{math:eq:lwa-rate} and~\eqref{math:eq:local-rate}: one transform (and, for
-\code{LocalWorldAligned}, two cross products) per column, exactly the work of a Jacobian query,
-and the COM Jacobian derivative needs no cross product per column at all. The queries that read
-the workspace (and the CUDA kernels) use the cache automatically when it is valid, like the
-Jacobian cache; a new set of poses, velocities or accelerations invalidates it. It pays off when
-several targets are queried for the same $(\boldsymbol{q},\boldsymbol{v})$, for instance every foot of a legged robot.
+Every CoM quantity is verified in $O(N_b+n_v)$ against central finite
+differences along $\boldsymbol{q}(t)=\operatorname{integrate}(\boldsymbol{q},t\boldsymbol{v})$
+on random trees (fixed and floating base, all joint families, mimic joints) and
+a hand-checked two-link chain, plus Pinocchio parity on Go2, Panda, and Talos
+(with mimic columns folded via $\boldsymbol{J}_{\mathrm{red}}=\boldsymbol{J}_{\mathrm{full}}\boldsymbol{G}$).
+SIMD and CUDA results are compared robot by robot against scalar.

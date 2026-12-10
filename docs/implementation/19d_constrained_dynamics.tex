@@ -15,7 +15,7 @@ Section~\ref{math:sec:constrained-derivatives} (derivatives).
 
 \code{constrained\_dynamics.hpp} solves the forward dynamics under a \code{ContactSet},
 \begin{equation*}
-  \boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}=\boldsymbol{\tau} ,\qquad \code{contact\_acceleration}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\mathcal{C}}=0 ,
+  \boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}=\boldsymbol{\tau} ,\qquad \code{contact\_acceleration}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}=0 ,
 \end{equation*}
 for $(\boldsymbol{a},\boldsymbol{\lambda})$, with $\boldsymbol{\lambda}$ in the contacts' coordinates as the dynamics of Section~\ref{sec:impl-contacts} take
 it. Next to \code{constrained\_aba} are \code{impulse\_dynamics} ($\boldsymbol{v}^+$ and the impulses of an impact with restitution

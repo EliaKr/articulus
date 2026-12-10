@@ -196,7 +196,7 @@ table of Section~\ref{sec:conventions}:
 For $\SO(3)$ and $\SE(3)$, the quaternion stores four orientation components whereas the angular
 tangent space is three-dimensional, giving $n_q\ne n_v$.
 
-\paragraph{Why the right trivialization matters.} The identification
+\paragraph{Role of the right trivialization.} The identification
 $\boldsymbol{\mathcal{V}}_J=\boldsymbol{\mathcal{S}}\boldsymbol{v}$ with a constant $\boldsymbol{\mathcal{S}}$ holds because the tangent is the \emph{right}
 (body-frame) velocity. Had we defined the tangent by a left increment,
 $\dot{\boldsymbol{T}}\boldsymbol{T}^{-1}=\hat{\boldsymbol{v}}$, the body twist would be $\boldsymbol{\mathcal{V}}_J=\operatorname{Ad}_{\boldsymbol{T}^{-1}}\boldsymbol{v}$,
@@ -281,7 +281,7 @@ the lever arm ${}^{\pi}\!\boldsymbol{r}_i={}^{\pi}\!\boldsymbol{r}^{\mathrm{tree
 configuration-independent and only the $3\times3$ rotation product $\boldsymbol{R}_j\transpose\,{}^{i'}\!\boldsymbol{R}^{\mathrm{tree}}_{\pi}$
 changes with $\boldsymbol{q}_i$.
 
-\paragraph{Why parents come first.} Because every parent index is smaller than
+\paragraph{Topological ordering (parents before children).} Because every parent index is smaller than
 the child index, ``visit bodies in increasing index'' is a valid parent-before-child
 order, and ``visit in decreasing index'' is child-before-parent. Every recursion
 of this part is one loop in one of these two directions; no recursion in the

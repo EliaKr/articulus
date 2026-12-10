@@ -1,0 +1,66 @@
+\section{Coriolis matrix and nonlinear effects}
+\label{sec:impl-coriolis}
+
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:nonlinear-effects} (primal) and
+Section~\ref{math:sec:quantity-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/coriolis.hpp}, \code{core/coriolis\_jvp.hpp},
+\code{core/coriolis\_vjp.hpp}, \code{core/dynamics\_products.hpp}, and
+\code{core/dense\_derivatives.hpp}.
+\end{ataglance}
+
+\subsection{Contract}
+
+\code{nonlinear\_effects(q, v)} is \code{rnea(q, v, 0)}. It follows RNEA's convention, in which
+damping and friction are torques that depend only on $\boldsymbol{v}$ and external forces are an optional input,
+so it includes them; armature multiplies $\boldsymbol{a}$, so it does not enter. Without those terms
+$\boldsymbol{h}=\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}+\boldsymbol{g}(\boldsymbol{q})$. No zero-filled buffer is required: \code{ZeroAccelerationContext} wraps the
+underlying RNEA context to supply zero joint accelerations, and its adjoint omits $\bar{\boldsymbol{a}}$. The JVP and VJP are
+\code{rnea\_jvp} and \code{rnea\_vjp} through that context.
+
+\code{coriolis\_matrix(q, v)} is Pinocchio's \code{computeCoriolisMatrix} factorization. It collects
+velocity products only: armature, damping, friction and external forces do not enter.
+
+\subsection{The factorization}
+
+Derived in Math.~Section~\ref{math:sec:nonlinear-effects}.
+
+With $\boldsymbol{M}=\sum_i\boldsymbol{J}_i^{\mathsf T}\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i$ in the world frame, $\dot{\boldsymbol{\mathcal{I}}}_i=[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i-\boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times$ and each
+column moving as $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$, define for each body
+\begin{equation}
+  \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\,\boldsymbol{y}=\tfrac{1}{2}\bigl(\boldsymbol{\mathcal{V}}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{y})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{y})+\boldsymbol{y}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr) ,
+\end{equation}
+which is $\tfrac{1}{2}(\dot{\boldsymbol{\mathcal{I}}}+(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bar{\times})$ for the skew-symmetric $(\boldsymbol{\mathcal{F}}\bar{\times})\boldsymbol{y}=\boldsymbol{y}\times^{*}\boldsymbol{\mathcal{F}}$. So
+$\boldsymbol{B}+\boldsymbol{B}^{\mathsf T}=\dot{\boldsymbol{\mathcal{I}}}$ and $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{\mathcal{V}}=\boldsymbol{\mathcal{V}}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$. Then
+\begin{equation}
+  \boldsymbol{C}=\sum_i\boldsymbol{J}_i^{\mathsf T}\bigl(\boldsymbol{B}_i\boldsymbol{J}_i+\boldsymbol{\mathcal{I}}_i\dot{\boldsymbol{J}}_i\bigr)
+\end{equation}
+has $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew-symmetric, and $\boldsymbol{C}\boldsymbol{v}$ is the Coriolis term of RNEA.
+
+\code{coriolis\_matrix} assembles this as Pinocchio does, with world-frame composites $\boldsymbol{\mathcal{I}}^c_j$ and
+$\boldsymbol{B}^c_j$ on the scratch of \code{rnea\_derivatives}: for $j$ at or above $k$,
+$\boldsymbol{C}_{jk}=\boldsymbol{\mathcal{S}}_j\transpose(\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_k+\boldsymbol{B}^c_{b(k)}\boldsymbol{\mathcal{S}}_k)$ and $\boldsymbol{C}_{kj}=\boldsymbol{\mathcal{S}}_k\transpose(\boldsymbol{\mathcal{I}}^c_{b(k)}\dot{\boldsymbol{\mathcal{S}}}_j+\boldsymbol{B}^c_{b(k)}\boldsymbol{\mathcal{S}}_j)$.
+A mimic model runs on its tree layout and folds through $\boldsymbol{G}^{\mathsf T}\boldsymbol{C}\boldsymbol{G}$, like the RNEA derivatives.
+
+\subsection{Products without the matrix}
+
+$\boldsymbol{C}\boldsymbol{x}$ is RNEA with two velocity fields (\code{core/coriolis.hpp}):
+\begin{align}
+  \boldsymbol{\mathcal{V}}_i&=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i, \qquad \boldsymbol{\mathcal{Y}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{Y}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i, \qquad \boldsymbol{\mathcal{A}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{V}}_i\times(\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i) , \\
+  \boldsymbol{\mathcal{F}}_i&=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i+\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{\boldsymbol{T}_c}^{\mathsf T}\boldsymbol{\mathcal{F}}_c, \qquad (\boldsymbol{C}\boldsymbol{x})_k=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{F}}_{b(k)} .
+\end{align}
+For $\boldsymbol{C}^{\mathsf T}\boldsymbol{x}$, collect the coefficient of each $\boldsymbol{y}_l$ in $\boldsymbol{x}\transpose \boldsymbol{C}\boldsymbol{y}$, with $\boldsymbol{\mathcal{Y}}_i=\boldsymbol{J}_i\boldsymbol{x}$:
+\begin{align}
+  \boldsymbol{R}_i&=\boldsymbol{B}^{\mathsf T}(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{I}}_i)\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{\boldsymbol{T}_c}^{\mathsf T}\boldsymbol{R}_c, \qquad \boldsymbol{Q}_i=\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{Y}}_i+\sum_c\Ad{\boldsymbol{T}_c}^{\mathsf T}\boldsymbol{Q}_c , \\
+  (\boldsymbol{C}^{\mathsf T}\boldsymbol{x})_l&=\boldsymbol{\mathcal{S}}_l\transpose\bigl(\boldsymbol{R}_{b(l)}-\boldsymbol{\mathcal{V}}_{b(l)}\times^{*}\boldsymbol{Q}_{b(l)}\bigr) ,
+\end{align}
+with $\boldsymbol{B}^{\mathsf T}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{z}=\tfrac{1}{2}(\boldsymbol{\mathcal{V}}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{z})-\boldsymbol{\mathcal{I}}(\boldsymbol{\mathcal{V}}\times \boldsymbol{z})-\boldsymbol{z}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}}))$.
+
+The JVPs are these recursions with a tangent at each step, using the rules of RNEA's JVP:
+$\delta(\Ad{\boldsymbol{T}}m)=\Ad{\boldsymbol{T}}\delta m-\boldsymbol{\mathcal{S}}\times(\Ad{\boldsymbol{T}}m)$ and $\delta(\Ad{\boldsymbol{T}}^{\mathsf T}\boldsymbol{f})=\Ad{\boldsymbol{T}}^{\mathsf T}(\delta \boldsymbol{f}+\boldsymbol{\mathcal{S}}\times^{*}\boldsymbol{f})$. The
+adjoint of $\boldsymbol{C}\boldsymbol{x}$ reverses its passes like RNEA's VJP; the gradient in $\boldsymbol{\mathcal{V}}$ of $\boldsymbol{\mathcal{Z}}\transpose \boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})\boldsymbol{y}$ is
+$-\tfrac{1}{2}(\boldsymbol{\mathcal{Z}}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{y})+\boldsymbol{y}\times^{*}(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{Z}})+\boldsymbol{\mathcal{I}}(\boldsymbol{y}\times\boldsymbol{\mathcal{Z}}))$. The adjoint of $\boldsymbol{C}^{\mathsf T}\boldsymbol{x}$ needs no recursion
+of its own, since $\bar{\boldsymbol{y}}\transpose \boldsymbol{C}^{\mathsf T}\boldsymbol{x}=\boldsymbol{x}\transpose \boldsymbol{C}\bar{\boldsymbol{y}}$:
+\code{coriolis\_transpose\_matvec\_vjp} is \code{coriolis\_matvec\_vjp} with the two swapped.
+

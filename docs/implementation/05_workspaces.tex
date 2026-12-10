@@ -212,23 +212,29 @@ compact way to reason about invalidation is:
 \begin{center}
 \begin{tikzpicture}[
     >=Latex,
-    state/.style={rounded corners,draw,minimum width=29mm,minimum height=9mm,
-                  align=center,fill=blue!7},
-    transition/.style={->,thick,blue!70!black},
-    every node/.style={font=\small}]
-  \node[state] (empty) at (0,0) {empty};
-  \node[state] (body) at (4.0,0) {body cache\\current};
-  \node[state] (frames) at (8.0,0) {frame cache\\current};
-  \node[state] (jac) at (4.0,-2.0) {Jacobian cache\\current};
-  \node[state] (dyn) at (8.0,-2.0) {dynamics\\scratch current};
-  \draw[transition] (empty)--node[above]{FK} (body);
-  \draw[transition] (body)--node[above]{update frames} (frames);
-  \draw[transition] (body)--node[left]{full Jacobian} (jac);
-  \draw[transition] (empty) to[bend right=25] node[below]{RNEA/ABA preparation} (dyn);
-  \draw[transition,dashed] (frames) to[bend left=20]
-      node[above]{new $\boldsymbol{q}$} (empty);
-  \draw[transition,dashed] (jac) to[bend right=20]
-      node[left]{new $\boldsymbol{q}$} (empty);
+    state/.style={rounded corners=3pt, draw=blue!55!black, minimum width=30mm,
+                  minimum height=10mm, align=center, fill=blue!7, font=\footnotesize},
+    dynst/.style={rounded corners=3pt, draw=teal!65!black, minimum width=32mm,
+                  minimum height=10mm, align=center, fill=teal!8, font=\footnotesize},
+    transition/.style={->, thick, draw=blue!70!black},
+    inv/.style={->, thick, dashed, draw=red!65!black},
+    lbl/.style={font=\scriptsize, inner sep=2pt}]
+  \node[state] (empty)  at (0, 0)      {\textbf{empty}};
+  \node[state] (body)   at (5.0, 0)    {body cache\\current};
+  \node[state] (frames) at (10.4, 0)   {frame cache\\current};
+  \node[dynst] (dyn)    at (0, -2.3)   {dynamics\\scratch current};
+  \node[state] (jac)    at (5.0, -2.3) {Jacobian cache\\current};
+
+  % Forward transitions
+  \draw[transition] (empty.east) -- node[lbl, above] {FK} (body.west);
+  \draw[transition] (body.east)  -- node[lbl, above] {\code{update\_frames}} (frames.west);
+  \draw[transition] (body.south) -- node[lbl, right=2pt] {\code{compute\_jacobians}} (jac.north);
+  \draw[transition, draw=teal!65!black] (empty.south) -- node[lbl, left=2pt, align=right, text=teal!65!black] {RNEA / ABA\\preparation} (dyn.north);
+
+  % Clean top bus for invalidation (new q)
+  \draw[inv] (frames.north) -- ++(0, 0.65) -| node[lbl, above, pos=0.25, text=red!65!black] {new $\boldsymbol{q}$ (invalidates caches)} (empty.north);
+  \draw[inv, -] (body.north) -- ++(0, 0.65);
+  \draw[inv, -] (jac.east) -| (12.35, 1.15) -- (10.4, 1.15);
 \end{tikzpicture}
 \end{center}
 

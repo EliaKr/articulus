@@ -15,7 +15,54 @@ caller's arrays are robot-major, each thread reading and writing its own block.
 The robot model is uploaded once to device memory; each batch owns device
 storage for $\boldsymbol{q}$, $\boldsymbol{v}$, $\boldsymbol{a}$, $\boldsymbol{\tau}$, transforms, motions, forces, and ABA
 scratch. The public state and external-force arrays use the layouts of
-Section~\ref{sec:batched-layouts}.
+Section~\ref{sec:batched-layouts} (Figure~\ref{fig:cuda-layout}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  >=stealth,
+  font=\footnotesize,
+  t/.style={draw=blue!55!black, fill=blue!10, rounded corners=2pt, minimum width=14mm, minimum height=5.5mm, font=\scriptsize},
+  scr/.style={draw=teal!65!black, fill=teal!10, minimum width=12mm, minimum height=5.2mm, font=\scriptsize},
+  pub/.style={draw=orange!65!black, fill=orange!10, minimum width=22mm, minimum height=5.2mm, font=\scriptsize}
+]
+  % Top: Warp threads
+  \node[font=\footnotesize\bfseries, anchor=west] at (-0.2, 2.35) {CUDA warp (1 thread = 1 robot environment)};
+  \foreach \i/\x in {0/0.8, 1/2.5, 2/4.2, 3/5.9} {
+    \node[t] (th\i) at (\x, 1.75) {thread \i};
+  }
+  \node[font=\scriptsize] at (7.1, 1.75) {$\cdots$};
+  \node[t] (thN) at (8.3, 1.75) {thread $B{-}1$};
+
+  % Middle: Environment-fastest workspace scratch (coalesced!)
+  \node[font=\scriptsize, anchor=east] at (0.0, 0.45) {body $i$:};
+  \foreach \i/\x in {0/0.8, 1/2.5, 2/4.2, 3/5.9} {
+    \node[scr] (s\i) at (\x, 0.45) {env \i};
+  }
+  \node[font=\scriptsize] at (7.1, 0.45) {$\cdots$};
+  \node[scr] (sN) at (8.3, 0.45) {env $B{-}1$};
+  \foreach \i in {0,1,2,3} {
+    \draw[->, thick, draw=teal!65!black] (th\i.south) -- (s\i.north);
+  }
+  \draw[->, thick, draw=teal!65!black] (thN.south) -- (sN.north);
+  \node[font=\footnotesize\bfseries, anchor=west, text=teal!65!black] at (-0.2, -0.25)
+    {Workspace scratch (environment-fastest $\Rightarrow$ coalesced warp transactions)};
+
+  % Bottom: Public / Batch::bind robot-major arrays
+  \node[font=\footnotesize\bfseries, anchor=west, text=orange!65!black] at (-0.2, -1.05)
+    {Caller / \code{Batch::bind} tensors (robot-major, zero-copy PyTorch interop)};
+  \node[pub] at (1.1, -1.65) {robot 0: $[\boldsymbol{q}_0]$};
+  \node[pub] at (3.5, -1.65) {robot 1: $[\boldsymbol{q}_1]$};
+  \node[pub] at (5.9, -1.65) {robot 2: $[\boldsymbol{q}_2]$};
+  \node[font=\scriptsize] at (7.4, -1.65) {$\cdots$};
+  \node[pub] at (8.9, -1.65) {robot $B{-}1$};
+\end{tikzpicture}
+\caption{CUDA memory layout split. Internal workspace scratch (transforms, motions, forces,
+ABA factors) is stored environment-fastest so adjacent threads in a warp coalesce every
+body-sweep load and store. Public state/output arrays stay robot-major so \code{Batch::bind}
+can point directly at caller-owned PyTorch CUDA tensors with zero copies.}
+\label{fig:cuda-layout}
+\end{figure}
 
 The kernels reach the state, the tangents and cotangents, and the dense and vector results
 (mass matrix and its inverse, the RNEA and ABA derivatives, the JVP and VJP outputs, the last

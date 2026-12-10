@@ -2,15 +2,17 @@
 \label{sec:impl-derivatives}
 
 \begin{ataglance}
-\textbf{Math reference.} Math.~Part~\ref{math:part:derivatives} (RNEA-JVP and ABA-JVP in
-Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-jvp}, RNEA-VJP and ABA-VJP in
-Sections~\ref{math:sec:rnea-vjp}--\ref{math:sec:aba-vjp}) and Part~\ref{math:part:dense-derivatives}
-(dense Jacobians in Sections~\ref{math:sec:guide-derivatives}--\ref{math:sec:aba-derivatives}).
+\textbf{Math reference.} Math.~Part~\ref{math:part:derivatives} (background and
+Lemma~\ref{math:lem:edge} in Section~\ref{math:sec:derivative-products}; RNEA
+Dense/JVP/VJP in Section~\ref{math:sec:rnea-derivatives}; ABA Dense/JVP/VJP in
+Section~\ref{math:sec:aba-derivatives}; constrained dynamics and
+Proposition~\ref{math:prop:saddle} in Section~\ref{math:sec:constrained-derivatives}).
 
 \textbf{Core headers.} \code{core/rnea\_jvp.hpp}, \code{core/aba\_jvp.hpp},
 \code{core/rnea\_vjp.hpp}, \code{core/aba\_vjp.hpp}, \code{core/rnea\_derivatives.hpp}, and
 \code{core/aba\_derivatives.hpp} (mimic variants in \code{aba\_jvp\_mimic.hpp} and
-\code{aba\_vjp\_mimic.hpp}).
+\code{aba\_vjp\_mimic.hpp}; multi-tangent JVP entry points across \code{algorithm/*\_jvp.hpp},
+\code{algorithm/simd/*\_jvp.hpp}, and \code{algorithm/cuda/*\_jvp.hpp}).
 
 \textbf{Kept-factor VJPs.} For frameworks that split forward and backward calls (\code{articulus.torch}),
 internal helpers (\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_factors.hpp},
@@ -19,17 +21,24 @@ internal helpers (\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_fa
 state from the forward pass so the backward pass skips recomputing the primal factorization.
 \end{ataglance}
 
-\subsection{Matrix-free JVPs, VJPs, and kept-factor reuse}
+\subsection{Matrix-free JVPs, multi-tangent JVPs, VJPs, and kept-factor reuse}
 
 The public \code{rnea\_jvp}, \code{aba\_jvp}, \code{rnea\_vjp}, and \code{aba\_vjp} calls compute
 both the primal output and the directional tangent or cotangent in a single call, running the
-exact local-frame passes of Math.~Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-vjp}.
+exact local-frame passes of Math.~Sections~\ref{math:sec:rnea-jvp}--\ref{math:sec:aba-vjp} via
+Lemma~\ref{math:lem:edge}.
+All JVP entry points---including dynamics (\code{rnea}, \code{aba}, constrained dynamics, mimic),
+kinematics, geometric Jacobians, center of mass (\code{com}, \code{Jcom}), and configuration
+operations (\code{integrate}, \code{difference})---also provide \emph{multi-tangent} overloads
+that propagate $K$ tangent directions simultaneously while sharing a single primal tree pass
+and factorization across all $K$ directions (on scalar, SIMD, and CUDA).
 When a caller invokes forward and backward separately (as in PyTorch autograd), retaining the
 per-body ABA factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ and primal acceleration via
 \code{aba\_keep\_factors} lets \code{aba\_vjp\_from\_factors} proceed straight to the
 matrix-free $\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}$ solve and RNEA reverse sweep without
 re-running ABA's inertia elimination. Analogous kept-state paths exist for RNEA,
-\code{inverse\_mass\_matvec}, and constrained dynamics.
+\code{inverse\_mass\_matvec}, and constrained dynamics (reusing the forward Delassus or proximal
+factors via Math.~Proposition~\ref{math:prop:saddle}).
 
 \subsection{Verification}
 \label{sec:guide-derivative-tests}
@@ -105,7 +114,7 @@ component of the ABA-derivative call on the deepest robots and is arithmetic-bou
 exploiting sparsity is the primary remaining way to reduce work.
 
 In scalar CPU benchmarks against Pinocchio's~\cite{pinocchio} single-robot code
-(\code{docs/benchmarks/index.md}), RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster,
+(\code{docs/\allowbreak benchmarks/\allowbreak index.md}), RNEA derivatives are \benchPinRneaDerivFaster{}$\times$ faster,
 fused ABA derivatives are \benchPinAbaDerivFaster{}$\times$ faster, and the standalone inverse is
 \benchPinMinvFaster{}$\times$ faster.
 

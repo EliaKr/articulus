@@ -1,0 +1,56 @@
+\section{Gravity and energy}
+\label{sec:impl-energy}
+
+\begin{ataglance}
+\textbf{Math reference.} Math.~Section~\ref{math:sec:nonlinear-effects} (primal) and
+Section~\ref{math:sec:quantity-derivatives} (derivatives).
+
+\textbf{Core headers.} \code{core/energy.hpp}, \code{core/energy\_jvp.hpp}, and
+\code{core/energy\_vjp.hpp}, dispatched through \code{run\_dynamics\_product}.
+\end{ataglance}
+
+\subsection{Contract}
+
+\code{generalized\_gravity} is $\boldsymbol{g}(\boldsymbol{q})$, the torque that balances gravity: \code{rnea}$(\boldsymbol{q},0,0)$ on a model without
+external forces, damping and friction being zero at rest. It has a JVP along $\delta \boldsymbol{q}$ and a VJP that returns the
+primal as well. \code{potential\_energy} computes $V(\boldsymbol{q})=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}(\boldsymbol{q})$, including masses welded to the universe, and
+\code{potential\_energy\_vjp} returns its gradient $\boldsymbol{g}(\boldsymbol{q})$. \code{kinetic\_energy} computes
+$T(\boldsymbol{q},\boldsymbol{v})=\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}(\boldsymbol{q})\boldsymbol{v}$ using the $\boldsymbol{M}$ reported by \code{crba} (armature included), and
+\code{kinetic\_energy\_vjp} returns both gradients (as optional outputs in C++). All honor per-robot gravity, inertias, and
+armature on the batched backends.
+
+\subsection{Gravity as the world map}
+
+Derived in Math.~Section~\ref{math:sec:nonlinear-effects}.
+
+With $\boldsymbol{\mathcal{A}}_0=(0,-\boldsymbol{g})$ as the root acceleration in RNEA, each body's mass experiences $\boldsymbol{\mathcal{A}}_0$ through its own Jacobian, so
+\begin{equation}
+  V=-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c} , \qquad \boldsymbol{g}(\boldsymbol{q})=\nabla V=\boldsymbol{\mathcal{A}}_W(\boldsymbol{q})^{\mathsf T}\boldsymbol{\mathcal{A}}_0 ,
+\end{equation}
+the transpose of the world map of the centroidal section against a pure translation, one pass of
+\code{add\_world\_map\_transpose}. Since $\dot{\boldsymbol{\mathcal{A}}}_W(\boldsymbol{q},\boldsymbol{w})=\partial_q\boldsymbol{\mathcal{A}}_W[\boldsymbol{w}]$, the tangent is $\dot{\boldsymbol{\mathcal{A}}}_W(\boldsymbol{q},\delta
+\boldsymbol{q})^{\mathsf T}\boldsymbol{\mathcal{A}}_0$, one pass of \code{add\_world\_rate\_transpose}, and the adjoint is the $\boldsymbol{q}$-gradient of $\boldsymbol{\mathcal{A}}_0\transpose
+\boldsymbol{\mathcal{H}}(\boldsymbol{q},\bar{\boldsymbol{g}})$, one pass of \code{add\_world\_momentum\_cotangent}, which also returns $\boldsymbol{\mathcal{A}}_W^{\mathsf T}\boldsymbol{\mathcal{A}}_0$. Masses with no coordinate above
+them count in $V$ but not in $\boldsymbol{g}$. $V$ itself is $-m_{\mathrm{tot}}\,\boldsymbol{g}\transpose \boldsymbol{c}$ from \code{composite\_center}.
+
+\subsection{The kinetic energy}
+
+$T=\tfrac{1}{2}\sum_i\boldsymbol{\mathcal{V}}_i\transpose \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i+\tfrac{1}{2}\sum_kA_kv_k^2$ with the body velocities $\boldsymbol{\mathcal{V}}_i=\Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{V}}_{\pi}+\boldsymbol{\mathcal{S}}_i\boldsymbol{v}_i$. Reversing the
+velocity recursion with the cotangent $\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i$ gives the subtree momentum $\boldsymbol{\mathcal{H}}_i^C$, so
+\begin{equation}
+  \partial T/\partial v_k=\boldsymbol{\mathcal{S}}_k\transpose \boldsymbol{\mathcal{H}}_{b(k)}^C+A_kv_k=(\boldsymbol{M}\boldsymbol{v})_k , \qquad \partial T/\partial q_k=-\boldsymbol{\mathcal{S}}_k\transpose(\boldsymbol{\mathcal{U}}\times^{*}\boldsymbol{\mathcal{H}}_{b(k)}^C) ,
+  \quad \boldsymbol{\mathcal{U}}=\Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi} ,
+\end{equation}
+with the second term arising from the joint's own transform (\code{add\_transport\_cotangent}). The gradient with respect to $\boldsymbol{q}$ holds joint
+velocities fixed, which for a floating base are body-frame velocities; consequently, $T$ is independent of the base pose, and
+$\partial T/\partial \boldsymbol{q}$ differs from $\boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})^{\mathsf T}\boldsymbol{v}$ whenever the configuration manifold is curved.
+
+\subsection{Code paths and verification}
+
+\code{core/energy.hpp} holds the five functions, reached through \code{run\_dynamics\_product} like the other products,
+so every backend and both layouts share them; a mimic joint folds onto its source through the context. The energies
+are frame arrays of one entry per robot. \code{tests/core/energy\_tests.cpp} checks $\boldsymbol{g}$ against RNEA and the nonlinear
+effects at rest, $V$ against $-m_{\mathrm{tot}}\boldsymbol{g}\transpose \boldsymbol{c}$, $T$ against $\tfrac{1}{2}\boldsymbol{v}^{\mathsf T}\boldsymbol{M}\boldsymbol{v}$ and $\partial T/\partial \boldsymbol{v}$ against $\boldsymbol{M}\boldsymbol{v}$,
+every tangent against central differences on the manifold and every VJP as the adjoint, on fixed and floating bases,
+mimic joints, tilted gravity and joint dynamics. SIMD and CUDA match the scalar results robot by robot with per-robot
+parameters, and the Pinocchio tests compare $\boldsymbol{g}$, $\partial \boldsymbol{g}/\partial \boldsymbol{q}$, $V$ and $T$.

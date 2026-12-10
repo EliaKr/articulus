@@ -35,9 +35,54 @@ The dynamics algorithms run a pack's transforms and its recursion in one job, on
 so the scratch stays in that worker's cache whatever the batch size. Those jobs also keep the pack's input and output
 coordinates in a small block per worker (\code{detail::PackBlock}), and the recursion reads and updates that block.
 Loading the block transposes the caller's robot-major data into lanes, and storing it transposes the results back,
-so a reverse pass that updates its outputs repeatedly operates solely on the local block. Large
-outputs (dense matrices, Jacobians, frame arrays) go through a per-worker tile instead, flushed to the caller's
+so a reverse pass that updates its outputs repeatedly operates solely on the local block (Figure~\ref{fig:simd-transpose}).
+Large outputs (dense matrices, Jacobians, frame arrays) go through a per-worker tile instead, flushed to the caller's
 arrays with the same transpose once the pack is done.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  >=stealth,
+  font=\footnotesize,
+  box/.style={draw=black!60, rounded corners=2pt, minimum height=5.5mm, inner xsep=4pt, align=center},
+  r0/.style={fill=blue!12, draw=blue!55!black},
+  r1/.style={fill=teal!12, draw=teal!55!black},
+  r2/.style={fill=orange!14, draw=orange!65!black},
+  r3/.style={fill=purple!12, draw=purple!55!black},
+  core/.style={draw=teal!65!black, fill=teal!8, rounded corners=3pt, minimum height=14mm, inner xsep=6pt, align=center}
+]
+  % Left: robot-major memory
+  \node[font=\footnotesize\bfseries] at (1.5, 2.15) {Caller memory (robot-major)};
+  \foreach \r/\sty/\y in {0/r0/1.45, 1/r1/0.85, 2/r2/0.25, 3/r3/-0.35} {
+    \node[font=\scriptsize, anchor=east] at (-0.1, \y) {robot \r};
+    \foreach \c/\x in {0/0.35, 1/1.15, 2/1.95, 3/2.75} {
+      \node[box, \sty, minimum width=7.5mm, font=\scriptsize] at (\x, \y) {$q_{\r,\c}$};
+    }
+  }
+
+  % Arrow 1: gather/transpose
+  \draw[->, thick, draw=black!75] (3.30, 0.55) -- node[above, font=\scriptsize, align=center] {in-register\\$W\times W$ transpose} (5.35, 0.55);
+
+  % Middle: PackBlock (lane-packed)
+  \node[font=\footnotesize\bfseries] at (7.95, 2.15) {Worker \code{PackBlock} ($W$ lanes)};
+  \foreach \c/\y in {0/1.45, 1/0.85, 2/0.25, 3/-0.35} {
+    \node[font=\scriptsize, anchor=east] at (6.40, \y) {dof \c};
+    \foreach \r/\sty/\x in {0/r0/6.85, 1/r1/7.65, 2/r2/8.45, 3/r3/9.25} {
+      \node[box, \sty, minimum width=7.5mm, font=\scriptsize] at (\x, \y) {$q_{\r,\c}$};
+    }
+  }
+
+  % Arrow 2: shared core
+  \draw[->, thick, draw=teal!65!black] (9.80, 0.55) -- (10.55, 0.55);
+  \node[core, font=\scriptsize] (ker) at (12.15, 0.55) {Shared core\\recursion on\\$\operatorname{Pack}(T,W)$\\+ SLEEF \code{sincos}};
+  \draw[->, thick, draw=black!65, dashed] (12.15, -0.35) -- ++(0,-0.55) -| node[below, pos=0.25, font=\scriptsize] {transpose back to robot-major outputs} (1.55, -0.80);
+\end{tikzpicture}
+\caption{SIMD pack execution ($W=4$ \code{double} lanes on AVX2). Each worker thread transposes
+$W$ consecutive robots from robot-major caller memory into lane-packed \code{PackBlock} storage,
+runs the identical shared-core tree recursion across all $W$ lanes in L1 cache, and transposes
+results back.}
+\label{fig:simd-transpose}
+\end{figure}
 
 A workspace normally owns a pool of threads, but one built with an \code{ExternalThreadTeam} runs its jobs on another
 runtime's threads, such as PyTorch's OpenMP team (Section~\ref{sec:bindings}). Worker indices then come from the order

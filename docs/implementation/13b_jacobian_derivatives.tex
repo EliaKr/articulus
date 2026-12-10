@@ -1,0 +1,77 @@
+\section{Jacobian time derivatives}
+\label{sec:guide-jacobian-derivatives}
+
+\begin{ataglance}
+\textbf{Goal.} Body and frame Jacobian time derivatives $\dot{\boldsymbol{J}}$
+in \code{World}, \code{LocalWorldAligned}, and \code{Local} conventions, plus
+the shared per-joint column-rate cache $\dot{\boldsymbol{\mathcal{S}}}$, on
+scalar, SIMD, and CUDA backends.
+
+\textbf{Picture.} Walk the target's support path exactly like a geometric
+Jacobian query and apply one spatial cross product per joint column (or read
+$\dot{\boldsymbol{\mathcal{S}}}$ directly from the rate cache).
+
+\textbf{Derived in.} Math.~Section~\ref{math:sec:jacobian-derivative}
+(Math.~equations~\eqref{math:eq:column-rate}--\eqref{math:eq:local-rate}).
+
+\textbf{Key rules.} Velocities are stored body-local in the workspace cache and
+transformed to world axes where needed; the local target velocity is obtained
+by full spatial transport (not by rotating the linear part alone); mimic
+columns accumulate into their source column scaled by the multiplier.
+\end{ataglance}
+
+\subsection{File, context, and pseudocode}
+
+The shared implementation lives in
+\code{algorithm/detail/core/jacobian\_time\_derivative.hpp}.
+\code{JacobianDerivativeContext} extends the Jacobian context with a single
+accessor, \code{velocity(body)}, and is provided by all three backends without
+per-call allocation.
+
+\begin{lstlisting}[language={},basicstyle=\ttfamily\footnotesize]
+compute_joint_jacobian_rates(c):               # cache; needs the joint Jacobian cache and velocities
+  for body = 1 .. n-1:  V = world_velocity(body)
+    for column in joint_columns(body) (and the mimic column): rate[body][column] = cross_motion(V, s)
+
+target_jacobian_derivative(c, target, reference, out):
+  clear(out);  V_T = world_velocity(target body);  r_T = target origin
+  for body = target; body >= 0; body = parent(body):
+    V = world_velocity(body)
+    for column in joint_columns(body):
+      s = world_column(body, column);  sd = rate cache if valid else cross_motion(V, s)
+      World:             out[k] += sd
+      LocalWorldAligned: out[k] += (sd.w, sd.v + sd.w x r_T + s.w x (V_T.v + V_T.w x r_T))
+      Local:             out[k] += Ad(T_T<-W) * sd  -  cross_motion(Ad(T_T<-W) * V_T, Ad(T_T<-W) * s)
+    if mimic(body): add the same value scaled by the multiplier to the source column
+\end{lstlisting}
+
+\subsection{The joint-rate cache and complexity}
+
+A single target query costs $O(L)$ for support-path depth $L$ (plus $O(N_b)$
+kinematics for the \code{(q, v)} overloads). The counterpart of
+\code{compute\_\allowbreak jacobians} is
+\code{compute\_\allowbreak jacobians\_\allowbreak time\_\allowbreak derivative}:
+it stores, for every joint column, the world-origin column $\boldsymbol{\mathcal{S}}$
+(building the Jacobian cache first if needed) and its rate
+$\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$
+(Math.~equation~\eqref{math:eq:column-rate}). Both depend only on
+$(\boldsymbol{q},\boldsymbol{v})$ and not on the target, so with the cache
+valid, a body or frame $\dot{\boldsymbol{J}}$ reduces to the target-dependent
+part of Math.~equations~\eqref{math:eq:lwa-rate}--\eqref{math:eq:local-rate}
+(and $\dot{\boldsymbol{J}}_{\mathrm{com}}$ needs no per-column cross product at
+all). Both caches are invalidated together by every recomputation of body poses,
+velocities, or accelerations, so stale velocity rates can never leak across
+calls. Caching pays off whenever multiple targets are queried at the same
+$(\boldsymbol{q},\boldsymbol{v})$ (e.g.\ all four feet of a quadruped).
+
+\subsection{Pitfalls and tests}
+
+The main implementation pitfall is velocity transport: the local velocity at
+the target origin must come from transforming the world-origin spatial velocity
+(Math.~equation~\eqref{math:eq:local-rate}), not merely rotating its linear
+part into the target axes. Tests verify all three reference conventions against
+central finite differences along $\boldsymbol{q}(t)=\operatorname{integrate}(\boldsymbol{q},t\boldsymbol{v})$,
+check $\dot{\boldsymbol{J}}\boldsymbol{v}+\boldsymbol{J}\boldsymbol{a}=\dot{\boldsymbol{\mathcal{V}}}$
+in local axes, verify cache invalidation after velocity updates, and check
+SIMD/CUDA parity against scalar as well as Pinocchio parity on Go2, Panda, and
+Talos.

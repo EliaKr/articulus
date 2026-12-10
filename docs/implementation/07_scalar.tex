@@ -1,19 +1,37 @@
 \section{Scalar hot paths}
 \label{sec:scalar}
 
-The scalar path is optimized around the common one-DoF case:
+\begin{ataglance}
+\textbf{Role.} Single-robot execution in \code{float} or \code{double} with zero heap
+allocation per call, zero virtual dispatch, and compile-time specialization for the
+common 1-DoF joints.
+
+\textbf{Key mechanism.} A closed \code{std::variant} of joint types dispatched via
+\code{std::visit} (or an explicit 1-DoF fast path on the hot loops) so the compiler
+inlines fixed-size $3\times 3$ and $6\times 6$ arithmetic directly into registers.
+\end{ataglance}
+
+The scalar backend executes the shared core templates directly with scalar value type
+$T\in\{\code{float},\code{double}\}$ and zero-overhead pointer-indexed workspaces. Its hot
+paths are structured around the empirical fact that almost every articulated robot is
+dominated by 1-DoF revolute or prismatic joints (with at most one 6-DoF floating base):
 
 \begin{itemize}
-  \item direct revolute/prismatic/screw motion-subspace formulas;
-  \item direct $3\times3$ vector and matrix operations;
-  \item one scalar reciprocal and a rank-one $6\times6$ update in one-DoF
-  ABA;
-  \item no generic dense Jacobian multiplication for a single column;
-  \item no dynamic dispatch through virtual functions;
-  \item validation compiled out by default with
-  \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION=OFF}.
+  \item \textbf{Specialized 1-DoF algebra.} Revolute, prismatic, and screw joints bypass
+    generic $6\times d_i$ matrix products: motion-subspace multiplication $\boldsymbol{\mathcal{S}}_i v_i$,
+    force projection $\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{F}}_i$, and ABA's
+    scalar pivot $D_i = \boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{U}}_i$ reduce to
+    direct axis-aligned products, one scalar reciprocal $1/D_i$, and a rank-one $6\times 6$
+    update $\boldsymbol{\mathcal{I}}_i^A - (\boldsymbol{\mathcal{U}}_i\boldsymbol{\mathcal{U}}_i\transpose)/D_i$.
+  \item \textbf{Closed-variant dispatch.} Joint families live in a closed \code{std::variant}
+    rather than an open inheritance hierarchy. Dispatching through \code{std::visit} (with
+    fixed-joint short-circuits hoisted out of the loop) avoids vtable indirection and lets
+    the compiler inline the concrete joint formulas into the body sweep.
+  \item \textbf{Fixed-size spatial primitives.} \code{Vec3<T>}, \code{Mat3<T>},
+    \code{SpatialVec<T>}, and symmetric $6\times 6$ inertias are small value types with
+    no dynamic dimensions or expression-template overhead, keeping intermediate transforms
+    and wrenches in CPU registers across parent--child transitions.
+  \item \textbf{Zero-cost release checks.} Precondition and layout assertions are compiled
+    out by default (\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION=OFF}), leaving only the
+    scale-aware numerical guards (Appendix~\ref{math:sec:numerics}) in the hot path.
 \end{itemize}
-
-The closed joint variant still supports all currently defined joint families.
-The visitor dispatch selects the concrete joint implementation, while the
-actual spatial operations remain fixed-size and inlineable.

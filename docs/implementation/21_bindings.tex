@@ -1,8 +1,73 @@
 \section{Python and PyTorch}
 \label{sec:bindings}
 
+\begin{ataglance}
+\textbf{Goal.} Expose Articulus's scalar, SIMD, and CUDA backends to Python
+via nanobind and to PyTorch as zero-copy, manifold-aware differentiable ops
+that work in both eager mode and \code{torch.compile(fn, fullgraph=True)}.
+
+\textbf{Key mechanisms.} (1) The autograd \emph{carrier} keeps Lie-group
+gradients in minimal $n_v$ tangent coordinates; (2) CPU ops share PyTorch's
+OpenMP threads via \code{ExternalThreadTeam}; (3) CUDA ops bind PyTorch
+tensors directly via \code{Batch::bind} on the active stream; (4)
+\code{torch.library} custom ops with fake-tensor shape functions enable
+graph-break-free \code{torch.compile}.
+\end{ataglance}
+
 This section records the design of the bindings; \code{docs/guides/python.md} is the usage guide and describes how to
 expose a new algorithm.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  >=stealth,
+  font=\footnotesize,
+  py/.style={draw=blue!55!black, fill=blue!7, rounded corners=3pt, minimum height=9mm, inner xsep=8pt, align=center},
+  nb/.style={draw=orange!65!black, fill=orange!8, rounded corners=3pt, minimum width=124mm, minimum height=9.5mm, inner xsep=8pt, align=center},
+  be/.style={draw=teal!65!black, fill=teal!8, rounded corners=3pt, minimum width=58mm, minimum height=11mm, inner xsep=6pt, align=center}
+]
+  % Top layer: PyTorch
+  \node[py, minimum width=124mm] (pt) at (0, 2.55)
+    {\textbf{\code{articulus.torch}} (\code{Configuration} / \code{SE3}: \code{value} + \code{carrier})\\
+     \scriptsize \code{torch.autograd.Function} (\code{forward} / \code{backward} / \code{jvp})};
+
+  % Middle: symmetric eager vs torch.compile boxes
+  \node[py, minimum width=58mm] (eager) at (-3.3, 1.05)
+    {\textbf{Eager mode}\\
+     \scriptsize direct \code{\_call} bypass (zero dispatcher overhead)};
+  \node[py, minimum width=58mm] (comp)  at (3.3, 1.05)
+    {\textbf{\code{torch.compile} (\code{fullgraph=True})}\\
+     \scriptsize \code{torch.ops.articulus.*} + \code{register\_fake}};
+
+  \draw[->, thick, draw=blue!55!black] (-3.3, 2.08) -- (eager.north);
+  \draw[->, thick, draw=blue!55!black] ( 3.3, 2.08) -- (comp.north);
+
+  % Nanobind bridge
+  \node[nb] (nb) at (0, -0.45)
+    {\textbf{nanobind C++ extensions}\\
+     \scriptsize \code{articulus} \quad$\cdot$\quad \code{articulus.batch} \quad$\cdot$\quad \code{articulus.cuda} \quad$\cdot$\quad \code{articulus.manifold}};
+
+  \draw[->, thick, draw=orange!65!black] (eager.south) -- (eager.south |- nb.north);
+  \draw[->, thick, draw=orange!65!black] (comp.south)  -- (comp.south |- nb.north);
+
+  % Bottom: symmetric CPU SIMD vs CUDA backends
+  \node[be] (cpu) at (-3.3, -2.05)
+    {\textbf{CPU (SIMD backend)}\\
+     \scriptsize in-place host tensor read\\
+     \scriptsize PyTorch OpenMP (\code{ExternalThreadTeam})};
+  \node[be] (gpu) at (3.3, -2.05)
+    {\textbf{GPU (CUDA backend)}\\
+     \scriptsize zero-copy \code{Batch::bind}\\
+     \scriptsize active PyTorch CUDA stream};
+
+  \draw[->, thick, draw=teal!65!black] (-3.3, -0.93) -- (cpu.north);
+  \draw[->, thick, draw=teal!65!black] ( 3.3, -0.93) -- (gpu.north);
+\end{tikzpicture}
+\caption{Architecture of the Python and PyTorch bindings. Eager calls dispatch directly to
+nanobind with zero \code{torch.library} overhead, while \code{torch.compile} traces through
+registered \code{torch.ops.articulus.*} operators with fake-tensor shape rules.}
+\label{fig:bindings-arch}
+\end{figure}
 
 \subsection{Layers}
 
@@ -65,3 +130,32 @@ binding refuses, are they uploaded into the batch's own arrays instead. Every op
 memory and the CUDA bindings accept device arrays only, so a call mixing devices fails instead of copying, and a wrapper
 around every public op turns that failure into an error naming each argument's device; the device names are queried only on failure, adding
 no overhead to the successful path. \code{Configuration.to} and \code{SE3.to} provide explicit, differentiable device transfers.
+
+\subsection{\texorpdfstring{\code{torch.compile}}{torch.compile} integration}
+
+Every differentiable op in \code{articulus.torch} works inside
+\code{torch.compile(fn, fullgraph=True)} on both CPU and CUDA with zero graph
+breaks (Figure~\ref{fig:bindings-arch}). Native kernels are declared once with
+\code{@\_native(schema, shape)}, which registers both a direct eager entry
+point and a \code{torch.library.Library("articulus", "DEF")} operator with
+CPU/CUDA implementations and a \code{torch.library.register\_fake} shape
+function:
+\begin{itemize}
+  \item \textbf{Zero-overhead eager dispatch.} Every op routes native calls
+    through \code{\_call(name, *args)}. When \code{torch.compiler.is\_compiling()}
+    is false, \code{\_call} invokes the nanobind function directly without
+    entering the PyTorch dispatcher; while Dynamo traces, it calls
+    \code{torch.ops.articulus.<name>}, letting the compiler infer output
+    shapes, dtypes, and devices from the fake kernel.
+  \item \textbf{Opaque handles as trace constants.} Non-tensor objects (models,
+    workspaces, contact sets) cross the custom-op boundary as integer handles
+    (\code{\_handle}) marked with \code{torch.compiler.assume\_constant\_result},
+    and are retained in \code{\_TRACED\_OBJECTS} for the process lifetime so
+    compiled graphs never observe a recycled object ID.
+  \item \textbf{Pre-built autograd classes and CUDA serialization.} All
+    \code{torch.autograd.Function} subclasses are instantiated at import time
+    (Dynamo cannot trace dynamic class creation), and CUDA native calls hold a
+    reentrant host lock (\code{\_CUDA\_CALL\_LOCK}) while binding, launching,
+    and unbinding the stream's cached batch so concurrent host threads cannot
+    interleave uploads.
+\end{itemize}
