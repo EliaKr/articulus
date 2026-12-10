@@ -29,30 +29,42 @@ in `assets/urdf/`), after [installing](installation.md).
 
 ## Where to go next
 
-<div class="grid cards" markdown>
+<div class="grid cards grid-2" markdown>
 
--   **Learn step by step**
-
-    ---
-
-    Thirteen short [tutorials](../tutorials/index.md), from models to PyTorch on the GPU, contacts, per-robot parameters and `torch.compile`.
-
--   **Differentiate**
+-   :material-school: **Tutorials**
 
     ---
 
-    [Dense derivatives, JVPs and VJPs](../differentiation/index.md) for every algorithm, on every backend.
+    Follow a guided path through models, kinematics, dynamics, analytical derivatives, SIMD and CUDA
+    batches, contacts, and PyTorch integration.
 
--   **Look up a topic**
+    [:octicons-arrow-right-24: Start the tutorials](../tutorials/index.md)
 
-    ---
-
-    The [guides](../guides/index.md): backends, contacts, constrained dynamics, simulation, Python, PyTorch.
-
--   **See complete programs**
+-   :material-function-variant: **Analytical differentiation**
 
     ---
 
-    Twenty-three [examples](../examples/index.md): control, inverse kinematics, simulation, policy training, zero-copy batches.
+    Learn when to use dense Jacobians, forward-mode JVPs, or reverse-mode VJPs, and check backend and
+    PyTorch coverage across every algorithm.
+
+    [:octicons-arrow-right-24: Differentiation guide](../differentiation/index.md)
+
+-   :material-book-open-variant: **Topic guides**
+
+    ---
+
+    Deep dives into CPU, SIMD, and CUDA execution, contacts and constrained dynamics, simulation loops,
+    per-robot parameters, and PyTorch workflows.
+
+    [:octicons-arrow-right-24: Browse the guides](../guides/index.md)
+
+-   :material-code-tags: **Examples**
+
+    ---
+
+    Complete, runnable C++ and Python programs covering inverse kinematics, control, contact simulation,
+    trajectory optimization, system identification, and policy learning.
+
+    [:octicons-arrow-right-24: Explore the examples](../examples/index.md)
 
 </div>
