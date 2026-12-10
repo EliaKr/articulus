@@ -219,9 +219,9 @@ target_include_directories(articulus INTERFACE
 # of a backend that is not built would install without a library to link.
 file(GLOB_RECURSE _articulus_public_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/*.hpp")
-if(NOT ARTICULUS_BUILD_CUDA)
-    list(FILTER _articulus_public_headers EXCLUDE REGEX "/cuda(/|\\.hpp$)")
-endif()
+# CUDA headers belong to the articulus_cuda target (component `cuda`) so the CPU package
+# (libarticulus-dev) and CUDA add-on package (libarticulus-cuda<N>-dev) never overlap.
+list(FILTER _articulus_public_headers EXCLUDE REGEX "/cuda(/|\\.hpp$)")
 if(NOT ARTICULUS_BUILD_VIEWER)
     list(FILTER _articulus_public_headers EXCLUDE REGEX "/include/articulus/viz/")
 endif()
@@ -257,6 +257,7 @@ function(articulus_link_private_archive target dependency name)
     set(_archive
         "${CMAKE_STATIC_LIBRARY_PREFIX}articulus_private_${name}${CMAKE_STATIC_LIBRARY_SUFFIX}")
     install(FILES "$<TARGET_FILE:${dependency}>"
+        COMPONENT dev
         DESTINATION "${CMAKE_INSTALL_LIBDIR}" RENAME "${_archive}")
     target_link_libraries(${target} INTERFACE
         "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/${_archive}>")
@@ -420,6 +421,15 @@ if(ARTICULUS_BUILD_CUDA)
     )
     add_library(articulus_cuda STATIC ${_articulus_cuda_sources})
     add_library(articulus::cuda ALIAS articulus_cuda)
+    file(GLOB_RECURSE _articulus_cuda_headers CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/cuda.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/cuda/*.hpp")
+    target_sources(articulus_cuda PUBLIC
+        FILE_SET articulus_cuda_headers
+        TYPE HEADERS
+        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        FILES ${_articulus_cuda_headers}
+    )
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
     set_target_properties(articulus_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_compile_options(articulus_cuda PUBLIC
@@ -461,7 +471,7 @@ if(ARTICULUS_INSTALL)
             EXPORT_NAME private_simd_math)
         list(APPEND _articulus_install_targets articulus_private_simd_math)
     endif()
-    foreach(_component IN ITEMS urdf viewer cuda)
+    foreach(_component IN ITEMS urdf viewer)
         if(TARGET articulus_${_component})
             set_target_properties(articulus_${_component} PROPERTIES EXPORT_NAME ${_component})
             list(APPEND _articulus_install_targets articulus_${_component})
@@ -470,19 +480,29 @@ if(ARTICULUS_INSTALL)
 
     install(TARGETS ${_articulus_install_targets}
         EXPORT articulusTargets
+        COMPONENT dev
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         FILE_SET articulus_public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
     set(_articulus_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/articulus")
     install(EXPORT articulusTargets
         NAMESPACE articulus::
+        COMPONENT dev
         DESTINATION "${_articulus_package_dir}")
 
     if(TARGET articulus_cuda)
-        set(ARTICULUS_PACKAGE_HAS_CUDA TRUE)
-    else()
-        set(ARTICULUS_PACKAGE_HAS_CUDA FALSE)
+        set_target_properties(articulus_cuda PROPERTIES EXPORT_NAME cuda)
+        install(TARGETS articulus_cuda
+            EXPORT articulusCudaTargets
+            COMPONENT cuda
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+            FILE_SET articulus_cuda_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+        install(EXPORT articulusCudaTargets
+            NAMESPACE articulus::
+            COMPONENT cuda
+            DESTINATION "${_articulus_package_dir}")
     endif()
+
     configure_package_config_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/articulusConfig.cmake.in"
         "${CMAKE_CURRENT_BINARY_DIR}/articulusConfig.cmake"
@@ -494,11 +514,15 @@ if(ARTICULUS_INSTALL)
     install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/articulusConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/articulusConfigVersion.cmake"
+        COMPONENT dev
         DESTINATION "${_articulus_package_dir}")
-    install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+    install(FILES LICENSE
+        COMPONENT dev
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}")
     if(TARGET articulus_viewer)
         # The viewer library embeds three.js (MIT).
         install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend/vendor/three-0.160.0/LICENSE"
+            COMPONENT dev
             DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME LICENSE.three.js)
     endif()
 
@@ -523,6 +547,25 @@ if(ARTICULUS_INSTALL)
         set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://lar.upatras.gr/articulus/")
         set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6-dev")
         set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+
+        if(TARGET articulus_cuda)
+            string(REGEX MATCH "^[0-9]+" _articulus_cuda_major "${CMAKE_CUDA_COMPILER_VERSION}")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_NAME "libarticulus-cuda${_articulus_cuda_major}-dev")
+            set(CPACK_DEBIAN_CUDA_FILE_NAME DEB-DEFAULT)
+            set(CPACK_DEBIAN_CUDA_PACKAGE_SECTION "libdevel")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_PRIORITY "optional")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_HOMEPAGE "https://lar.upatras.gr/articulus/")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_DEPENDS "libarticulus-dev (= ${PROJECT_VERSION}-1)")
+            if(_articulus_cuda_major)
+                set(CPACK_DEBIAN_CUDA_PACKAGE_SUGGESTS "cuda-toolkit-${_articulus_cuda_major}")
+            endif()
+            set(CPACK_DEBIAN_CUDA_PACKAGE_CONFLICTS "libarticulus-cuda-dev")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_PROVIDES "libarticulus-cuda-dev")
+            set(CPACK_DEBIAN_CUDA_PACKAGE_SHLIBDEPS OFF)
+            set(CPACK_DEBIAN_CUDA_DESCRIPTION
+                "CUDA ${_articulus_cuda_major} GPU backend add-on for libarticulus-dev\n Articulus Dynamics CUDA ${_articulus_cuda_major} development package providing the CUDA headers, libarticulus_cuda.a static library, and CMake target articulus::cuda for batched GPU kinematics, dynamics, contacts, constrained dynamics, and analytical derivatives.")
+        endif()
+
         include(CPack)
     endif()
 endif()

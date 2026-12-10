@@ -7,7 +7,8 @@ Articulus is a C++17 library with Python bindings. Pick the route that matches h
 | Python, CPU (scalar, SIMD batches, PyTorch) | `pip install articulus` |
 | Python with a CUDA GPU | `pip install articulus[cuda13]` or `articulus[cuda12]` |
 | C++ (Ubuntu / Linux x86-64, CPU) | `libarticulus-dev` `.deb` or `.tar.gz` archive from GitHub Releases |
-| C++ (any platform, or with CUDA) | header-only core, `FetchContent`, or `cmake --install` |
+| C++ (Ubuntu / Linux x86-64, with CUDA) | `libarticulus-dev` + `libarticulus-cuda13-dev` / `libarticulus-cuda12-dev` `.deb`, or `articulus-cuda13` / `articulus-cuda12` `.tar.gz` |
+| C++ (any platform, or older GPUs) | header-only core, `FetchContent`, or `cmake --install` |
 
 ## Python
 
@@ -89,25 +90,38 @@ are compiled libraries; install a prebuilt Linux package or build and install th
 
 ### Prebuilt Linux packages
 
-Each [GitHub Release](https://github.com/upatras-lar/articulus/releases) attaches prebuilt CPU C++
-packages for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA): a `.deb` package for Ubuntu
-22.04 and 24.04, and a relocatable `.tar.gz` archive (built on `manylinux_2_28`) for other Linux
-distributions.
+Each [GitHub Release](https://github.com/upatras-lar/articulus/releases) attaches prebuilt C++ packages
+for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA):
 
-Both ship the headers, CMake package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf`
-(TinyXML2 embedded), and `articulus::viewer` (Three.js and TinyXML2 embedded) with no external
-dependencies beyond standard C/C++ development headers.
+- **CPU `.deb` (`libarticulus-dev`):** Ubuntu 22.04 and 24.04 (`amd64`). Ships the core headers, CMake
+  package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf` (TinyXML2 embedded), and
+  `articulus::viewer` (Three.js and TinyXML2 embedded) with no external dependencies beyond standard
+  C/C++ development headers.
+- **CUDA add-on `.deb` (`libarticulus-cuda13-dev` / `libarticulus-cuda12-dev`):** Ubuntu 22.04 and
+  24.04 (`amd64`). Installs alongside `libarticulus-dev` and adds the CUDA headers, `libarticulus_cuda.a`,
+  and the `articulus::cuda` CMake component (native SASS for Ampere and Blackwell plus `compute_80` PTX
+  for A100, Ada, Hopper and newer GPUs). Requires **CUDA Toolkit 13.4+** (NVIDIA driver 580+) for
+  `cuda13`, or **CUDA Toolkit 12.9+** (NVIDIA driver 525+) for `cuda12`.
+- **Relocatable `.tar.gz` archives:** built on `manylinux_2_28` for other Linux distributions, in both
+  CPU-only (`articulus-v*-linux-x86_64.tar.gz`) and self-contained CUDA
+  (`articulus-cuda13-v*-linux-x86_64.tar.gz` for CUDA 13.4+, `articulus-cuda12-v*-linux-x86_64.tar.gz`
+  for CUDA 12.9+) variants.
 
 On Ubuntu 22.04 or 24.04:
 
 ```sh
+# CPU only (scalar, AVX2 SIMD, URDF, viewer):
 sudo apt install ./libarticulus-dev_*-ubuntu24.04_amd64.deb
+
+# With CUDA 13 (or substitute cuda12):
+sudo apt install ./libarticulus-dev_*-ubuntu24.04_amd64.deb \
+                 ./libarticulus-cuda13-dev_*-ubuntu24.04_amd64.deb
 ```
 
 On another Linux distribution (or without `sudo`), extract the archive anywhere and point CMake at it:
 
 ```sh
-tar xzf articulus-v*-linux-x86_64.tar.gz
+tar xzf articulus-v*-linux-x86_64.tar.gz               # or articulus-cuda13-v*-linux-x86_64.tar.gz
 cmake -S your_project -B build -DCMAKE_PREFIX_PATH=/path/to/articulus-v0.1.0-linux-x86_64
 ```
 
@@ -118,7 +132,16 @@ find_package(articulus 0.1 REQUIRED COMPONENTS urdf viewer)
 target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf articulus::viewer)
 ```
 
-For the C++ CUDA backend (`articulus::cuda`) or non-x86-64 / pre-AVX2 CPUs, build from source below.
+With the CUDA add-on package (or CUDA archive) installed, add `cuda` to `COMPONENTS`, enable CUDA, and
+link `articulus::cuda`:
+
+```cmake
+enable_language(CUDA)
+find_package(articulus 0.1 REQUIRED COMPONENTS urdf cuda)
+target_link_libraries(my_gpu_app PRIVATE articulus::urdf articulus::cuda)
+```
+
+For non-x86-64 / pre-AVX2 CPUs or pre-Ampere GPUs (compute capability < 8.0), build from source below.
 
 ### Installing with CMake
 

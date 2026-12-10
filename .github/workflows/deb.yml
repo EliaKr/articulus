@@ -2,7 +2,9 @@ name: Debian & Archive
 
 # Builds the C++ binary packages:
 # - libarticulus-dev (.deb) for Ubuntu 22.04 and 24.04 (amd64)
-# - articulus-v<version>-linux-x86_64.tar.gz (relocatable manylinux_2_28 archive)
+# - libarticulus-cuda12-dev / libarticulus-cuda13-dev (.deb add-ons) for Ubuntu 22.04 and 24.04 (amd64)
+# - articulus-v<version>-linux-x86_64.tar.gz (relocatable manylinux_2_28 CPU archive)
+# - articulus-cuda12/13-v<version>-linux-x86_64.tar.gz (relocatable manylinux_2_28 CUDA archives)
 #
 # Pull requests touching packaging and manual runs build and verify the packages as artifacts.
 # Pushing a v* tag also publishes them to the GitHub Release.
@@ -14,8 +16,11 @@ on:
       - CMakeLists.txt
       - cmake/**
       - tests/install/**
+      - docker/manylinux-cuda.Dockerfile
       - scripts/build_deb.sh
+      - scripts/build_cuda_deb.sh
       - scripts/build_archive.sh
+      - scripts/build_cuda_archive.sh
       - .github/workflows/deb.yml
   workflow_dispatch:
 
@@ -156,9 +161,172 @@ jobs:
           path: dist/archive/*.tar.gz
           if-no-files-found: error
 
+  deb-cuda:
+    name: deb-cuda (ubuntu-${{ matrix.ubuntu }}, cuda-${{ matrix.cuda }})
+    needs: [versions, deb]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["22.04", "24.04"]
+        cuda: ["12.9", "13.4"]
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download base Debian package
+        uses: actions/download-artifact@v4
+        with:
+          name: deb-ubuntu-${{ matrix.ubuntu }}
+          path: dist/base-deb
+
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-deb-ubuntu${{ matrix.ubuntu }}-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**') }}
+          restore-keys: ccache-deb-ubuntu${{ matrix.ubuntu }}-cuda${{ matrix.cuda }}-
+
+      - name: Install CUDA toolkit and ccache
+        run: |
+          set -euo pipefail
+          ubuntu_repo="ubuntu$(echo '${{ matrix.ubuntu }}' | tr -d .)"
+          cuda_pkg="cuda-minimal-build-$(echo '${{ matrix.cuda }}' | tr . -)"
+          curl -fsSLO "https://developer.download.nvidia.com/compute/cuda/repos/${ubuntu_repo}/x86_64/cuda-keyring_1.1-1_all.deb"
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          rm -f cuda-keyring_1.1-1_all.deb
+          sudo apt-get update
+          sudo apt-get install -y "${cuda_pkg}" ccache
+          echo "CUDA_HOME=/usr/local/cuda-${{ matrix.cuda }}" >> "$GITHUB_ENV"
+          echo "CUDACXX=/usr/local/cuda-${{ matrix.cuda }}/bin/nvcc" >> "$GITHUB_ENV"
+          echo "/usr/local/cuda-${{ matrix.cuda }}/bin" >> "$GITHUB_PATH"
+
+      - name: Build CUDA add-on Debian package
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/build/ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_MAXSIZE: 5G
+          CMAKE_CUDA_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+          NVCC_THREADS: "2"
+        run: bash scripts/build_cuda_deb.sh dist/deb
+
+      - name: Inspect and test installed CUDA Debian package
+        run: |
+          set -euo pipefail
+          base_deb=(dist/base-deb/libarticulus-dev_*.deb)
+          cuda_deb=(dist/deb/libarticulus-cuda*-dev_*.deb)
+          dpkg-deb --info "${cuda_deb[0]}"
+          dpkg-deb --contents "${cuda_deb[0]}"
+
+          contents="$(dpkg-deb --contents "${cuda_deb[0]}")"
+          for expected in libarticulus_cuda.a articulusCudaTargets.cmake include/articulus/cuda.hpp; do
+            grep -q "${expected}" <<< "${contents}" || { echo "Missing ${expected} in package"; exit 1; }
+          done
+          for forbidden in articulusConfig.cmake articulusTargets.cmake libarticulus_urdf.a libarticulus_viewer.a; do
+            if grep -q "${forbidden}" <<< "${contents}"; then
+              echo "Unexpected non-CUDA file ${forbidden} in CUDA add-on package"
+              exit 1
+            fi
+          done
+
+          sudo apt-get install -y "./${base_deb[0]}" "./${cuda_deb[0]}"
+
+          # Build and run the standalone consumer project (CPU + CUDA) against /usr.
+          cmake -S tests/install -B /tmp/test-deb-cuda \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CUDA_ARCHITECTURES="86-real;120-real;80-virtual"
+          cmake --build /tmp/test-deb-cuda -j "$(nproc)"
+          test -x /tmp/test-deb-cuda/cuda_consumer || { echo "cuda_consumer was not built"; exit 1; }
+          ctest --test-dir /tmp/test-deb-cuda --output-on-failure
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-cuda${{ matrix.cuda }}-ubuntu-${{ matrix.ubuntu }}
+          path: dist/deb/libarticulus-cuda*-dev_*.deb
+          if-no-files-found: error
+
+  archive-cuda:
+    name: archive-cuda (cuda-${{ matrix.cuda }}, linux-x86_64)
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ["12.9", "13.4"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-archive-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**') }}
+          restore-keys: ccache-archive-cuda${{ matrix.cuda }}-
+
+      - name: Build the manylinux CUDA image
+        run: >-
+          docker build -f docker/manylinux-cuda.Dockerfile --build-arg CUDA_VERSION=${{ matrix.cuda }}
+          -t articulus-manylinux-cuda docker
+
+      - name: Build and test portable Linux CUDA archive
+        run: |
+          set -euo pipefail
+          cuda_major="${{ matrix.cuda }}"
+          cuda_major="${cuda_major%%.*}"
+          name="articulus-cuda${cuda_major}-v${{ needs.versions.outputs.version }}-linux-x86_64"
+          docker run --rm -i \
+            -v "$PWD":/io -w /io \
+            -e ARCHIVE_NAME="${name}" \
+            -e CCACHE_DIR=/io/build/ccache \
+            -e CCACHE_BASEDIR=/io \
+            -e CCACHE_NOHASHDIR=1 \
+            -e CCACHE_MAXSIZE=5G \
+            -e CMAKE_CUDA_COMPILER_LAUNCHER=ccache \
+            -e CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
+            -e NVCC_THREADS=2 \
+            articulus-manylinux-cuda bash -euo pipefail <<'EOF'
+          if ! python3 -c '
+          import re, shutil, subprocess, sys
+          cmake = shutil.which("cmake")
+          if not cmake:
+              sys.exit(1)
+          out = subprocess.check_output([cmake, "--version"], text=True)
+          m = re.search(r"(\d+)\.(\d+)", out)
+          sys.exit(0 if m and (int(m.group(1)), int(m.group(2))) >= (3, 24) else 1)
+          '; then
+            /opt/python/cp312-cp312/bin/pip install --quiet --no-cache-dir "cmake>=3.24"
+            export PATH="/opt/python/cp312-cp312/bin:${PATH}"
+          fi
+
+          bash scripts/build_cuda_archive.sh "${ARCHIVE_NAME}" dist/archive
+
+          mkdir -p /tmp/relocated
+          tar -xzf "dist/archive/${ARCHIVE_NAME}.tar.gz" -C /tmp/relocated
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a libarticulus_cuda.a; do
+            test -f "/tmp/relocated/${ARCHIVE_NAME}/lib/${lib}" || { echo "Missing ${lib} in archive"; exit 1; }
+          done
+
+          cmake -S tests/install -B /tmp/test-archive-cuda \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="/tmp/relocated/${ARCHIVE_NAME}" \
+            -DCMAKE_CUDA_ARCHITECTURES="86-real;120-real;80-virtual"
+          cmake --build /tmp/test-archive-cuda -j "$(nproc)"
+          test -x /tmp/test-archive-cuda/cuda_consumer || { echo "cuda_consumer was not built"; exit 1; }
+          ctest --test-dir /tmp/test-archive-cuda --output-on-failure
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-cuda${{ matrix.cuda }}-linux-x86_64
+          path: dist/archive/*.tar.gz
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [versions, deb, archive]
+    needs: [versions, deb, deb-cuda, archive, archive-cuda]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -38,9 +38,11 @@ API reference with Doxygen and `scripts/doxygen/cpp_reference.py`, builds the si
 
 `.github/workflows/deb.yml` builds and smoke-tests the C++ binary packages on packaging pull requests, manual
 runs, and `v*` tags: `scripts/build_deb.sh` produces `libarticulus-dev` `.deb` packages for Ubuntu 22.04 and
-24.04 (`amd64`), and `scripts/build_archive.sh` produces a relocatable `manylinux_2_28` `.tar.gz` archive. Each
-package is installed or unpacked and verified against `tests/install`; on `v*` tags the workflow publishes all
-three assets to the GitHub Release.
+24.04 (`amd64`), `scripts/build_cuda_deb.sh` produces the `libarticulus-cuda12-dev` and `libarticulus-cuda13-dev`
+add-on `.deb` packages for the same Ubuntu releases, and `scripts/build_archive.sh` /
+`scripts/build_cuda_archive.sh` produce relocatable `manylinux_2_28` `.tar.gz` archives (CPU and CUDA 12/13).
+Each package is installed or unpacked and verified against `tests/install`; on `v*` tags the workflow publishes
+all assets to the GitHub Release.
 
 ## Developer presets
 
