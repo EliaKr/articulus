@@ -70,10 +70,10 @@ body  3 FL_thigh   joint revolute q[8] v[7]
     --8<-- "docs/tutorials/code/01_models.cpp:frames"
     ```
 
-URDF links connected by fixed joints (a foot, a camera, a sensor) do not move relative to their parent,
-so the loader merges them into it and keeps each one as a **frame**: a named placement on a body. Frames
-are where you ask for positions, velocities and Jacobians ([tutorial 3](03-kinematics.md)). The loader also
-adds one frame per visual and collision geometry.
+URDF links connected by fixed joints (a foot, a camera, or a sensor) do not move relative to their parent,
+so the loader merges them into the parent body and keeps each one as a **frame**, which is simply a named
+placement attached to that body. Frames are where you ask for positions, velocities, and Jacobians
+([tutorial 3](03-kinematics.md)). The loader also adds one frame per visual and collision geometry.
 
 ## Build a model in code
 
