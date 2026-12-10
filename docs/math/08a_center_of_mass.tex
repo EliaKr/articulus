@@ -1,0 +1,90 @@
+\section{Center of mass}
+\label{sec:com}
+
+\begin{ataglance}
+\textbf{Goal.} Compute the total mass $M$ and the world-frame position $\boldsymbol{x}_{\mathrm{com}}$,
+velocity $\dot{\boldsymbol{x}}_{\mathrm{com}}$, and classical acceleration $\ddot{\boldsymbol{x}}_{\mathrm{com}}$
+of the robot's center of mass (COM) directly from the forward-kinematics state.
+
+\textbf{Picture.} Each moving body $i \ge 1$ carries mass $m_i$ at its body-local COM point $\boldsymbol{c}_i$.
+Forward kinematics gives every body's world pose, spatial velocity, and spatial acceleration; transporting
+those to each link's COM point and taking the mass-weighted average produces the robot's COM state in one
+$O(N_b)$ pass.
+
+\textbf{You need.} Forward kinematics (poses, spatial velocities, and spatial accelerations) from
+Section~\ref{sec:fk}.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item $M=\sum_{i\ge1}m_i$ and $\boldsymbol{x}_{\mathrm{com}}=\frac{1}{M}\sum_{i\ge1}m_i({}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\boldsymbol{c}_i)$.
+  \item The COM \emph{classical} acceleration is the mass-weighted mean of the classical accelerations of the
+  link COM points, not of the spatial ones.
+  \item The universe (body~0) is fixed and carries no mass here.
+\end{enumerate}
+\end{ataglance}
+
+\subsection{Total mass and the center-of-mass state}
+
+With link masses $m_i$, link COMs $\boldsymbol{c}_i$ in the body frames, and the body poses
+$({}^{W}\!\boldsymbol{R}_i,{}^{W}\!\boldsymbol{t}_i)$ of Section~\ref{sec:fk}, the total mass and COM position are
+\begin{equation}
+  M=\sum_{i\ge1}m_i,\qquad
+  \boldsymbol{x}_{\mathrm{com}}=\frac{1}{M}\sum_{i\ge1}m_i\,\boldsymbol{x}_i,\quad
+  \boldsymbol{x}_i={}^{W}\!\boldsymbol{t}_i+{}^{W}\!\boldsymbol{R}_i\,\boldsymbol{c}_i .
+  \label{eq:com-position}
+\end{equation}
+The sum starts at body~1: the universe is fixed, so it neither moves nor reacts, and mass
+rigidly attached to it is not part of the moving robot. A fixed-joint body that hangs from
+the universe but has not been merged into it is an ordinary body of the model and is counted.
+
+\paragraph{Velocity and acceleration.} The COM point of body $i$ is a body-fixed point, so
+with the body spatial velocity $(\boldsymbol{\omega},\boldsymbol{\nu})$ and spatial acceleration $(\boldsymbol{\alpha},\boldsymbol{a}_{\mathrm{lin}})$ in body
+axes (Section~\ref{sec:fk}),
+\begin{equation}
+  \boldsymbol{\nu}_{c}=\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c},\qquad
+  \boldsymbol{a}_{c}=\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\omega}\times \boldsymbol{\nu}+\boldsymbol{\alpha}\times \boldsymbol{c}+\boldsymbol{\omega}\times(\boldsymbol{\omega}\times \boldsymbol{c}).
+  \label{eq:com-point-motion}
+\end{equation}
+The first is the definition of the linear part of a twist transported to $\boldsymbol{c}$. For the second,
+differentiate the world velocity of the point, $\dot{\boldsymbol{x}}=\boldsymbol{R}\,\boldsymbol{\nu}_c$, using
+$\dot{\boldsymbol{R}}\,\boldsymbol{x}=\boldsymbol{R}(\boldsymbol{\omega}\times \boldsymbol{x})$ for a vector $\boldsymbol{x}$ in body axes:
+\begin{equation}
+  \ddot{\boldsymbol{x}}=\boldsymbol{R}\bigl(\dot{\boldsymbol{\nu}}_c+\boldsymbol{\omega}\times \boldsymbol{\nu}_c\bigr)
+  =\boldsymbol{R}\bigl(\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\alpha}\times \boldsymbol{c}+\boldsymbol{\omega}\times(\boldsymbol{\nu}+\boldsymbol{\omega}\times \boldsymbol{c})\bigr),
+\end{equation}
+where $\dot{\boldsymbol{\nu}}_c=\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\alpha}\times \boldsymbol{c}$ is the derivative of the body components of $\boldsymbol{\nu}_c$ (the
+linear component $\boldsymbol{a}_{\mathrm{lin}}$ of spatial acceleration is the derivative of the body components of $\boldsymbol{\nu}$), and the extra
+$\boldsymbol{\omega}\times \boldsymbol{\nu}_c$ accounts for the rotation of the body axes. Expanding gives
+equation~\eqref{eq:com-point-motion}. Rotating by ${}^{W}\!\boldsymbol{R}_i$ and averaging with the
+weights $m_i/M$ gives $\dot{\boldsymbol{x}}_{\mathrm{com}}$ and $\ddot{\boldsymbol{x}}_{\mathrm{com}}$. The acceleration is
+that of the kinematics operation: the universe is at rest and there is no gravity offset.
+Mimic joints need no special treatment here: their motion is already part of the body
+velocities and accelerations.
+
+\subsection{Center-of-mass pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Center-of-mass position, velocity, and classical acceleration}]
+require world poses ${}^{W}\!\boldsymbol{T}_i = ({}^{W}\!\boldsymbol{R}_i, {}^{W}\!\boldsymbol{t}_i)$ and local velocities/accelerations $(\boldsymbol{\omega}_i, \boldsymbol{\nu}_i)$, $(\boldsymbol{\alpha}_i, \boldsymbol{a}_{\mathrm{lin},i})$
+$M = 0$,   $\boldsymbol{p} = \boldsymbol{0}$,   $\dot{\boldsymbol{p}} = \boldsymbol{0}$,   $\ddot{\boldsymbol{p}} = \boldsymbol{0}$
+for $i = 1$ to $N_b - 1$:
+    $\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i$
+    $\boldsymbol{\nu}_{c,i} = \boldsymbol{\nu}_i + \boldsymbol{\omega}_i \times \boldsymbol{c}_i$
+    $\boldsymbol{a}_{c,i} = \boldsymbol{a}_{\mathrm{lin},i} + \boldsymbol{\omega}_i \times \boldsymbol{\nu}_i + \boldsymbol{\alpha}_i \times \boldsymbol{c}_i + \boldsymbol{\omega}_i \times (\boldsymbol{\omega}_i \times \boldsymbol{c}_i)$
+    $M \mathrel{+}= m_i$,   $\boldsymbol{p} \mathrel{+}= m_i \boldsymbol{x}_i$,   $\dot{\boldsymbol{p}} \mathrel{+}= m_i \, {}^{W}\!\boldsymbol{R}_i \boldsymbol{\nu}_{c,i}$,   $\ddot{\boldsymbol{p}} \mathrel{+}= m_i \, {}^{W}\!\boldsymbol{R}_i \boldsymbol{a}_{c,i}$
+$\boldsymbol{x}_{\mathrm{com}} = \boldsymbol{p} / M$,   $\dot{\boldsymbol{x}}_{\mathrm{com}} = \dot{\boldsymbol{p}} / M$,   $\ddot{\boldsymbol{x}}_{\mathrm{com}} = \ddot{\boldsymbol{p}} / M$
+\end{lstlisting}
+
+\begin{workedexample}{center of mass of the planar arm}
+Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$: masses $m=1$, link COMs at
+$(\tfrac{1}{2},0)$ in the world for link~1 and $(1,\tfrac{1}{2})$ for link~2. Then $M=2$ and
+\begin{equation}
+  \boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl((\tfrac{1}{2},0)+(1,\tfrac{1}{2})\bigr)=(\tfrac{3}{4},\tfrac{1}{4}).
+\end{equation}
+For $\boldsymbol{v}=(1,0)$ and $\boldsymbol{a}=(0,0)$ (link~1 turns about the origin with $\omega=1$, joint~2 frozen),
+every point rotates rigidly about the origin, so $\dot{\boldsymbol{x}}_i = \hat{\boldsymbol{z}} \times \boldsymbol{x}_i$ and
+$\ddot{\boldsymbol{x}}_i = -\omega^2 \boldsymbol{x}_i$:
+\begin{equation}
+  \dot{\boldsymbol{x}}_{\mathrm{com}} = \hat{\boldsymbol{z}} \times \boldsymbol{x}_{\mathrm{com}} = (-\tfrac{1}{4}, \tfrac{3}{4}),\qquad
+  \ddot{\boldsymbol{x}}_{\mathrm{com}} = \tfrac{1}{2}\bigl((-\tfrac{1}{2},0)+(-1,-\tfrac{1}{2})\bigr) = (-\tfrac{3}{4}, -\tfrac{1}{4}).
+\end{equation}
+\end{workedexample}

@@ -4,16 +4,18 @@
 \begin{ataglance}
 \textbf{Goal.} Given $\boldsymbol{q}$ and a target (a body or a frame), produce the
 $6\times n_v$ matrix $\boldsymbol{J}$ that maps joint velocities to the target's spatial
-velocity: $\boldsymbol{\mathcal{V}}_T=\boldsymbol{J}\,\boldsymbol{v}$.
+velocity: $\boldsymbol{\mathcal{V}}_T=\boldsymbol{J}\,\boldsymbol{v}$, and the $3\times n_v$ center-of-mass
+Jacobian $\boldsymbol{J}_{\mathrm{com}}$ with $\dot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}$.
 
 \textbf{Picture.} Each joint contributes one \emph{column} per degree of freedom:
 the motion the target would have if only that coordinate moved at unit speed and
 everything else were frozen. The total velocity is the sum of these contributions.
 Joints that are not ancestors of the target cannot move it, so their columns are
-zero; only joints along the support path contribute.
+zero; only joints along the support path contribute. For the COM, a joint moves its
+whole subtree, so one backward pass gathers subtree masses and moments.
 
-\textbf{You need.} The velocity recursion, the local transforms, and the three
-output conventions of the previous section.
+\textbf{You need.} The velocity recursion, local transforms, and three output conventions of
+Section~\ref{sec:fk}, plus the center-of-mass state of Section~\ref{sec:com}.
 
 \textbf{Results to remember.}
 \begin{enumerate}[leftmargin=2em,itemsep=1pt]
@@ -24,6 +26,8 @@ output conventions of the previous section.
   \emph{selection} (support path) does.
   \item $\boldsymbol{\mathcal{V}}_T=\boldsymbol{J}\,\boldsymbol{v}$ holds in every convention, provided velocity and Jacobian use
   the same convention.
+  \item $\boldsymbol{J}_{\mathrm{com},k}=\frac{1}{M}\bigl(m_j\,\boldsymbol{v}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr)$ for joint column
+  $\boldsymbol{\mathcal{S}}=(\boldsymbol{\omega},\boldsymbol{v}_0)$ of body $j$, with subtree mass $m_j$ and moment $\boldsymbol{h}_j=\sum m_i\boldsymbol{x}_i$.
 \end{enumerate}
 \end{ataglance}
 
@@ -273,6 +277,48 @@ body does not move, consistent with the world output of the previous
 example.
 \end{workedexample}
 
+\subsection{The center-of-mass Jacobian}
+\label{sec:com-jacobian}
+
+\paragraph{Derivation.} Let $\boldsymbol{\mathcal{S}}=(\boldsymbol{\omega},\boldsymbol{v}_0)$ be the world-axes, world-origin column of a
+joint coordinate of body $j$ (equation~\eqref{eq:world-jacobian-column}). Moving that coordinate with unit rate moves every point $\boldsymbol{x}$ of
+the subtree of $j$ with velocity $\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}$, and nothing else. Summing over the
+bodies of the subtree with the weights $m_i/M$ (Section~\ref{sec:com}),
+\begin{equation}
+  \boldsymbol{J}_{\mathrm{com},k}=\frac{1}{M}\sum_{i\in\mathrm{sub}(j)}m_i\bigl(\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}_i\bigr)
+  =\frac{1}{M}\bigl(m_j\,\boldsymbol{v}_0+\boldsymbol{\omega}\times\boldsymbol{h}_j\bigr),
+  \label{eq:com-jacobian}
+\end{equation}
+where
+\begin{equation}
+  m_j=\sum_{i\in\mathrm{sub}(j)}m_i,\qquad
+  \boldsymbol{h}_j=\sum_{i\in\mathrm{sub}(j)}m_i\boldsymbol{x}_i
+\end{equation}
+are the subtree mass and moment. Both accumulate in one backward pass,
+$m_{\pi(i)}\mathrel{+}=m_i$ and $\boldsymbol{h}_{\pi(i)}\mathrel{+}=\boldsymbol{h}_i$ (after each body has been
+initialized with its own $m_i\boldsymbol{x}_i$), so the whole Jacobian costs $O(N_b+n_v)$ with no
+per-column tree walk. Because a joint moves only the bodies in its own subtree,
+the formula involves subtree sums rather than support-path sums.
+
+\paragraph{Mimic joints.} A mimic body $m$ moves whenever its source $s$ does, with
+$\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$. Its column is computed exactly as above, scaled by $\kappa$ and
+\emph{added} to the column of the source, so $\boldsymbol{J}_{\mathrm{com}}$ always has the public $n_v$
+columns. This is the same folding as in the body and frame Jacobians, and is the transpose
+of the reduced-dynamics map $\boldsymbol{G}$ of Section~\ref{sec:guide-mimic}.
+
+\begin{workedexample}{COM Jacobian of the planar arm}
+For the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$ with link masses $m=1$,
+link COMs are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, giving $M=2$ and $\boldsymbol{x}_{\mathrm{com}}=(\tfrac{3}{4},\tfrac{1}{4})$.
+Joint~1 moves both links: $m_1=2$, $\boldsymbol{h}_1=(\tfrac{3}{2},\tfrac{1}{2})$, and its
+world column is $(\hat{\boldsymbol{z}},0)$, so $\boldsymbol{J}_{\mathrm{com},1}=\tfrac{1}{2}\,\hat{\boldsymbol{z}}\times\boldsymbol{h}_1
+=(-\tfrac{1}{4},\tfrac{3}{4})$. Joint~2 moves link~2 only: $m_2=1$, $\boldsymbol{h}_2=(1,\tfrac{1}{2})$, and its
+world column is $(\hat{\boldsymbol{z}},\;\boldsymbol{o}_2\times\hat{\boldsymbol{z}})=(\hat{\boldsymbol{z}},(0,-1,0))$, so
+$\boldsymbol{J}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((0,-1)+\hat{\boldsymbol{z}}\times(1,\tfrac{1}{2})\bigr)
+=\tfrac{1}{2}\bigl((0,-1)+(-\tfrac{1}{2},1)\bigr)=(-\tfrac{1}{4},0)$. Differentiating
+$\boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl(\boldsymbol{\ell}_1+\boldsymbol{\ell}_2\bigr)$ directly, $\partial \boldsymbol{x}/\partial q_2
+=\tfrac{1}{4}(-\sin(q_1+q_2),\cos(q_1+q_2))=(-\tfrac{1}{4},0)$. \checkmark
+\end{workedexample}
+
 \subsection{Jacobian pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Target body or frame geometric Jacobian along its support path}]
@@ -289,4 +335,17 @@ while $b > 0$:                                       # walk support path $T \to$
         else if convention is Local:
             $\boldsymbol{J}_{:,k} = \Ad{({}^{W}\!\boldsymbol{T}_T)^{-1}} \, \boldsymbol{\mathcal{S}}_k^W$
     $b \leftarrow \pi(b)$
+\end{lstlisting}
+
+\begin{lstlisting}[style=pseudocode,caption={Center-of-mass Jacobian $\boldsymbol{J}_{\mathrm{com}}$ via subtree moments}]
+require world poses ${}^{W}\!\boldsymbol{T}_i = ({}^{W}\!\boldsymbol{R}_i, {}^{W}\!\boldsymbol{t}_i)$
+for $i = 1$ to $N_b - 1$:
+    $\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i$,   $m_i^{\mathrm{sub}} = m_i$,   $\boldsymbol{h}_i = m_i \boldsymbol{x}_i$
+for $i = N_b - 1$ down to $1$:                       # accumulate subtree masses and moments
+    if $\pi(i) > 0$:
+        $m_{\pi(i)}^{\mathrm{sub}} \mathrel{+}= m_i^{\mathrm{sub}}$,   $\boldsymbol{h}_{\pi(i)} \mathrel{+}= \boldsymbol{h}_i$
+$m_{\mathrm{tot}} = \sum_{i \ge 1} m_i$
+for each joint coordinate $k$ on body $j = b(k)$:
+    $\boldsymbol{\mathcal{S}}_k^W = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}) = \Ad{{}^{W}\!\boldsymbol{T}_j} \boldsymbol{\mathcal{S}}_k^{\mathrm{loc}}$
+    $\boldsymbol{J}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \boldsymbol{\nu}_{0,k} + \boldsymbol{\omega}_k \times \boldsymbol{h}_j) / m_{\mathrm{tot}}$
 \end{lstlisting}

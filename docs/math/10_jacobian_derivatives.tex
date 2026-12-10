@@ -1,0 +1,142 @@
+\section{Jacobian time derivatives}
+\label{sec:jacobian-derivative}
+
+\begin{ataglance}
+\textbf{Goal.} Compute the time derivative $\dot{\boldsymbol{J}}$ of body, frame, and center-of-mass
+Jacobians along a motion $(\boldsymbol{q}, \boldsymbol{v})$, so that
+$d\boldsymbol{\mathcal{V}}/dt=\boldsymbol{J}\,\boldsymbol{a}+\dot{\boldsymbol{J}}\,\boldsymbol{v}$ and
+$\ddot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}$.
+
+\textbf{Picture.} A joint column changes in time only because its body moves, and the rate of change
+of a spatial vector attached to a moving body is a motion cross product. In the local convention,
+subtracting the target's own velocity leaves only the relative velocity between the joint's body and
+the target. For $\dot{\boldsymbol{J}}_{\mathrm{com}}$, differentiating the subtree-moment formula adds
+a backward accumulation of subtree momentum rates $\dot{\boldsymbol{h}}_j = \sum m_i \dot{\boldsymbol{x}}_i$.
+
+\textbf{You need.} Geometric and COM Jacobians (Section~\ref{sec:jacobians}), the velocity recursion
+(Section~\ref{sec:fk}), and the spatial motion cross product.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item A world-origin column evolves as $\dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}$.
+  \item A local column evolves as
+  $\dot{\boldsymbol{J}}^{T}_k=({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}^{T}_k$.
+  \item The COM Jacobian rate is
+  $\dot{\boldsymbol{J}}_{\mathrm{com},k}=\frac{1}{M}\bigl(m_j\,\dot{\boldsymbol{v}}_0+\dot{\boldsymbol{\omega}}\times\boldsymbol{h}_j+\boldsymbol{\omega}\times\dot{\boldsymbol{h}}_j\bigr)$.
+\end{enumerate}
+\end{ataglance}
+
+\subsection{Time derivative of a Jacobian column}
+
+\paragraph{The world column.} A world-axes, world-origin column is
+$\boldsymbol{\mathcal{S}}=\Ad{{}^{W}\!\boldsymbol{T}_j}\,{}^{j}\!\boldsymbol{\mathcal{S}}$ with $\boldsymbol{\mathcal{S}}$ constant in the body frame. Only $\Ad{{}^{W}\!\boldsymbol{T}_j}$ changes,
+and a motion transform of a body with world-origin velocity $\boldsymbol{\mathcal{V}}_j$ evolves as
+$\tfrac{d}{dt}\Ad{{}^{W}\!\boldsymbol{T}_j}=[\boldsymbol{\mathcal{V}}_j]_\times\Ad{{}^{W}\!\boldsymbol{T}_j}$ (the transform maps body coordinates to a fixed
+frame, so its rate is the body's velocity acting by the motion cross product). Hence
+\begin{equation}
+  \dot{\boldsymbol{\mathcal{S}}}=\boldsymbol{\mathcal{V}}_j\times \boldsymbol{\mathcal{S}}
+  =\twist{\boldsymbol{\omega}_j\times\boldsymbol{\omega}}{\boldsymbol{\omega}_j\times \boldsymbol{v}_0+v_j\times\boldsymbol{\omega}},
+  \qquad \boldsymbol{\mathcal{V}}_j=(\boldsymbol{\omega}_j,v_j).
+  \label{eq:column-rate}
+\end{equation}
+$\boldsymbol{\mathcal{V}}_j$ is the \emph{body's} velocity, so it already includes the motion of every ancestor
+joint and of a mimic follower's source; the same equation holds for any joint family
+(including multi-DoF joints, whose $\boldsymbol{\mathcal{S}}$ is constant in the body frame).
+
+\paragraph{The three conventions.} Let $\boldsymbol{x}_T$ be the target origin in world coordinates,
+$\boldsymbol{\mathcal{V}}_T=(\boldsymbol{\omega}_T,\boldsymbol{v}_T)$ the world-origin velocity of the target's body (a frame moves with its
+body, so it has the same $\boldsymbol{\mathcal{V}}_T$), and $\dot{\boldsymbol{x}}_T=\boldsymbol{v}_T+\boldsymbol{\omega}_T\times \boldsymbol{x}_T$ the velocity of the
+target origin. Then:
+\begin{itemize}
+  \item world: the column \emph{is} $\boldsymbol{\mathcal{S}}$, so $\dot{\boldsymbol{J}}_k=\dot{\boldsymbol{\mathcal{S}}}$.
+  \item local-world-aligned: $\boldsymbol{J}_k=(\boldsymbol{\omega},\;\boldsymbol{v}_0+\boldsymbol{\omega}\times \boldsymbol{x}_T)$ (world axes, target
+  origin), and the product rule gives
+  \begin{equation}
+    \dot{\boldsymbol{J}}_k=\bigl(\dot{\boldsymbol{\omega}},\;\dot{\boldsymbol{v}}_0+\dot{\boldsymbol{\omega}}\times \boldsymbol{x}_T+\boldsymbol{\omega}\times\dot{\boldsymbol{x}}_T\bigr).
+    \label{eq:lwa-rate}
+  \end{equation}
+  \item local: $\boldsymbol{J}_k=\Ad{{}^{T}\!\boldsymbol{T}_W}\,\boldsymbol{\mathcal{S}}$. The transform to a moving frame satisfies
+  ${}^{T}\!\dot{\Ad{\boldsymbol{T}_W}}\,\boldsymbol{\mathcal{S}}=-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times(\Ad{{}^{T}\!\boldsymbol{T}_W}\boldsymbol{\mathcal{S}})$, where ${}^{T}\!\boldsymbol{\mathcal{V}}_T$ is the target's
+  velocity \emph{at the target origin, in target axes}, and $\Ad{\boldsymbol{T}}(\boldsymbol{a}\times b)=(\Ad{\boldsymbol{T}}\boldsymbol{a})\times(\Ad{\boldsymbol{T}}b)$, so
+  \begin{equation}
+    \dot{\boldsymbol{J}}^{T}_k=\Ad{{}^{T}\!\boldsymbol{T}_W}\dot{\boldsymbol{\mathcal{S}}}-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}^{T}_k
+    =\bigl({}^{T}\!\boldsymbol{\mathcal{V}}_j-{}^{T}\!\boldsymbol{\mathcal{V}}_T\bigr)\times \boldsymbol{J}^{T}_k .
+    \label{eq:local-rate}
+  \end{equation}
+  Only the \emph{relative} velocity of the joint's body and the target appears: a column
+  does not change in target axes when the joint and the target move rigidly together.
+\end{itemize}
+In every convention $\dot{\boldsymbol{J}}$ is the total time derivative of the matrix $\boldsymbol{J}(\boldsymbol{q}(t))$ along the
+motion with velocity $\boldsymbol{v}$, so for the velocity $\boldsymbol{\mathcal{V}}=\boldsymbol{J}\boldsymbol{v}$ expressed there
+\begin{equation}
+  \frac{d\boldsymbol{\mathcal{V}}}{dt}=\boldsymbol{J}\,\boldsymbol{a}+\dot{\boldsymbol{J}}\,\boldsymbol{v} .
+  \label{eq:jdot-acceleration}
+\end{equation}
+For local the left side is the spatial acceleration of the body or frame from the
+acceleration recursion.
+
+\subsection{Time derivative of the center-of-mass Jacobian}
+
+Differentiate equation~\eqref{eq:com-jacobian}. The subtree mass is constant, $\dot{\boldsymbol{\mathcal{S}}}$ is
+equation~\eqref{eq:column-rate}, and the moment changes because every point of the subtree moves,
+$\dot{\boldsymbol{h}}_j=\sum_{i\in\mathrm{sub}(j)} m_i\dot{\boldsymbol{x}}_i$, again gathered in the backward pass:
+\begin{equation}
+  \dot{\boldsymbol{J}}_{\mathrm{com},k}=\frac{1}{M}\bigl(m_j\,\dot{\boldsymbol{v}}_0+\dot{\boldsymbol{\omega}}\times\boldsymbol{h}_j
+  +\boldsymbol{\omega}\times\dot{\boldsymbol{h}}_j\bigr),\qquad
+  \ddot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v} .
+\end{equation}
+The mimic folding is the same as for the Jacobian.
+
+\subsection{Jacobian-rate pseudocode}
+
+\begin{lstlisting}[style=pseudocode,caption={Jacobian time derivatives (body/frame $\dot{\boldsymbol{J}}$ and COM $\dot{\boldsymbol{J}}_{\mathrm{com}}$)}]
+require world poses ${}^{W}\!\boldsymbol{T}_i$ and world velocities $\boldsymbol{\mathcal{V}}_i^W$
+# Body / frame Jacobian time derivative along the support path of target $T$:
+set $\dot{\boldsymbol{J}} = \boldsymbol{0}_{6 \times n_v}$;  let $\boldsymbol{x}_T = {}^{W}\!\boldsymbol{t}_T$, $\dot{\boldsymbol{x}}_T = \boldsymbol{\nu}_T^W + \boldsymbol{\omega}_T^W \times \boldsymbol{x}_T$
+$b \leftarrow$ owning body of target $T$
+while $b > 0$:
+    for each joint coordinate $k$ of body $b$:
+        $\boldsymbol{\mathcal{S}}_k^W = (\boldsymbol{\omega}_k, \boldsymbol{\nu}_{0,k}) = \Ad{{}^{W}\!\boldsymbol{T}_b} \boldsymbol{\mathcal{S}}_k^{\mathrm{loc}}$
+        $\dot{\boldsymbol{\mathcal{S}}}_k^W = (\dot{\boldsymbol{\omega}}_k, \dot{\boldsymbol{\nu}}_{0,k}) = \boldsymbol{\mathcal{V}}_b^W \times \boldsymbol{\mathcal{S}}_k^W$
+        if convention is World:              $\dot{\boldsymbol{J}}_{:,k} = \dot{\boldsymbol{\mathcal{S}}}_k^W$
+        else if convention is LocalWorldAligned: $\dot{\boldsymbol{J}}_{:,k} = (\dot{\boldsymbol{\omega}}_k,\; \dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{x}_T + \boldsymbol{\omega}_k \times \dot{\boldsymbol{x}}_T)$
+        else if convention is Local:         $\dot{\boldsymbol{J}}_{:,k} = ({}^{T}\!\boldsymbol{\mathcal{V}}_b - {}^{T}\!\boldsymbol{\mathcal{V}}_T) \times \boldsymbol{J}_{:,k}^T$
+    $b \leftarrow \pi(b)$
+
+# COM Jacobian time derivative:
+for $i = 1$ to $N_b - 1$:
+    $\boldsymbol{x}_i = {}^{W}\!\boldsymbol{t}_i + {}^{W}\!\boldsymbol{R}_i \boldsymbol{c}_i$,   $\dot{\boldsymbol{x}}_i = \boldsymbol{\nu}_i^W + \boldsymbol{\omega}_i^W \times \boldsymbol{x}_i$
+    $m_i^{\mathrm{sub}} = m_i$,   $\boldsymbol{h}_i = m_i \boldsymbol{x}_i$,   $\dot{\boldsymbol{h}}_i = m_i \dot{\boldsymbol{x}}_i$
+for $i = N_b - 1$ down to $1$:
+    if $\pi(i) > 0$:
+        $m_{\pi(i)}^{\mathrm{sub}} \mathrel{+}= m_i^{\mathrm{sub}}$,   $\boldsymbol{h}_{\pi(i)} \mathrel{+}= \boldsymbol{h}_i$,   $\dot{\boldsymbol{h}}_{\pi(i)} \mathrel{+}= \dot{\boldsymbol{h}}_i$
+$m_{\mathrm{tot}} = \sum_{i \ge 1} m_i$
+for each joint coordinate $k$ on body $j = b(k)$:
+    $\dot{\boldsymbol{J}}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{h}_j + \boldsymbol{\omega}_k \times \dot{\boldsymbol{h}}_j) / m_{\mathrm{tot}}$
+\end{lstlisting}
+
+\begin{workedexample}{Jacobian time derivatives of the planar arm}
+Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$ with link masses $m=1$.
+
+\textbf{COM Jacobian rate for $\boldsymbol{v}=(1,0)$} (link~1 turns, joint~2 frozen). Every body rotates about
+the origin with $\omega=1$: $\boldsymbol{\mathcal{V}}_1=\boldsymbol{\mathcal{V}}_2=(\hat{\boldsymbol{z}},0)$. Column~1 is $\hat{\boldsymbol{z}}\times\dot{\boldsymbol{h}}_1/M=\hat{\boldsymbol{z}}\times\dot{\boldsymbol{x}}_{\mathrm{com}}$, and $\dot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{1}{4},
+\tfrac{3}{4})$, so $\dot{\boldsymbol{J}}_{\mathrm{com},1}=(-\tfrac{3}{4},-\tfrac{1}{4})$. For column~2,
+$\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=(0,\;\hat{\boldsymbol{z}}\times(0,-1,0))=(0,(1,0,0))$ and $\dot{\boldsymbol{h}}_2=m\,\dot{\boldsymbol{x}}_{\mathrm{com},2}=(-\tfrac{1}{2},1)$, so
+$\dot{\boldsymbol{J}}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((1,0)+\hat{\boldsymbol{z}}\times(-\tfrac{1}{2},1)\bigr)
+=\tfrac{1}{2}\bigl((1,0)+(-1,-\tfrac{1}{2})\bigr)=(0,-\tfrac{1}{4})$, which matches
+$\tfrac{d}{dt}\tfrac{1}{4}(-\sin,\cos)=\tfrac{1}{4}(-\cos,-\sin)=(0,-\tfrac{1}{4})$. \checkmark
+The COM acceleration is $\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{3}{4},-\tfrac{1}{4})$: the mean of the
+centripetal accelerations $-\omega^2\boldsymbol{x}_i$, $\tfrac{1}{2}\bigl((-\tfrac{1}{2},0)+(-1,-\tfrac{1}{2})\bigr)$.
+\checkmark
+
+\textbf{Tip frame, local, $\boldsymbol{v}=(0,1)$} (joint~2 turns). The tip frame axes rotate by
+$q_2$, and the local column of joint~1 is $(\hat{\boldsymbol{z}},\;(\sin q_2,\,1+\cos q_2,\,0))$, whose
+linear part has the derivative $(\cos q_2,-\sin q_2)$ along $\dot{q}_2=1$, i.e.\ $(0,-1)$ at
+$q_2=\pi/2$.
+Equation~\eqref{eq:local-rate} gives the same: joint~1's body does not move ($\boldsymbol{\mathcal{V}}_1=0$), the
+tip velocity at its origin in tip axes is ${}^{T}\!\boldsymbol{\mathcal{V}}_T=(\hat{\boldsymbol{z}},(0,1,0))$, and
+$-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_1=-\bigl(\hat{\boldsymbol{z}}\times(1,1,0)+(0,1,0)\times\hat{\boldsymbol{z}}\bigr)=-(-1,1,0)-(1,0,0)
+=(0,-1,0)$. Column~2 gives $({}^{T}\!\boldsymbol{\mathcal{V}}_2-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_2=0$ because joint~2's body is
+the target's own body. In the world convention every column is constant here
+($\dot{\boldsymbol{\mathcal{S}}}_1=0$ because $\boldsymbol{\mathcal{V}}_1=0$, and $\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=0$), so $\dot{\boldsymbol{J}}=0$. \checkmark
+\end{workedexample}
