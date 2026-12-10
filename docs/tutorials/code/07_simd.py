@@ -9,12 +9,8 @@ model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 nv = model.nv
 # --8<-- [end:setup]
 
-# --8<-- [start:workspace]
-robots = 1024
-ws = batch.BatchWorkspace(model, batch_size=robots, threads=0)   # threads=0: one per physical core
-# --8<-- [end:workspace]
-
 # --8<-- [start:state]
+robots = 1024
 rng = np.random.default_rng(0)
 Q = np.stack([arti.random_configuration(model, seed=i) for i in range(robots)])   # (robots, nq)
 V = rng.standard_normal((robots, nv))                                             # (robots, nv)
@@ -22,6 +18,7 @@ A = rng.standard_normal((robots, nv))
 # --8<-- [end:state]
 
 # --8<-- [start:algorithms]
+ws = batch.BatchWorkspace(model, batch_size=robots, threads=0)   # threads=0: one per physical core
 tau = batch.rnea(ws, Q, V, A)                 # (robots, nv)
 acc = batch.aba(ws, Q, V, tau)                # (robots, nv)
 M = batch.crba(ws, Q)                         # (robots, nv, nv)

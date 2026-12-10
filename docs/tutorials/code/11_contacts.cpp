@@ -41,8 +41,10 @@ int main()
     const int m = contacts.force_dimension(); // 12: a 3D force per foot, in world axes
     std::vector<double> Jc(m * nv); // column-major: Jc[column * m + row]
     articulus::contact_jacobian(model, workspace, contacts, q.data(), Jc.data());
+    // --8<-- [end:set]
 
-    // M a + h - tau, and tau + Jc^T lambda, for the checks below
+    // --8<-- [start:given]
+    // Forces you give enter the dynamics like external forces: M a + h = tau + Jc^T lambda
     // A column-major Jc is Jc^T row-major: tutorial::times(Jc, lambda) is Jc^T lambda.
     const auto residual = [&](const std::vector<double>& a, const std::vector<double>& lambda) {
         std::vector<double> lhs = tutorial::times(M, a), rhs = tutorial::times(Jc, lambda);
@@ -52,10 +54,6 @@ int main()
         }
         return tutorial::allclose(lhs, rhs);
     };
-    // --8<-- [end:set]
-
-    // --8<-- [start:given]
-    // Forces you give enter the dynamics like external forces: M a + h = tau + Jc^T lambda
     std::vector<double> lambda(m), a(nv), tau_back(nv);
     for (int foot = 0; foot < 4; ++foot) {
         lambda[3 * foot + 2] = 40.0; // 40 N up on each foot

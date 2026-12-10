@@ -5,8 +5,8 @@ integration, the loss. `torch.compile` turns the whole function, forward and bac
 graph. Every `articulus.torch` op traces into it without a graph break, so the Articulus calls stay native
 while PyTorch compiles everything around them.
 
-Like [tutorial 9](09-pytorch.md), this tutorial uses the Panda arm, whose configuration is a plain tensor. It
-needs PyTorch 2 (`pip install torch`).
+This tutorial requires PyTorch 2 (`pip install torch`) and, like [tutorial 9](09-pytorch.md), uses the
+fixed-base Panda arm so the robot configuration is a plain tensor.
 
 Full runnable program (run from the repository root):
 [`13_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_compile.py).

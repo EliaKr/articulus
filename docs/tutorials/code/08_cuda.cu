@@ -19,6 +19,13 @@ int main()
     const auto model = articulus::urdf::load_file("assets/urdf/go2/go2.urdf", options);
     const int nv = model.nv();
     const int robots = 4096;
+
+    articulus::cuda::DeviceModel<double> device_model(model); // the model, copied to the GPU
+    articulus::cuda::Batch<double> batch(
+        device_model, robots, articulus::cuda::LaunchConfig::automatic_config());
+    // --8<-- [end:setup]
+
+    // --8<-- [start:run]
     articulus::BatchState<double> state(model, robots);
     std::mt19937_64 rng(0);
     std::normal_distribution<double> normal;
@@ -30,12 +37,6 @@ int main()
         }
     }
 
-    articulus::cuda::DeviceModel<double> device_model(model); // the model, copied to the GPU
-    articulus::cuda::Batch<double> batch(
-        device_model, robots, articulus::cuda::LaunchConfig::automatic_config());
-    // --8<-- [end:setup]
-
-    // --8<-- [start:run]
     batch.upload_state(state); // host -> device
     articulus::cuda::rnea(device_model, batch); // asynchronous: returns immediately
     articulus::cuda::aba(device_model, batch); // reads the tau rnea left on the device

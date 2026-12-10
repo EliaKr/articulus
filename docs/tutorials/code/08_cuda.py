@@ -42,11 +42,12 @@ batch.upload(q=Q, v=V, a=A)
 batch.upload_cotangents(tau_bar=np.ones((robots, nv)))
 tau, q_bar, v_bar, a_bar = cu.rnea_vjp(batch)   # one cotangent per robot
 print(q_bar.shape)                              # (4096, 18)
-# --8<-- [end:vjp]
 
-# (not shown) the GPU agrees with the scalar CPU functions
-_, q_bar0, v_bar0, a_bar0 = arti.rnea_vjp(model, Q[3], V[3], A[3], np.ones(nv))
-assert np.allclose(q_bar[3], q_bar0) and np.allclose(v_bar[3], v_bar0) and np.allclose(a_bar[3], a_bar0)
+# robot 3's row is what the single-robot CPU function returns
+_, q_bar3, v_bar3, a_bar3 = arti.rnea_vjp(model, Q[3], V[3], A[3], np.ones(nv))
+print(np.allclose(q_bar[3], q_bar3))            # True
+# --8<-- [end:vjp]
+assert np.allclose(v_bar[3], v_bar3) and np.allclose(a_bar[3], a_bar3)
 
 # --8<-- [start:tensors]
 # CUDA tensors in, CUDA tensors out: nothing goes through the host (requires PyTorch with CUDA).

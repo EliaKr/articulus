@@ -31,7 +31,6 @@ function would read or write. In Python that is a `(robots, nq)` or `(robots, nv
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/07_simd.py:workspace"
     --8<-- "docs/tutorials/code/07_simd.py:state"
     ```
 
