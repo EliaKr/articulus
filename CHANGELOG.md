@@ -17,8 +17,9 @@ robots on the GPU (CUDA).
 - Joint armature, damping and Coulomb friction.
 - Named frames on bodies; merging of fixed joints.
 - URDF loading (optional, TinyXML2 fetched and embedded by the build).
-- Per-robot parameters on SIMD and CUDA batches, for domain randomization: inertias, gravity, armature, damping
-  and friction, uploaded in full or in part (and from device memory on CUDA).
+- Per-robot parameters on scalar, SIMD, CUDA and PyTorch, for domain randomization and co-design: inertias,
+  parent-to-child body placements (6D `SE(3)` poses or 3D link offsets), gravity, armature, damping and friction,
+  uploaded in full or in part (and from device memory on CUDA).
 
 ### Kinematics
 
@@ -55,13 +56,27 @@ robots on the GPU (CUDA).
 - Closed-form first-order derivatives of all of the above, as dense matrices, forward-mode JVPs and reverse-mode
   VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA — including fused `(q, v)` and `(q, v, a)`
   center-of-mass JVPs/VJPs, public `mass_matvec_jvp` / `inverse_mass_matvec_jvp` / `potential_energy_jvp` /
-  `kinetic_energy_jvp`, and full host-NumPy JVP/VJP wrapper parity in `articulus.cuda`.
+  `kinetic_energy_jvp` (including native device-resident CUDA energy JVPs and `mass_matvec_jvp_cuda`), and full
+  host-NumPy JVP/VJP wrapper parity in `articulus.cuda`.
+- Analytical model, inertial and placement parameter derivatives (matrix-free JVP, multi-tangent `TangentGroup`
+  JVP, and VJP) on `rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step` and `constrained_step` across
+  scalar CPU, SIMD, CUDA, Python (`param_tangents=` / `param_grads=`) and `articulus.torch` — covering physical
+  `(mass, com, inertia_com)` or standard barycentric `inertial_params`, 6D right-trivialized body placements / 3D
+  link offsets, world gravity, and joint armature, damping and friction.
+- Dense RNEA parameter regressors and Jacobians: $O(N_b\bar{d})$ `joint_torque_regressor` (with mimic-row folding
+  and optional placement, gravity and joint-dynamics Jacobians in the same pass), standalone $O(N_b)$
+  `rnea_gravity_jacobian` and $O(n_v)$ `rnea_joint_dynamics_jacobian` on scalar CPU, SIMD, CUDA, Python and
+  PyTorch.
+- Native Log-Cholesky SPD pseudo-inertia parameterization ($\mathcal{S}_{++}^4 \leftrightarrow \mathbb{R}^{10}$):
+  `log_cholesky_to_inertial_params`, `inertial_params_to_log_cholesky` (plus `_jvp`, `_vjp`, and `SpatialInertia`
+  converters) in C++, Python and differentiable PyTorch for strictly physically consistent inertia optimization.
 - Multi-tangent (grouped) JVPs (`TangentGroup` in C++, `tangent_group=k` in Python, and the
-  `with articulus.torch.tangent_group(k):` context manager in `articulus.torch`) across all articulated-body
-  algorithms and `SE3` / `SO3` / `SE2` manifold operations, sharing one primal pass and factorization across `k`
-  tangents per robot on scalar CPU, SIMD and CUDA.
-- Dense body and frame spatial velocity derivatives (`dV/dq`, `dV/dv`) in local, local-world-aligned or world
-  axes on scalar CPU, SIMD, CUDA and Python, reusing cached poses, velocities and joint Jacobians when valid.
+  `with articulus.torch.tangent_group(k):` context manager in `articulus.torch`) across all articulated-body,
+  center-of-mass, configuration, and `SE3` / `SO3` / `SE2` manifold operations, sharing one primal pass and
+  factorization across `k` tangents per robot on scalar CPU, SIMD and CUDA.
+- Dense body and frame spatial velocity and acceleration derivatives (`frame_velocity_derivatives`,
+  `frame_acceleration_derivatives`) in local, local-world-aligned or world axes, and dense `step_derivatives` /
+  `constrained_step_derivatives` across scalar CPU, SIMD, CUDA and Python.
 - Optional joint-space mass matrix output (`dtau/da = M`) in `rnea_derivatives` across scalar CPU, SIMD, CUDA
   and Python, with zero overhead when omitted.
 - Forward-state reuse for reverse-mode VJPs (compact ABA, CRBA, RNEA, centroidal and direct-constraint factors
@@ -88,23 +103,28 @@ robots on the GPU (CUDA).
 ### Python
 
 - `articulus`: NumPy bindings for one robot, SIMD batches (`articulus.batch`), manifold operations
-  (`articulus.manifold`) and CUDA batches (`articulus.cuda`), with every algorithm and its derivatives on every
+  (`articulus.manifold`) and CUDA batches (`articulus.cuda`), with every algorithm, configuration helper
+  (`distance`, `zero`, `neutral`, `random_configuration`, `is_configuration_valid`), and derivative on every
   surface; zero-copy GPU-tensor overloads (`*_cuda`) on `DeviceModel` and `Batch` with `out=` buffers and
   explicit streams; type stubs.
 - `articulus.torch`: differentiable PyTorch operations on CPU and CUDA tensors, with reverse-mode gradients from
   analytical VJPs reusing saved forward factors (`save_for_backward`) and fused forward-mode JVPs; differentiable
-  SE(3)/SO(3)/SE(2) poses and configurations; contacts, constrained dynamics, simulation steps, frames and
-  per-robot parameters; `out=` buffers, `at.cuda_graph` capture and `torch.compile(fullgraph=True)` support. Data
-  never moves between devices behind the caller's back.
+  SE(3)/SO(3)/SE(2) poses, configurations, model/inertial/placement parameters (batched or shared across batch),
+  and Log-Cholesky SPD inertias; contacts, constrained dynamics, simulation steps, frames and per-robot
+  parameters; `out=` buffers, `clear_traced_objects_cache` / `clear_parameter_overrides`, `at.cuda_graph` capture
+  and `torch.compile(fullgraph=True)` support. Data never moves between devices behind the caller's back.
 - A browser viewer (`articulus.viz`, and in C++) for single- and multi-robot scenes.
 
 ### Documentation and tooling
 
-- Documentation website (tutorials, guides, math lessons, C++ and Python API reference), *Mathematics and
-  Algorithms* and *Implementation Guide* (PDF), examples in C++ and Python, and a Doxygen reference.
+- Documentation website (tutorials, guides, core concepts, math lessons, algorithms & references overview, C++
+  and Python API reference), *Mathematics and Algorithms* and *Implementation Guide* (PDF), 11 unified examples
+  in C++, Python and PyTorch (including linear vs. physically-consistent Log-Cholesky system identification), and
+  a Doxygen reference.
 - Tests: physics identities, finite-difference and adjoint checks, backend parity, allocation and device-residency
-  checks, and comparisons against Pinocchio.
+  checks, visualization unit tests (`articulus_viz_tests`), and comparisons against Pinocchio.
 - Benchmarks of every algorithm on every backend, against Pinocchio, GRiD, frax and Bard, and on whole problems
-  (simulation, trajectory optimization, BPTT, inverse kinematics).
-- CMake package with install rules; Python wheels on PyPI for Linux x86-64 and CPython 3.10-3.14: `articulus`
-  (CPU) and the CUDA plugins `articulus-cuda12` and `articulus-cuda13` (`pip install articulus[cuda13]`).
+  (simulation, trajectory optimization, BPTT, inverse kinematics, AD memory scaling).
+- CMake package with install rules and development presets (`dev-cuda`, `dev-asan`, `dev-full`); Python wheels on
+  PyPI for Linux x86-64 and CPython 3.10-3.14 (`articulus`, `articulus-cuda12`, `articulus-cuda13`), plus Linux
+  archives and CUDA Debian add-on packages.
