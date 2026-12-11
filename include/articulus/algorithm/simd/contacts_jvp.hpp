@@ -21,12 +21,14 @@ namespace articulus::simd
         template <class T, int Width>
         void contact_jacobian_transpose_matvec_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
-            const T* dq, T* y, T* dy, int tangent_group = 1)
+            const T* dq, T* y, T* dy, int tangent_group = 1,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             const int nv = model.nv();
             if (tangent_group <= 1) {
                 contact_run(model, workspace, q, contacts, [&](auto& context, auto& block) {
-                    context.dq_input = block.input(dq, nv);
+                    context.dq_input = dq != nullptr ? block.input(dq, nv) : nullptr;
+                    context.param_tangents = param_tangents;
                     T* pack_y = block.output(nv);
                     T* pack_dy = block.output(nv);
                     articulus::detail::algorithm_core::contact_jacobian_transpose_matvec_jvp(
@@ -36,10 +38,6 @@ namespace articulus::simd
                 });
                 return;
             }
-            const int m = contacts.set != nullptr ? contacts.set->force_dimension() : 0;
-            const int robots = workspace.batch_size();
-            std::vector<T> df_tmp(
-                contacts.tangents != nullptr ? static_cast<std::size_t>(robots) * m : 0);
             ContactForces<T> primal_contacts = contacts;
             primal_contacts.tangents = nullptr;
             contact_run(model, workspace, q, primal_contacts, [&](auto& context, auto& block) {
@@ -47,26 +45,18 @@ namespace articulus::simd
                 articulus::detail::algorithm_core::contact_jacobian_transpose_matvec_primal(
                     context, pack_y);
                 block.store(pack_y, y, nv);
-                T* pack_dq = block.output_uninitialized(nv);
+                T* pack_dq = dq != nullptr ? block.output_uninitialized(nv) : nullptr;
                 T* pack_dy = block.output_uninitialized(nv);
                 context.dq_input = pack_dq;
-                const int base = block.base;
-                const int lanes = block.lanes();
+                context.contact_force_tangents = contacts.tangents;
+                context.param_tangents = param_tangents;
+                context.tangent_group_count = tangent_group;
                 for (int j = 0; j < tangent_group; ++j) {
-                    block.gather_group(dq, nv, tangent_group, j, pack_dq);
-                    block.zero(pack_dy, nv);
-                    if (contacts.tangents != nullptr) {
-                        for (int lane = 0; lane < lanes; ++lane) {
-                            const int robot = base + lane;
-                            const T* src = contacts.tangents
-                                + (static_cast<std::size_t>(robot) * tangent_group + j) * m;
-                            T* dst = df_tmp.data() + static_cast<std::size_t>(robot) * m;
-                            std::copy_n(src, m, dst);
-                        }
-                        context.contact_force_tangents = df_tmp.data();
-                    } else {
-                        context.contact_force_tangents = nullptr;
+                    context.tangent_group_index = j;
+                    if (pack_dq != nullptr) {
+                        block.gather_group(dq, nv, tangent_group, j, pack_dq);
                     }
+                    block.zero(pack_dy, nv);
                     articulus::detail::algorithm_core::contact_jacobian_transpose_matvec_tangent(
                         context, pack_dy);
                     block.scatter_group(pack_dy, dy, nv, tangent_group, j);
@@ -171,8 +161,9 @@ namespace articulus::simd
         if (effective_contacts.tangents == nullptr && tangents.d_contact_forces != nullptr) {
             effective_contacts.tangents = tangents.d_contact_forces;
         }
-        detail::contact_jacobian_transpose_matvec_jvp(
-            model, workspace, effective_contacts, q, tangents.dq, y, dy, tangents.count);
+        detail::contact_jacobian_transpose_matvec_jvp(model, workspace, effective_contacts, q,
+            tangents.dq, y, dy, tangents.count,
+            !tangents.parameters.empty() ? &tangents.parameters : nullptr);
     }
 
     // clang-format off

@@ -77,9 +77,12 @@ namespace articulus::simd
         void direct_add_redundant_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const DirectFactors<T, Width>& kept, ConstraintBatch<T>& d, const T* lambda,
-            const T* dq, T* dlambda)
+            const T* dq, T* dlambda, const ParameterTangents<T>* param_tangents = nullptr,
+            int group_count = 1, int group_index = 0)
         {
-            if (dlambda == nullptr || dq == nullptr || !direct_factors_have_fallback(kept)) {
+            const bool has_pl = param_tangents != nullptr && param_tangents->has_placement();
+            if (dlambda == nullptr || (dq == nullptr && !has_pl)
+                || !direct_factors_have_fallback(kept)) {
                 return;
             }
             const int nv = model.nv(), m = set.force_dimension();
@@ -118,7 +121,10 @@ namespace articulus::simd
             constraint_run(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
                 false, ConstraintExternal<T> { }, [&](auto& context, auto& block, int) {
                     const T* pack_u = block.input(U, nv);
-                    context.dq_input = block.input(dq, nv);
+                    context.dq_input = dq != nullptr ? block.input(dq, nv) : nullptr;
+                    context.param_tangents = param_tangents;
+                    context.tangent_group_count = group_count;
+                    context.tangent_group_index = group_index;
                     articulus::detail::algorithm_core::redundant_multiplier_local_tangent(
                         context, pack_u, lambda, t_batch);
                 });
@@ -150,8 +156,14 @@ namespace articulus::simd
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau,
             const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
-            const T* references, const ConstraintExternal<T>& external = { })
+            const T* references, const ConstraintExternal<T>& external = { },
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (param_tangents != nullptr) {
+                validate_simd_parameter_tangents(model, workspace, *param_tangents, true);
+            }
+#endif
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
@@ -179,9 +191,10 @@ namespace articulus::simd
                     da, dlambda, [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                         context.v_input = block.input(v, nv);
                         const T* pack_a = block.input(a, nv);
-                        context.dq_input = block.input(dq, nv);
-                        context.dv_input = block.input(dv, nv);
-                        const T* pack_dtau = block.input(dtau, nv);
+                        context.dq_input = dq != nullptr ? block.input(dq, nv) : nullptr;
+                        context.dv_input = dv != nullptr ? block.input(dv, nv) : nullptr;
+                        context.param_tangents = param_tangents;
+                        const T* pack_dtau = dtau != nullptr ? block.input(dtau, nv) : nullptr;
                         T* scratch_tau = block.output(nv);
                         T* rhs = block.output(nv);
                         articulus::detail::algorithm_core::contact_world_transforms(context);
@@ -190,8 +203,8 @@ namespace articulus::simd
                             pack_dtau, scratch_tau, rhs, workspace.constraint_values(0, m), Rc);
                         block.store(rhs, R, nv);
                     });
-                direct_add_redundant_jvp(
-                    model, workspace, set, settings, q, kept, d, lambda, dq, dlambda);
+                direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d, lambda, dq,
+                    dlambda, param_tangents);
                 return result;
             }
             const std::size_t B_rec = static_cast<std::size_t>(workspace.batch_size());
@@ -204,9 +217,9 @@ namespace articulus::simd
                 [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
                     context.tau_input = block.input(tau, nv);
-                    const T* pack_dq = block.input(dq, nv);
-                    const T* pack_dv = block.input(dv, nv);
-                    const T* pack_dtau = block.input(dtau, nv);
+                    const T* pack_dq = dq != nullptr ? block.input(dq, nv) : nullptr;
+                    const T* pack_dv = dv != nullptr ? block.input(dv, nv) : nullptr;
+                    const T* pack_dtau = dtau != nullptr ? block.input(dtau, nv) : nullptr;
                     T* pack_a = block.output(nv);
                     T* pack_da = block.output(nv);
                     T* scratch_tau = block.output(nv);
@@ -221,8 +234,8 @@ namespace articulus::simd
                         const int base = packed_robot * Width;
                         for (int lane = 0; lane < Width && base + lane < static_cast<int>(B_rec);
                             ++lane) {
-                            const std::size_t off
-                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            const std::size_t off = static_cast<std::size_t>(base + lane)
+                                * static_cast<std::size_t>(m);
                             for (int c = 0; c < m; ++c) {
                                 delta_buf[off + c] = lambda[off + c] - delta_buf[off + c];
                             }
@@ -230,6 +243,7 @@ namespace articulus::simd
                     }
                     context.dq_input = pack_dq;
                     context.dv_input = pack_dv;
+                    context.param_tangents = param_tangents;
                     articulus::detail::algorithm_core::constrained_aba_tangent(context, root,
                         settings, pack_a, lambda, pack_dtau, scratch_tau, rhs,
                         workspace.constraint_values(0, m), workspace.constraint_values(1, m),
@@ -245,8 +259,14 @@ namespace articulus::simd
         ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactSet<T>& set, const T* q, const T* v,
             T restitution, const T* dq, const T* dv, const ConstraintSettings<T>& settings,
-            T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
+            T* v_plus, T* impulse, T* dv_plus, T* dimpulse,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (param_tangents != nullptr) {
+                validate_simd_parameter_tangents(model, workspace, *param_tangents, false);
+            }
+#endif
             const int nv = model.nv(), m = set.force_dimension();
             if (settings.solver == ConstraintSolver::Direct) {
                 const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
@@ -268,14 +288,19 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::impulse_free_residual(
                             context, Pack<T, Width>(restitution), r);
                     });
-                std::copy(dv, dv + count, dv_plus);
+                if (dv != nullptr) {
+                    std::copy(dv, dv + count, dv_plus);
+                } else {
+                    std::fill(dv_plus, dv_plus + count, T(0));
+                }
                 direct_tangent(model, workspace, set, settings, q, static_cast<const T*>(nullptr),
                     ConstraintExternal<T> { }, d, kept, dv_plus, dimpulse,
                     [&](auto& context, auto& block, int, T* R, T* Rc) {
                         const T* pack_v = block.input(v, nv);
                         const T* pack_v_plus = block.input(v_plus, nv);
-                        const T* pack_dv = block.input(dv, nv);
-                        context.dq_input = block.input(dq, nv);
+                        const T* pack_dv = dv != nullptr ? block.input(dv, nv) : nullptr;
+                        context.dq_input = dq != nullptr ? block.input(dq, nv) : nullptr;
+                        context.param_tangents = param_tangents;
                         T* jump = block.output(nv);
                         T* w = block.output(nv);
                         T* dw = block.output(nv);
@@ -284,7 +309,9 @@ namespace articulus::simd
                         T* rhs = block.output(nv);
                         block_axpy<T, Width>(jump, pack_v_plus, T(-1), pack_v, nv);
                         block_axpy<T, Width>(w, jump, T(1) + restitution, pack_v, nv);
-                        block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
+                        if (pack_dv != nullptr) {
+                            block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
+                        }
                         context.v_input = zero;
                         context.dv_input = zero;
                         articulus::detail::algorithm_core::forward_velocities(context);
@@ -294,8 +321,8 @@ namespace articulus::simd
                             workspace.constraint_values(0, m), Rc);
                         block.store(rhs, R, nv);
                     });
-                direct_add_redundant_jvp(
-                    model, workspace, set, settings, q, kept, d, impulse, dq, dimpulse);
+                direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d, impulse, dq,
+                    dimpulse, param_tangents);
                 return result;
             }
             const std::size_t B_rec = static_cast<std::size_t>(workspace.batch_size());
@@ -308,8 +335,8 @@ namespace articulus::simd
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
                     const T* pack_v = block.input(v, nv);
-                    const T* pack_dq = block.input(dq, nv);
-                    const T* pack_dv = block.input(dv, nv);
+                    const T* pack_dq = dq != nullptr ? block.input(dq, nv) : nullptr;
+                    const T* pack_dv = dv != nullptr ? block.input(dv, nv) : nullptr;
                     T* jump = block.output(nv);
                     T* djump = block.output(nv);
                     T* w = block.output(nv);
@@ -326,23 +353,28 @@ namespace articulus::simd
                         const int base = packed_robot * Width;
                         for (int lane = 0; lane < Width && base + lane < static_cast<int>(B_rec);
                             ++lane) {
-                            const std::size_t off
-                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            const std::size_t off = static_cast<std::size_t>(base + lane)
+                                * static_cast<std::size_t>(m);
                             for (int c = 0; c < m; ++c) {
                                 delta_buf[off + c] = impulse[off + c] - delta_buf[off + c];
                             }
                         }
                     }
                     block_axpy<T, Width>(w, jump, T(1) + restitution, pack_v, nv);
-                    block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
+                    if (pack_dv != nullptr) {
+                        block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
+                    }
                     context.v_input = zero;
                     context.dv_input = zero;
                     context.dq_input = pack_dq;
+                    context.param_tangents = param_tangents;
                     articulus::detail::algorithm_core::impulse_dynamics_tangent(context, settings,
                         jump, impulse, w, dw, scratch_tau, rhs, workspace.constraint_values(0, m),
                         workspace.constraint_values(1, m), djump, dimpulse, delta_buf);
                     block_axpy<T, Width>(jump, jump, T(1), pack_v, nv);
-                    block_axpy<T, Width>(djump, djump, T(1), pack_dv, nv);
+                    if (pack_dv != nullptr) {
+                        block_axpy<T, Width>(djump, djump, T(1), pack_dv, nv);
+                    }
                     context.poison(jump);
                     context.poison(djump);
                     block.store(jump, v_plus, nv);
@@ -358,6 +390,13 @@ namespace articulus::simd
             const ConstraintExternal<T>& external = { })
         {
             articulus::detail::require_tangent_count(group.count, "simd::constrained_aba_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!group.parameters.empty()) {
+                validate_simd_parameter_tangents(model, workspace, group.parameters, true);
+            }
+#endif
+            const ParameterTangents<T>* param_ptr
+                = !group.parameters.empty() ? &group.parameters : nullptr;
             const int count = group.count;
             const int nv = model.nv(), m = set.force_dimension();
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
@@ -411,6 +450,7 @@ namespace articulus::simd
                             }
                             context.dq_input = pack_dq;
                             context.dv_input = pack_dv;
+                            context.param_tangents = param_ptr;
                             context.tangent_group_count = count;
                             context.tangent_group_index = j;
                             T* scratch_tau = block.output(nv);
@@ -421,14 +461,17 @@ namespace articulus::simd
                                 pack_dtau, scratch_tau, rhs, workspace.constraint_values(0, m), Rc);
                             block.store(rhs, R, nv);
                         });
-                    if (group.dq != nullptr) {
-                        for (std::size_t b = 0; b < B; ++b) {
-                            const T* src
-                                = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
-                            std::copy(src, src + nv, dq_j.data() + b * nv);
+                    if (group.dq != nullptr || group.parameters.has_placement()) {
+                        if (group.dq != nullptr) {
+                            for (std::size_t b = 0; b < B; ++b) {
+                                const T* src
+                                    = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
+                                std::copy(src, src + nv, dq_j.data() + b * nv);
+                            }
                         }
                         direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d,
-                            lambda, dq_j.data(), dlambda_j.data());
+                            lambda, group.dq != nullptr ? dq_j.data() : nullptr, dlambda_j.data(),
+                            param_ptr, count, j);
                     }
                     for (std::size_t b = 0; b < B; ++b) {
                         const std::size_t row = b * static_cast<std::size_t>(count) + j;
@@ -466,8 +509,8 @@ namespace articulus::simd
                     const int lanes = std::min(Width, static_cast<int>(B) - base);
                     if (settings.warm_start) {
                         for (int lane = 0; lane < lanes; ++lane) {
-                            const std::size_t off
-                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            const std::size_t off = static_cast<std::size_t>(base + lane)
+                                * static_cast<std::size_t>(m);
                             for (int c = 0; c < m; ++c) {
                                 delta_buf[off + c] = lambda[off + c] - delta_buf[off + c];
                             }
@@ -491,6 +534,7 @@ namespace articulus::simd
                         }
                         context.dq_input = pack_dq;
                         context.dv_input = pack_dv;
+                        context.param_tangents = param_ptr;
                         context.tangent_group_count = count;
                         context.tangent_group_index = j;
                         articulus::detail::algorithm_core::constrained_aba_tangent(context, root,
@@ -521,6 +565,13 @@ namespace articulus::simd
             T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
         {
             articulus::detail::require_tangent_count(group.count, "simd::impulse_dynamics_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!group.parameters.empty()) {
+                validate_simd_parameter_tangents(model, workspace, group.parameters, false);
+            }
+#endif
+            const ParameterTangents<T>* param_ptr
+                = !group.parameters.empty() ? &group.parameters : nullptr;
             const int count = group.count;
             const int nv = model.nv(), m = set.force_dimension();
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
@@ -575,6 +626,9 @@ namespace articulus::simd
                                 block.zero(pack_dv, nv);
                             }
                             context.dq_input = pack_dq;
+                            context.param_tangents = param_ptr;
+                            context.tangent_group_count = count;
+                            context.tangent_group_index = j;
                             T* jump = block.output(nv);
                             T* w = block.output(nv);
                             T* dw = block.output(nv);
@@ -593,14 +647,17 @@ namespace articulus::simd
                                 workspace.constraint_values(0, m), Rc);
                             block.store(rhs, R, nv);
                         });
-                    if (group.dq != nullptr) {
-                        for (std::size_t b = 0; b < B; ++b) {
-                            const T* src
-                                = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
-                            std::copy(src, src + nv, dq_j.data() + b * nv);
+                    if (group.dq != nullptr || group.parameters.has_placement()) {
+                        if (group.dq != nullptr) {
+                            for (std::size_t b = 0; b < B; ++b) {
+                                const T* src
+                                    = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
+                                std::copy(src, src + nv, dq_j.data() + b * nv);
+                            }
                         }
                         direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d,
-                            impulse, dq_j.data(), dimp_j.data());
+                            impulse, group.dq != nullptr ? dq_j.data() : nullptr, dimp_j.data(),
+                            param_ptr, count, j);
                     }
                     for (std::size_t b = 0; b < B; ++b) {
                         const std::size_t row = b * static_cast<std::size_t>(count) + j;
@@ -643,8 +700,8 @@ namespace articulus::simd
                     const int lanes = std::min(Width, static_cast<int>(B) - base);
                     if (settings.warm_start) {
                         for (int lane = 0; lane < lanes; ++lane) {
-                            const std::size_t off
-                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            const std::size_t off = static_cast<std::size_t>(base + lane)
+                                * static_cast<std::size_t>(m);
                             for (int c = 0; c < m; ++c) {
                                 delta_buf[off + c] = impulse[off + c] - delta_buf[off + c];
                             }
@@ -663,6 +720,9 @@ namespace articulus::simd
                         }
                         block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
                         context.dq_input = pack_dq;
+                        context.param_tangents = param_ptr;
+                        context.tangent_group_count = count;
+                        context.tangent_group_index = j;
                         articulus::detail::algorithm_core::impulse_dynamics_tangent(context,
                             settings, jump, impulse, w, dw, scratch_tau, rhs,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m),
@@ -715,6 +775,21 @@ namespace articulus::simd
             detail::ConstraintExternal<T> { external_forces, group.d_external_forces });
     }
 
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    template <class T, int Width>
+    ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
+        const T* dtau, const ParameterTangents<T>& param_tangents,
+        const ConstraintSettings<T>& settings, T* a, T* lambda, T* da, T* dlambda,
+        const T* references = nullptr, const T* external_forces = nullptr,
+        const T* external_force_tangents = nullptr)
+    {
+        return detail::constrained_aba_jvp(model, workspace, set, q, v, tau, dq, dv, dtau, settings,
+            a, lambda, da, dlambda, references,
+            detail::ConstraintExternal<T> { external_forces, external_force_tangents },
+            &param_tangents);
+    }
+
     // clang-format off
     /** @brief See `articulus::impulse_dynamics_jvp`, for every robot. */
     // clang-format on
@@ -736,6 +811,17 @@ namespace articulus::simd
     {
         return detail::impulse_dynamics_jvp_group(model, workspace, set, q, v, restitution, group,
             settings, v_plus, impulse, dv_plus, dimpulse);
+    }
+
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv` may be null). */
+    template <class T, int Width>
+    ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, T restitution, const T* dq, const T* dv,
+        const ParameterTangents<T>& param_tangents, const ConstraintSettings<T>& settings,
+        T* v_plus, T* impulse, T* dv_plus, T* dimpulse)
+    {
+        return detail::impulse_dynamics_jvp(model, workspace, set, q, v, restitution, dq, dv,
+            settings, v_plus, impulse, dv_plus, dimpulse, &param_tangents);
     }
 
 } // namespace articulus::simd

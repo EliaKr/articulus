@@ -1,3 +1,10 @@
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/parameter_regressor.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
@@ -9,9 +16,12 @@
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 #include <articulus/simd.hpp>
 
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -467,6 +477,572 @@ namespace articulus_test::simd_parameters
         expect(workspace.parameter_override_bytes() == 0, "a rejected upload holds no memory");
     }
 
+    template <class T, int Width>
+    void test_parameter_derivatives_and_regressors(
+        const articulus::Model<T>& base_model, bool with_constrained)
+    {
+        namespace simd = articulus::simd;
+        using namespace articulus;
+        const int B = 7; // non-multiple of AVX2 Width (4/8) to exercise tail lanes
+        const int nq = base_model.nq();
+        const int nv = base_model.nv();
+        const int nb = base_model.num_bodies();
+
+        // Build per-robot overrides (inertias, placements, gravity, armature, damping, friction).
+        std::mt19937 rng(4242);
+        std::uniform_real_distribution<double> u(-0.4, 0.4);
+
+        std::vector<Model<T>> per_robot_models;
+        per_robot_models.reserve(B);
+        std::vector<SpatialInertia<T>> all_inertias(static_cast<std::size_t>(B) * nb);
+        std::vector<SE3<T>> all_placements(static_cast<std::size_t>(B) * nb);
+        std::vector<Vec3<T>> all_gravity(B);
+        std::vector<T> all_arm(static_cast<std::size_t>(B) * nv);
+        std::vector<T> all_damp(static_cast<std::size_t>(B) * nv);
+        std::vector<T> all_fric(static_cast<std::size_t>(B) * nv);
+        std::vector<T> all_fvel(static_cast<std::size_t>(B) * nv);
+
+        for (int r = 0; r < B; ++r) {
+            std::vector<SpatialInertia<T>> in_r = base_model.inertia();
+            std::vector<SE3<T>> pl_r = base_model.placements();
+            for (int b = 0; b < nb; ++b) {
+                if (in_r[b].mass > T(0)) {
+                    const T m = in_r[b].mass * T(1.0 + 0.15 * u(rng));
+                    const Vec3<T> c = in_r[b].center
+                        + Vec3<T> { T(0.02 * u(rng)), T(0.02 * u(rng)), T(0.02 * u(rng)) };
+                    Mat3<T> Ic = in_r[b].inertia_com;
+                    const T s = T(1.0 + 0.1 * u(rng));
+                    for (int k = 0; k < 9; ++k) {
+                        Ic.v[k] *= s;
+                    }
+                    in_r[b] = SpatialInertia<T>::from_com(m, c, Ic);
+                }
+                if (b > 0) {
+                    pl_r[b] = SE3<T> { pl_r[b].rotation
+                            * SO3<T>::exp({ T(0.06 * u(rng)), T(0.06 * u(rng)), T(0.06 * u(rng)) }),
+                        pl_r[b].translation
+                            + Vec3<T> { T(0.03 * u(rng)), T(0.03 * u(rng)), T(0.03 * u(rng)) } };
+                }
+                all_inertias[static_cast<std::size_t>(r) * nb + b] = in_r[b];
+                all_placements[static_cast<std::size_t>(r) * nb + b] = pl_r[b];
+            }
+            all_gravity[r] = { T(0.3 * u(rng)), T(-0.2 * u(rng)), T(-9.81 + 0.4 * u(rng)) };
+            std::vector<T> arm_r(nv), damp_r(nv), fric_r(nv), fvel_r(nv);
+            for (int k = 0; k < nv; ++k) {
+                arm_r[k] = T(0.04 + 0.02 * (r % 3) + 0.01 * k);
+                damp_r[k] = T(0.12 + 0.03 * (r % 4) + 0.01 * k);
+                fric_r[k] = T(0.08 + 0.02 * (r % 3));
+                fvel_r[k] = T(0.15 + 0.04 * (r % 2));
+                all_arm[static_cast<std::size_t>(r) * nv + k] = arm_r[k];
+                all_damp[static_cast<std::size_t>(r) * nv + k] = damp_r[k];
+                all_fric[static_cast<std::size_t>(r) * nv + k] = fric_r[k];
+                all_fvel[static_cast<std::size_t>(r) * nv + k] = fvel_r[k];
+            }
+            Model<T> mr = base_model.with_inertias(in_r)
+                              .with_placements(pl_r)
+                              .with_gravity(all_gravity[r])
+                              .with_armature(arm_r)
+                              .with_damping(damp_r)
+                              .with_friction(fric_r, fvel_r);
+            per_robot_models.push_back(std::move(mr));
+        }
+
+        // Attach 2 threads to verify thread-safe cotangent accumulation/negation.
+        simd::Workspace<T, Width> ws(base_model, B, 2);
+        ws.upload_inertias(all_inertias);
+        ws.upload_placements(all_placements);
+        ws.upload_gravity(all_gravity);
+        ws.upload_armature(all_arm);
+        ws.upload_damping(all_damp);
+        ws.upload_friction(all_fric, all_fvel);
+
+        // Random batch states and tangents/cotangents.
+        std::vector<T> q(static_cast<std::size_t>(B) * nq), v(static_cast<std::size_t>(B) * nv),
+            a(static_cast<std::size_t>(B) * nv), tau(static_cast<std::size_t>(B) * nv);
+        std::vector<T> dq(static_cast<std::size_t>(B) * nv), dv(static_cast<std::size_t>(B) * nv),
+            da(static_cast<std::size_t>(B) * nv), dtau(static_cast<std::size_t>(B) * nv);
+        std::vector<T> tau_bar(static_cast<std::size_t>(B) * nv),
+            a_bar(static_cast<std::size_t>(B) * nv), qn_bar(static_cast<std::size_t>(B) * nv),
+            vn_bar(static_cast<std::size_t>(B) * nv);
+        for (int r = 0; r < B; ++r) {
+            random_configuration(base_model, rng, q.data() + static_cast<std::size_t>(r) * nq);
+        }
+        auto fill_rand = [&](std::vector<T>& buf, double scale = 0.7) {
+            for (T& x : buf) {
+                x = T(scale * u(rng));
+            }
+        };
+        fill_rand(v);
+        fill_rand(a);
+        fill_rand(tau);
+        fill_rand(dq);
+        fill_rand(dv);
+        fill_rand(da);
+        fill_rand(dtau);
+        fill_rand(tau_bar);
+        fill_rand(a_bar);
+        fill_rand(qn_bar);
+        fill_rand(vn_bar);
+
+        std::vector<T> dm(static_cast<std::size_t>(B) * nb),
+            dc(static_cast<std::size_t>(B) * nb * 3), dic(static_cast<std::size_t>(B) * nb * 6),
+            dpi(static_cast<std::size_t>(B) * nb * 10), dpl(static_cast<std::size_t>(B) * nb * 6),
+            dtr(static_cast<std::size_t>(B) * nb * 3), dg(static_cast<std::size_t>(B) * 3),
+            darm(static_cast<std::size_t>(B) * nv), ddamp(static_cast<std::size_t>(B) * nv),
+            dfric(static_cast<std::size_t>(B) * nv);
+        fill_rand(dm, 0.1);
+        fill_rand(dc, 0.05);
+        fill_rand(dic, 0.02);
+        fill_rand(dpi, 0.05);
+        fill_rand(dpl, 0.08);
+        fill_rand(dtr, 0.06);
+        fill_rand(dg, 0.5);
+        fill_rand(darm, 0.02);
+        fill_rand(ddamp, 0.04);
+        fill_rand(dfric, 0.03);
+
+        const T tol = std::is_same_v<T, double> ? T(1e-10) : T(5e-4);
+        const T c_tol = std::is_same_v<T, double> ? T(1e-7) : T(5e-3);
+
+        auto expect_vec_near = [&](const std::vector<T>& actual, const std::vector<T>& expected,
+                                   T t, const char* m) {
+            for (std::size_t i = 0; i < actual.size(); ++i) {
+                expect_near(actual[i], expected[i], t, m);
+            }
+        };
+
+        // 1. RNEA & ABA JVP/VJP (physical + 6D placement, and standard + 3D translation)
+        for (int mode = 0; mode < 2; ++mode) {
+            ParameterTangents<T> pt;
+            if (mode == 0) {
+                pt.mass = dm.data();
+                pt.com = dc.data();
+                pt.inertia_com = dic.data();
+                pt.placements = dpl.data();
+            } else {
+                pt.inertial_params = dpi.data();
+                pt.translations = dtr.data();
+            }
+            pt.gravity = dg.data();
+            pt.armature = darm.data();
+            pt.damping = ddamp.data();
+            pt.friction = dfric.data();
+
+            std::vector<T> tau_out(B * nv), dtau_out(B * nv), a_out(B * nv), da_out(B * nv);
+            simd::rnea_jvp(base_model, ws, q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                da.data(), pt, tau_out.data(), dtau_out.data());
+            simd::aba_jvp(base_model, ws, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                dtau.data(), pt, a_out.data(), da_out.data());
+
+            std::vector<T> r_qb(B * nv), r_vb(B * nv), r_ab(B * nv), r_tau(B * nv);
+            std::vector<T> mb(B * nb, T(9)), cb(B * nb * 3, T(9)), icb(B * nb * 6, T(9)),
+                pib(B * nb * 10, T(9)), plb(B * nb * 6, T(9)), trb(B * nb * 3, T(9)),
+                gb(B * 3, T(9)), armb(B * nv, T(9)), dampb(B * nv, T(9)), fricb(B * nv, T(9));
+            ParameterCotangents<T> pc { mb.data(), cb.data(), icb.data(), pib.data(), plb.data(),
+                trb.data(), gb.data(), armb.data(), dampb.data(), fricb.data() };
+            simd::rnea_vjp(base_model, ws, q.data(), v.data(), a.data(), tau_bar.data(),
+                r_tau.data(), r_qb.data(), r_vb.data(), r_ab.data(), pc);
+
+            std::vector<T> a_v(B * nv), a_tb(B * nv), a_qb(B * nv), a_vb(B * nv);
+            std::vector<T> amb(B * nb, T(9)), acb(B * nb * 3, T(9)), aicb(B * nb * 6, T(9)),
+                apib(B * nb * 10, T(9)), aplb(B * nb * 6, T(9)), atrb(B * nb * 3, T(9)),
+                agb(B * 3, T(9)), aarmb(B * nv, T(9)), adampb(B * nv, T(9)), africb(B * nv, T(9));
+            ParameterCotangents<T> apc { amb.data(), acb.data(), aicb.data(), apib.data(),
+                aplb.data(), atrb.data(), agb.data(), aarmb.data(), adampb.data(), africb.data() };
+            simd::aba_vjp(base_model, ws, q.data(), v.data(), tau.data(), a_bar.data(), a_v.data(),
+                a_tb.data(), a_qb.data(), a_vb.data(), apc);
+
+            for (int r = 0; r < B; ++r) {
+                Workspace<T> sws(per_robot_models[r]);
+                JvpWorkspace<T> sjvp(per_robot_models[r]);
+                VjpWorkspace<T> svjp(per_robot_models[r]);
+                ParameterTangents<T> spt = pt.at(r, nb, nv);
+                std::vector<T> stau(nv), sdtau(nv), sa(nv), sda(nv);
+                rnea_jvp(per_robot_models[r], sws, sjvp, q.data() + r * nq, v.data() + r * nv,
+                    a.data() + r * nv, dq.data() + r * nv, dv.data() + r * nv, da.data() + r * nv,
+                    spt, stau.data(), sdtau.data());
+                aba_jvp(per_robot_models[r], sws, sjvp, q.data() + r * nq, v.data() + r * nv,
+                    tau.data() + r * nv, dq.data() + r * nv, dv.data() + r * nv,
+                    dtau.data() + r * nv, spt, sa.data(), sda.data());
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(dtau_out[r * nv + k], sdtau[k], tol, "SIMD rnea_jvp param");
+                    expect_near(da_out[r * nv + k], sda[k], tol, "SIMD aba_jvp param");
+                }
+                std::vector<T> sqb(nv), svb(nv), sab(nv), stb(nv);
+                std::vector<T> smb(nb), scb(nb * 3), sicb(nb * 6), spib(nb * 10), splb(nb * 6),
+                    strb(nb * 3), sgb(3), sarmb(nv), sdampb(nv), sfricb(nv);
+                ParameterCotangents<T> spc { smb.data(), scb.data(), sicb.data(), spib.data(),
+                    splb.data(), strb.data(), sgb.data(), sarmb.data(), sdampb.data(),
+                    sfricb.data() };
+                rnea_vjp(per_robot_models[r], sws, svjp, q.data() + r * nq, v.data() + r * nv,
+                    a.data() + r * nv, tau_bar.data() + r * nv, stau.data(), sqb.data(), svb.data(),
+                    sab.data(), spc);
+                for (int b = 0; b < nb; ++b) {
+                    expect_near(mb[r * nb + b], smb[b], tol, "SIMD rnea_vjp mass");
+                    for (int c = 0; c < 6; ++c) {
+                        expect_near(plb[(r * nb + b) * 6 + c], splb[b * 6 + c], tol,
+                            "SIMD rnea_vjp placements");
+                    }
+                    for (int c = 0; c < 10; ++c) {
+                        expect_near(pib[(r * nb + b) * 10 + c], spib[b * 10 + c], tol,
+                            "SIMD rnea_vjp inertial_params");
+                    }
+                }
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(gb[r * 3 + c], sgb[c], tol, "SIMD rnea_vjp gravity");
+                }
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(armb[r * nv + k], sarmb[k], tol, "SIMD rnea_vjp armature");
+                    expect_near(dampb[r * nv + k], sdampb[k], tol, "SIMD rnea_vjp damping");
+                    expect_near(fricb[r * nv + k], sfricb[k], tol, "SIMD rnea_vjp friction");
+                }
+
+                aba_vjp(per_robot_models[r], sws, svjp, q.data() + r * nq, v.data() + r * nv,
+                    tau.data() + r * nv, a_bar.data() + r * nv, sa.data(), stb.data(), sqb.data(),
+                    svb.data(), spc);
+                for (int b = 0; b < nb; ++b) {
+                    expect_near(amb[r * nb + b], smb[b], tol, "SIMD aba_vjp mass");
+                    for (int c = 0; c < 6; ++c) {
+                        expect_near(aplb[(r * nb + b) * 6 + c], splb[b * 6 + c], tol,
+                            "SIMD aba_vjp placements");
+                    }
+                }
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(agb[r * 3 + c], sgb[c], tol, "SIMD aba_vjp gravity");
+                }
+            }
+        }
+
+        // 2. Multi-tangent TangentGroup parity (K=3) for rnea, aba, step
+        {
+            constexpr int K = 3;
+            std::vector<T> dq_g(B * K * nv), dv_g(B * K * nv), da_g(B * K * nv), dtau_g(B * K * nv),
+                dm_g(B * K * nb), dpl_g(B * K * nb * 6), dg_g(B * K * 3), darm_g(B * K * nv);
+            fill_rand(dq_g);
+            fill_rand(dv_g);
+            fill_rand(da_g);
+            fill_rand(dtau_g);
+            fill_rand(dm_g, 0.1);
+            fill_rand(dpl_g, 0.08);
+            fill_rand(dg_g, 0.5);
+            fill_rand(darm_g, 0.02);
+            ParameterTangents<T> pt_g;
+            pt_g.mass = dm_g.data();
+            pt_g.placements = dpl_g.data();
+            pt_g.gravity = dg_g.data();
+            pt_g.armature = darm_g.data();
+            TangentGroup<T> tg(K);
+            tg.with_dq(dq_g.data())
+                .with_dv(dv_g.data())
+                .with_da(da_g.data())
+                .with_dtau(dtau_g.data())
+                .with_parameters(pt_g);
+            std::vector<T> tau_g(B * nv), dtau_out_g(B * K * nv), a_g(B * nv), da_out_g(B * K * nv);
+            std::vector<T> qn_g(B * nq), vn_g(B * nv), dqn_g(B * K * nv), dvn_g(B * K * nv);
+            const T dt = T(0.02);
+            simd::rnea_jvp(
+                base_model, ws, q.data(), v.data(), a.data(), tg, tau_g.data(), dtau_out_g.data());
+            simd::aba_jvp(
+                base_model, ws, q.data(), v.data(), tau.data(), tg, a_g.data(), da_out_g.data());
+            simd::step_jvp(base_model, ws, q.data(), v.data(), tau.data(), tg, dt, qn_g.data(),
+                vn_g.data(), dqn_g.data(), dvn_g.data());
+            for (int r = 0; r < B; ++r) {
+                Workspace<T> sws(per_robot_models[r]);
+                JvpWorkspace<T> sjvp(per_robot_models[r]);
+                for (int j = 0; j < K; ++j) {
+                    const int row = r * K + j;
+                    ParameterTangents<T> spt = pt_g.at(row, nb, nv);
+                    std::vector<T> st(nv), sdt(nv), sa(nv), sda(nv), sqn(nq), svn(nv), sdqn(nv),
+                        sdvn(nv);
+                    rnea_jvp(per_robot_models[r], sws, sjvp, q.data() + r * nq, v.data() + r * nv,
+                        a.data() + r * nv, dq_g.data() + row * nv, dv_g.data() + row * nv,
+                        da_g.data() + row * nv, spt, st.data(), sdt.data());
+                    aba_jvp(per_robot_models[r], sws, sjvp, q.data() + r * nq, v.data() + r * nv,
+                        tau.data() + r * nv, dq_g.data() + row * nv, dv_g.data() + row * nv,
+                        dtau_g.data() + row * nv, spt, sa.data(), sda.data());
+                    step_jvp(per_robot_models[r], sws, sjvp, q.data() + r * nq, v.data() + r * nv,
+                        tau.data() + r * nv, dq_g.data() + row * nv, dv_g.data() + row * nv,
+                        dtau_g.data() + row * nv, spt, dt, sqn.data(), svn.data(), sdqn.data(),
+                        sdvn.data());
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(dtau_out_g[row * nv + k], sdt[k], tol, "SIMD rnea TG param");
+                        expect_near(da_out_g[row * nv + k], sda[k], tol, "SIMD aba TG param");
+                        expect_near(dqn_g[row * nv + k], sdqn[k], tol, "SIMD step TG dq_next");
+                        expect_near(dvn_g[row * nv + k], sdvn[k], tol, "SIMD step TG dv_next");
+                    }
+                }
+            }
+        }
+
+        // 3. step_vjp parity
+        {
+            const T dt = T(0.02);
+            std::vector<T> qn(B * nq), vn(B * nv), qb(B * nv), vb(B * nv), tb(B * nv);
+            simd::step(base_model, ws, q.data(), v.data(), tau.data(), dt, qn.data(), vn.data());
+            std::vector<T> mb(B * nb, T(5)), plb(B * nb * 6, T(5)), gb(B * 3, T(5)),
+                armb(B * nv, T(5));
+            ParameterCotangents<T> pc;
+            pc.mass = mb.data();
+            pc.placements = plb.data();
+            pc.gravity = gb.data();
+            pc.armature = armb.data();
+            simd::step_vjp(base_model, ws, q.data(), v.data(), tau.data(), dt, vn.data(),
+                qn_bar.data(), vn_bar.data(), qb.data(), vb.data(), tb.data(), pc);
+            for (int r = 0; r < B; ++r) {
+                Workspace<T> sws(per_robot_models[r]);
+                VjpWorkspace<T> svjp(per_robot_models[r]);
+                std::vector<T> sqb(nv), svb(nv), stb(nv), smb(nb), splb(nb * 6), sgb(3), sarmb(nv);
+                ParameterCotangents<T> spc;
+                spc.mass = smb.data();
+                spc.placements = splb.data();
+                spc.gravity = sgb.data();
+                spc.armature = sarmb.data();
+                step_vjp(per_robot_models[r], sws, svjp, q.data() + r * nq, v.data() + r * nv,
+                    tau.data() + r * nv, dt, vn.data() + r * nv, qn_bar.data() + r * nv,
+                    vn_bar.data() + r * nv, sqb.data(), svb.data(), stb.data(), spc);
+                for (int b = 0; b < nb; ++b) {
+                    expect_near(mb[r * nb + b], smb[b], tol, "SIMD step_vjp mass");
+                    for (int c = 0; c < 6; ++c) {
+                        expect_near(plb[(r * nb + b) * 6 + c], splb[b * 6 + c], tol,
+                            "SIMD step_vjp placements");
+                    }
+                }
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(gb[r * 3 + c], sgb[c], tol, "SIMD step_vjp gravity");
+                }
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(armb[r * nv + k], sarmb[k], tol, "SIMD step_vjp armature");
+                }
+            }
+        }
+
+        // 4. Constrained ABA, impulse dynamics, and constrained_step (Direct & Recursive, incl.
+        //    redundant contacts and applied contact forces!)
+        if (with_constrained && base_model.num_frames() >= 2) {
+            std::vector<Contact> specs = {
+                { 0, ContactKind::Point, ReferenceFrame::World },
+                { 0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+            };
+            ContactSet<T> set(base_model, specs);
+            const int m = set.force_dimension();
+            std::vector<Contact> app_specs
+                = { { 1, ContactKind::Point, ReferenceFrame::LocalWorldAligned } };
+            ContactSet<T> app_set(base_model, app_specs);
+            const int ma = app_set.force_dimension();
+            std::vector<T> lam_bar(B * m), app_f(B * ma), app_df(B * ma), app_fbar(B * ma);
+            fill_rand(lam_bar);
+            fill_rand(app_f);
+            fill_rand(app_df);
+            ContactForces<T> applied { &app_set, app_f.data(), app_df.data(), app_fbar.data() };
+
+            ParameterTangents<T> pt;
+            pt.mass = dm.data();
+            pt.placements = dpl.data();
+            pt.gravity = dg.data();
+            pt.armature = darm.data();
+            pt.damping = ddamp.data();
+            pt.friction = dfric.data();
+
+            const T restitution = T(0.3);
+            const T dt = T(0.015);
+            for (ConstraintSolver solver :
+                { ConstraintSolver::Direct, ConstraintSolver::Recursive }) {
+                ConstraintSettings<T> settings;
+                settings.solver = solver;
+                settings.Kd = T(1.5);
+                settings.tolerance = std::is_same_v<T, double> ? T(1e-10) : T(1e-4);
+                settings.max_iterations = 80;
+
+                std::vector<T> ca(B * nv), clam(B * m), cda(B * nv), cdlam(B * m);
+                simd::constrained_aba_jvp(base_model, ws, set, q.data(), v.data(), tau.data(),
+                    dq.data(), dv.data(), dtau.data(), pt, settings, ca.data(), clam.data(),
+                    cda.data(), cdlam.data());
+
+                std::vector<T> cqb(B * nv), cvb(B * nv), ctb(B * nv);
+                std::vector<T> cmb(B * nb, T(3)), cplb(B * nb * 6, T(3)), cgb(B * 3, T(3)),
+                    carmb(B * nv, T(3));
+                ParameterCotangents<T> cpc;
+                cpc.mass = cmb.data();
+                cpc.placements = cplb.data();
+                cpc.gravity = cgb.data();
+                cpc.armature = carmb.data();
+                simd::constrained_aba_vjp(base_model, ws, set, q.data(), v.data(), tau.data(),
+                    a_bar.data(), lam_bar.data(), settings, ca.data(), clam.data(), cqb.data(),
+                    cvb.data(), ctb.data(), cpc);
+
+                std::vector<T> vp(B * nv), imp(B * m), dvp(B * nv), dimp(B * m);
+                simd::impulse_dynamics_jvp(base_model, ws, set, q.data(), v.data(), restitution,
+                    dq.data(), dv.data(), pt, settings, vp.data(), imp.data(), dvp.data(),
+                    dimp.data());
+                std::vector<T> iqb(B * nv), ivb(B * nv), imb(B * nb, T(3)), iplb(B * nb * 6, T(3)),
+                    igb(B * 3, T(3)), iarmb(B * nv, T(3));
+                ParameterCotangents<T> ipc;
+                ipc.mass = imb.data();
+                ipc.placements = iplb.data();
+                ipc.gravity = igb.data();
+                ipc.armature = iarmb.data();
+                simd::impulse_dynamics_vjp(base_model, ws, set, q.data(), v.data(), restitution,
+                    a_bar.data(), lam_bar.data(), settings, vp.data(), imp.data(), iqb.data(),
+                    ivb.data(), ipc);
+
+                std::vector<T> csqn(B * nq), csvn(B * nv), cslam(B * m), csdqn(B * nv),
+                    csdvn(B * nv), csdlam(B * m);
+                simd::constrained_step_jvp(base_model, ws, set, q.data(), v.data(), tau.data(),
+                    dq.data(), dv.data(), dtau.data(), pt, dt, settings, csqn.data(), csvn.data(),
+                    cslam.data(), csdqn.data(), csdvn.data(), csdlam.data(),
+                    static_cast<const T*>(nullptr), &applied);
+                std::vector<T> csmb(B * nb, T(3)), csplb(B * nb * 6, T(3));
+                ParameterCotangents<T> cspc;
+                cspc.mass = csmb.data();
+                cspc.placements = csplb.data();
+                simd::constrained_step_vjp(base_model, ws, set, q.data(), v.data(), tau.data(), dt,
+                    csvn.data(), qn_bar.data(), vn_bar.data(), lam_bar.data(), settings,
+                    cslam.data(), cqb.data(), cvb.data(), ctb.data(), cspc,
+                    static_cast<const T*>(nullptr), &applied);
+
+                for (int r = 0; r < B; ++r) {
+                    Workspace<T> sws(per_robot_models[r]);
+                    JvpWorkspace<T> sjvp(per_robot_models[r]);
+                    VjpWorkspace<T> svjp(per_robot_models[r]);
+                    ContactSet<T> sset(per_robot_models[r], specs);
+                    ContactSet<T> sapp_set(per_robot_models[r], app_specs);
+                    std::vector<T> sfbar(ma);
+                    ContactForces<T> s_app { &sapp_set, app_f.data() + r * ma,
+                        app_df.data() + r * ma, sfbar.data() };
+                    ParameterTangents<T> spt = pt.at(r, nb, nv);
+
+                    std::vector<T> sa(nv), slam(m), sda(nv), sdlam(m);
+                    constrained_aba_jvp(per_robot_models[r], sws, sjvp, sset, q.data() + r * nq,
+                        v.data() + r * nv, tau.data() + r * nv, dq.data() + r * nv,
+                        dv.data() + r * nv, dtau.data() + r * nv, spt, settings, sa.data(),
+                        slam.data(), sda.data(), sdlam.data());
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(cda[r * nv + k], sda[k], c_tol, "SIMD constrained_aba da");
+                    }
+                    for (int c = 0; c < m; ++c) {
+                        expect_near(cdlam[r * m + c], sdlam[c], c_tol, "SIMD constrained_aba dlam");
+                    }
+
+                    std::vector<T> sqb(nv), svb(nv), stb(nv), smb(nb), splb(nb * 6), sgb(3),
+                        sarmb(nv);
+                    ParameterCotangents<T> spc;
+                    spc.mass = smb.data();
+                    spc.placements = splb.data();
+                    spc.gravity = sgb.data();
+                    spc.armature = sarmb.data();
+                    constrained_aba_vjp(per_robot_models[r], sws, svjp, sset, q.data() + r * nq,
+                        v.data() + r * nv, tau.data() + r * nv, a_bar.data() + r * nv,
+                        lam_bar.data() + r * m, settings, sa.data(), slam.data(), sqb.data(),
+                        svb.data(), stb.data(), spc);
+                    for (int b = 0; b < nb; ++b) {
+                        expect_near(cmb[r * nb + b], smb[b], c_tol, "SIMD constrained_aba_vjp m");
+                        for (int c = 0; c < 6; ++c) {
+                            expect_near(cplb[(r * nb + b) * 6 + c], splb[b * 6 + c], c_tol,
+                                "SIMD constrained_aba_vjp pl");
+                        }
+                    }
+
+                    std::vector<T> svp(nv), simp(m), sdvp(nv), sdimp(m);
+                    impulse_dynamics_jvp(per_robot_models[r], sws, sjvp, sset, q.data() + r * nq,
+                        v.data() + r * nv, restitution, dq.data() + r * nv, dv.data() + r * nv, spt,
+                        settings, svp.data(), simp.data(), sdvp.data(), sdimp.data());
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(dvp[r * nv + k], sdvp[k], c_tol, "SIMD impulse dv_plus");
+                    }
+                    impulse_dynamics_vjp(per_robot_models[r], sws, svjp, sset, q.data() + r * nq,
+                        v.data() + r * nv, restitution, a_bar.data() + r * nv,
+                        lam_bar.data() + r * m, settings, svp.data(), simp.data(), sqb.data(),
+                        svb.data(), spc);
+                    for (int b = 0; b < nb; ++b) {
+                        expect_near(imb[r * nb + b], smb[b], c_tol, "SIMD impulse_vjp m");
+                        for (int c = 0; c < 6; ++c) {
+                            expect_near(iplb[(r * nb + b) * 6 + c], splb[b * 6 + c], c_tol,
+                                "SIMD impulse_vjp pl");
+                        }
+                    }
+
+                    std::vector<T> sqn(nq), svn(nv), sdqn(nv), sdvn(nv);
+                    constrained_step_jvp(per_robot_models[r], sws, sjvp, sset, q.data() + r * nq,
+                        v.data() + r * nv, tau.data() + r * nv, dq.data() + r * nv,
+                        dv.data() + r * nv, dtau.data() + r * nv, spt, dt, settings, sqn.data(),
+                        svn.data(), slam.data(), sdqn.data(), sdvn.data(), sdlam.data(),
+                        static_cast<const T*>(nullptr), &s_app);
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(
+                            csdqn[r * nv + k], sdqn[k], c_tol, "SIMD constrained_step dq_next");
+                        expect_near(
+                            csdvn[r * nv + k], sdvn[k], c_tol, "SIMD constrained_step dv_next");
+                    }
+                    constrained_step_vjp(per_robot_models[r], sws, svjp, sset, q.data() + r * nq,
+                        v.data() + r * nv, tau.data() + r * nv, dt, svn.data(),
+                        qn_bar.data() + r * nv, vn_bar.data() + r * nv, lam_bar.data() + r * m,
+                        settings, slam.data(), sqb.data(), svb.data(), stb.data(), spc,
+                        static_cast<const T*>(nullptr), &s_app);
+                    for (int b = 0; b < nb; ++b) {
+                        expect_near(csmb[r * nb + b], smb[b], c_tol, "SIMD constrained_step_vjp m");
+                        for (int c = 0; c < 6; ++c) {
+                            expect_near(csplb[(r * nb + b) * 6 + c], splb[b * 6 + c], c_tol,
+                                "SIMD constrained_step_vjp pl");
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Dense regressors: joint_torque_regressor (all outputs, dirty buffers),
+        //    rnea_gravity_jacobian, rnea_joint_dynamics_jacobian
+        {
+            std::vector<T> Y(static_cast<std::size_t>(B) * nv * nb * 10, T(777));
+            std::vector<T> dpl_out(static_cast<std::size_t>(B) * nv * nb * 6, T(-555));
+            std::vector<T> dg_out(static_cast<std::size_t>(B) * nv * 3, T(333));
+            std::vector<T> da_out(static_cast<std::size_t>(B) * nv, T(111));
+            std::vector<T> dd_out(static_cast<std::size_t>(B) * nv, T(222));
+            std::vector<T> df_out(static_cast<std::size_t>(B) * nv, T(444));
+            ParameterRegressorOutputs<T> outs { Y.data(), dpl_out.data(), dg_out.data(),
+                da_out.data(), dd_out.data(), df_out.data() };
+            simd::joint_torque_regressor(base_model, ws, q.data(), v.data(), a.data(), outs);
+
+            std::vector<T> dg_standalone(static_cast<std::size_t>(B) * nv * 3, T(-888));
+            simd::rnea_gravity_jacobian(base_model, ws, q.data(), dg_standalone.data());
+            expect_vec_near(dg_standalone, dg_out, tol, "SIMD standalone gravity Jacobian");
+
+            std::vector<T> da2(B * nv), dd2(B * nv), df2(B * nv);
+            simd::rnea_joint_dynamics_jacobian(
+                base_model, ws, v.data(), a.data(), da2.data(), dd2.data(), df2.data());
+            expect_vec_near(da2, da_out, tol, "SIMD standalone armature Jacobian");
+            expect_vec_near(dd2, dd_out, tol, "SIMD standalone damping Jacobian");
+            expect_vec_near(df2, df_out, tol, "SIMD standalone friction Jacobian");
+
+            for (int r = 0; r < B; ++r) {
+                Workspace<T> sws(per_robot_models[r]);
+                DerivativeWorkspace<T> sdws(per_robot_models[r]);
+                std::vector<T> sY(nv * nb * 10), sPl(nv * nb * 6), sG(nv * 3), sArm(nv), sDamp(nv),
+                    sFric(nv);
+                ParameterRegressorOutputs<T> souts { sY.data(), sPl.data(), sG.data(), sArm.data(),
+                    sDamp.data(), sFric.data() };
+                joint_torque_regressor(per_robot_models[r], sws, sdws, q.data() + r * nq,
+                    v.data() + r * nv, a.data() + r * nv, souts);
+                for (int i = 0; i < nv * nb * 10; ++i) {
+                    expect_near(Y[static_cast<std::size_t>(r) * nv * nb * 10 + i], sY[i], tol,
+                        "SIMD joint_torque_regressor Y");
+                }
+                for (int i = 0; i < nv * nb * 6; ++i) {
+                    expect_near(dpl_out[static_cast<std::size_t>(r) * nv * nb * 6 + i], sPl[i], tol,
+                        "SIMD joint_torque_regressor placements");
+                }
+                for (int i = 0; i < nv * 3; ++i) {
+                    expect_near(dg_out[static_cast<std::size_t>(r) * nv * 3 + i], sG[i], tol,
+                        "SIMD joint_torque_regressor gravity");
+                }
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(da_out[r * nv + k], sArm[k], tol, "SIMD regressor armature");
+                    expect_near(dd_out[r * nv + k], sDamp[k], tol, "SIMD regressor damping");
+                    expect_near(df_out[r * nv + k], sFric[k], tol, "SIMD regressor friction");
+                }
+            }
+        }
+    }
+
     TestCases cases()
     {
         constexpr int float_width = articulus::simd::native_width_v<float>;
@@ -581,6 +1157,26 @@ namespace articulus_test::simd_parameters
             { "placements_partial_translations_and_clear<double, native>",
                 [] { test_placements_partial_translations_and_clear<double, double_width>(); } },
             { "placements_invalid<double>", [] { test_placements_invalid<double>(); } },
+            { "param_derivatives_regressors<float, native>",
+                [] {
+                    test_parameter_derivatives_and_regressors<float, float_width>(
+                        models::branching_tree<float>(), false);
+                } },
+            { "param_derivatives_regressors<double, native>",
+                [] {
+                    test_parameter_derivatives_and_regressors<double, double_width>(
+                        models::branching_tree<double>(), false);
+                } },
+            { "param_derivatives_regressors_mimic<double, native>",
+                [] {
+                    test_parameter_derivatives_and_regressors<double, double_width>(
+                        simd_mimic::make_model<double>(false), false);
+                } },
+            { "param_derivatives_regressors_mimic_floating<double, native>",
+                [] {
+                    test_parameter_derivatives_and_regressors<double, double_width>(
+                        simd_mimic::make_model<double>(true), true);
+                } },
         };
     }
 

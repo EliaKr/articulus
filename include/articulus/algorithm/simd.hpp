@@ -41,6 +41,7 @@
 #include <articulus/algorithm/simd/configuration_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_derivatives.hpp>
+#include <articulus/algorithm/simd/parameter_regressor.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 // JVPs (forward-mode differentiation)

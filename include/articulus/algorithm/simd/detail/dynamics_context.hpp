@@ -1,13 +1,16 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/dynamics_context_helpers.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
 #include <articulus/model/contacts.hpp>
 
 #include <array>
 #include <limits>
+#include <stdexcept>
 
-namespace articulus::simd::detail {
+namespace articulus::simd::detail
+{
 
     // WorkerScratch keeps the per-body scratch in the worker's block of the workspace: the dynamics
     // algorithms, which run for_each_dynamics_pack and read nothing back after the job. Without it,
@@ -15,7 +18,8 @@ namespace articulus::simd::detail {
     // queries.
     template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false,
         bool FrameTiled = false>
-    struct DynamicsContext {
+    struct DynamicsContext
+    {
         static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
         using scalar_type = T;
@@ -29,69 +33,74 @@ namespace articulus::simd::detail {
         int packed_robot;
         // Optional body/component/robot SoA forces:
         // external_forces[(robot * num_bodies + body) * 6 + component].
-        const T* external_forces{nullptr};
-        T* tau_output{nullptr};
-        const T* tau_input{nullptr};
-        T* acceleration_output{nullptr};
+        const T* external_forces { nullptr };
+        T* tau_output { nullptr };
+        const T* tau_input { nullptr };
+        T* acceleration_output { nullptr };
         // Lanes whose joint-space inertia was not clearly positive (ABA only).
-        Mask<T, Width> aba_failed{};
+        Mask<T, Width> aba_failed { };
         // Minv / derivative scratch (Workspace::minv_storage() or
         // derivative_storage()); only set by the algorithms that need it.
-        typename Workspace<T, Width>::DerivativeStorage* storage{nullptr};
-        T* rnea_mass_tile{nullptr};
+        typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
+        T* rnea_mass_tile { nullptr };
         // Which of the storage's per-worker scratch slots this job uses.
-        int slot{0};
+        int slot { 0 };
         // Pack-local coordinate arrays (PackBlock) always have stride Width and base 0.
         static constexpr int io_batch_size = Width;
         static constexpr int io_base = 0;
         // Where the large outputs (matrices) are: the whole batch, or a worker's tile
         // (OutputTile).
-        int out_batch_size{workspace.batch_size()};
-        int out_base{packed_robot * Width};
+        int out_batch_size { workspace.batch_size() };
+        int out_base { packed_robot * Width };
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
-        typename Workspace<T, Width>::MimicStorage* mimic_storage{nullptr};
+        typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
         // JVP (rnea_jvp/mass_matvec/aba_jvp/inverse_mass_matvec) scratch and tangent
         // inputs; only set by those algorithms. dq_input/dv_input/da_input and
         // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
         // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
-        const T* dq_input{nullptr};
-        const T* dv_input{nullptr};
-        const T* da_input{nullptr};
-        const T* external_force_tangents{nullptr};
-        T* dtau_output{nullptr};
-        T* ddq_output{nullptr};
-        int tangent_group_count{1};
-        int tangent_group_index{0};
-        typename Workspace<T, Width>::JvpStorage* jvp_storage{nullptr};
-        value_type* tangent_u_override{nullptr};
+        const T* dq_input { nullptr };
+        const T* dv_input { nullptr };
+        const T* da_input { nullptr };
+        const T* external_force_tangents { nullptr };
+        T* dtau_output { nullptr };
+        T* ddq_output { nullptr };
+        int tangent_group_count { 1 };
+        int tangent_group_index { 0 };
+        typename Workspace<T, Width>::JvpStorage* jvp_storage { nullptr };
+        value_type* tangent_u_override { nullptr };
 
         // VJP (rnea_vjp/aba_vjp) scratch and cotangent inputs; only set by those
         // algorithms. tau_bar_input/acceleration_bar_input are batch-layout like
         // tau_input/a_input; q_bar_output/v_bar_output/a_bar_output are batch-layout
         // like tau_output and must be zero-initialized by the caller (every stage
         // accumulates onto them with +=).
-        const T* tau_bar_input{nullptr};
-        const T* acceleration_bar_input{nullptr};
-        T* q_bar_output{nullptr};
-        T* v_bar_output{nullptr};
-        T* a_bar_output{nullptr};
-        typename Workspace<T, Width>::VjpStorage* vjp_storage{nullptr};
+        const T* tau_bar_input { nullptr };
+        const T* acceleration_bar_input { nullptr };
+        T* q_bar_output { nullptr };
+        T* v_bar_output { nullptr };
+        T* a_bar_output { nullptr };
+        typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
 
         // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents. The
         // force arrays hold the whole batch, robot-major, `array[robot * force_dimension +
         // entry]`. With a set, the external wrenches include its contacts'.
-        const ContactSetView<T>* contact_set{nullptr};
-        const T* contact_forces{nullptr};
-        const T* contact_force_tangents{nullptr};
-        T* contact_force_cotangents{nullptr};
+        const ContactSetView<T>* contact_set { nullptr };
+        const T* contact_forces { nullptr };
+        const T* contact_force_tangents { nullptr };
+        T* contact_force_cotangents { nullptr };
         // The constrained dynamics (core/constrained_aba.hpp): the solve's step buffer, in the
         // coordinate arrays' layout, and the contacts' reference placements, in the force arrays'.
-        T* constraint_step_data{nullptr};
-        T* constraint_base_data{nullptr};
+        T* constraint_step_data { nullptr };
+        T* constraint_base_data { nullptr };
         // The mu of the current factors, shared by the pack.
-        T constraint_mu{};
-        const T* constraint_references{nullptr};
+        T constraint_mu { };
+        const T* constraint_references { nullptr };
+        // Optional model parameter tangents/cotangents (null when unused -> zero overhead).
+        const ParameterTangents<T>* param_tangents { nullptr };
+        ParameterCotangents<T>* param_cotangents { nullptr };
+        bool parameter_gravity_active { true };
+        bool parameter_passive_active { true };
 
         ARTICULUS_FORCEINLINE int scratch() const { return WorkerScratch ? slot : packed_robot; }
 
@@ -264,7 +273,7 @@ namespace articulus::simd::detail {
             SpatialForce<value_type>* begin
                 = &storage->subtree_force[0] + static_cast<std::size_t>(slot) * subtree_total();
             for (int index = 0; index < subtree_total(); ++index) {
-                begin[index] = SpatialForce<value_type>{};
+                begin[index] = SpatialForce<value_type> { };
             }
         }
 
@@ -293,7 +302,7 @@ namespace articulus::simd::detail {
             const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
             value_type* block = &storage->minv[0] + static_cast<std::size_t>(slot) * count;
             for (std::size_t index = 0; index < count; ++index) {
-                block[index] = value_type{};
+                block[index] = value_type { };
             }
         }
 
@@ -490,7 +499,7 @@ namespace articulus::simd::detail {
             const int nv = model.nv();
             for (int entry = 0; entry < nv * nv; ++entry) {
                 store_lanes<T, Width>(
-                    value_type{}, M, static_cast<std::size_t>(entry) * batch_size + base, lanes);
+                    value_type { }, M, static_cast<std::size_t>(entry) * batch_size + base, lanes);
             }
         }
 
@@ -509,7 +518,7 @@ namespace articulus::simd::detail {
             const int vi = model.v_index()[body];
             return (vi >= 0 && tau_input != nullptr)
                 ? load_pack_coordinate<T, Width>(tau_input, vi + column)
-                : value_type{};
+                : value_type { };
         }
 
         // See core/joint_dynamics.hpp.
@@ -553,13 +562,13 @@ namespace articulus::simd::detail {
             const int vi = model.v_index()[body] + column;
             return v_input != nullptr && workspace.has_passive_joint_torque()
                 ? workspace.passive_joint_slope(vi, packed_robot, joint_velocity_coordinate(vi))
-                : value_type{};
+                : value_type { };
         }
 
         value_type joint_dynamics_torque(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            value_type result{};
+            value_type result { };
             if (a_input != nullptr && workspace.has_armature()) {
                 result += workspace.armature(vi, packed_robot)
                     * load_pack_coordinate<T, Width>(a_input, vi);
@@ -574,7 +583,7 @@ namespace articulus::simd::detail {
         value_type joint_dynamics_torque_tangent(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            value_type result{};
+            value_type result { };
             if (da_input != nullptr && workspace.has_armature()) {
                 result += workspace.armature(vi, packed_robot)
                     * load_pack_coordinate<T, Width>(da_input, vi);
@@ -630,12 +639,12 @@ namespace articulus::simd::detail {
             const int dimension = joint_dimension(body);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
-                    set_articulated_D_factor(body, row, column, value_type{});
+                    set_articulated_D_factor(body, row, column, value_type { });
                 }
-                set_articulated_U(body, row, SpatialForce<value_type>{});
-                set_articulated_u(body, row, value_type{});
+                set_articulated_U(body, row, SpatialForce<value_type> { });
+                set_articulated_u(body, row, value_type { });
             }
-            set_articulated_D_inverse_scalar(body, value_type{});
+            set_articulated_D_inverse_scalar(body, value_type { });
         }
 
         // The tolerance is a per-body, subtree-scaled scalar computed by
@@ -677,7 +686,7 @@ namespace articulus::simd::detail {
         }
 
         // Never reached: the checks above never stop the pass.
-        void handle_aba_failure(int) const {}
+        void handle_aba_failure(int) const { }
 
         // Overwrite every generalized acceleration of each failed lane with NaN,
         // so a robot's output is either fully valid or entirely NaN. Only
@@ -719,7 +728,7 @@ namespace articulus::simd::detail {
                 }
             }
             const int vi = model.v_index()[body];
-            Pack<T, Width> coordinates[6]{};
+            Pack<T, Width> coordinates[6] { };
             if (vi >= 0) {
                 for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
                     coordinates[column] = load_pack_coordinate<T, Width>(input, vi + column);
@@ -745,7 +754,7 @@ namespace articulus::simd::detail {
         SpatialForce<value_type> external_force(int body)
         {
             SpatialForce<value_type> result = external_forces == nullptr
-                ? SpatialForce<value_type>{}
+                ? SpatialForce<value_type> { }
                 : load_external_force<T, Width>(external_forces, body, model.num_bodies(),
                       workspace.batch_size(), packed_robot * Width);
             if (contact_set != nullptr) {
@@ -809,7 +818,7 @@ namespace articulus::simd::detail {
         {
             for (int i = 0; i < model.nv(); ++i) {
                 store_pack_coordinate<T, Width>(
-                    b != nullptr ? load_pack_coordinate<T, Width>(b, i) : value_type{},
+                    b != nullptr ? load_pack_coordinate<T, Width>(b, i) : value_type { },
                     constraint_step_data, i);
             }
             dtau_output = constraint_step_data;
@@ -869,7 +878,7 @@ namespace articulus::simd::detail {
         {
             for (int i = 0; i < model.nv(); ++i) {
                 const value_type base
-                    = x != nullptr ? load_pack_coordinate<T, Width>(x, i) : value_type{};
+                    = x != nullptr ? load_pack_coordinate<T, Width>(x, i) : value_type { };
                 store_pack_coordinate<T, Width>(
                     base - load_pack_coordinate<T, Width>(rhs, i), rhs, i);
             }
@@ -1036,7 +1045,7 @@ namespace articulus::simd::detail {
 
         // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
         // values per robot: array[robot * frame_blocks * entries + index * entries + entry].
-        int frame_blocks{0};
+        int frame_blocks { 0 };
 
         std::size_t frame_array_index(int index, int entries, int entry, int robot) const
         {
@@ -1049,9 +1058,8 @@ namespace articulus::simd::detail {
             if constexpr (FrameTiled) {
                 return value_type::load(
                     array + (static_cast<std::size_t>(index) * entries + entry) * Width);
-            }
-            else {
-                std::array<T, Width> values{};
+            } else {
+                std::array<T, Width> values { };
                 const int base = packed_robot * Width;
                 for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
                     values[static_cast<std::size_t>(lane)]
@@ -1086,8 +1094,8 @@ namespace articulus::simd::detail {
 
         Vec3<value_type> load_frame_vector(const T* array, int index) const
         {
-            return {load_frame_entry(array, index, 3, 0), load_frame_entry(array, index, 3, 1),
-                load_frame_entry(array, index, 3, 2)};
+            return { load_frame_entry(array, index, 3, 0), load_frame_entry(array, index, 3, 1),
+                load_frame_entry(array, index, 3, 2) };
         }
 
         void add_frame_vector(T* array, int index, const Vec3<value_type>& value) const
@@ -1114,9 +1122,8 @@ namespace articulus::simd::detail {
         {
             if constexpr (FrameTiled) {
                 value.store(array + (static_cast<std::size_t>(index) * entries + entry) * Width);
-            }
-            else {
-                std::array<T, Width> values{};
+            } else {
+                std::array<T, Width> values { };
                 value.store(values.data());
                 const int base = packed_robot * Width;
                 for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
@@ -1134,10 +1141,10 @@ namespace articulus::simd::detail {
 
         SpatialForce<value_type> load_frame_force(const T* array, int index) const
         {
-            return {{load_frame_entry(array, index, 6, 0), load_frame_entry(array, index, 6, 1),
-                        load_frame_entry(array, index, 6, 2)},
-                {load_frame_entry(array, index, 6, 3), load_frame_entry(array, index, 6, 4),
-                    load_frame_entry(array, index, 6, 5)}};
+            return { { load_frame_entry(array, index, 6, 0), load_frame_entry(array, index, 6, 1),
+                         load_frame_entry(array, index, 6, 2) },
+                { load_frame_entry(array, index, 6, 3), load_frame_entry(array, index, 6, 4),
+                    load_frame_entry(array, index, 6, 5) } };
         }
 
         void store_frame_motion(T* array, int index, const motion_type& motion) const
@@ -1150,8 +1157,7 @@ namespace articulus::simd::detail {
             store_frame_entry(array, index, 6, 5, motion.linear.z);
         }
 
-        template <class Pose>
-        void store_frame_pose(T* array, int index, const Pose& pose) const
+        template <class Pose> void store_frame_pose(T* array, int index, const Pose& pose) const
         {
             const auto& rotation = pose.rotation.matrix();
             for (int entry = 0; entry < 9; ++entry) {
@@ -1205,25 +1211,25 @@ namespace articulus::simd::detail {
         // tangent, weighted by the same multiplier as the primal).
         motion_type joint_motion_tangent(int body) const
         {
-            return dq_input != nullptr ? joint_motion(body, dq_input) : motion_type{};
+            return dq_input != nullptr ? joint_motion(body, dq_input) : motion_type { };
         }
 
         motion_type joint_velocity_tangent(int body) const
         {
-            return dv_input != nullptr ? joint_motion(body, dv_input) : motion_type{};
+            return dv_input != nullptr ? joint_motion(body, dv_input) : motion_type { };
         }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:
         // da = 0 there by construction).
         motion_type joint_acceleration_tangent(int body) const
         {
-            return da_input != nullptr ? joint_motion(body, da_input) : motion_type{};
+            return da_input != nullptr ? joint_motion(body, da_input) : motion_type { };
         }
 
         SpatialForce<value_type> external_force_tangent(int body)
         {
             SpatialForce<value_type> result = external_force_tangents == nullptr
-                ? SpatialForce<value_type>{}
+                ? SpatialForce<value_type> { }
                 : load_external_force_group<T, Width>(external_force_tangents, body,
                       model.num_bodies(), workspace.batch_size(), packed_robot * Width,
                       tangent_group_count, tangent_group_index);
@@ -1343,6 +1349,9 @@ namespace articulus::simd::detail {
         ARTICULUS_FORCEINLINE void accumulate_coordinate_cotangent(
             T* output, int body, int column, value_type value) const
         {
+            if (output == nullptr) {
+                return;
+            }
             if constexpr (HasMimic) {
                 const int source = model.mimic_source()[body];
                 if (source >= 0) {
@@ -1380,6 +1389,9 @@ namespace articulus::simd::detail {
         // this is a batch-layout buffer, never raw-indexed by a packed value_type).
         void negate_q_bar(int body, int column) const
         {
+            if (q_bar_output == nullptr) {
+                return;
+            }
             const int vi = model.v_index()[body] + column;
             store_pack_coordinate<T, Width>(
                 -load_pack_coordinate<T, Width>(q_bar_output, vi), q_bar_output, vi);
@@ -1387,6 +1399,9 @@ namespace articulus::simd::detail {
 
         void negate_v_bar(int body, int column) const
         {
+            if (v_bar_output == nullptr) {
+                return;
+            }
             const int vi = model.v_index()[body] + column;
             store_pack_coordinate<T, Width>(
                 -load_pack_coordinate<T, Width>(v_bar_output, vi), v_bar_output, vi);
@@ -1394,6 +1409,9 @@ namespace articulus::simd::detail {
 
         void negate_a_bar(int body, int column) const
         {
+            if (a_bar_output == nullptr) {
+                return;
+            }
             const int vi = model.v_index()[body] + column;
             store_pack_coordinate<T, Width>(
                 -load_pack_coordinate<T, Width>(a_bar_output, vi), a_bar_output, vi);
@@ -1409,7 +1427,450 @@ namespace articulus::simd::detail {
             force_cotangent(mimic.body) += workspace.joint_subspace_data(mimic.body)[0]
                 * (value_type(mimic.multiplier) * tau_bar(mimic.source_body, 0));
         }
+
+        // --- Parameter regressor & differentiation hooks ---
+
+        value_type body_mass(int body) const
+        {
+            return workspace.compact_inertia(body, packed_robot).mass;
+        }
+
+        Vec3<value_type> body_first_moment(int body) const
+        {
+            const auto& I = workspace.compact_inertia(body, packed_robot);
+            return I.center * I.mass;
+        }
+
+        transform_type body_xtree(int body) const
+        {
+            return workspace.xtree_transform(body, packed_robot);
+        }
+
+        int active_lanes() const
+        {
+            const int base = packed_robot * Width;
+            const int batch = workspace.batch_size();
+            return base + Width <= batch ? Width : batch - base;
+        }
+
+        value_type load_param_entry(const T* source, int entry, int stride) const
+        {
+            return load_robot_major_group<T, Width>(source, entry, stride, workspace.batch_size(),
+                packed_robot * Width, tangent_group_count, tangent_group_index);
+        }
+
+        void add_param_entry(T* dst, int entry, int stride, value_type value) const
+        {
+            const int base = packed_robot * Width;
+            const int lanes = active_lanes();
+            for (int lane = 0; lane < lanes; ++lane) {
+                dst[static_cast<std::size_t>(base + lane) * stride + entry] += value.lane(lane);
+            }
+        }
+
+        void negate_param_array(T* dst, int stride) const
+        {
+            if (dst == nullptr) {
+                return;
+            }
+            const int base = packed_robot * Width;
+            const int lanes = active_lanes();
+            for (int lane = 0; lane < lanes; ++lane) {
+                T* row = dst + static_cast<std::size_t>(base + lane) * stride;
+                for (int i = 0; i < stride; ++i) {
+                    row[i] = -row[i];
+                }
+            }
+        }
+
+        void poison_param_array(T* dst, int stride) const
+        {
+            if (dst == nullptr) {
+                return;
+            }
+            const int base = packed_robot * Width;
+            const int lanes = active_lanes();
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (int lane = 0; lane < lanes; ++lane) {
+                if (aba_failed[lane]) {
+                    T* row = dst + static_cast<std::size_t>(base + lane) * stride;
+                    for (int i = 0; i < stride; ++i) {
+                        row[i] = nan;
+                    }
+                }
+            }
+        }
+
+        void poison_parameter_cotangents() const
+        {
+            if (param_cotangents == nullptr || !any_mask(aba_failed)) {
+                return;
+            }
+            const int nb = model.num_bodies();
+            const int nv = model.nv();
+            poison_param_array(param_cotangents->mass, nb);
+            poison_param_array(param_cotangents->com, nb * 3);
+            poison_param_array(param_cotangents->inertia_com, nb * 6);
+            poison_param_array(param_cotangents->inertial_params, nb * 10);
+            poison_param_array(param_cotangents->placements, nb * 6);
+            poison_param_array(param_cotangents->translations, nb * 3);
+            poison_param_array(param_cotangents->gravity, 3);
+            poison_param_array(param_cotangents->armature, nv);
+            poison_param_array(param_cotangents->damping, nv);
+            poison_param_array(param_cotangents->friction, nv);
+        }
+
+        void set_parameter_gravity_and_passive(bool gravity_active, bool passive_active)
+        {
+            parameter_gravity_active = gravity_active;
+            parameter_passive_active = passive_active;
+        }
+
+        bool has_parameter_tangents() const
+        {
+            return param_tangents != nullptr && !param_tangents->empty();
+        }
+
+        bool has_placement_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_placement();
+        }
+
+        bool has_gravity_tangent() const
+        {
+            return parameter_gravity_active && param_tangents != nullptr
+                && param_tangents->gravity != nullptr;
+        }
+
+        bool has_inertia_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_inertia();
+        }
+
+        bool has_parameter_joint_dynamics_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_joint_dynamics();
+        }
+
+        motion_type placement_motion_tangent(int body) const
+        {
+            const int nb = model.num_bodies();
+            const bool has_eta = param_tangents->placements != nullptr;
+            const bool has_p0 = param_tangents->translations != nullptr;
+            motion_type delta_eta { };
+            if (has_eta) {
+                const int off = body * 6;
+                const int stride = nb * 6;
+                delta_eta = { { load_param_entry(param_tangents->placements, off + 0, stride),
+                                  load_param_entry(param_tangents->placements, off + 1, stride),
+                                  load_param_entry(param_tangents->placements, off + 2, stride) },
+                    { load_param_entry(param_tangents->placements, off + 3, stride),
+                        load_param_entry(param_tangents->placements, off + 4, stride),
+                        load_param_entry(param_tangents->placements, off + 5, stride) } };
+            }
+            Vec3<value_type> delta_p0 { };
+            if (has_p0) {
+                const int off = body * 3;
+                const int stride = nb * 3;
+                delta_p0 = { load_param_entry(param_tangents->translations, off + 0, stride),
+                    load_param_entry(param_tangents->translations, off + 1, stride),
+                    load_param_entry(param_tangents->translations, off + 2, stride) };
+            }
+            return placement_twist_to_body(
+                workspace.Xup_data()[workspace.body_index(body, scratch())],
+                workspace.xtree_transform(body, packed_robot), delta_eta, delta_p0, has_eta,
+                has_p0);
+        }
+
+        motion_type root_acceleration_tangent_value() const
+        {
+            return { Vec3<value_type> { },
+                { -load_param_entry(param_tangents->gravity, 0, 3),
+                    -load_param_entry(param_tangents->gravity, 1, 3),
+                    -load_param_entry(param_tangents->gravity, 2, 3) } };
+        }
+
+        SpatialForce<value_type> inertia_tangent_force(
+            int body, const motion_type& velocity, const motion_type& acceleration) const
+        {
+            const int nb = model.num_bodies();
+            value_type d_pi[10];
+            if (param_tangents->inertial_params != nullptr) {
+                const int off = body * 10;
+                const int stride = nb * 10;
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[k] = load_param_entry(param_tangents->inertial_params, off + k, stride);
+                }
+            } else {
+                const auto& I = workspace.compact_inertia(body, packed_robot);
+                const value_type dm = param_tangents->mass != nullptr
+                    ? load_param_entry(param_tangents->mass, body, nb)
+                    : value_type(T(0));
+                Vec3<value_type> dc { };
+                if (param_tangents->com != nullptr) {
+                    const int off = body * 3;
+                    const int stride = nb * 3;
+                    dc = { load_param_entry(param_tangents->com, off + 0, stride),
+                        load_param_entry(param_tangents->com, off + 1, stride),
+                        load_param_entry(param_tangents->com, off + 2, stride) };
+                }
+                value_type dI[6] { };
+                if (param_tangents->inertia_com != nullptr) {
+                    const int off = body * 6;
+                    const int stride = nb * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dI[k] = load_param_entry(param_tangents->inertia_com, off + k, stride);
+                    }
+                }
+                physical_to_standard_tangent(I.mass, I.center, dm, dc, dI, d_pi);
+            }
+            return body_regressor_mul(velocity, acceleration, d_pi);
+        }
+
+        void add_parameter_joint_dynamics_tangents()
+        {
+            const int nv = model.nv();
+            const bool do_armature = param_tangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_tangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active && param_tangents->friction != nullptr
+                && v_input != nullptr && workspace.has_friction_velocity();
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            for (int k = 0; k < nv; ++k) {
+                value_type delta(T(0));
+                if (do_armature) {
+                    delta += load_param_entry(param_tangents->armature, k, nv)
+                        * load_pack_coordinate<T, Width>(a_input, k);
+                }
+                if (do_damping) {
+                    delta += load_param_entry(param_tangents->damping, k, nv)
+                        * load_pack_coordinate<T, Width>(v_input, k);
+                }
+                if (do_friction) {
+                    const value_type vel = load_pack_coordinate<T, Width>(v_input, k);
+                    const value_type scale = workspace.friction_velocity(k, packed_robot);
+                    delta += load_param_entry(param_tangents->friction, k, nv) * vel
+                        / math::sqrt(vel * vel + scale * scale);
+                }
+                store_pack_coordinate<T, Width>(
+                    load_pack_coordinate<T, Width>(dtau_output, k) + delta, dtau_output, k);
+            }
+        }
+
+        bool has_parameter_cotangents() const
+        {
+            return param_cotangents != nullptr && !param_cotangents->empty();
+        }
+
+        bool has_placement_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_placement();
+        }
+
+        bool has_inertia_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_inertia();
+        }
+
+        bool has_gravity_cotangent() const
+        {
+            return parameter_gravity_active && param_cotangents != nullptr
+                && param_cotangents->gravity != nullptr;
+        }
+
+        bool has_parameter_joint_dynamics_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_joint_dynamics();
+        }
+
+        void accumulate_inertia_cotangent(int body, const motion_type& velocity,
+            const motion_type& acceleration, const motion_type& force_bar)
+        {
+            const int nb = model.num_bodies();
+            value_type pi_bar[10];
+            body_regressor_transpose_mul(velocity, acceleration, force_bar, pi_bar);
+            if (param_cotangents->inertial_params != nullptr) {
+                const int off = body * 10;
+                const int stride = nb * 10;
+                for (int k = 0; k < 10; ++k) {
+                    add_param_entry(param_cotangents->inertial_params, off + k, stride, pi_bar[k]);
+                }
+            }
+            if (param_cotangents->has_physical_inertia()) {
+                const auto& I = workspace.compact_inertia(body, packed_robot);
+                value_type m_bar { };
+                Vec3<value_type> c_bar { };
+                value_type ic_bar[6] { };
+                standard_to_physical_cotangent(I.mass, I.center, pi_bar, m_bar, c_bar, ic_bar);
+                if (param_cotangents->mass != nullptr) {
+                    add_param_entry(param_cotangents->mass, body, nb, m_bar);
+                }
+                if (param_cotangents->com != nullptr) {
+                    const int off = body * 3;
+                    const int stride = nb * 3;
+                    add_param_entry(param_cotangents->com, off + 0, stride, c_bar.x);
+                    add_param_entry(param_cotangents->com, off + 1, stride, c_bar.y);
+                    add_param_entry(param_cotangents->com, off + 2, stride, c_bar.z);
+                }
+                if (param_cotangents->inertia_com != nullptr) {
+                    const int off = body * 6;
+                    const int stride = nb * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        add_param_entry(param_cotangents->inertia_com, off + k, stride, ic_bar[k]);
+                    }
+                }
+            }
+        }
+
+        void accumulate_placement_cotangent(int body, const SpatialForce<value_type>& xi_bar)
+        {
+            const int nb = model.num_bodies();
+            SpatialForce<value_type> eta_bar { };
+            Vec3<value_type> p0_bar { };
+            const bool want_eta = param_cotangents->placements != nullptr;
+            const bool want_p0 = param_cotangents->translations != nullptr;
+            body_wrench_to_placement_cotangent(
+                workspace.Xup_data()[workspace.body_index(body, scratch())],
+                workspace.xtree_transform(body, packed_robot), xi_bar,
+                want_eta ? &eta_bar : nullptr, want_p0 ? &p0_bar : nullptr);
+            if (want_eta) {
+                const int off = body * 6;
+                const int stride = nb * 6;
+                add_param_entry(param_cotangents->placements, off + 0, stride, eta_bar.torque.x);
+                add_param_entry(param_cotangents->placements, off + 1, stride, eta_bar.torque.y);
+                add_param_entry(param_cotangents->placements, off + 2, stride, eta_bar.torque.z);
+                add_param_entry(param_cotangents->placements, off + 3, stride, eta_bar.force.x);
+                add_param_entry(param_cotangents->placements, off + 4, stride, eta_bar.force.y);
+                add_param_entry(param_cotangents->placements, off + 5, stride, eta_bar.force.z);
+            }
+            if (want_p0) {
+                const int off = body * 3;
+                const int stride = nb * 3;
+                add_param_entry(param_cotangents->translations, off + 0, stride, p0_bar.x);
+                add_param_entry(param_cotangents->translations, off + 1, stride, p0_bar.y);
+                add_param_entry(param_cotangents->translations, off + 2, stride, p0_bar.z);
+            }
+        }
+
+        void accumulate_gravity_cotangent(int body, const SpatialForce<value_type>& accel_bar)
+        {
+            const SpatialForce<value_type> parent_bar
+                = workspace.Xup_data()[workspace.body_index(body, scratch())].apply_force_to_parent(
+                    accel_bar);
+            add_param_entry(param_cotangents->gravity, 0, 3, -parent_bar.force.x);
+            add_param_entry(param_cotangents->gravity, 1, 3, -parent_bar.force.y);
+            add_param_entry(param_cotangents->gravity, 2, 3, -parent_bar.force.z);
+        }
+
+        void accumulate_parameter_joint_dynamics_cotangents()
+        {
+            const int nv = model.nv();
+            const bool do_armature = param_cotangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_cotangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active
+                && param_cotangents->friction != nullptr && v_input != nullptr
+                && workspace.has_friction_velocity();
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            for (int k = 0; k < nv; ++k) {
+                const value_type tb = load_pack_coordinate<T, Width>(tau_bar_input, k);
+                if (do_armature) {
+                    add_param_entry(param_cotangents->armature, k, nv,
+                        load_pack_coordinate<T, Width>(a_input, k) * tb);
+                }
+                if (do_damping) {
+                    add_param_entry(param_cotangents->damping, k, nv,
+                        load_pack_coordinate<T, Width>(v_input, k) * tb);
+                }
+                if (do_friction) {
+                    const value_type vel = load_pack_coordinate<T, Width>(v_input, k);
+                    const value_type scale = workspace.friction_velocity(k, packed_robot);
+                    add_param_entry(param_cotangents->friction, k, nv,
+                        (vel / math::sqrt(vel * vel + scale * scale)) * tb);
+                }
+            }
+        }
+
+        void negate_all_parameter_cotangents()
+        {
+            const int nb = model.num_bodies();
+            const int nv = model.nv();
+            negate_param_array(param_cotangents->mass, nb);
+            negate_param_array(param_cotangents->com, nb * 3);
+            negate_param_array(param_cotangents->inertia_com, nb * 6);
+            negate_param_array(param_cotangents->inertial_params, nb * 10);
+            negate_param_array(param_cotangents->placements, nb * 6);
+            negate_param_array(param_cotangents->translations, nb * 3);
+            negate_param_array(param_cotangents->gravity, 3);
+            negate_param_array(param_cotangents->armature, nv);
+            negate_param_array(param_cotangents->damping, nv);
+            negate_param_array(param_cotangents->friction, nv);
+        }
     };
+
+    template <class T, int Width>
+    void validate_simd_parameter_tangents(const Model<T>& model,
+        const Workspace<T, Width>& workspace, const ParameterTangents<T>& tangents,
+        bool require_friction_scale = true)
+    {
+        if (tangents.inertial_params != nullptr && tangents.has_physical_inertia()) {
+            throw std::invalid_argument(
+                "ParameterTangents: inertial_params cannot be combined with physical inertia "
+                "pointers (mass, com, inertia_com)");
+        }
+        if (require_friction_scale && tangents.friction != nullptr && model.nv() > 0
+            && !workspace.has_friction_velocity()) {
+            throw std::invalid_argument(
+                "ParameterTangents: friction tangent requires friction_velocity > 0 on the model "
+                "or workspace");
+        }
+    }
+
+    template <class T, int Width>
+    void validate_simd_parameter_cotangents(const Model<T>& model,
+        const Workspace<T, Width>& workspace, const ParameterCotangents<T>& cotangents,
+        bool require_friction_scale = true)
+    {
+        if (require_friction_scale && cotangents.friction != nullptr && model.nv() > 0
+            && !workspace.has_friction_velocity()) {
+            throw std::invalid_argument(
+                "ParameterCotangents: friction cotangent requires friction_velocity > 0 on the "
+                "model or workspace");
+        }
+    }
+
+    template <class T>
+    void zero_simd_parameter_cotangents_lanes(
+        ParameterCotangents<T>& cotangents, int base, int lanes, int nb, int nv)
+    {
+        const auto zero_slice = [&](T* ptr, int stride) {
+            if (ptr != nullptr) {
+                std::fill(ptr + static_cast<std::size_t>(base) * stride,
+                    ptr + static_cast<std::size_t>(base + lanes) * stride, T(0));
+            }
+        };
+        zero_slice(cotangents.mass, nb);
+        zero_slice(cotangents.com, nb * 3);
+        zero_slice(cotangents.inertia_com, nb * 6);
+        zero_slice(cotangents.inertial_params, nb * 10);
+        zero_slice(cotangents.placements, nb * 6);
+        zero_slice(cotangents.translations, nb * 3);
+        zero_slice(cotangents.gravity, 3);
+        zero_slice(cotangents.armature, nv);
+        zero_slice(cotangents.damping, nv);
+        zero_slice(cotangents.friction, nv);
+    }
+
+    template <class T>
+    void zero_simd_parameter_cotangents(
+        ParameterCotangents<T>& cotangents, int batch_size, int nb, int nv)
+    {
+        zero_simd_parameter_cotangents_lanes(cotangents, 0, batch_size, nb, nv);
+    }
 
     template <class T, int Width, bool HasMimic = false>
     using DynamicsPassContext = DynamicsContext<T, Width, HasMimic, true>;

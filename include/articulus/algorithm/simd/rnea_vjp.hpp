@@ -33,7 +33,8 @@ namespace articulus::simd
         template <bool HasMimic, class T, int Width>
         void rnea_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
-            T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr)
+            T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr,
+            ParameterCotangents<T>* param_cotangents = nullptr)
         {
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& vjp_storage = workspace.vjp_storage();
@@ -41,13 +42,17 @@ namespace articulus::simd
             const int bodies = model.num_bodies();
             for_each_block_pack<HasMimic>(
                 model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    if (param_cotangents != nullptr) {
+                        zero_simd_parameter_cotangents_lanes(
+                            *param_cotangents, block.base, block.lanes(), bodies, nv);
+                    }
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
                     const T* pack_tau_bar = block.input(tau_bar, nv);
                     T* pack_tau = block.output_uninitialized(nv);
-                    T* pack_q_bar = block.output(nv);
-                    T* pack_v_bar = block.output(nv);
-                    T* pack_a_bar = block.output(nv);
+                    T* pack_q_bar = q_bar != nullptr ? block.output(nv) : nullptr;
+                    T* pack_v_bar = v_bar != nullptr ? block.output(nv) : nullptr;
+                    T* pack_a_bar = a_bar != nullptr ? block.output(nv) : nullptr;
                     DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
@@ -63,12 +68,19 @@ namespace articulus::simd
                     context.q_bar_output = pack_q_bar;
                     context.v_bar_output = pack_v_bar;
                     context.a_bar_output = pack_a_bar;
+                    context.param_cotangents = param_cotangents;
                     articulus::detail::algorithm_core::rnea_vjp(
                         context, workspace.root_acceleration(packed_robot));
                     block.store(pack_tau, tau, nv);
-                    block.store(pack_q_bar, q_bar, nv);
-                    block.store(pack_v_bar, v_bar, nv);
-                    block.store(pack_a_bar, a_bar, nv);
+                    if (q_bar != nullptr) {
+                        block.store(pack_q_bar, q_bar, nv);
+                    }
+                    if (v_bar != nullptr) {
+                        block.store(pack_v_bar, v_bar, nv);
+                    }
+                    if (a_bar != nullptr) {
+                        block.store(pack_a_bar, a_bar, nv);
+                    }
                 });
         }
 
@@ -77,7 +89,8 @@ namespace articulus::simd
     template <bool Validate, class T, int Width>
     void rnea_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
-        T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr)
+        T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr,
+        ParameterCotangents<T>* param_cotangents = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -88,9 +101,23 @@ namespace articulus::simd
             articulus::detail::require_buffer(a, n * model.nv(), "a input");
             articulus::detail::require_buffer(tau_bar, n * model.nv(), "tau_bar input");
             articulus::detail::require_buffer(tau, n * model.nv(), "tau output");
-            articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
-            articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
-            articulus::detail::require_buffer(a_bar, n * model.nv(), "a_bar output");
+            if (param_cotangents == nullptr) {
+                articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
+                articulus::detail::require_buffer(a_bar, n * model.nv(), "a_bar output");
+            } else {
+                if (q_bar != nullptr) {
+                    articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                }
+                if (v_bar != nullptr) {
+                    articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
+                }
+                if (a_bar != nullptr) {
+                    articulus::detail::require_buffer(a_bar, n * model.nv(), "a_bar output");
+                }
+                detail::validate_simd_parameter_cotangents(
+                    model, workspace, *param_cotangents, true);
+            }
         }
 #else
         (void)Validate;
@@ -100,10 +127,10 @@ namespace articulus::simd
 
         if (model.num_mimic_joints() > 0) {
             detail::rnea_vjp_pass<true>(model, workspace, q, v, a, tau_bar, external_forces, tau,
-                q_bar, v_bar, a_bar, contacts);
+                q_bar, v_bar, a_bar, contacts, param_cotangents);
         } else {
             detail::rnea_vjp_pass<false>(model, workspace, q, v, a, tau_bar, external_forces, tau,
-                q_bar, v_bar, a_bar, contacts);
+                q_bar, v_bar, a_bar, contacts, param_cotangents);
         }
     }
 
@@ -188,6 +215,18 @@ namespace articulus::simd
     {
         rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar,
             a_bar, contacts);
+    }
+
+    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar`, `a_bar` may be
+     * null). */
+    template <class T, int Width = native_width_v<T>>
+    void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const T* tau_bar, T* tau, T* q_bar, T* v_bar, T* a_bar,
+        ParameterCotangents<T>& param_cotangents, const T* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar,
+            a_bar, contacts, &param_cotangents);
     }
 
 } // namespace articulus::simd

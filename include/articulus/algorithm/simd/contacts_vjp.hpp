@@ -20,18 +20,27 @@ namespace articulus::simd
         template <class T, int Width>
         void contact_jacobian_transpose_matvec_vjp(const Model<T>& model,
             Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
-            const T* y_bar, T* y, T* q_bar)
+            const T* y_bar, T* y, T* q_bar, ParameterCotangents<T>* param_cotangents = nullptr,
+            bool zero_parameters = true)
         {
             const int nv = model.nv();
+            const int bodies = model.num_bodies();
             contact_run(model, workspace, q, contacts, [&](auto& context, auto& block) {
+                if (param_cotangents != nullptr && zero_parameters) {
+                    zero_simd_parameter_cotangents_lanes(
+                        *param_cotangents, block.base, block.lanes(), bodies, nv);
+                }
                 const T* pack_y_bar = block.input(y_bar, nv);
                 T* pack_y = block.output(nv);
-                T* pack_q_bar = block.output(nv);
+                T* pack_q_bar = q_bar != nullptr ? block.output(nv) : nullptr;
                 context.q_bar_output = pack_q_bar;
+                context.param_cotangents = param_cotangents;
                 articulus::detail::algorithm_core::contact_jacobian_transpose_matvec_vjp(
                     context, pack_y_bar, pack_y);
                 block.store(pack_y, y, nv);
-                block.store(pack_q_bar, q_bar, nv);
+                if (q_bar != nullptr) {
+                    block.store(pack_q_bar, q_bar, nv);
+                }
             });
         }
 

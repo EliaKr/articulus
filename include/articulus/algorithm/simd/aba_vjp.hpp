@@ -39,7 +39,8 @@ namespace articulus::simd
         template <bool HasMimic, class T, int Width>
         void aba_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar,
-            T* q_bar, T* v_bar, const ContactForces<T>* contacts = nullptr)
+            T* q_bar, T* v_bar, const ContactForces<T>* contacts = nullptr,
+            ParameterCotangents<T>* param_cotangents = nullptr)
         {
             const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& jvp_storage = workspace.jvp_storage();
@@ -49,13 +50,17 @@ namespace articulus::simd
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
             for_each_block_pack<HasMimic>(
                 model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    if (param_cotangents != nullptr) {
+                        zero_simd_parameter_cotangents_lanes(
+                            *param_cotangents, block.base, block.lanes(), bodies, nv);
+                    }
                     const T* pack_v = block.input(v, nv);
                     const T* pack_tau = block.input(tau, nv);
                     const T* pack_a_bar = block.input(a_bar, nv);
                     T* pack_a = block.output(nv);
                     T* pack_tau_bar = block.output(nv);
-                    T* pack_q_bar = block.output(nv);
-                    T* pack_v_bar = block.output(nv);
+                    T* pack_q_bar = q_bar != nullptr ? block.output(nv) : nullptr;
+                    T* pack_v_bar = v_bar != nullptr ? block.output(nv) : nullptr;
                     // rnea_vjp_reverse's a_bar has no meaning here (see detail/core/aba_vjp.hpp),
                     // but must not alias tau_bar: it is read and updated.
                     T* pack_discard = block.output(nv);
@@ -92,18 +97,28 @@ namespace articulus::simd
                     context.q_bar_output = pack_q_bar;
                     context.v_bar_output = pack_v_bar;
                     context.a_bar_output = pack_discard;
+                    context.param_cotangents = param_cotangents;
                     if constexpr (HasMimic) {
                         articulus::detail::algorithm_core::aba_vjp_reverse_clustered(context);
                     } else {
                         articulus::detail::algorithm_core::aba_vjp_reverse(context);
                     }
                     context.poison(pack_tau_bar);
-                    context.poison(pack_q_bar);
-                    context.poison(pack_v_bar);
+                    if (pack_q_bar != nullptr) {
+                        context.poison(pack_q_bar);
+                    }
+                    if (pack_v_bar != nullptr) {
+                        context.poison(pack_v_bar);
+                    }
+                    context.poison_parameter_cotangents();
                     block.store(pack_a, a, nv);
                     block.store(pack_tau_bar, tau_bar, nv);
-                    block.store(pack_q_bar, q_bar, nv);
-                    block.store(pack_v_bar, v_bar, nv);
+                    if (q_bar != nullptr) {
+                        block.store(pack_q_bar, q_bar, nv);
+                    }
+                    if (v_bar != nullptr) {
+                        block.store(pack_v_bar, v_bar, nv);
+                    }
                 });
         }
 
@@ -112,7 +127,8 @@ namespace articulus::simd
     template <bool Validate, class T, int Width>
     void aba_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar, T* q_bar,
-        T* v_bar, const ContactForces<T>* contacts = nullptr)
+        T* v_bar, const ContactForces<T>* contacts = nullptr,
+        ParameterCotangents<T>* param_cotangents = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -124,8 +140,19 @@ namespace articulus::simd
             articulus::detail::require_buffer(a_bar, n * model.nv(), "a_bar input");
             articulus::detail::require_buffer(a, n * model.nv(), "a output");
             articulus::detail::require_buffer(tau_bar, n * model.nv(), "tau_bar output");
-            articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
-            articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
+            if (param_cotangents == nullptr) {
+                articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
+            } else {
+                if (q_bar != nullptr) {
+                    articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                }
+                if (v_bar != nullptr) {
+                    articulus::detail::require_buffer(v_bar, n * model.nv(), "v_bar output");
+                }
+                detail::validate_simd_parameter_cotangents(
+                    model, workspace, *param_cotangents, true);
+            }
         }
 #else
         (void)Validate;
@@ -135,10 +162,10 @@ namespace articulus::simd
 
         if (model.num_mimic_joints() > 0) {
             detail::aba_vjp_pass<true>(model, workspace, q, v, tau, a_bar, external_forces, a,
-                tau_bar, q_bar, v_bar, contacts);
+                tau_bar, q_bar, v_bar, contacts, param_cotangents);
         } else {
             detail::aba_vjp_pass<false>(model, workspace, q, v, tau, a_bar, external_forces, a,
-                tau_bar, q_bar, v_bar, contacts);
+                tau_bar, q_bar, v_bar, contacts, param_cotangents);
         }
     }
 
@@ -223,6 +250,17 @@ namespace articulus::simd
     {
         aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar,
             v_bar, contacts);
+    }
+
+    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    template <class T, int Width = native_width_v<T>>
+    void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar,
+        ParameterCotangents<T>& param_cotangents, const T* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar,
+            v_bar, contacts, &param_cotangents);
     }
 
 } // namespace articulus::simd

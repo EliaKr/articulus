@@ -1019,6 +1019,14 @@ namespace articulus::simd
 
         bool has_armature() const { return armature_view_ != nullptr; }
 
+        bool has_friction_velocity() const { return friction_velocity_view_ != nullptr; }
+
+        pack_type friction_velocity(int coordinate, int packed_robot) const
+        {
+            return friction_velocity_view_[static_cast<std::size_t>(packed_robot) * friction_stride_
+                + coordinate];
+        }
+
         bool has_passive_joint_torque() const
         {
             return damping_view_ != nullptr || friction_view_ != nullptr;

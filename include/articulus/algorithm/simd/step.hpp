@@ -384,8 +384,12 @@ namespace articulus::simd
             for_each_step_robot(workspace, [&](int robot) {
                 const std::size_t base = static_cast<std::size_t>(robot) * nv;
                 for (int i = 0; i < nv; ++i) {
-                    q_bar[base + i] += dq[base + i];
-                    v_bar[base + i] += dv[base + i];
+                    if (q_bar != nullptr) {
+                        q_bar[base + i] += dq[base + i];
+                    }
+                    if (v_bar != nullptr) {
+                        v_bar[base + i] += dv[base + i];
+                    }
                 }
             });
         }
@@ -470,14 +474,14 @@ namespace articulus::simd
         void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau, T dt, const T* external_forces,
             const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next,
-            T* v_next, T* dq_next, T* dv_next)
+            T* v_next, T* dq_next, T* dv_next, const ParameterTangents<T>* param_tangents = nullptr)
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
             T* da = storage.da.data();
             aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
-                external_force_tangents, a, da, contacts);
+                external_force_tangents, a, da, contacts, param_tangents);
             step_advance_jvp(
                 model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
         }
@@ -548,13 +552,13 @@ namespace articulus::simd
         void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
             const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar,
-            T* tau_bar)
+            T* tau_bar, ParameterCotangents<T>* param_cotangents = nullptr)
         {
             validate_step(dt);
             step_reverse_update(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
             aba_vjp_impl<true>(model, workspace, q, v, tau, storage.a_bar.data(), external_forces,
-                storage.a.data(), tau_bar, q_bar, v_bar, contacts);
+                storage.a.data(), tau_bar, q_bar, v_bar, contacts, param_cotangents);
             step_reverse_finish(model, workspace, q_bar, v_bar);
         }
 
@@ -594,7 +598,8 @@ namespace articulus::simd
             const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
             T* dv_next, T* dlambda, const T* references, const ContactForces<T>* applied,
-            const T* external_forces, const T* external_force_tangents)
+            const T* external_forces, const T* external_force_tangents,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             validate_step(dt);
             auto& storage = workspace.step_storage();
@@ -604,7 +609,7 @@ namespace articulus::simd
                 T* y = storage.tau.data();
                 T* dy = storage.dtau.data();
                 detail::contact_jacobian_transpose_matvec_jvp(
-                    model, workspace, *applied, q, dq, y, dy);
+                    model, workspace, *applied, q, dq, y, dy, 1, param_tangents);
                 step_add_robots(model, workspace, tau, y);
                 if (dtau != nullptr) {
                     step_add_robots(model, workspace, dtau, dy);
@@ -616,7 +621,8 @@ namespace articulus::simd
             T* da = storage.da.data();
             const ConstraintResult<T> result = simd::detail::constrained_aba_jvp(model, workspace,
                 set, q, v, effective, dq, dv, deffective, settings, a, lambda, da, dlambda,
-                references, ConstraintExternal<T> { external_forces, external_force_tangents });
+                references, ConstraintExternal<T> { external_forces, external_force_tangents },
+                param_tangents);
             step_advance_jvp(
                 model, workspace, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
             return result;
@@ -641,43 +647,17 @@ namespace articulus::simd
             TangentGroup<T> aba_group = group;
             if (applied != nullptr) {
                 T* y = storage.tau.data();
-                T* dy_j = storage.dtau.data();
                 deffective_buf.resize(bk_nv);
-                std::vector<T> dq_j(B * nv);
-                const std::size_t fm = static_cast<std::size_t>(applied->set->force_dimension());
-                std::vector<T> df_j;
+                ContactForces<T> applied_eff = *applied;
                 if (group.d_contact_forces != nullptr) {
-                    df_j.resize(B * fm);
+                    applied_eff.tangents = group.d_contact_forces;
                 }
-                for (int j = 0; j < count; ++j) {
-                    if (group.dq != nullptr) {
-                        for (std::size_t b = 0; b < B; ++b) {
-                            const T* src
-                                = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
-                            std::copy(src, src + nv, dq_j.data() + b * nv);
-                        }
-                    } else {
-                        std::fill(dq_j.begin(), dq_j.end(), T(0));
-                    }
-                    ContactForces<T> applied_j = *applied;
-                    if (group.d_contact_forces != nullptr) {
-                        for (std::size_t b = 0; b < B; ++b) {
-                            const T* src = group.d_contact_forces
-                                + (b * static_cast<std::size_t>(count) + j) * fm;
-                            std::copy(src, src + fm, df_j.data() + b * fm);
-                        }
-                        applied_j.tangents = df_j.data();
-                    } else {
-                        applied_j.tangents = nullptr;
-                    }
-                    detail::contact_jacobian_transpose_matvec_jvp(
-                        model, workspace, applied_j, q, dq_j.data(), y, dy_j);
-                    for (std::size_t b = 0; b < B; ++b) {
-                        const std::size_t row = b * static_cast<std::size_t>(count) + j;
-                        for (std::size_t i = 0; i < nv; ++i) {
-                            deffective_buf[row * nv + i] = dy_j[b * nv + i]
-                                + (group.dtau != nullptr ? group.dtau[row * nv + i] : T(0));
-                        }
+                detail::contact_jacobian_transpose_matvec_jvp(model, workspace, applied_eff, q,
+                    group.dq, y, deffective_buf.data(), count,
+                    !group.parameters.empty() ? &group.parameters : nullptr);
+                if (group.dtau != nullptr) {
+                    for (std::size_t idx = 0; idx < bk_nv; ++idx) {
+                        deffective_buf[idx] += group.dtau[idx];
                     }
                 }
                 step_add_robots(model, workspace, tau, y);
@@ -701,22 +681,25 @@ namespace articulus::simd
             const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
             const T* lambda_bar, const ConstraintSettings<T>& settings, T* lambda, T* q_bar,
             T* v_bar, T* tau_bar, const T* references, const ContactForces<T>* applied,
-            const T* external_forces)
+            const T* external_forces, ParameterCotangents<T>* param_cotangents = nullptr)
         {
             validate_step(dt);
             const T* effective = step_effective_torque(model, workspace, q, tau, applied);
             step_reverse_update(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
-            const ConstraintResult<T> result
-                = simd::detail::constrained_aba_vjp(model, workspace, set, q, v, effective,
-                    storage.a_bar.data(), lambda_bar, settings, storage.a.data(), lambda, q_bar,
-                    v_bar, tau_bar, references, ConstraintExternal<T> { external_forces });
+            const ConstraintResult<T> result = simd::detail::constrained_aba_vjp(model, workspace,
+                set, q, v, effective, storage.a_bar.data(), lambda_bar, settings, storage.a.data(),
+                lambda, q_bar, v_bar, tau_bar, references,
+                ConstraintExternal<T> { external_forces }, param_cotangents);
             if (applied != nullptr) {
-                // tau_bar is the cotangent of tau + J_a^T f_a as well: its q_bar and f_bar.
-                T* applied_q_bar = storage.da.data();
-                detail::contact_jacobian_transpose_matvec_vjp(
-                    model, workspace, *applied, q, tau_bar, storage.dtau.data(), applied_q_bar);
-                step_add_robots(model, workspace, applied_q_bar, q_bar);
+                // tau_bar is the cotangent of tau + J_a^T f_a as well: its q_bar, f_bar, and
+                // placement cotangents (accumulated without zeroing constrained_aba's cotangents).
+                T* applied_q_bar = q_bar != nullptr ? storage.da.data() : nullptr;
+                detail::contact_jacobian_transpose_matvec_vjp(model, workspace, *applied, q,
+                    tau_bar, storage.dtau.data(), applied_q_bar, param_cotangents, false);
+                if (q_bar != nullptr) {
+                    step_add_robots(model, workspace, applied_q_bar, q_bar);
+                }
             }
             step_reverse_finish(model, workspace, q_bar, v_bar);
             return result;
@@ -835,6 +818,18 @@ namespace articulus::simd
             v_next, dq_next, dv_next);
     }
 
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    template <class T, int Width = native_width_v<T>>
+    void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* dq, const T* dv, const T* dtau,
+        const ParameterTangents<T>& param_tangents, T dt, T* q_next, T* v_next, T* dq_next,
+        T* dv_next, const T* external_forces = nullptr, const T* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        detail::step_jvp(model, workspace, q, v, tau, dq, dv, dtau, dt, external_forces,
+            external_force_tangents, contacts, q_next, v_next, dq_next, dv_next, &param_tangents);
+    }
+
     // clang-format off
     /**
      * @brief The cotangents of `step`'s inputs for those of its outputs. `v_next` is the step's
@@ -878,6 +873,17 @@ namespace articulus::simd
     {
         detail::step_vjp(model, workspace, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
             external_forces, contacts, q_bar, v_bar, tau_bar);
+    }
+
+    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    template <class T, int Width = native_width_v<T>>
+    void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar,
+        T* v_bar, T* tau_bar, ParameterCotangents<T>& param_cotangents,
+        const T* external_forces = nullptr, const ContactForces<T>* contacts = nullptr)
+    {
+        detail::step_vjp(model, workspace, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+            external_forces, contacts, q_bar, v_bar, tau_bar, &param_cotangents);
     }
 
     // clang-format off
@@ -934,6 +940,21 @@ namespace articulus::simd
             external_forces);
     }
 
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    template <class T, int Width>
+    ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
+        const T* dtau, const ParameterTangents<T>& param_tangents, T dt,
+        const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
+        T* dv_next, T* dlambda, const T* references = nullptr,
+        const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr,
+        const T* external_force_tangents = nullptr)
+    {
+        return detail::constrained_step_jvp(model, workspace, set, q, v, tau, dq, dv, dtau, dt,
+            settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
+            external_forces, external_force_tangents, &param_tangents);
+    }
+
     // clang-format off
     /**
      * @brief The cotangents of `constrained_step`'s inputs for those of `q_next`, `v_next` and
@@ -953,6 +974,20 @@ namespace articulus::simd
         return detail::constrained_step_vjp(model, workspace, set, q, v, tau, dt, v_next,
             q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references,
             applied, external_forces);
+    }
+
+    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    template <class T, int Width>
+    ConstraintResult<T> constrained_step_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt, const T* v_next,
+        const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,
+        const ConstraintSettings<T>& settings, T* lambda, T* q_bar, T* v_bar, T* tau_bar,
+        ParameterCotangents<T>& param_cotangents, const T* references = nullptr,
+        const ContactForces<T>* applied = nullptr, const T* external_forces = nullptr)
+    {
+        return detail::constrained_step_vjp(model, workspace, set, q, v, tau, dt, v_next,
+            q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references,
+            applied, external_forces, &param_cotangents);
     }
 
 } // namespace articulus::simd
