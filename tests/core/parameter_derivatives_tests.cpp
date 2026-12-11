@@ -1180,6 +1180,176 @@ namespace articulus_test::parameter_derivatives
             }
         }
 
+        void test_dense_regressors(const Model<double>& base_model, bool with_ext)
+        {
+            // Also perturb root placement Xtree[0] to stress root-body placement Jacobian columns.
+            std::vector<SE3<double>> pls = base_model.placements();
+            if (!pls.empty()) {
+                pls[0] = SE3<double> { SO3<double>::exp({ 0.07, -0.05, 0.09 }),
+                    { 0.12, -0.08, 0.04 } };
+            }
+            const Model<double> model_no_jd = base_model.with_placements(pls);
+            const Model<double> model = with_joint_dyn(model_no_jd);
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const int nb = model.num_bodies();
+
+            std::mt19937 rng(2026);
+            std::uniform_real_distribution<double> u(-0.7, 0.7);
+            std::vector<double> q(nq), v(nv), a(nv);
+            random_configuration(model, rng, q.data());
+            for (int k = 0; k < nv; ++k) {
+                v[k] = u(rng);
+                a[k] = u(rng);
+            }
+            std::vector<SpatialForce<double>> ext(nb);
+            if (with_ext) {
+                for (int b = 0; b < nb; ++b) {
+                    ext[b] = { { u(rng), u(rng), u(rng) }, { u(rng), u(rng), u(rng) } };
+                }
+            }
+            const SpatialForce<double>* ext_ptr = with_ext ? ext.data() : nullptr;
+
+            Workspace<double> ws(model);
+            DerivativeWorkspace<double> dws(model);
+            JvpWorkspace<double> jvp_ws(model);
+
+            // Dirty initial buffers to verify full overwrite / zeroing.
+            std::vector<double> Y(static_cast<std::size_t>(nv) * nb * 10, 777.0);
+            std::vector<double> d_pl(static_cast<std::size_t>(nv) * nb * 6, -555.0);
+            std::vector<double> d_grav(static_cast<std::size_t>(nv) * 3, 333.0);
+            std::vector<double> d_arm(nv, 111.0), d_damp(nv, 222.0), d_fric(nv, 444.0);
+
+            ParameterRegressorOutputs<double> outs;
+            outs.inertial_params = Y.data();
+            outs.placements = d_pl.data();
+            outs.gravity = d_grav.data();
+            outs.armature = d_arm.data();
+            outs.damping = d_damp.data();
+            outs.friction = d_fric.data();
+            joint_torque_regressor(model, ws, dws, q.data(), v.data(), a.data(), outs, ext_ptr);
+
+            // Simple 6-arg overload matches multi-output Y identically (also dirty buffer).
+            std::vector<double> Y_simple(static_cast<std::size_t>(nv) * nb * 10, -999.0);
+            joint_torque_regressor(model, ws, q.data(), v.data(), a.data(), Y_simple.data());
+            for (std::size_t idx = 0; idx < Y.size(); ++idx) {
+                expect_near(Y_simple[idx], Y[idx], 1e-14, "simple vs multi-output Y");
+            }
+
+            // Fundamental identity: Y * pi == rnea(model_no_jd, no external forces).
+            std::vector<double> pi(static_cast<std::size_t>(nb) * 10, 0.0);
+            for (int b = 0; b < nb; ++b) {
+                inertial_parameters_from_spatial(model.inertia()[b], pi.data() + b * 10);
+            }
+            Workspace<double> ws_no_jd(model_no_jd);
+            std::vector<double> tau_no_jd(nv);
+            rnea(model_no_jd, ws_no_jd, q.data(), v.data(), a.data(), tau_no_jd.data());
+            for (int r = 0; r < nv; ++r) {
+                double sum = 0.0;
+                for (int c = 0; c < nb * 10; ++c) {
+                    sum += Y[static_cast<std::size_t>(r) * nb * 10 + c] * pi[c];
+                }
+                expect_near(sum, tau_no_jd[r], 1e-11, "Y * pi == tau");
+            }
+
+            // Column-by-column parity against rnea_jvp for Y, placements, gravity, joint dynamics.
+            std::vector<double> tau_tmp(nv), dtau_tmp(nv);
+            const double* no_in = nullptr;
+            const SpatialForce<double>* no_dext = nullptr;
+
+            // 1. Inertial columns (10 * nb)
+            std::vector<double> e_pi(static_cast<std::size_t>(nb) * 10, 0.0);
+            for (int c = 0; c < nb * 10; ++c) {
+                e_pi[c] = 1.0;
+                ParameterTangents<double> pt;
+                pt.inertial_params = e_pi.data();
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data(), ext_ptr, no_dext);
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(Y[static_cast<std::size_t>(r) * nb * 10 + c], dtau_tmp[r], 1e-11,
+                        "Y col vs rnea_jvp");
+                }
+                e_pi[c] = 0.0;
+            }
+
+            // 2. Placement columns (6 * nb)
+            std::vector<double> e_pl(static_cast<std::size_t>(nb) * 6, 0.0);
+            for (int c = 0; c < nb * 6; ++c) {
+                e_pl[c] = 1.0;
+                ParameterTangents<double> pt;
+                pt.placements = e_pl.data();
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data(), ext_ptr, no_dext);
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(d_pl[static_cast<std::size_t>(r) * nb * 6 + c], dtau_tmp[r], 1e-11,
+                        "d_tau_d_placement col vs rnea_jvp");
+                }
+                e_pl[c] = 0.0;
+            }
+
+            // 3. Gravity columns (3) + standalone rnea_gravity_jacobian
+            std::vector<double> d_grav_standalone(static_cast<std::size_t>(nv) * 3, -888.0);
+            rnea_gravity_jacobian(model, ws, q.data(), d_grav_standalone.data());
+            for (int c = 0; c < 3; ++c) {
+                double e_g[3] { 0.0, 0.0, 0.0 };
+                e_g[c] = 1.0;
+                ParameterTangents<double> pt;
+                pt.gravity = e_g;
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data(), ext_ptr, no_dext);
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(d_grav[static_cast<std::size_t>(r) * 3 + c], dtau_tmp[r], 1e-11,
+                        "d_tau_d_gravity col vs rnea_jvp");
+                    expect_near(d_grav_standalone[static_cast<std::size_t>(r) * 3 + c],
+                        d_grav[static_cast<std::size_t>(r) * 3 + c], 1e-14,
+                        "standalone rnea_gravity_jacobian");
+                }
+            }
+
+            // 4. Joint dynamics diagonals + standalone rnea_joint_dynamics_jacobian
+            std::vector<double> d_arm2(nv, -1.0), d_damp2(nv, -1.0), d_fric2(nv, -1.0);
+            rnea_joint_dynamics_jacobian(
+                model, v.data(), a.data(), d_arm2.data(), d_damp2.data(), d_fric2.data());
+            std::vector<double> ones(nv, 1.0);
+            {
+                ParameterTangents<double> pt;
+                pt.armature = ones.data();
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data());
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(d_arm[r], dtau_tmp[r], 1e-14, "d_tau_d_armature");
+                    expect_near(d_arm2[r], d_arm[r], 1e-15, "standalone armature");
+                }
+            }
+            {
+                ParameterTangents<double> pt;
+                pt.damping = ones.data();
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data());
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(d_damp[r], dtau_tmp[r], 1e-14, "d_tau_d_damping");
+                    expect_near(d_damp2[r], d_damp[r], 1e-15, "standalone damping");
+                }
+            }
+            {
+                ParameterTangents<double> pt;
+                pt.friction = ones.data();
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                    tau_tmp.data(), dtau_tmp.data());
+                for (int r = 0; r < nv; ++r) {
+                    expect_near(d_fric[r], dtau_tmp[r], 1e-14, "d_tau_d_friction");
+                    expect_near(d_fric2[r], d_fric[r], 1e-15, "standalone friction");
+                }
+            }
+
+            // Validation: requesting placements without DerivativeWorkspace throws.
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    joint_torque_regressor(model, ws, q.data(), v.data(), a.data(), outs, ext_ptr);
+                },
+                "placements without DerivativeWorkspace");
+        }
+
     } // namespace
 
     TestCases cases()
@@ -1232,6 +1402,17 @@ namespace articulus_test::parameter_derivatives
                     test_step_and_constrained_step_parameters(
                         make_mimic_floating_model<double>(true));
                 } },
+            { "dense_regressors_branching_tree",
+                [] { test_dense_regressors(models::branching_tree<double>(), false); } },
+            { "dense_regressors_floating_chain_ext",
+                [] {
+                    test_dense_regressors(
+                        models::hinge_ball_free_chain_with_frames<double>(), true);
+                } },
+            { "dense_regressors_mimic_fixed",
+                [] { test_dense_regressors(make_mimic_floating_model<double>(false), true); } },
+            { "dense_regressors_mimic_floating",
+                [] { test_dense_regressors(make_mimic_floating_model<double>(true), true); } },
             { "nominal_zero_and_validation",
                 [] { test_nominal_zero_armature_damping_and_validation(); } },
         };

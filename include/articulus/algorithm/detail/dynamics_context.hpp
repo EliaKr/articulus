@@ -1258,6 +1258,19 @@ namespace articulus::detail
             }
         }
 
+        ARTICULUS_HD T body_mass(int body) const { return model.inertia[body].mass; }
+
+        ARTICULUS_HD Vec3<T> body_first_moment(int body) const
+        {
+            const SpatialInertia<T>& I = model.inertia[body];
+            return I.center * I.mass;
+        }
+
+        ARTICULUS_HD SpatialTransform<T> body_xtree(int body) const
+        {
+            return model.xtree_of(body, 0);
+        }
+
         ARTICULUS_HD bool has_inertia_cotangents() const
         {
             return param_cotangents != nullptr && param_cotangents->has_inertia();
