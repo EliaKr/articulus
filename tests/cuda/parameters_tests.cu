@@ -270,6 +270,195 @@ namespace
         expect(batch.parameter_override_bytes() == 0, "a rejected upload holds no memory");
     }
 
+    template <class T>
+    void test_placements_every_algorithm(
+        const articulus::Model<T>& model, bool also_vary_inertias = false)
+    {
+        namespace cuda = articulus::cuda;
+        const int batch_size = 7;
+        const PlacementParameters<T> parameters
+            = make_placement_parameters(model, batch_size, also_vary_inertias);
+        const Inputs<T> in(model, batch_size);
+        cuda::DeviceModel<T> device_model(model);
+        cuda::Batch<T> batch(device_model, batch_size);
+        expect(batch.parameter_override_bytes() == 0, "no placement bytes before upload");
+        batch.upload_placements(parameters.placements);
+        if (also_vary_inertias) {
+            batch.upload_inertias(parameters.inertias);
+            batch.upload_gravity(parameters.gravity);
+        }
+        expect(batch.parameter_override_bytes() > 0, "placement bytes allocated");
+        expect_results_near(
+            batch_results(device_model, batch, in), scalar_results(parameters.models, in));
+
+        // Check FK body poses and body Jacobian.
+        wait();
+        batch.upload_state(in.state);
+        cuda::forward_kinematics(device_model, batch);
+        wait();
+        std::vector<articulus::SE3<T>> poses(
+            static_cast<std::size_t>(batch_size) * model.num_bodies());
+        batch.download_body_poses(poses);
+        const int target_body = model.num_bodies() - 1;
+        cuda::body_jacobian(device_model, batch, target_body);
+        wait();
+        std::vector<T> J_batch(static_cast<std::size_t>(batch_size) * 6 * model.nv());
+        batch.download_jacobian(J_batch);
+        const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            const articulus::Model<T>& rm = parameters.models[static_cast<std::size_t>(robot)];
+            articulus::Workspace<T> sw(rm);
+            const T* q_r = in.state.q.data() + static_cast<std::size_t>(robot) * model.nq();
+            articulus::forward_kinematics(rm, sw, q_r);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const articulus::SE3<T>& got
+                    = poses[static_cast<std::size_t>(robot) * model.num_bodies() + body];
+                const articulus::SE3<T>& ref = sw.pose[static_cast<std::size_t>(body)];
+                expect_vec_near(got.translation, ref.translation, tol, "cuda placement fk trans");
+                for (int entry = 0; entry < 9; ++entry) {
+                    expect_near(got.rotation.matrix().v[entry], ref.rotation.matrix().v[entry], tol,
+                        "cuda placement fk rot");
+                }
+            }
+            std::vector<T> J_ref(static_cast<std::size_t>(6) * model.nv());
+            articulus::body_jacobian(rm, sw, q_r, target_body, J_ref.data());
+            for (int entry = 0; entry < 6 * model.nv(); ++entry) {
+                expect_near(J_batch[static_cast<std::size_t>(robot) * 6 * model.nv() + entry],
+                    J_ref[static_cast<std::size_t>(entry)], tol, "cuda placement body jacobian");
+            }
+        }
+    }
+
+    template <class T> void test_placements_device_and_partial()
+    {
+        namespace cuda = articulus::cuda;
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int batch_size = 7;
+        const int bodies = model.num_bodies();
+        const PlacementParameters<T> parameters
+            = make_placement_parameters(model, batch_size, true);
+        const Inputs<T> in(model, batch_size);
+        cuda::DeviceModel<T> device_model(model);
+
+        // Upload order invariance: inertias then placements.
+        {
+            cuda::Batch<T> batch(device_model, batch_size);
+            batch.upload_inertias(parameters.inertias);
+            batch.upload_placements(parameters.placements);
+            batch.upload_gravity(parameters.gravity);
+            expect_results_near(
+                batch_results(device_model, batch, in), scalar_results(parameters.models, in));
+        }
+
+        // Device upload_placements_device + upload_translations_device parity with host uploads.
+        {
+            cuda::Batch<T> host_b(device_model, batch_size);
+            cuda::Batch<T> dev_b(device_model, batch_size);
+            const std::vector<int> robots { 0, 3, 6 };
+            std::vector<articulus::SE3<T>> some_poses;
+            std::vector<T> pose_rows;
+            std::vector<articulus::Model<T>> expected(static_cast<std::size_t>(batch_size), model);
+            for (const int robot : robots) {
+                std::vector<articulus::SE3<T>> own(static_cast<std::size_t>(bodies));
+                for (int body = 0; body < bodies; ++body) {
+                    const articulus::SE3<T>& p
+                        = parameters.placements[static_cast<std::size_t>(robot) * bodies + body];
+                    own[static_cast<std::size_t>(body)] = p;
+                    some_poses.push_back(p);
+                    const articulus::Quaternion<T> q = p.rotation.quaternion();
+                    pose_rows.push_back(q.w);
+                    pose_rows.push_back(q.x);
+                    pose_rows.push_back(q.y);
+                    pose_rows.push_back(q.z);
+                    pose_rows.push_back(p.translation.x);
+                    pose_rows.push_back(p.translation.y);
+                    pose_rows.push_back(p.translation.z);
+                }
+                expected[static_cast<std::size_t>(robot)] = model.with_placements(own);
+            }
+            host_b.upload_placements(robots, some_poses);
+            auto d_poses = cuda::detail::allocate_buffer<T>(pose_rows.size());
+            auto d_robots = cuda::detail::allocate_buffer<int>(robots.size());
+            cuda::detail::copy_to_device(d_poses, pose_rows.data(), pose_rows.size());
+            cuda::detail::copy_to_device(d_robots, robots.data(), robots.size());
+            dev_b.upload_placements_device(
+                d_poses.get(), d_robots.get(), static_cast<int>(robots.size()));
+            wait();
+            expect_results_near(
+                batch_results(device_model, host_b, in), scalar_results(expected, in));
+            expect_results_near(
+                batch_results(device_model, dev_b, in), scalar_results(expected, in));
+
+            // Translation-only update on robot 3 preserving its custom rotations.
+            std::vector<articulus::Vec3<T>> shifted(static_cast<std::size_t>(bodies));
+            std::vector<T> trans_rows;
+            std::vector<articulus::SE3<T>> updated_pose = expected[3].placements();
+            for (int body = 0; body < bodies; ++body) {
+                shifted[static_cast<std::size_t>(body)]
+                    = updated_pose[static_cast<std::size_t>(body)].translation
+                    + articulus::Vec3<T> { T(0.05) * T(body), T(-0.02), T(0.03) };
+                updated_pose[static_cast<std::size_t>(body)].translation
+                    = shifted[static_cast<std::size_t>(body)];
+                trans_rows.push_back(shifted[static_cast<std::size_t>(body)].x);
+                trans_rows.push_back(shifted[static_cast<std::size_t>(body)].y);
+                trans_rows.push_back(shifted[static_cast<std::size_t>(body)].z);
+            }
+            host_b.upload_translations({ 3 }, shifted);
+            auto d_trans = cuda::detail::allocate_buffer<T>(trans_rows.size());
+            const int single_robot = 3;
+            auto d_single = cuda::detail::allocate_buffer<int>(1);
+            cuda::detail::copy_to_device(d_trans, trans_rows.data(), trans_rows.size());
+            cuda::detail::copy_to_device(d_single, &single_robot, 1);
+            dev_b.upload_translations_device(d_trans.get(), d_single.get(), 1);
+            wait();
+            expected[3] = model.with_placements(updated_pose);
+            expect_results_near(
+                batch_results(device_model, host_b, in), scalar_results(expected, in));
+            expect_results_near(
+                batch_results(device_model, dev_b, in), scalar_results(expected, in));
+
+            host_b.clear_parameter_overrides();
+            expect(host_b.parameter_override_bytes() == 0, "clearing placements frees bytes");
+            const std::vector<articulus::Model<T>> nominal(
+                static_cast<std::size_t>(batch_size), model);
+            expect_results_near(
+                batch_results(device_model, host_b, in), scalar_results(nominal, in));
+        }
+    }
+
+    template <class T> void test_placements_invalid()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> batch(device_model, 3);
+        const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_placements(std::vector<articulus::SE3<T>>(1)); },
+            "wrong placement count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_translations(std::vector<articulus::Vec3<T>>(1)); },
+            "wrong translation count");
+        std::vector<articulus::SE3<T>> placements(bodies * 3);
+        for (int r = 0; r < 3; ++r) {
+            for (std::size_t b = 0; b < bodies; ++b) {
+                placements[static_cast<std::size_t>(r) * bodies + b]
+                    = model.placement(static_cast<int>(b));
+            }
+        }
+        placements[1].rotation = articulus::SO3<T>(articulus::Mat3<T>::identity() * T(2));
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_placements(placements); }, "non-orthonormal placement");
+        placements[1] = model.placement(1);
+        placements[1].translation.x = std::numeric_limits<T>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_placements(placements); }, "non-finite placement");
+        std::vector<articulus::Vec3<T>> translations(bodies * 3);
+        translations[1].z = std::numeric_limits<T>::infinity();
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_translations(translations); }, "non-finite translation");
+        expect(batch.parameter_override_bytes() == 0, "a rejected upload holds no memory");
+    }
+
 } // namespace
 
 articulus_test::TestCases cuda_parameters_cases()
@@ -313,5 +502,31 @@ articulus_test::TestCases cuda_parameters_cases()
                 test_partial_joint_dynamics<double>(cuda_mimic::make_mimic_model<double>(false));
             } },
         { "joint_dynamics_invalid<double>", [] { test_invalid_joint_dynamics<double>(); } },
+        { "placements_every_algorithm<float>",
+            [] { test_placements_every_algorithm<float>(models::branching_tree<float>()); } },
+        { "placements_every_algorithm<double>",
+            [] {
+                test_placements_every_algorithm<double>(models::branching_tree<double>(), true);
+            } },
+        { "placements_every_algorithm_mimic<float>",
+            [] {
+                test_placements_every_algorithm<float>(
+                    cuda_mimic::make_mimic_model<float>(false), true);
+            } },
+        { "placements_every_algorithm_mimic<double>",
+            [] {
+                test_placements_every_algorithm<double>(
+                    cuda_mimic::make_mimic_model<double>(false), true);
+            } },
+        { "placements_every_algorithm_mimic_floating<double>",
+            [] {
+                test_placements_every_algorithm<double>(
+                    cuda_mimic::make_mimic_model<double>(true), true);
+            } },
+        { "placements_device_and_partial<float>",
+            [] { test_placements_device_and_partial<float>(); } },
+        { "placements_device_and_partial<double>",
+            [] { test_placements_device_and_partial<double>(); } },
+        { "placements_invalid<double>", [] { test_placements_invalid<double>(); } },
     };
 }

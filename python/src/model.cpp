@@ -339,6 +339,80 @@ namespace articulus_py
                 },
                 "inertias"_a,
                 "A copy of this model with every body's inertia replaced (one per body).")
+            .def(
+                "with_placement",
+                [](const Handle& self, int body, const In2<T>& placement) {
+                    return new Handle(
+                        self.model.with_placement(body, to_se3(placement, "placement")));
+                },
+                "body"_a, "placement"_a,
+                "A copy of this model with one body's 4x4 fixed placement replaced.")
+            .def(
+                "with_placement",
+                [](const Handle& self, int body, const In1<T>& placement) {
+                    require(placement.shape(0) == 7,
+                        "placement must be a 4x4 matrix or length-7 [qw,qx,qy,qz,tx,ty,tz]");
+                    return new Handle(
+                        self.model.with_placement(body, se3_from_quat_trans(placement.data())));
+                },
+                "body"_a, "placement"_a,
+                "A copy of this model with one body's [qw,qx,qy,qz,tx,ty,tz] placement replaced.")
+            .def(
+                "with_placements",
+                [](const Handle& self, const In3<T>& placements) {
+                    const std::size_t bodies = static_cast<std::size_t>(self.model.num_bodies());
+                    require(placements.shape(0) == bodies && placements.shape(2) == 4
+                            && (placements.shape(1) == 4 || placements.shape(1) == 3),
+                        "placements must have shape (num_bodies, 4, 4) or (num_bodies, 7)");
+                    const std::size_t stride = placements.shape(1) * 4;
+                    std::vector<articulus::SE3<T>> poses(bodies);
+                    for (std::size_t b = 0; b < bodies; ++b) {
+                        const T* m = placements.data() + b * stride;
+                        poses[b] = { articulus::SO3<T>(articulus::Mat3<T> {
+                                         m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10] }),
+                            { m[3], m[7], m[11] } };
+                    }
+                    return new Handle(self.model.with_placements(poses));
+                },
+                "placements"_a,
+                "A copy of this model with every body's 4x4 fixed placement replaced.")
+            .def(
+                "with_placements",
+                [](const Handle& self, const In2<T>& placements) {
+                    const std::size_t bodies = static_cast<std::size_t>(self.model.num_bodies());
+                    require(placements.shape(0) == bodies && placements.shape(1) == 7,
+                        "placements must have shape (num_bodies, 7) or (num_bodies, 4, 4)");
+                    std::vector<articulus::SE3<T>> poses(bodies);
+                    for (std::size_t b = 0; b < bodies; ++b) {
+                        poses[b] = se3_from_quat_trans(placements.data() + b * 7);
+                    }
+                    return new Handle(self.model.with_placements(poses));
+                },
+                "placements"_a,
+                "A copy of this model with every body's [qw,qx,qy,qz,tx,ty,tz] placement replaced.")
+            .def(
+                "placement",
+                [](const Handle& self, int body) {
+                    const articulus::SE3<T> pose = self.model.placement(body);
+                    Owned<T> buffer(16);
+                    write_se3(pose, buffer.data());
+                    return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<2>>(
+                        buffer.data(), { 4, 4 }, buffer.owner, { 4, 1 }));
+                },
+                "body"_a, "Fixed 4x4 child-to-parent placement of one body at zero joint position.")
+            .def_prop_ro(
+                "placements",
+                [](const Handle& self) {
+                    const std::size_t bodies = static_cast<std::size_t>(self.model.num_bodies());
+                    Owned<T> buffer(bodies * 16);
+                    for (std::size_t b = 0; b < bodies; ++b) {
+                        write_se3(
+                            self.model.placement(static_cast<int>(b)), buffer.data() + b * 16);
+                    }
+                    return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(
+                        buffer.data(), { bodies, 4, 4 }, buffer.owner, { 16, 4, 1 }));
+                },
+                "Fixed 4x4 child-to-parent placements of every body at zero joint position.")
             .def_prop_ro("nq", [](const Handle& self) { return self.model.nq(); })
             .def_prop_ro("nv", [](const Handle& self) { return self.model.nv(); })
             .def_prop_ro("num_bodies", [](const Handle& self) { return self.model.num_bodies(); })

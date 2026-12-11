@@ -379,7 +379,12 @@ namespace articulus::cuda
             const auto off = static_cast<std::size_t>(offset);
             if (view.inertia_stride != 0) {
                 view.compact_inertia += off * view.inertia_stride;
-                view.joint_inertia_tolerance += off * view.inertia_stride;
+            }
+            if (view.xtree_stride != 0) {
+                view.Xtree += off * view.xtree_stride;
+            }
+            if (view.tolerance_stride != 0) {
+                view.joint_inertia_tolerance += off * view.tolerance_stride;
             }
             if (view.robot_gravity != nullptr) {
                 view.robot_gravity += off;

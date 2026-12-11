@@ -97,7 +97,7 @@ if TYPE_CHECKING:
 __all__ = [
     "SE3", "log6", "SO3", "log3", "SE2", "se2_log",
     "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
-    "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
+    "make_workspace", "upload_inertias", "upload_placements", "upload_gravity", "upload_armature", "upload_damping",
     "upload_friction", "clear_parameter_overrides", "clear_traced_objects_cache",
     "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
     "frame_kinematics", "frame_jacobian", "body_jacobian", "center_of_mass", "center_of_mass_jacobian",
@@ -4119,6 +4119,26 @@ def upload_inertias(workspace: Any, mass: Any, com: Any, inertia_com: Any, *, ro
     uploaded. A CPU workspace takes host values. Run `backward` first for any graph that used
     this workspace."""
     _upload(workspace, "upload_inertias", (mass, com, inertia_com), robots)
+
+
+def upload_placements(workspace: Any, placements: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own fixed body placements (`Xtree`),
+    batch first: `placements` is an `SE3` of shape `(batch, num_bodies)`, a `(batch, num_bodies, 7)`
+    tensor/array in `[qw, qx, qy, qz, tx, ty, tz]` order, or a `(batch, num_bodies, 3)`
+    translation-only tensor/array (keeping current placement rotations). `robots`, devices, and
+    `backward`: see `upload_inertias`."""
+    if isinstance(placements, SE3):
+        placements = placements.value
+    shape = getattr(placements, "shape", None)
+    if shape is None:
+        placements = np.asarray(placements)
+        shape = placements.shape
+    if len(shape) != 3 or shape[2] not in (3, 7):
+        raise ValueError(
+            "upload_placements: placements must be SE3 or have shape "
+            f"(batch, num_bodies, 7) or (batch, num_bodies, 3); got {tuple(shape)}")
+    name = "upload_translations" if shape[2] == 3 else "upload_placements"
+    _upload(workspace, name, (placements,), robots)
 
 
 def upload_gravity(workspace: Any, gravity: Any, *, robots: Any = None):
@@ -8184,6 +8204,7 @@ def _with_out(function):
 
 
 _WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias",
+                "upload_placements",
                 "upload_gravity", "upload_armature", "upload_damping", "upload_friction",
                 "cuda_graph", "CudaGraph"}
 for _name in __all__:
@@ -8193,7 +8214,7 @@ for _name in __all__:
 
 # Every public op takes its arguments on one device (see _one_device).
 for _name in [name for name in __all__ if name not in {
-        "SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias", "upload_gravity",
+        "SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias", "upload_placements", "upload_gravity",
         "upload_armature", "upload_damping", "upload_friction", "cuda_graph", "CudaGraph"}]:
     globals()[_name] = _one_device(globals()[_name])
 for _class in (SE3, SO3, SE2):

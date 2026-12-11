@@ -735,3 +735,163 @@ def test_torch_clear_parameter_overrides(device):
 
     with pytest.raises(TypeError, match="make_workspace"):
         at.clear_parameter_overrides(object())
+
+
+def _placement_arrays(model, count, seed=0):
+    """Per-robot (count, num_bodies, 7) [qw,qx,qy,qz,tx,ty,tz] placements derived from model."""
+    rng = np.random.default_rng(seed)
+    nb = model.num_bodies
+    base = model.placements  # (nb, 4, 4)
+    poses7 = np.zeros((count, nb, 7), dtype=np.float64)
+    poses44 = np.zeros((count, nb, 4, 4), dtype=np.float64)
+    for r in range(count):
+        for b in range(nb):
+            if b == 0:
+                T = base[b]
+            else:
+                w_vec = rng.uniform(-0.08, 0.08, size=3)
+                t_vec = rng.uniform(-0.08, 0.08, size=3)
+                theta = np.linalg.norm(w_vec)
+                K = np.array([
+                    [0.0, -w_vec[2], w_vec[1]],
+                    [w_vec[2], 0.0, -w_vec[0]],
+                    [-w_vec[1], w_vec[0], 0.0],
+                ])
+                if theta > 1e-12:
+                    R_d = np.eye(3) + (np.sin(theta) / theta) * K + ((1.0 - np.cos(theta)) / (theta * theta)) * (K @ K)
+                else:
+                    R_d = np.eye(3) + K
+                D = np.eye(4)
+                D[:3, :3] = R_d
+                D[:3, 3] = t_vec
+                T = base[b] @ D
+            poses44[r, b] = T
+            # Convert T to [qw,qx,qy,qz,tx,ty,tz] using arti.se3_log? Easier: extract quat from R.
+            R = T[:3, :3]
+            tr = R[0, 0] + R[1, 1] + R[2, 2]
+            if tr > 0:
+                s = 2.0 * np.sqrt(tr + 1.0)
+                q = np.array([0.25 * s, (R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s])
+            elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+                s = 2.0 * np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2])
+                q = np.array([(R[2, 1] - R[1, 2]) / s, 0.25 * s, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s])
+            elif R[1, 1] > R[2, 2]:
+                s = 2.0 * np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2])
+                q = np.array([(R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s, 0.25 * s, (R[1, 2] + R[2, 1]) / s])
+            else:
+                s = 2.0 * np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1])
+                q = np.array([(R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, 0.25 * s])
+            q /= np.linalg.norm(q)
+            poses7[r, b, :4] = q
+            poses7[r, b, 4:] = T[:3, 3]
+    return poses7, poses44
+
+
+def test_model_with_placements():
+    model = make_tree(2, True, False)
+    poses7, poses44 = _placement_arrays(model, 2, seed=42)
+    m44 = model.with_placements(poses44[0])
+    m7 = model.with_placements(poses7[0])
+    np.testing.assert_allclose(m44.placements, poses44[0], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(m7.placements, poses44[0], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(m44.placement(1), poses44[0, 1], rtol=1e-12, atol=1e-12)
+    m_one = model.with_placement(1, poses7[0, 1])
+    np.testing.assert_allclose(m_one.placement(1), poses44[0, 1], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(m_one.placement(2), model.placement(2), rtol=1e-12, atol=1e-12)
+    with pytest.raises(ValueError, match="unit length"):
+        model.with_placement(1, np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+    with pytest.raises(IndexError):
+        model.placement(model.num_bodies)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_per_robot_placements_every_backend(make, dynamics, seed, floating, mimic):
+    count = 5
+    model = make_tree(seed, floating, mimic)
+    workspace = make(model, count)
+    q, v, a = states(model, count, seed)
+    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (count, model.nv))
+    poses7, poses44 = _placement_arrays(model, count, seed)
+    version = workspace.parameter_version
+    workspace.upload_placements(poses7)
+    assert workspace.parameter_override_bytes > 0
+    assert workspace.parameter_version != version
+
+    models = [model.with_placements(poses44[i]) for i in range(count)]
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+    # Partial translation-only upload keeps custom rotations intact.
+    robots = [0, count - 1]
+    shifted = poses7[robots, :, 4:] + 0.04
+    workspace.upload_placements(shifted, robots=robots)
+    for idx, r in enumerate(robots):
+        p = poses44[r].copy()
+        p[:, :3, 3] = shifted[idx]
+        models[r] = model.with_placements(p)
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+    workspace.clear_parameter_overrides()
+    assert workspace.parameter_override_bytes == 0
+    nominal = [model] * count
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(nominal, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@needs_cuda
+@pytest.mark.parametrize("partial", [False, True])
+def test_cuda_device_placements_match_host(partial):
+    import torch
+    count = 5
+    model = make_tree(2, True, True)
+    poses7, _ = _placement_arrays(model, count, seed=17)
+    robots = [3, 0, 4] if partial else list(range(count))
+    host, device = cuda_batch(model, count), cuda_batch(model, count)
+    given = dict(robots=robots) if partial else {}
+    indices = dict(robots=torch.tensor(robots, dtype=torch.int32, device="cuda")) if partial else {}
+
+    host.upload_placements(np.ascontiguousarray(poses7[robots]), **given)
+    dev_poses = torch.tensor(poses7[robots].reshape(len(robots), -1), device="cuda")
+    device.upload_placements_cuda(dev_poses, **indices)
+    shifted = np.ascontiguousarray(poses7[robots, :, 4:] + 0.03)
+    host.upload_translations(shifted, **given)
+    dev_trans = torch.tensor(shifted.reshape(len(robots), -1), device="cuda")
+    device.upload_translations_cuda(dev_trans, **indices)
+    torch.cuda.synchronize()
+
+    q, v, a = states(model, count, 17)
+    for got, want in zip(cuda_dynamics(device, q, v, a, a), cuda_dynamics(host, q, v, a, a)):
+        np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)
+    assert device.parameter_version == host.parameter_version
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_upload_placements(device):
+    count = 4
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    q, v, tau = tensors(model, count, device, seed=19)
+    poses7, poses44 = _placement_arrays(model, count, seed=19)
+    poses_t = torch.tensor(poses7, dtype=torch.float64, device=device)
+
+    # Full SE3 upload
+    at.upload_placements(workspace, at.SE3.from_value(poses_t))
+    out = at.aba(model, q, v, tau, workspace=workspace)
+    expected = np.stack([
+        arti.aba(model.with_placements(poses44[i]),
+                 q[i].detach().cpu().numpy(), v[i].detach().cpu().numpy(),
+                 tau[i].detach().cpu().numpy())
+        for i in range(count)
+    ])
+    np.testing.assert_allclose(out.detach().cpu().numpy(), expected, rtol=1e-9, atol=1e-9)
+
+    # Translation-only upload preserves rotations and bumps parameter_version
+    ver = workspace.parameter_version
+    trans_t = poses_t[:, :, 4:] + 0.02
+    at.upload_placements(workspace, trans_t)
+    assert workspace.parameter_version != ver
+    # Mutating placements between forward and backward must raise
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        out.sum().backward()

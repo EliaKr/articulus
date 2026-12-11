@@ -622,6 +622,58 @@ namespace articulus_py
                     "robots keep "
                     "their values. The model does not change.")
                 .def(
+                    "upload_placements",
+                    [](B& b, const In3<T>& placements,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        if (placements.shape(2) == 3) {
+                            const std::vector<articulus::Vec3<T>> offsets
+                                = translations_from_array(placements, b.bodies(), count);
+                            run_native(b.mutex, release_gil, [&] {
+                                if (robots) {
+                                    b.workspace.upload_translations(*robots, offsets);
+                                } else {
+                                    b.workspace.upload_translations(offsets);
+                                }
+                                ++b.parameter_version;
+                            });
+                            return;
+                        }
+                        const std::vector<articulus::SE3<T>> poses
+                            = placements_from_array(placements, b.bodies(), count);
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_placements(*robots, poses);
+                            } else {
+                                b.workspace.upload_placements(poses);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "placements"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own body placements: (batch, num_bodies, 7) in "
+                    "[qw, qx, qy, qz, tx, ty, tz] order, or (batch, num_bodies, 3) for "
+                    "translations only (keeping current rotations).")
+                .def(
+                    "upload_translations",
+                    [](B& b, const In3<T>& translations,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        const std::vector<articulus::Vec3<T>> offsets
+                            = translations_from_array(translations, b.bodies(), count);
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_translations(*robots, offsets);
+                            } else {
+                                b.workspace.upload_translations(offsets);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "translations"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own body placement translations: (batch, num_bodies, 3), "
+                    "keeping current placement rotations unchanged.")
+                .def(
                     "upload_gravity",
                     [](B& b, const In2<T>& gravity, const std::optional<std::vector<int>>& robots,
                         bool release_gil) {

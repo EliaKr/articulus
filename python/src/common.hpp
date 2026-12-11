@@ -271,6 +271,50 @@ namespace articulus_py
         return inertias;
     }
 
+    template <class T> articulus::SE3<T> se3_from_quat_trans(const T* p)
+    {
+        for (int k = 0; k < 7; ++k) {
+            require(std::isfinite(p[k]), "body placement must be finite");
+        }
+        const articulus::Quaternion<T> q { p[0], p[1], p[2], p[3] };
+        const T tol = T(64) * articulus::math::constants<T>::sqrt_epsilon;
+        require(std::abs(q.squared_norm() - T(1)) <= tol,
+            "body placement quaternion must be unit length");
+        return { articulus::SO3<T>(q.normalized().unit_matrix()), { p[4], p[5], p[6] } };
+    }
+
+    // A (batch, num_bodies, 7) array of [qw, qx, qy, qz, tx, ty, tz] poses as the uploads take
+    // them.
+    template <class T>
+    std::vector<articulus::SE3<T>> placements_from_array(
+        const In3<T>& placements, std::size_t bodies, std::size_t batch)
+    {
+        require(placements.shape(0) == batch && placements.shape(1) == bodies
+                && placements.shape(2) == 7,
+            "placements must have shape (batch, num_bodies, 7)");
+        std::vector<articulus::SE3<T>> result(bodies * batch);
+        for (std::size_t index = 0; index < bodies * batch; ++index) {
+            result[index] = se3_from_quat_trans(placements.data() + index * 7);
+        }
+        return result;
+    }
+
+    // A (batch, num_bodies, 3) array of link translation vectors as upload_translations takes them.
+    template <class T>
+    std::vector<articulus::Vec3<T>> translations_from_array(
+        const In3<T>& translations, std::size_t bodies, std::size_t batch)
+    {
+        require(translations.shape(0) == batch && translations.shape(1) == bodies
+                && translations.shape(2) == 3,
+            "translations must have shape (batch, num_bodies, 3)");
+        std::vector<articulus::Vec3<T>> result(bodies * batch);
+        for (std::size_t index = 0; index < bodies * batch; ++index) {
+            const T* t = translations.data() + index * 3;
+            result[index] = { t[0], t[1], t[2] };
+        }
+        return result;
+    }
+
     // A (batch, nv) array of joint values as the uploads take them.
     template <class T>
     std::vector<T> joint_values_from_array(
@@ -769,8 +813,10 @@ namespace articulus_py
 
         template <class T>
         explicit PyConstraintResult(const articulus::ConstraintResult<T>& result) :
-            iterations(result.iterations), residual(static_cast<double>(result.residual)),
-            converged(result.converged), compatible(result.compatible)
+            iterations(result.iterations),
+            residual(static_cast<double>(result.residual)),
+            converged(result.converged),
+            compatible(result.compatible)
         { }
     };
 

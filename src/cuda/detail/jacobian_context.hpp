@@ -40,7 +40,8 @@ namespace articulus::cuda::detail
                             * q[static_cast<std::size_t>(environment) * model.nq
                                 + model.q_index[model.mimic_source[body]]]
                         + model.mimic_offset[body];
-                    return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
+                    return model.joint_models[body].compose_transform(
+                        model.xtree_of(body, environment), joint_q);
                 }
             }
             if (qi >= 0) {
@@ -49,7 +50,8 @@ namespace articulus::cuda::detail
                         = q[static_cast<std::size_t>(environment) * model.nq + qi + coordinate];
                 }
             }
-            return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
+            return model.joint_models[body].compose_transform(
+                model.xtree_of(body, environment), joint_q);
         }
 
         __device__ SpatialTransform<T>& xup(int body)

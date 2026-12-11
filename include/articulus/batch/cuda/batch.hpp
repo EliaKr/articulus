@@ -289,18 +289,63 @@ namespace articulus::cuda
         // ABA floors per body and robot, from batch-first mass, com and inertia_com
         // rows (src/cuda/batch.cu).
         template <class T>
-        void upload_inertia_rows(T* inertias, T* tolerances, const T* mass, const T* com,
-            const T* inertia_com, const int* robots, int count, int batch_size, int bodies,
-            const T* geometry, cudaStream_t stream);
+        void upload_inertia_rows(T* inertias, T* tolerances, const SpatialTransform<T>* xtrees,
+            std::size_t xtree_stride, const T* mass, const T* com, const T* inertia_com,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream);
+
+        // The device-side placement upload: per-robot SpatialTransform<T> from batch-first
+        // (count, bodies * 7) [qw, qx, qy, qz, tx, ty, tz] rows, plus ABA floors.
+        template <class T>
+        void upload_placement_rows(SpatialTransform<T>* xtrees, T* tolerances,
+            const CompactInertia<T>* inertias, std::size_t inertia_stride, const T* poses,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream);
+
+        // The device-side translation upload: overwrites Xtree.r from batch-first
+        // (count, bodies * 3) rows while keeping Xtree.E unchanged, plus ABA floors.
+        template <class T>
+        void upload_translation_rows(SpatialTransform<T>* xtrees, T* tolerances,
+            const CompactInertia<T>* inertias, std::size_t inertia_stride, const T* translations,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream);
+
+        // Recompute ABA floors for `count` robots from their current device inertias and
+        // placements (robots == nullptr updates all `count` robots [0, count)).
+        template <class T>
+        void recompute_tolerance_rows(T* tolerances, const CompactInertia<T>* inertias,
+            std::size_t inertia_stride, const SpatialTransform<T>* xtrees, std::size_t xtree_stride,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream);
 
         extern template void scatter_robot_rows<float>(
             float*, const float*, const int*, int, int, int, cudaStream_t);
         extern template void scatter_robot_rows<double>(
             double*, const double*, const int*, int, int, int, cudaStream_t);
-        extern template void upload_inertia_rows<float>(float*, float*, const float*, const float*,
-            const float*, const int*, int, int, int, const float*, cudaStream_t);
-        extern template void upload_inertia_rows<double>(double*, double*, const double*,
-            const double*, const double*, const int*, int, int, int, const double*, cudaStream_t);
+        extern template void upload_inertia_rows<float>(float*, float*,
+            const SpatialTransform<float>*, std::size_t, const float*, const float*, const float*,
+            const int*, int, int, int, const float*, cudaStream_t);
+        extern template void upload_inertia_rows<double>(double*, double*,
+            const SpatialTransform<double>*, std::size_t, const double*, const double*,
+            const double*, const int*, int, int, int, const double*, cudaStream_t);
+        extern template void upload_placement_rows<float>(SpatialTransform<float>*, float*,
+            const CompactInertia<float>*, std::size_t, const float*, const int*, int, int, int,
+            const float*, cudaStream_t);
+        extern template void upload_placement_rows<double>(SpatialTransform<double>*, double*,
+            const CompactInertia<double>*, std::size_t, const double*, const int*, int, int, int,
+            const double*, cudaStream_t);
+        extern template void upload_translation_rows<float>(SpatialTransform<float>*, float*,
+            const CompactInertia<float>*, std::size_t, const float*, const int*, int, int, int,
+            const float*, cudaStream_t);
+        extern template void upload_translation_rows<double>(SpatialTransform<double>*, double*,
+            const CompactInertia<double>*, std::size_t, const double*, const int*, int, int, int,
+            const double*, cudaStream_t);
+        extern template void recompute_tolerance_rows<float>(float*, const CompactInertia<float>*,
+            std::size_t, const SpatialTransform<float>*, std::size_t, const int*, int, int, int,
+            const float*, cudaStream_t);
+        extern template void recompute_tolerance_rows<double>(double*,
+            const CompactInertia<double>*, std::size_t, const SpatialTransform<double>*,
+            std::size_t, const int*, int, int, int, const double*, cudaStream_t);
 
         // Checked once, when a Batch is constructed, and always on: a negative
         // or oversized block size would produce an invalid grid and a failed
@@ -668,6 +713,50 @@ namespace articulus::cuda
 
         // clang-format off
         /**
+         * @brief Give every robot its own fixed body placements (`Xtree`), without changing the
+         * model.
+         * @param placements Child-to-parent poses at zero joint position,
+         * `placements[robot * num_bodies + body]`.
+         * @throws std::invalid_argument When the size is wrong, a placement is not finite, or a
+         * rotation is not proper.
+         */
+        // clang-format on
+        void upload_placements(const std::vector<SE3<T>>& placements);
+
+        // clang-format off
+        /**
+         * @brief `upload_placements` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param placements `placements[i * num_bodies + body]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_placements(
+            const std::vector<int>& robots, const std::vector<SE3<T>>& placements);
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own fixed body placement translations (`Xtree.r`), keeping
+         * the current placement rotations unchanged.
+         * @param translations `translations[robot * num_bodies + body]`.
+         * @throws std::invalid_argument When the size is wrong or a vector is not finite.
+         */
+        // clang-format on
+        void upload_translations(const std::vector<Vec3<T>>& translations);
+
+        // clang-format off
+        /**
+         * @brief `upload_translations` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param translations `translations[i * num_bodies + body]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_translations(
+            const std::vector<int>& robots, const std::vector<Vec3<T>>& translations);
+
+        // clang-format off
+        /**
          * @brief Give every robot its own gravity, without changing the model.
          * @param gravity One vector per robot.
          * @throws std::invalid_argument When the size is wrong or a vector is not finite.
@@ -785,8 +874,46 @@ namespace articulus::cuda
             }
             static_assert(sizeof(CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
             detail::upload_inertia_rows(reinterpret_cast<T*>(robot_inertia_.get()),
-                robot_joint_inertia_tolerance_.get(), mass, com, inertia_com, robots, count,
-                batch_size_, model_.njoints, tolerance_geometry_.get(), stream);
+                robot_joint_inertia_tolerance_.get(), model_.Xtree, model_.xtree_stride, mass, com,
+                inertia_com, robots, count, batch_size_, model_.njoints, tolerance_geometry_.get(),
+                stream);
+            invalidate_computed_state();
+        }
+
+        /**
+         * @brief `upload_placements` from device memory, `poses[(i * num_bodies + body) * 7 + k]`
+         * in `(qw, qx, qy, qz, tx, ty, tz)` order; see `upload_inertias_device`.
+         */
+        void upload_placements_device(
+            const T* poses, const int* robots, int count, cudaStream_t stream = { })
+        {
+            check_device_rows(robots, count);
+            ensure_placement_overrides();
+            if (count == 0) {
+                return;
+            }
+            detail::upload_placement_rows(robot_Xtree_.get(), robot_joint_inertia_tolerance_.get(),
+                model_.compact_inertia, model_.inertia_stride, poses, robots, count, batch_size_,
+                model_.njoints, tolerance_geometry_.get(), stream);
+            invalidate_computed_state();
+        }
+
+        /**
+         * @brief `upload_translations` from device memory,
+         * `translations[(i * num_bodies + body) * 3 + axis]`; see `upload_inertias_device`.
+         */
+        void upload_translations_device(
+            const T* translations, const int* robots, int count, cudaStream_t stream = { })
+        {
+            check_device_rows(robots, count);
+            ensure_placement_overrides();
+            if (count == 0) {
+                return;
+            }
+            detail::upload_translation_rows(robot_Xtree_.get(),
+                robot_joint_inertia_tolerance_.get(), model_.compact_inertia, model_.inertia_stride,
+                translations, robots, count, batch_size_, model_.njoints, tolerance_geometry_.get(),
+                stream);
             invalidate_computed_state();
         }
 
@@ -1581,6 +1708,7 @@ namespace articulus::cuda
         detail::DeviceBuffer<SpatialInertia<T>> crba_composite_inertia_;
         detail::DeviceBuffer<T> external_forces_;
         detail::DeviceBuffer<CompactInertia<T>> robot_inertia_;
+        detail::DeviceBuffer<SpatialTransform<T>> robot_Xtree_;
         detail::DeviceBuffer<T> robot_joint_inertia_tolerance_;
         // Model::joint_inertia_tolerance_geometry, for the device-side inertia
         // uploads.
@@ -1871,7 +1999,9 @@ namespace articulus::cuda
         T* staging_device();
 
         // First per-robot upload: every robot starts from the model's values.
+        void ensure_tolerance_overrides();
         void ensure_inertia_overrides();
+        void ensure_placement_overrides();
 
         std::size_t joint_value_arrays() const;
 

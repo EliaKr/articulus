@@ -100,7 +100,7 @@ namespace articulus::cuda
             = mimic ? compute_joint_jacobians_mimic_kernel<T> : compute_joint_jacobians_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_jacobian_threads_(batch), stream,
-            "compute_jacobians kernel launch", model.view(), batch.workspace_view());
+            "compute_jacobians kernel launch", batch.model_view(), batch.workspace_view());
         articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
     }
 
@@ -123,8 +123,8 @@ namespace articulus::cuda
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_target_jacobian_threads_(batch), stream,
-            "body Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            body, -1, reference, !batch.has_body_poses(), batch.has_jacobians(),
+            "body Jacobian kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), body, -1, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());
         articulus::cuda::detail::BatchAccess::mark_jacobian(batch);
     }
@@ -148,8 +148,8 @@ namespace articulus::cuda
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_target_jacobian_threads_(batch), stream,
-            "frame Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            -1, frame, reference, !batch.has_body_poses(), batch.has_jacobians(),
+            "frame Jacobian kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), -1, frame, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());
         articulus::cuda::detail::BatchAccess::mark_jacobian(batch);
     }

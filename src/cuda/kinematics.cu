@@ -219,7 +219,7 @@ namespace articulus::cuda
             = mimic ? forward_kinematics_mimic_kernel<T> : forward_kinematics_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_forward_kinematics_threads_(batch),
-            stream, "forward_kinematics kernel launch", model.view(), batch.workspace_view(),
+            stream, "forward_kinematics kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data());
         articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
     }
@@ -239,7 +239,7 @@ namespace articulus::cuda
         articulus::cuda::detail::BatchAccess::ensure_frame_pose_storage(batch);
         detail::launch_kernel(batch, update_frames_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_update_frames_threads_(batch), stream,
-            "update_frames kernel launch", model.view(), batch.workspace_view());
+            "update_frames kernel launch", batch.model_view(), batch.workspace_view());
         articulus::cuda::detail::BatchAccess::mark_frame_poses(batch);
     }
 
@@ -264,7 +264,7 @@ namespace articulus::cuda
             = mimic ? forward_velocities_mimic_kernel<T> : forward_velocities_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_forward_velocities_threads_(batch),
-            stream, "forward_velocities kernel launch", model.view(), batch.workspace_view(),
+            stream, "forward_velocities kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data());
         articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
     }
@@ -283,7 +283,8 @@ namespace articulus::cuda
 #endif
         detail::launch_kernel(batch, update_frame_velocities_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_update_frame_velocities_threads_(batch),
-            stream, "update_frame_velocities kernel launch", model.view(), batch.workspace_view());
+            stream, "update_frame_velocities kernel launch", batch.model_view(),
+            batch.workspace_view());
         articulus::cuda::detail::BatchAccess::mark_frame_velocities(batch);
     }
 
@@ -306,7 +307,7 @@ namespace articulus::cuda
         }
         detail::launch_kernel(batch, frame_velocity_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_frame_velocity_threads_(batch), stream,
-            "frame_velocity kernel launch", model.view(), batch.workspace_view(), frame);
+            "frame_velocity kernel launch", batch.model_view(), batch.workspace_view(), frame);
         articulus::cuda::detail::BatchAccess::mark_frame_velocity_target(batch, frame);
     }
 
@@ -331,8 +332,8 @@ namespace articulus::cuda
             = mimic ? forward_accelerations_mimic_kernel<T> : forward_accelerations_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_forward_accelerations_threads_(batch),
-            stream, "forward_accelerations kernel launch", model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), batch.a_data());
+            stream, "forward_accelerations kernel launch", batch.model_view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data());
         articulus::cuda::detail::BatchAccess::mark_body_accelerations(batch);
     }
 
@@ -352,7 +353,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, update_frame_accelerations_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_update_frame_accelerations_threads_(
                 batch),
-            stream, "update_frame_accelerations kernel launch", model.view(),
+            stream, "update_frame_accelerations kernel launch", batch.model_view(),
             batch.workspace_view());
         articulus::cuda::detail::BatchAccess::mark_frame_accelerations(batch);
     }
@@ -376,7 +377,7 @@ namespace articulus::cuda
         }
         detail::launch_kernel(batch, frame_acceleration_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_frame_acceleration_threads_(batch),
-            stream, "frame_acceleration kernel launch", model.view(), batch.workspace_view(),
+            stream, "frame_acceleration kernel launch", batch.model_view(), batch.workspace_view(),
             frame);
         articulus::cuda::detail::BatchAccess::mark_frame_acceleration_target(batch, frame);
     }

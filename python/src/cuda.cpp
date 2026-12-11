@@ -20,9 +20,11 @@
 // default: the call synchronizes and returns numpy arrays) or kept on the device and fetched later
 // with the Batch.download_* methods.
 
-namespace articulus_py {
+namespace articulus_py
+{
 
-    namespace {
+    namespace
+    {
 
         // (batch, dims) device rows from `source` into `destination`, enqueued on `stream`: the
         // Batch's arrays and torch tensors share the robot-major layout.
@@ -41,19 +43,21 @@ namespace articulus_py {
         // other precision: the float64 and float32 overloads of a call would otherwise both take
         // it, the one registered first would win and quietly compute in its own precision.
         template <class T>
-        struct CudaIn2 : nb::ndarray<const T, nb::ndim<2>, nb::device::cuda, nb::c_contig> {
+        struct CudaIn2 : nb::ndarray<const T, nb::ndim<2>, nb::device::cuda, nb::c_contig>
+        {
             using Base = nb::ndarray<const T, nb::ndim<2>, nb::device::cuda, nb::c_contig>;
             CudaIn2() = default;
-            CudaIn2(const Base& base) : Base(base) {}
+            CudaIn2(const Base& base) : Base(base) { }
         };
 
         // A caller's CUDA output, written in place: (rows, dims) row-major of exactly T, never
         // converted (a converted copy would be written and dropped).
         template <class T>
-        struct CudaOut2 : nb::ndarray<T, nb::ndim<2>, nb::device::cuda, nb::c_contig> {
+        struct CudaOut2 : nb::ndarray<T, nb::ndim<2>, nb::device::cuda, nb::c_contig>
+        {
             using Base = nb::ndarray<T, nb::ndim<2>, nb::device::cuda, nb::c_contig>;
             CudaOut2() = default;
-            CudaOut2(const Base& base) : Base(base) {}
+            CudaOut2(const Base& base) : Base(base) { }
         };
 
         // The robot indices of a device-side parameter upload: a CUDA int32 vector.
@@ -76,13 +80,14 @@ namespace articulus_py {
 
 } // namespace articulus_py
 
-namespace nanobind::detail {
+namespace nanobind::detail
+{
 
     // A CudaIn2 takes a tensor of its precision only. With conversion allowed, that tensor may
     // still be made contiguous (as a plain ndarray argument would be); one of another dtype never
     // matches, so that overload resolution moves on to the overload of the tensor's own dtype.
-    template <class T>
-    struct type_caster<articulus_py::CudaIn2<T>> {
+    template <class T> struct type_caster<articulus_py::CudaIn2<T>>
+    {
         using Base = typename articulus_py::CudaIn2<T>::Base;
 
         NB_TYPE_CASTER(articulus_py::CudaIn2<T>, make_caster<Base>::Name)
@@ -117,8 +122,8 @@ namespace nanobind::detail {
         }
     };
 
-    template <class T>
-    struct type_caster<articulus_py::CudaOut2<T>> {
+    template <class T> struct type_caster<articulus_py::CudaOut2<T>>
+    {
         using Base = typename articulus_py::CudaOut2<T>::Base;
 
         NB_TYPE_CASTER(articulus_py::CudaOut2<T>, make_caster<Base>::Name)
@@ -144,9 +149,11 @@ namespace nanobind::detail {
 
 } // namespace nanobind::detail
 
-namespace articulus_py {
+namespace articulus_py
+{
 
-    namespace {
+    namespace
+    {
 
         namespace cu = articulus::cuda;
         using articulus::ReferenceFrame;
@@ -173,7 +180,8 @@ namespace articulus_py {
         // have changed since. The guard makes `device_id` current for its scope and gives the
         // caller's back after, so a call never changes the device PyTorch sees as current
         // (torch.cuda.current_device()).
-        class DeviceGuard {
+        class DeviceGuard
+        {
         public:
             explicit DeviceGuard(int device_id) : previous_(current_device_id())
             {
@@ -195,7 +203,7 @@ namespace articulus_py {
 
         private:
             int previous_;
-            bool switched_{false};
+            bool switched_ { false };
         };
 
         // run_native on a batch, on its device: the guard is taken after the GIL is released,
@@ -209,12 +217,11 @@ namespace articulus_py {
             });
         }
 
-        template <class T>
-        struct PyCudaBatch;
+        template <class T> struct PyCudaBatch;
 
         // The device copy of a model.
-        template <class T>
-        struct PyDeviceModel {
+        template <class T> struct PyDeviceModel
+        {
             int device_id;
             cu::DeviceModel<T> device;
             int nq, nv, bodies, frames;
@@ -223,28 +230,28 @@ namespace articulus_py {
             std::mutex scratch_mutex;
             std::map<std::size_t, std::unique_ptr<PyCudaBatch<T>>> scratch;
 
-            explicit PyDeviceModel(PyModel<T>& model) : device_id(current_device_id()),
-                                                        device(model.model),
-                                                        nq(model.model.nq()),
-                                                        nv(model.model.nv()),
-                                                        bodies(model.model.num_bodies()),
-                                                        frames(model.model.num_frames())
-            {
-            }
+            explicit PyDeviceModel(PyModel<T>& model) :
+                device_id(current_device_id()),
+                device(model.model),
+                nq(model.model.nq()),
+                nv(model.model.nv()),
+                bodies(model.model.num_bodies()),
+                frames(model.model.num_frames())
+            { }
 
             PyDeviceModel(const PyDeviceModel&) = delete;
             PyDeviceModel& operator=(const PyDeviceModel&) = delete;
         };
 
         // A batch of robots resident on the GPU.
-        template <class T>
-        struct PyCudaBatch {
+        template <class T> struct PyCudaBatch
+        {
             PyDeviceModel<T>& model;
             int batch_size;
             cu::Batch<T> batch;
             std::mutex mutex; // serializes concurrent use of this batch (see run_native)
             const PyModel<T>* host_handle; // nullptr for a DeviceModel's scratch batch
-            std::uint64_t parameter_version{}; // counts the per-robot parameter changes
+            std::uint64_t parameter_version { }; // counts the per-robot parameter changes
 
             // Built under a DeviceGuard of the DeviceModel's device (scratch_batch, Batch's
             // __init__): cu::Batch's own constructor cudaMalloc's its scratch buffers, which must
@@ -252,10 +259,11 @@ namespace articulus_py {
             static cu::DeviceModel<T>& selected(PyDeviceModel<T>& m) { return m.device; }
 
             PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
-                const PyModel<T>* host) : model(device_model),
-                                          batch_size(size),
-                                          batch(selected(device_model), size, cu::LaunchConfig{threads_per_block}),
-                                          host_handle(host)
+                const PyModel<T>* host) :
+                model(device_model),
+                batch_size(size),
+                batch(selected(device_model), size, cu::LaunchConfig { threads_per_block }),
+                host_handle(host)
             {
                 // The device state starts at q neutral and v, a, tau zero, so that an upload of
                 // only some arrays leaves the others well defined.
@@ -285,7 +293,7 @@ namespace articulus_py {
 
             // The tensors bound to the batch's arrays (Batch.bind), kept alive while bound.
             std::map<cu::BatchArray, nb::object> bound;
-            bool bound_inputs{false};
+            bool bound_inputs { false };
             // Held by a call given a DeviceModel for the whole call on its scratch batch.
             std::mutex scratch_call;
         };
@@ -306,55 +314,56 @@ namespace articulus_py {
         }
 
         // The arrays Batch.bind takes, by keyword.
-        struct BindableArray {
+        struct BindableArray
+        {
             const char* name;
             cu::BatchArray array;
         };
 
-        constexpr BindableArray bindable_arrays[]{
-            {"q", cu::BatchArray::q},
-            {"v", cu::BatchArray::v},
-            {"a", cu::BatchArray::a},
-            {"tau", cu::BatchArray::tau},
-            {"dq", cu::BatchArray::dq},
-            {"dv", cu::BatchArray::dv},
-            {"da", cu::BatchArray::da},
-            {"dtau", cu::BatchArray::dtau},
-            {"tau_bar", cu::BatchArray::tau_bar},
-            {"a_bar", cu::BatchArray::a_bar},
-            {"mass_matrix", cu::BatchArray::mass_matrix},
-            {"inverse_mass_matrix", cu::BatchArray::inverse_mass_matrix},
-            {"dtau_dq", cu::BatchArray::dtau_dq},
-            {"dtau_dv", cu::BatchArray::dtau_dv},
-            {"ddq_dq", cu::BatchArray::ddq_dq},
-            {"ddq_dv", cu::BatchArray::ddq_dv},
-            {"rnea_jvp_dtau", cu::BatchArray::rnea_jvp_dtau},
-            {"aba_jvp_da", cu::BatchArray::aba_jvp_da},
-            {"rnea_vjp_q_bar", cu::BatchArray::rnea_vjp_q_bar},
-            {"rnea_vjp_v_bar", cu::BatchArray::rnea_vjp_v_bar},
-            {"rnea_vjp_a_bar", cu::BatchArray::rnea_vjp_a_bar},
-            {"aba_vjp_tau_bar", cu::BatchArray::aba_vjp_tau_bar},
-            {"aba_vjp_q_bar", cu::BatchArray::aba_vjp_q_bar},
-            {"aba_vjp_v_bar", cu::BatchArray::aba_vjp_v_bar},
-            {"jacobian", cu::BatchArray::jacobian},
-            {"jacobian_time_derivative", cu::BatchArray::jacobian_time_derivative},
-            {"center_of_mass", cu::BatchArray::center_of_mass},
-            {"center_of_mass_velocity", cu::BatchArray::center_of_mass_velocity},
-            {"center_of_mass_acceleration", cu::BatchArray::center_of_mass_acceleration},
-            {"center_of_mass_jacobian_time_derivative",
-                cu::BatchArray::center_of_mass_jacobian_time_derivative},
-            {"mass_matvec_Mx", cu::BatchArray::mass_matvec_Mx},
-            {"inverse_mass_matvec_z", cu::BatchArray::inverse_mass_matvec_z},
-            {"mass_matvec_vjp_q_bar", cu::BatchArray::mass_matvec_vjp_q_bar},
-            {"mass_matvec_vjp_x_bar", cu::BatchArray::mass_matvec_vjp_x_bar},
-            {"inverse_mass_matvec_vjp_q_bar", cu::BatchArray::inverse_mass_matvec_vjp_q_bar},
-            {"inverse_mass_matvec_vjp_x_bar", cu::BatchArray::inverse_mass_matvec_vjp_x_bar},
-            {"y_bar", cu::BatchArray::y_bar},
-            {"external_forces", cu::BatchArray::external_forces},
-            {"external_force_tangents", cu::BatchArray::external_force_tangents},
-            {"contact_forces", cu::BatchArray::contact_forces},
-            {"contact_force_tangents", cu::BatchArray::contact_force_tangents},
-            {"contact_force_bar", cu::BatchArray::contact_force_bar},
+        constexpr BindableArray bindable_arrays[] {
+            { "q", cu::BatchArray::q },
+            { "v", cu::BatchArray::v },
+            { "a", cu::BatchArray::a },
+            { "tau", cu::BatchArray::tau },
+            { "dq", cu::BatchArray::dq },
+            { "dv", cu::BatchArray::dv },
+            { "da", cu::BatchArray::da },
+            { "dtau", cu::BatchArray::dtau },
+            { "tau_bar", cu::BatchArray::tau_bar },
+            { "a_bar", cu::BatchArray::a_bar },
+            { "mass_matrix", cu::BatchArray::mass_matrix },
+            { "inverse_mass_matrix", cu::BatchArray::inverse_mass_matrix },
+            { "dtau_dq", cu::BatchArray::dtau_dq },
+            { "dtau_dv", cu::BatchArray::dtau_dv },
+            { "ddq_dq", cu::BatchArray::ddq_dq },
+            { "ddq_dv", cu::BatchArray::ddq_dv },
+            { "rnea_jvp_dtau", cu::BatchArray::rnea_jvp_dtau },
+            { "aba_jvp_da", cu::BatchArray::aba_jvp_da },
+            { "rnea_vjp_q_bar", cu::BatchArray::rnea_vjp_q_bar },
+            { "rnea_vjp_v_bar", cu::BatchArray::rnea_vjp_v_bar },
+            { "rnea_vjp_a_bar", cu::BatchArray::rnea_vjp_a_bar },
+            { "aba_vjp_tau_bar", cu::BatchArray::aba_vjp_tau_bar },
+            { "aba_vjp_q_bar", cu::BatchArray::aba_vjp_q_bar },
+            { "aba_vjp_v_bar", cu::BatchArray::aba_vjp_v_bar },
+            { "jacobian", cu::BatchArray::jacobian },
+            { "jacobian_time_derivative", cu::BatchArray::jacobian_time_derivative },
+            { "center_of_mass", cu::BatchArray::center_of_mass },
+            { "center_of_mass_velocity", cu::BatchArray::center_of_mass_velocity },
+            { "center_of_mass_acceleration", cu::BatchArray::center_of_mass_acceleration },
+            { "center_of_mass_jacobian_time_derivative",
+                cu::BatchArray::center_of_mass_jacobian_time_derivative },
+            { "mass_matvec_Mx", cu::BatchArray::mass_matvec_Mx },
+            { "inverse_mass_matvec_z", cu::BatchArray::inverse_mass_matvec_z },
+            { "mass_matvec_vjp_q_bar", cu::BatchArray::mass_matvec_vjp_q_bar },
+            { "mass_matvec_vjp_x_bar", cu::BatchArray::mass_matvec_vjp_x_bar },
+            { "inverse_mass_matvec_vjp_q_bar", cu::BatchArray::inverse_mass_matvec_vjp_q_bar },
+            { "inverse_mass_matvec_vjp_x_bar", cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
+            { "y_bar", cu::BatchArray::y_bar },
+            { "external_forces", cu::BatchArray::external_forces },
+            { "external_force_tangents", cu::BatchArray::external_force_tangents },
+            { "contact_forces", cu::BatchArray::contact_forces },
+            { "contact_force_tangents", cu::BatchArray::contact_force_tangents },
+            { "contact_force_bar", cu::BatchArray::contact_force_bar },
         };
 
         inline const char* bindable_name(cu::BatchArray array)
@@ -387,16 +396,14 @@ namespace articulus_py {
         }
 
         // Values per robot of `array`.
-        template <class T>
-        std::size_t array_dims(const PyCudaBatch<T>& b, cu::BatchArray array)
+        template <class T> std::size_t array_dims(const PyCudaBatch<T>& b, cu::BatchArray array)
         {
             require(!is_contact_array(array) || b.batch.has_contacts(), "upload_contacts first");
             return b.batch.array_dims(array);
         }
 
         // After the batch unbound its contact arrays (a new or no contact set).
-        template <class T>
-        void forget_contact_bindings(PyCudaBatch<T>& b)
+        template <class T> void forget_contact_bindings(PyCudaBatch<T>& b)
         {
             for (auto entry = b.bound.begin(); entry != b.bound.end();) {
                 entry = is_contact_array(entry->first) ? b.bound.erase(entry) : std::next(entry);
@@ -410,7 +417,7 @@ namespace articulus_py {
         nb::object rows_by_batch(Buffer<T>& d, std::size_t rows, std::size_t batch)
         {
             return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), {batch, rows}, d.owner));
+                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { batch, rows }, d.owner));
         }
 
         template <class T, template <class> class Buffer>
@@ -418,7 +425,7 @@ namespace articulus_py {
             Buffer<T>& d, std::size_t batch, std::size_t rows, std::size_t cols)
         {
             return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), {batch, rows, cols}, d.owner));
+                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols }, d.owner));
         }
 
         // A fresh (batch, dims) CUDA tensor, allocated by calling back into torch.empty rather
@@ -460,8 +467,7 @@ namespace articulus_py {
             nb::object tensor;
             try {
                 tensor = allocate();
-            }
-            catch (...) {
+            } catch (...) {
                 context.attr("__exit__")(nb::none(), nb::none(), nb::none());
                 throw;
             }
@@ -497,8 +503,7 @@ namespace articulus_py {
             nb::object tensor;
             try {
                 tensor = allocate();
-            }
-            catch (...) {
+            } catch (...) {
                 context.attr("__exit__")(nb::none(), nb::none(), nb::none());
                 throw;
             }
@@ -506,8 +511,7 @@ namespace articulus_py {
             return tensor;
         }
 
-        template <class T>
-        T* cuda_tensor_data(nb::handle tensor)
+        template <class T> T* cuda_tensor_data(nb::handle tensor)
         {
             return reinterpret_cast<T*>(nb::cast<std::uintptr_t>(tensor.attr("data_ptr")()));
         }
@@ -590,11 +594,12 @@ namespace articulus_py {
         // device, with batch * dims elements and the batch first (a (batch, nv, nv) one serves an
         // nv * nv output); it is written in place and returned. Entries for outputs a call does
         // not compute (an optional output switched off) are ignored.
-        template <class T>
-        class Outputs {
+        template <class T> class Outputs
+        {
         public:
             Outputs(nb::handle out, std::size_t count, std::size_t batch, int device_id,
-                cudaStream_t stream) : batch_(batch), device_id_(device_id), stream_(stream), given_(count, nb::none())
+                cudaStream_t stream) :
+                batch_(batch), device_id_(device_id), stream_(stream), given_(count, nb::none())
             {
                 if (out.is_none()) {
                     return;
@@ -661,12 +666,12 @@ namespace articulus_py {
         // own array, which keeps it, and copied out. An input overlapping one bound before it (one
         // tensor for both v and a) is copied into the batch's own array instead, and an output
         // overlapping an input (out= aliasing an input) is computed in the batch and copied out.
-        template <class T>
-        class CallArrays {
+        template <class T> class CallArrays
+        {
         public:
-            CallArrays(PyCudaBatch<T>& b, const Outputs<T>& outputs, cudaStream_t stream) : b_(b), outputs_(outputs), stream_(stream)
-            {
-            }
+            CallArrays(PyCudaBatch<T>& b, const Outputs<T>& outputs, cudaStream_t stream) :
+                b_(b), outputs_(outputs), stream_(stream)
+            { }
 
             CallArrays(const CallArrays&) = delete;
             CallArrays& operator=(const CallArrays&) = delete;
@@ -678,8 +683,7 @@ namespace articulus_py {
                     const auto found = b_.bound.find(range->array);
                     if (found == b_.bound.end()) {
                         b_.batch.unbind(range->array);
-                    }
-                    else {
+                    } else {
                         nb::object tensor = found->second;
                         b_.batch.bind(range->array, cuda_tensor_data<T>(tensor));
                     }
@@ -712,7 +716,7 @@ namespace articulus_py {
             void output(std::size_t index, cu::BatchArray array)
             {
                 Output& entry = outputs_by_index(index);
-                entry = {array, array_dims(b_, array), nb::none(), false};
+                entry = { array, array_dims(b_, array), nb::none(), false };
                 const auto found = b_.bound.find(array);
                 if (!given_inputs_ && found == b_.bound.end()) {
                     return;
@@ -749,17 +753,19 @@ namespace articulus_py {
             }
 
         private:
-            struct Range {
+            struct Range
+            {
                 cu::BatchArray array;
                 const T* begin;
                 std::size_t size;
             };
 
-            struct Output {
-                cu::BatchArray array{};
-                std::size_t dims{};
+            struct Output
+            {
+                cu::BatchArray array { };
+                std::size_t dims { };
                 nb::object tensor;
-                bool bound{false};
+                bool bound { false };
             };
 
             Output& outputs_by_index(std::size_t index)
@@ -796,13 +802,13 @@ namespace articulus_py {
             void bind(cu::BatchArray array, T* data, std::size_t size)
             {
                 b_.batch.bind(array, data);
-                bound_.push_back({array, data, size});
+                bound_.push_back({ array, data, size });
             }
 
             PyCudaBatch<T>& b_;
             const Outputs<T>& outputs_;
             cudaStream_t stream_;
-            bool given_inputs_{false};
+            bool given_inputs_ { false };
             std::vector<Range> bound_;
             std::vector<Output> results_;
         };
@@ -813,12 +819,12 @@ namespace articulus_py {
         // overlapping an input of the call, another output or a bound array (Batch.bind) is
         // computed in the batch's scratch `slot` and copied out after the call; an input
         // overlapping an output chosen before it is copied into its scratch slot.
-        template <class T>
-        class DirectArrays {
+        template <class T> class DirectArrays
+        {
         public:
-            DirectArrays(PyCudaBatch<T>& b, const Outputs<T>& outputs, cudaStream_t stream) : b_(b), outputs_(outputs), stream_(stream)
-            {
-            }
+            DirectArrays(PyCudaBatch<T>& b, const Outputs<T>& outputs, cudaStream_t stream) :
+                b_(b), outputs_(outputs), stream_(stream)
+            { }
 
             DirectArrays(const DirectArrays&) = delete;
             DirectArrays& operator=(const DirectArrays&) = delete;
@@ -836,7 +842,7 @@ namespace articulus_py {
                         stream_);
                     return scratch;
                 }
-                inputs_.push_back({data, size});
+                inputs_.push_back({ data, size });
                 return data;
             }
 
@@ -868,7 +874,7 @@ namespace articulus_py {
                     entry.scratch = b_.batch.scratch_device(slot, size);
                     return entry.scratch;
                 }
-                outputs_ranges_.push_back({data, size});
+                outputs_ranges_.push_back({ data, size });
                 return data;
             }
 
@@ -901,15 +907,17 @@ namespace articulus_py {
             }
 
         private:
-            struct Range {
+            struct Range
+            {
                 const T* begin;
                 std::size_t size;
             };
 
-            struct Entry {
+            struct Entry
+            {
                 nb::object tensor;
-                std::size_t dims{};
-                T* scratch{};
+                std::size_t dims { };
+                T* scratch { };
             };
 
             Entry& entry_of(std::size_t index)
@@ -932,7 +940,7 @@ namespace articulus_py {
             {
                 for (const auto& entry : b_.bound) {
                     const T* begin = b_.batch.array_data(entry.first);
-                    if (overlaps({{begin, b_.batch.array_size(entry.first)}}, data, size)) {
+                    if (overlaps({ { begin, b_.batch.array_size(entry.first) } }, data, size)) {
                         return true;
                     }
                 }
@@ -953,18 +961,18 @@ namespace articulus_py {
         // one bound before it is copied into the batch's own array instead; an output overlapping
         // an input is left to the call (computed in the batch and copied out). out() is the out=
         // to hand to the call: None at the bound outputs.
-        template <class T>
-        class ScratchCall {
+        template <class T> class ScratchCall
+        {
         public:
             ScratchCall(PyCudaBatch<T>& b,
                 std::initializer_list<std::pair<cu::BatchArray, nb::handle>> inputs,
                 std::initializer_list<std::pair<std::size_t, cu::BatchArray>> outputs,
-                nb::handle out, std::uintptr_t stream) : b_(b), guard_(b.scratch_call), out_(nb::borrow(out))
+                nb::handle out, std::uintptr_t stream) :
+                b_(b), guard_(b.scratch_call), out_(nb::borrow(out))
             {
                 try {
                     prepare(inputs, outputs, out, stream);
-                }
-                catch (...) {
+                } catch (...) {
                     release();
                     throw;
                 }
@@ -1021,8 +1029,7 @@ namespace articulus_py {
                     if (tensor.is_none()) {
                         tensor
                             = new_cuda_tensor<T>(b.robots(), dims, b.model.device_id, cuda_stream);
-                    }
-                    else {
+                    } else {
                         check_cuda_tensor<T>(tensor, "out[" + std::to_string(index) + "]",
                             b.robots(), dims, b.model.device_id);
                     }
@@ -1033,8 +1040,7 @@ namespace articulus_py {
                     bind(array, tensor, data, b.robots() * dims);
                     if (single) {
                         out_ = nb::none();
-                    }
-                    else if (index < entries.size()) {
+                    } else if (index < entries.size()) {
                         entries[index] = nb::none();
                     }
                 }
@@ -1055,7 +1061,8 @@ namespace articulus_py {
                 b_.bound_inputs = false;
             }
 
-            struct Range {
+            struct Range
+            {
                 const T* begin;
                 std::size_t size;
             };
@@ -1072,7 +1079,7 @@ namespace articulus_py {
             {
                 b_.batch.bind(array, data);
                 b_.bound[array] = std::move(tensor);
-                ranges_.push_back({data, size});
+                ranges_.push_back({ data, size });
             }
 
             PyCudaBatch<T>& b_;
@@ -1118,9 +1125,9 @@ namespace articulus_py {
         nb::object column_major_batch(
             Buffer<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), {batch, rows, cols},
+            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols },
                 d.owner,
-                {static_cast<std::int64_t>(rows * cols), 1, static_cast<std::int64_t>(rows)}));
+                { static_cast<std::int64_t>(rows * cols), 1, static_cast<std::int64_t>(rows) }));
         }
 
         // Entry (r, c) of robot k at (k * rows + r) * cols + c: C-contiguous (batch, rows, cols).
@@ -1129,11 +1136,10 @@ namespace articulus_py {
             Buffer<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
             return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), {batch, rows, cols}, d.owner));
+                nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { batch, rows, cols }, d.owner));
         }
 
-        template <class T>
-        nb::object download_poses(PyCudaBatch<T>& b, bool release)
+        template <class T> nb::object download_poses(PyCudaBatch<T>& b, bool release)
         {
             std::vector<articulus::SE3<T>> poses(b.bodies() * b.robots());
             run_on_device(b, release, [&] { b.batch.download_body_poses(poses); });
@@ -1150,17 +1156,15 @@ namespace articulus_py {
             run_on_device(b, release, [&] {
                 if (accelerations) {
                     b.batch.download_body_accelerations(*d.storage, reference);
-                }
-                else {
+                } else {
                     b.batch.download_body_velocities(*d.storage, reference);
                 }
             });
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(
-                reinterpret_cast<T*>(d.data()), {b.robots(), b.bodies(), 6}, d.owner));
+                reinterpret_cast<T*>(d.data()), { b.robots(), b.bodies(), 6 }, d.owner));
         }
 
-        template <class T>
-        void bind_cuda_precision(nb::module_& m, const char* suffix)
+        template <class T> void bind_cuda_precision(nb::module_& m, const char* suffix)
         {
             using DM = PyDeviceModel<T>;
             using B = PyCudaBatch<T>;
@@ -1314,8 +1318,7 @@ namespace articulus_py {
                             synchronize();
                             if (robots) {
                                 b.batch.upload_inertias(*robots, inertias);
-                            }
-                            else {
+                            } else {
                                 b.batch.upload_inertias(inertias);
                             }
                             synchronize();
@@ -1333,6 +1336,69 @@ namespace articulus_py {
                     "the "
                     "device on every stream. The model does not change.")
                 .def(
+                    "upload_placements",
+                    [](B& b, const In3<T>& placements,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        if (placements.shape(2) == 3) {
+                            const std::vector<articulus::Vec3<T>> offsets
+                                = translations_from_array(placements, b.bodies(), count);
+                            run_on_device(b, release_gil, [&] {
+                                const DeviceGuard device_guard(b.model.device_id);
+                                synchronize();
+                                if (robots) {
+                                    b.batch.upload_translations(*robots, offsets);
+                                } else {
+                                    b.batch.upload_translations(offsets);
+                                }
+                                synchronize();
+                                ++b.parameter_version;
+                            });
+                            return;
+                        }
+                        const std::vector<articulus::SE3<T>> poses
+                            = placements_from_array(placements, b.bodies(), count);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
+                            synchronize();
+                            if (robots) {
+                                b.batch.upload_placements(*robots, poses);
+                            } else {
+                                b.batch.upload_placements(poses);
+                            }
+                            synchronize();
+                            ++b.parameter_version;
+                        });
+                    },
+                    "placements"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own body placements: (batch, num_bodies, 7) in "
+                    "[qw, qx, qy, qz, tx, ty, tz] order, or (batch, num_bodies, 3) for "
+                    "translations only (keeping current rotations). Waits for the device on "
+                    "every stream.")
+                .def(
+                    "upload_translations",
+                    [](B& b, const In3<T>& translations,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        const std::vector<articulus::Vec3<T>> offsets
+                            = translations_from_array(translations, b.bodies(), count);
+                        run_on_device(b, release_gil, [&] {
+                            const DeviceGuard device_guard(b.model.device_id);
+                            synchronize();
+                            if (robots) {
+                                b.batch.upload_translations(*robots, offsets);
+                            } else {
+                                b.batch.upload_translations(offsets);
+                            }
+                            synchronize();
+                            ++b.parameter_version;
+                        });
+                    },
+                    "translations"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own body placement translations: (batch, num_bodies, 3), "
+                    "keeping current placement rotations unchanged. Waits for the device on "
+                    "every stream.")
+                .def(
                     "upload_gravity",
                     [](B& b, const In2<T>& gravity, const std::optional<std::vector<int>>& robots,
                         bool release_gil) {
@@ -1343,8 +1409,7 @@ namespace articulus_py {
                             synchronize();
                             if (robots) {
                                 b.batch.upload_gravity(*robots, vectors);
-                            }
-                            else {
+                            } else {
                                 b.batch.upload_gravity(vectors);
                             }
                             synchronize();
@@ -1366,8 +1431,7 @@ namespace articulus_py {
                             synchronize();
                             if (robots) {
                                 b.batch.upload_armature(*robots, values);
-                            }
-                            else {
+                            } else {
                                 b.batch.upload_armature(values);
                             }
                             synchronize();
@@ -1389,8 +1453,7 @@ namespace articulus_py {
                             synchronize();
                             if (robots) {
                                 b.batch.upload_damping(*robots, values);
-                            }
-                            else {
+                            } else {
                                 b.batch.upload_damping(values);
                             }
                             synchronize();
@@ -1415,8 +1478,7 @@ namespace articulus_py {
                             synchronize();
                             if (robots) {
                                 b.batch.upload_friction(*robots, values, scales);
-                            }
-                            else {
+                            } else {
                                 b.batch.upload_friction(values, scales);
                             }
                             synchronize();
@@ -1456,6 +1518,41 @@ namespace articulus_py {
                     "None, count then the batch size). Enqueued on `stream`, no host round trip "
                     "and "
                     "no synchronization; the values are not checked.")
+                .def(
+                    "upload_placements_cuda",
+                    [](B& b, const CudaIn2<T>& poses, const std::optional<CudaRobots>& robots,
+                        std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        const std::size_t bodies = b.bodies();
+                        require(poses.shape(0) == count && poses.shape(1) == bodies * 7,
+                            "placements must be a CUDA (count, num_bodies * 7) tensor");
+                        const DeviceGuard device_guard(b.model.device_id);
+                        const auto lock = b.lock_call();
+                        b.batch.upload_placements_device(poses.data(), robot_data(robots),
+                            static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "placements"_a, nb::kw_only(), "robots"_a = nb::none(), "stream"_a = 0,
+                    "upload_placements from a CUDA (count, num_bodies * 7) tensor in "
+                    "[qw, qx, qy, qz, tx, ty, tz] order; see upload_inertias_cuda.")
+                .def(
+                    "upload_translations_cuda",
+                    [](B& b, const CudaIn2<T>& translations,
+                        const std::optional<CudaRobots>& robots, std::uintptr_t stream) {
+                        const std::size_t count = device_rows(b, robots);
+                        const std::size_t bodies = b.bodies();
+                        require(
+                            translations.shape(0) == count && translations.shape(1) == bodies * 3,
+                            "translations must be a CUDA (count, num_bodies * 3) tensor");
+                        const DeviceGuard device_guard(b.model.device_id);
+                        const auto lock = b.lock_call();
+                        b.batch.upload_translations_device(translations.data(), robot_data(robots),
+                            static_cast<int>(count), to_stream(stream));
+                        ++b.parameter_version;
+                    },
+                    "translations"_a, nb::kw_only(), "robots"_a = nb::none(), "stream"_a = 0,
+                    "upload_translations from a CUDA (count, num_bodies * 3) tensor; see "
+                    "upload_inertias_cuda.")
                 .def(
                     "upload_gravity_cuda",
                     [](B& b, const CudaIn2<T>& gravity, const std::optional<CudaRobots>& robots,
@@ -1727,7 +1824,7 @@ namespace articulus_py {
                     [](B& b, const std::optional<CudaIn2<T>>& forces,
                         const std::optional<CudaIn2<T>>& tangents, std::uintptr_t stream) {
                         const std::size_t dims = b.bodies() * 6;
-                        for (const auto* array : {&forces, &tangents}) {
+                        for (const auto* array : { &forces, &tangents }) {
                             require(!*array
                                     || ((*array)->shape(0) == b.robots()
                                         && (*array)->shape(1) == dims),
@@ -1739,16 +1836,14 @@ namespace articulus_py {
                         if (forces) {
                             copy_rows(b.batch.external_forces_upload_device(), forces->data(),
                                 static_cast<int>(dims), static_cast<int>(b.robots()), cuda_stream);
-                        }
-                        else {
+                        } else {
                             b.batch.clear_external_forces();
                         }
                         if (tangents) {
                             copy_rows(b.batch.external_force_tangent_upload_device(),
                                 tangents->data(), static_cast<int>(dims),
                                 static_cast<int>(b.robots()), cuda_stream);
-                        }
-                        else {
+                        } else {
                             b.batch.clear_external_force_tangent();
                         }
                     },
@@ -1844,7 +1939,7 @@ namespace articulus_py {
                             = static_cast<std::size_t>(b.batch.contact_force_dimension());
                         require(b.batch.has_contacts(), "upload_contacts first");
                         for (const auto* array :
-                            {forces ? &*forces : nullptr, tangents ? &*tangents : nullptr}) {
+                            { forces ? &*forces : nullptr, tangents ? &*tangents : nullptr }) {
                             require(array == nullptr
                                     || (array->shape(0) == b.robots()
                                         && array->shape(1) == dimension),
@@ -2126,7 +2221,7 @@ namespace articulus_py {
                 "rnea_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea(device, batch, s);
                         },
@@ -2144,10 +2239,10 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, a},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::tau},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, a },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::tau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea(device, batch, s);
                         },
@@ -2164,9 +2259,9 @@ namespace articulus_py {
                 "rnea_vjp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
-                            cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar},
+                        b, { },
+                        { cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
+                            cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_vjp(device, batch, s);
                         },
@@ -2185,11 +2280,11 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, a}, {cu::BatchArray::tau_bar, tau_bar},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
-                            cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, a }, { cu::BatchArray::tau_bar, tau_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
+                            cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_vjp(device, batch, s);
                         },
@@ -2211,7 +2306,7 @@ namespace articulus_py {
                 "aba_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::a},
+                        b, { }, { cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba(device, batch, s);
                         },
@@ -2229,10 +2324,10 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::tau, tau},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::a},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::tau, tau },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba(device, batch, s);
                         },
@@ -2250,7 +2345,7 @@ namespace articulus_py {
                 "rnea_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::rnea_jvp_dtau},
+                        b, { }, { cu::BatchArray::rnea_jvp_dtau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_jvp(device, batch, s);
                         },
@@ -2268,12 +2363,12 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, a}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::dv, dv}, {cu::BatchArray::da, da},
-                            {cu::BatchArray::external_forces, external_forces},
-                            {cu::BatchArray::external_force_tangents, external_force_tangents}},
-                        {cu::BatchArray::rnea_jvp_dtau},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, a }, { cu::BatchArray::dq, dq },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::da, da },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
+                        { cu::BatchArray::rnea_jvp_dtau },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_jvp(device, batch, s);
                         },
@@ -2292,7 +2387,7 @@ namespace articulus_py {
                 "aba_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::aba_jvp_da},
+                        b, { }, { cu::BatchArray::aba_jvp_da },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_jvp(device, batch, s);
                         },
@@ -2312,12 +2407,12 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::tau, tau}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::dv, dv}, {cu::BatchArray::dtau, dtau},
-                            {cu::BatchArray::external_forces, external_forces},
-                            {cu::BatchArray::external_force_tangents, external_force_tangents}},
-                        {cu::BatchArray::aba_jvp_da},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::tau, tau }, { cu::BatchArray::dq, dq },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::dtau, dtau },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
+                        { cu::BatchArray::aba_jvp_da },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_jvp(device, batch, s);
                         },
@@ -2372,7 +2467,7 @@ namespace articulus_py {
                                              ? contact_force_tangents->data()
                                              : nullptr);
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_jvp(device, batch, group, dtau.data(), s);
                         },
@@ -2418,7 +2513,7 @@ namespace articulus_py {
                                              ? contact_force_tangents->data()
                                              : nullptr);
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::a},
+                        b, { }, { cu::BatchArray::a },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_jvp(device, batch, group, da.data(), s);
                         },
@@ -3617,8 +3712,7 @@ namespace articulus_py {
                 nb::object result;
                 if (out.is_none()) {
                     result = new_cuda_tensor_1d<T>(b.robots(), b.model.device_id, cuda_stream);
-                }
-                else {
+                } else {
                     check_cuda_tensor<T>(out, "out", b.robots(), 1, b.model.device_id);
                     result = nb::borrow(out);
                 }
@@ -3694,7 +3788,7 @@ namespace articulus_py {
                       const auto lock = b.lock_call();
                       const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, cuda_stream);
                       nb::object result = outputs.tensor(0, b.nq());
-                      const std::uint64_t resolved_seed = seed ? *seed : std::random_device{}();
+                      const std::uint64_t resolved_seed = seed ? *seed : std::random_device { }();
                       cu::random_configuration(b.model.device, b.batch, resolved_seed,
                           cuda_tensor_data<T>(result), unbounded_range, cuda_stream);
                       return result;
@@ -3731,8 +3825,7 @@ namespace articulus_py {
                 if (out.is_none()) {
                     result = new_cuda_tensor_1d<std::uint8_t>(
                         b.robots(), b.model.device_id, cuda_stream);
-                }
-                else {
+                } else {
                     check_cuda_tensor<std::uint8_t>(out, "out", b.robots(), 1, b.model.device_id);
                     result = nb::borrow(out);
                 }
@@ -4445,8 +4538,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, int frame, ReferenceFrame reference,
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::jacobian}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::jacobian } }, out, stream);
                     return frame_jacobian_impl(b, frame, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -4519,7 +4612,7 @@ namespace articulus_py {
                 [=](B& b, int frame, ReferenceFrame reference, std::uintptr_t stream,
                     nb::handle out) {
                     return frame_acc_derivs_impl(
-                        b, std::vector<int>{frame}, reference, stream, out);
+                        b, std::vector<int> { frame }, reference, stream, out);
                 },
                 "batch"_a, "frame"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
                 "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -4530,7 +4623,7 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
                     return frame_jacobian_jvp_impl(b, frame, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(),
@@ -4563,8 +4656,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, int frame, const CudaIn2<T>& jacobian_bar,
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return frame_jacobian_vjp_impl(
                         b, frame, jacobian_bar, reference, stream, call.out());
                 },
@@ -4597,7 +4690,7 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, const std::vector<int>& frames,
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}}, {}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } }, { }, out, stream);
                     return frames_jacobian_impl(b, frames, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "frames"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -4629,7 +4722,7 @@ namespace articulus_py {
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
                     return frames_jacobian_jvp_impl(b, frames, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "dq"_a, "frames"_a, nb::kw_only(),
@@ -4662,8 +4755,8 @@ namespace articulus_py {
                     const CudaIn2<T>& jacobian_bar, ReferenceFrame reference, std::uintptr_t stream,
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return frames_jacobian_vjp_impl(
                         b, frames, jacobian_bar, reference, stream, call.out());
                 },
@@ -4705,8 +4798,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, int body, ReferenceFrame reference,
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::jacobian}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::jacobian } }, out, stream);
                     return body_jacobian_impl(b, body, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "body"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -4741,7 +4834,7 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
                     return body_jacobian_jvp_impl(b, body, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(),
@@ -4774,8 +4867,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, int body, const CudaIn2<T>& jacobian_bar,
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return body_jacobian_vjp_impl(
                         b, body, jacobian_bar, reference, stream, call.out());
                 },
@@ -4808,7 +4901,7 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, const std::vector<int>& bodies,
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}}, {}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } }, { }, out, stream);
                     return bodies_jacobian_impl(b, bodies, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "bodies"_a, nb::kw_only(), "reference"_a = ReferenceFrame::Local,
@@ -4840,7 +4933,7 @@ namespace articulus_py {
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
                     return bodies_jacobian_jvp_impl(b, bodies, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "dq"_a, "bodies"_a, nb::kw_only(),
@@ -4873,8 +4966,8 @@ namespace articulus_py {
                     const CudaIn2<T>& jacobian_bar, ReferenceFrame reference, std::uintptr_t stream,
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return bodies_jacobian_vjp_impl(
                         b, bodies, jacobian_bar, reference, stream, call.out());
                 },
@@ -4902,9 +4995,9 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {{0, cu::BatchArray::tau}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { { 0, cu::BatchArray::tau } }, out, stream);
                     return nonlinear_effects_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(),
@@ -4962,7 +5055,7 @@ namespace articulus_py {
                                              ? contact_force_tangents->data()
                                              : nullptr);
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::nonlinear_effects_jvp(device, batch, group, dtau.data(), s);
                         },
@@ -4979,11 +5072,11 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::dq, dq}, {cu::BatchArray::dv, dv},
-                            {cu::BatchArray::external_forces, external_forces},
-                            {cu::BatchArray::external_force_tangents, external_force_tangents}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::dq, dq }, { cu::BatchArray::dv, dv },
+                            { cu::BatchArray::external_forces, external_forces },
+                            { cu::BatchArray::external_force_tangents, external_force_tangents } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return nonlinear_effects_jvp_impl(b, stream, call.out());
                 },
@@ -5018,11 +5111,11 @@ namespace articulus_py {
                     nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::tau_bar, y_bar},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_vjp_q_bar},
-                            {2, cu::BatchArray::rnea_vjp_v_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::tau_bar, y_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_vjp_q_bar },
+                            { 2, cu::BatchArray::rnea_vjp_v_bar } },
                         out, stream);
                     return nonlinear_effects_vjp_impl(b, stream, call.out());
                 },
@@ -5052,9 +5145,9 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}},
-                        {{0, cu::BatchArray::tau}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x } },
+                        { { 0, cu::BatchArray::tau } }, out, stream);
                     return coriolis_matvec_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "stream"_a = 0,
@@ -5082,9 +5175,9 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}},
-                        {{0, cu::BatchArray::tau}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x } },
+                        { { 0, cu::BatchArray::tau } }, out, stream);
                     return coriolis_transpose_matvec_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "stream"_a = 0,
@@ -5112,10 +5205,10 @@ namespace articulus_py {
                     nb::handle dv, nb::handle dx, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::dv, dv}, {cu::BatchArray::da, dx}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x }, { cu::BatchArray::dq, dq },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::da, dx } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return coriolis_matvec_jvp_impl(b, stream, call.out());
                 },
@@ -5145,10 +5238,10 @@ namespace articulus_py {
                     nb::handle dv, nb::handle dx, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::dv, dv}, {cu::BatchArray::da, dx}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x }, { cu::BatchArray::dq, dq },
+                            { cu::BatchArray::dv, dv }, { cu::BatchArray::da, dx } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return coriolis_transpose_matvec_jvp_impl(b, stream, call.out());
                 },
@@ -5172,7 +5265,7 @@ namespace articulus_py {
                                      .with_dv(dv.data())
                                      .with_dx(dx.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::coriolis_matvec_jvp(device, batch, group, dy.data(), s);
                         },
@@ -5195,7 +5288,7 @@ namespace articulus_py {
                                      .with_dv(dv.data())
                                      .with_dx(dx.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::coriolis_transpose_matvec_jvp(device, batch, group, dy.data(), s);
                         },
@@ -5226,11 +5319,11 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}, {cu::BatchArray::tau_bar, y_bar}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_vjp_q_bar},
-                            {2, cu::BatchArray::rnea_vjp_v_bar},
-                            {3, cu::BatchArray::rnea_vjp_a_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x }, { cu::BatchArray::tau_bar, y_bar } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_vjp_q_bar },
+                            { 2, cu::BatchArray::rnea_vjp_v_bar },
+                            { 3, cu::BatchArray::rnea_vjp_a_bar } },
                         out, stream);
                     return coriolis_matvec_vjp_impl(b, stream, call.out());
                 },
@@ -5265,11 +5358,11 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, x}, {cu::BatchArray::tau_bar, y_bar}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_vjp_q_bar},
-                            {2, cu::BatchArray::rnea_vjp_v_bar},
-                            {3, cu::BatchArray::rnea_vjp_a_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, x }, { cu::BatchArray::tau_bar, y_bar } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_vjp_q_bar },
+                            { 2, cu::BatchArray::rnea_vjp_v_bar },
+                            { 3, cu::BatchArray::rnea_vjp_a_bar } },
                         out, stream);
                     return coriolis_transpose_matvec_vjp_impl(b, stream, call.out());
                 },
@@ -5718,7 +5811,7 @@ namespace articulus_py {
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_df(df.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::centroidal_map_transpose_matvec_jvp(
                                 device, batch, f.data(), group, dy.data(), s);
@@ -5799,7 +5892,7 @@ namespace articulus_py {
                                      .with_dv(dv.data())
                                      .with_df(df.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::centroidal_map_time_variation_transpose_matvec_jvp(
                                 device, batch, f.data(), group, dy.data(), s);
@@ -5854,7 +5947,7 @@ namespace articulus_py {
                 "crba_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::mass_matrix},
+                        b, { }, { cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::crba(device, batch, s);
                         },
@@ -5869,7 +5962,7 @@ namespace articulus_py {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
-                        b, {{cu::BatchArray::q, q}}, {cu::BatchArray::mass_matrix},
+                        b, { { cu::BatchArray::q, q } }, { cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::crba(device, batch, s);
                         },
@@ -5883,7 +5976,7 @@ namespace articulus_py {
                 "inverse_mass_matrix_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::inverse_mass_matrix},
+                        b, { }, { cu::BatchArray::inverse_mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::inverse_mass_matrix(device, batch, s);
                         },
@@ -5898,7 +5991,7 @@ namespace articulus_py {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
-                        b, {{cu::BatchArray::q, q}}, {cu::BatchArray::inverse_mass_matrix},
+                        b, { { cu::BatchArray::q, q } }, { cu::BatchArray::inverse_mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::inverse_mass_matrix(device, batch, s);
                         },
@@ -5913,16 +6006,16 @@ namespace articulus_py {
                 [](B& b, bool mass_matrix, std::uintptr_t stream, nb::handle out) -> nb::object {
                     if (!mass_matrix) {
                         return run_given<T>(
-                            b, {}, {cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv},
+                            b, { }, { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
                             [](auto& device, auto& batch, cudaStream_t s) {
                                 cu::rnea_derivatives(device, batch, s);
                             },
                             stream, out);
                     }
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
-                            cu::BatchArray::mass_matrix},
+                        b, { },
+                        { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                            cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_derivatives(device, batch, true, s);
                         },
@@ -5942,10 +6035,10 @@ namespace articulus_py {
                     if (!mass_matrix) {
                         return run_given<T>(
                             b,
-                            {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                                {cu::BatchArray::a, a},
-                                {cu::BatchArray::external_forces, external_forces}},
-                            {cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv},
+                            { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                                { cu::BatchArray::a, a },
+                                { cu::BatchArray::external_forces, external_forces } },
+                            { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv },
                             [](auto& device, auto& batch, cudaStream_t s) {
                                 cu::rnea_derivatives(device, batch, s);
                             },
@@ -5953,11 +6046,11 @@ namespace articulus_py {
                     }
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, a},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
-                            cu::BatchArray::mass_matrix},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, a },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                            cu::BatchArray::mass_matrix },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::rnea_derivatives(device, batch, true, s);
                         },
@@ -5975,9 +6068,9 @@ namespace articulus_py {
                 "aba_derivatives_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
-                            cu::BatchArray::inverse_mass_matrix, cu::BatchArray::a},
+                        b, { },
+                        { cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
+                            cu::BatchArray::inverse_mass_matrix, cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_derivatives(device, batch, s);
                         },
@@ -5994,11 +6087,11 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::tau, tau},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
-                            cu::BatchArray::inverse_mass_matrix, cu::BatchArray::a},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::tau, tau },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
+                            cu::BatchArray::inverse_mass_matrix, cu::BatchArray::a },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_derivatives(device, batch, s);
                         },
@@ -6037,8 +6130,8 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}},
-                        {{0, cu::BatchArray::jacobian_time_derivative}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } },
+                        { { 0, cu::BatchArray::jacobian_time_derivative } }, out, stream);
                     return body_jacobian_time_derivative_impl(
                         b, body, reference, stream, call.out());
                 },
@@ -6073,8 +6166,8 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}},
-                        {{0, cu::BatchArray::jacobian_time_derivative}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } },
+                        { { 0, cu::BatchArray::jacobian_time_derivative } }, out, stream);
                     return frame_jacobian_time_derivative_impl(
                         b, frame, reference, stream, call.out());
                 },
@@ -6109,7 +6202,7 @@ namespace articulus_py {
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
                     return bodies_jacobian_time_derivative_impl(
                         b, bodies, reference, stream, call.out());
                 },
@@ -6142,7 +6235,7 @@ namespace articulus_py {
                     ReferenceFrame reference, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
                     return frames_jacobian_time_derivative_impl(
                         b, frames, reference, stream, call.out());
                 },
@@ -6174,7 +6267,7 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
                     return body_velocity_derivatives_impl(b, body, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, "body"_a, "reference"_a = local, nb::kw_only(),
@@ -6209,7 +6302,7 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
                     return frame_velocity_derivatives_impl(b, frame, reference, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
@@ -6407,8 +6500,8 @@ namespace articulus_py {
                 "generalized_gravity_cuda",
                 [=](DM& model, nb::handle q, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::tau}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::tau } }, out, stream);
                     return generalized_gravity_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -6440,7 +6533,7 @@ namespace articulus_py {
                     check_group_2d(rows, b.nv(), dg, "dg");
                     auto group = articulus::TangentGroup<T>(count).with_dq(dq.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::generalized_gravity_jvp(device, batch, group, dg.data(), s);
                         },
@@ -6453,8 +6546,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle dq, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return generalized_gravity_jvp_impl(b, stream, call.out());
                 },
@@ -6484,8 +6577,8 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::tau_bar, y_bar}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_vjp_q_bar}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::tau_bar, y_bar } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_vjp_q_bar } }, out,
                         stream);
                     return generalized_gravity_vjp_impl(b, stream, call.out());
                 },
@@ -6511,7 +6604,7 @@ namespace articulus_py {
                 "potential_energy_cuda",
                 [=](DM& model, nb::handle q, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}}, {}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } }, { }, out, stream);
                     return potential_energy_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
@@ -6545,8 +6638,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle energy_bar, std::uintptr_t stream,
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{1, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 1, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return potential_energy_vjp_impl(b, energy_bar, stream, call.out());
                 },
                 "model"_a, "q"_a, "energy_bar"_a = nb::none(), nb::kw_only(), "stream"_a = 0,
@@ -6574,7 +6667,7 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle dq, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } }, { }, out, stream);
                     return potential_energy_jvp_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "dq"_a, nb::kw_only(), "stream"_a = 0,
@@ -6600,7 +6693,7 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle v, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}}, {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } }, { }, out, stream);
                     return kinetic_energy_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(), "stream"_a = 0,
@@ -6640,9 +6733,9 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}},
-                        {{1, cu::BatchArray::rnea_vjp_q_bar},
-                            {2, cu::BatchArray::rnea_vjp_v_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } },
+                        { { 1, cu::BatchArray::rnea_vjp_q_bar },
+                            { 2, cu::BatchArray::rnea_vjp_v_bar } },
                         out, stream);
                     return kinetic_energy_vjp_impl(b, energy_bar, stream, call.out());
                 },
@@ -6673,9 +6766,9 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::dv, dv}},
-                        {}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::dq, dq }, { cu::BatchArray::dv, dv } },
+                        { }, out, stream);
                     return kinetic_energy_jvp_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "stream"_a = 0,
@@ -7083,8 +7176,7 @@ namespace articulus_py {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
-                const int level = acceleration ? 2 : velocity ? 1
-                                                              : 0;
+                const int level = acceleration ? 2 : velocity ? 1 : 0;
                 const Outputs<T> outputs(
                     out, level + 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
@@ -7113,25 +7205,26 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle v, nb::handle a, std::uintptr_t stream,
                     nb::handle out) -> nb::object {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const std::initializer_list<std::pair<cu::BatchArray, nb::handle>> inputs{
-                        {cu::BatchArray::q, q}, {cu::BatchArray::v, v}, {cu::BatchArray::a, a}};
+                    const std::initializer_list<std::pair<cu::BatchArray, nb::handle>> inputs {
+                        { cu::BatchArray::q, q }, { cu::BatchArray::v, v }, { cu::BatchArray::a, a }
+                    };
                     if (!a.is_none()) {
                         const ScratchCall<T> call(b, inputs,
-                            {{0, cu::BatchArray::center_of_mass},
-                                {1, cu::BatchArray::center_of_mass_velocity},
-                                {2, cu::BatchArray::center_of_mass_acceleration}},
+                            { { 0, cu::BatchArray::center_of_mass },
+                                { 1, cu::BatchArray::center_of_mass_velocity },
+                                { 2, cu::BatchArray::center_of_mass_acceleration } },
                             out, stream);
                         return center_of_mass_impl(b, true, true, stream, call.out());
                     }
                     if (!v.is_none()) {
                         const ScratchCall<T> call(b, inputs,
-                            {{0, cu::BatchArray::center_of_mass},
-                                {1, cu::BatchArray::center_of_mass_velocity}},
+                            { { 0, cu::BatchArray::center_of_mass },
+                                { 1, cu::BatchArray::center_of_mass_velocity } },
                             out, stream);
                         return center_of_mass_impl(b, true, false, stream, call.out());
                     }
                     const ScratchCall<T> call(
-                        b, inputs, {{0, cu::BatchArray::center_of_mass}}, out, stream);
+                        b, inputs, { { 0, cu::BatchArray::center_of_mass } }, out, stream);
                     return center_of_mass_impl(b, false, false, stream, call.out());
                 },
                 "model"_a, "q"_a, nb::arg("v").none() = nb::none(),
@@ -7163,9 +7256,9 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle dq, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}},
-                        {{0, cu::BatchArray::center_of_mass},
-                            {1, cu::BatchArray::center_of_mass_velocity}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dq, dq } },
+                        { { 0, cu::BatchArray::center_of_mass },
+                            { 1, cu::BatchArray::center_of_mass_velocity } },
                         out, stream);
                     return center_of_mass_jvp_impl(b, stream, call.out());
                 },
@@ -7251,8 +7344,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, const CudaIn2<T>& com_bar, std::uintptr_t stream,
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
-                    const ScratchCall<T> call(b, {{cu::BatchArray::q, q}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar}}, out, stream);
+                    const ScratchCall<T> call(b, { { cu::BatchArray::q, q } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar } }, out, stream);
                     return center_of_mass_vjp_impl(b, com_bar, stream, call.out());
                 },
                 "model"_a, "q"_a, "com_bar"_a, nb::kw_only(), "stream"_a = 0,
@@ -7297,9 +7390,9 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar},
-                            {1, cu::BatchArray::rnea_vjp_v_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar },
+                            { 1, cu::BatchArray::rnea_vjp_v_bar } },
                         out, stream);
                     return center_of_mass_velocity_vjp_impl(
                         b, com_bar, velocity_bar, stream, call.out());
@@ -7355,11 +7448,11 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::a, a}},
-                        {{0, cu::BatchArray::rnea_vjp_q_bar},
-                            {1, cu::BatchArray::rnea_vjp_v_bar},
-                            {2, cu::BatchArray::rnea_vjp_a_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::a, a } },
+                        { { 0, cu::BatchArray::rnea_vjp_q_bar },
+                            { 1, cu::BatchArray::rnea_vjp_v_bar },
+                            { 2, cu::BatchArray::rnea_vjp_a_bar } },
                         out, stream);
                     return center_of_mass_acceleration_vjp_impl(
                         b, com_bar, velocity_bar, acceleration_bar, stream, call.out());
@@ -7373,9 +7466,9 @@ namespace articulus_py {
                 "aba_vjp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
-                            cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar},
+                        b, { },
+                        { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
+                            cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_vjp(device, batch, s);
                         },
@@ -7394,11 +7487,11 @@ namespace articulus_py {
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     return run_given<T>(
                         b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v},
-                            {cu::BatchArray::tau, tau}, {cu::BatchArray::a_bar, a_bar},
-                            {cu::BatchArray::external_forces, external_forces}},
-                        {cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
-                            cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                            { cu::BatchArray::tau, tau }, { cu::BatchArray::a_bar, a_bar },
+                            { cu::BatchArray::external_forces, external_forces } },
+                        { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
+                            cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
                         [](auto& device, auto& batch, cudaStream_t s) {
                             cu::aba_vjp(device, batch, s);
                         },
@@ -7434,8 +7527,8 @@ namespace articulus_py {
                             k2 += slots * slots;
                         }
                     }
-                    return cu::detail::AbaFactorLayout<T>{static_cast<int>(robots), view.njoints,
-                        k, k2, view.nv}
+                    return cu::detail::AbaFactorLayout<T> { static_cast<int>(robots), view.njoints,
+                        k, k2, view.nv }
                         .entries();
                 },
                 "model"_a, "robots"_a);
@@ -7444,7 +7537,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::a},
+                        b, { }, { cu::BatchArray::a },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::aba_factor_layout(batch).entries() == entries,
                                 "kept factors: wrong size for this batch");
@@ -7460,9 +7553,9 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::aba_vjp_tau_bar, cu::BatchArray::aba_vjp_q_bar,
-                            cu::BatchArray::aba_vjp_v_bar},
+                        b, { },
+                        { cu::BatchArray::aba_vjp_tau_bar, cu::BatchArray::aba_vjp_q_bar,
+                            cu::BatchArray::aba_vjp_v_bar },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::aba_factor_layout(batch).entries() == entries,
                                 "kept factors: wrong size for this batch");
@@ -7481,7 +7574,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::inverse_mass_matvec_z},
+                        b, { }, { cu::BatchArray::inverse_mass_matvec_z },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::aba_factor_layout(batch).entries() == entries,
                                 "kept factors: wrong size for this batch");
@@ -7497,9 +7590,9 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::inverse_mass_matvec_vjp_q_bar,
-                            cu::BatchArray::inverse_mass_matvec_vjp_x_bar},
+                        b, { },
+                        { cu::BatchArray::inverse_mass_matvec_vjp_q_bar,
+                            cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::aba_factor_layout(batch).entries() == entries,
                                 "kept factors: wrong size for this batch");
@@ -7512,7 +7605,7 @@ namespace articulus_py {
                 nb::arg("out").none() = nb::none());
             const auto mass_matvec_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 return run_given<T>(
-                    b, {}, {cu::BatchArray::tau, cu::BatchArray::rnea_jvp_dtau},
+                    b, { }, { cu::BatchArray::tau, cu::BatchArray::rnea_jvp_dtau },
                     [](auto& device, auto& batch, cudaStream_t s) {
                         cu::detail::mass_matvec_jvp(device, batch, s);
                     },
@@ -7529,9 +7622,9 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::a, x}, {cu::BatchArray::dq, dq},
-                            {cu::BatchArray::da, dx}},
-                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::a, x },
+                            { cu::BatchArray::dq, dq }, { cu::BatchArray::da, dx } },
+                        { { 0, cu::BatchArray::tau }, { 1, cu::BatchArray::rnea_jvp_dtau } }, out,
                         stream);
                     return mass_matvec_jvp_impl(b, stream, call.out());
                 },
@@ -7541,7 +7634,7 @@ namespace articulus_py {
             const auto inverse_mass_matvec_jvp_impl
                 = [](B& b, std::uintptr_t stream, nb::handle out) {
                       return run_given<T>(
-                          b, {}, {cu::BatchArray::a, cu::BatchArray::aba_jvp_da},
+                          b, { }, { cu::BatchArray::a, cu::BatchArray::aba_jvp_da },
                           [](auto& device, auto& batch, cudaStream_t s) {
                               cu::detail::inverse_mass_matvec_jvp(device, batch, s);
                           },
@@ -7558,9 +7651,10 @@ namespace articulus_py {
                     std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::tau, x},
-                            {cu::BatchArray::dq, dq}, {cu::BatchArray::dtau, dx}},
-                        {{0, cu::BatchArray::a}, {1, cu::BatchArray::aba_jvp_da}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::tau, x },
+                            { cu::BatchArray::dq, dq }, { cu::BatchArray::dtau, dx } },
+                        { { 0, cu::BatchArray::a }, { 1, cu::BatchArray::aba_jvp_da } }, out,
+                        stream);
                     return inverse_mass_matvec_jvp_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "stream"_a = 0,
@@ -7578,7 +7672,7 @@ namespace articulus_py {
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dx(dx.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::detail::mass_matvec_jvp(device, batch, group, dy.data(), s);
                         },
@@ -7598,7 +7692,7 @@ namespace articulus_py {
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dx(dx.data());
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::a},
+                        b, { }, { cu::BatchArray::a },
                         [&](auto& device, auto& batch, cudaStream_t s) {
                             cu::detail::inverse_mass_matvec_jvp(device, batch, group, dz.data(), s);
                         },
@@ -7612,8 +7706,8 @@ namespace articulus_py {
             m.def(
                 "_rnea_kept_entries_cuda",
                 [](const PyModel<T>& model, std::size_t robots) {
-                    return cu::detail::RneaStateLayout<T>{static_cast<int>(robots),
-                        model.model.num_bodies()}
+                    return cu::detail::RneaStateLayout<T> { static_cast<int>(robots),
+                        model.model.num_bodies() }
                         .entries();
                 },
                 "model"_a, "robots"_a);
@@ -7622,7 +7716,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7638,9 +7732,9 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {},
-                        {cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar,
-                            cu::BatchArray::rnea_vjp_a_bar},
+                        b, { },
+                        { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar,
+                            cu::BatchArray::rnea_vjp_a_bar },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7656,7 +7750,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7672,7 +7766,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar},
+                        b, { }, { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7688,7 +7782,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::tau},
+                        b, { }, { cu::BatchArray::tau },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7704,7 +7798,7 @@ namespace articulus_py {
                 [](B& b, std::uintptr_t kept, std::size_t entries, std::uintptr_t stream,
                     nb::handle out) {
                     return run_given<T>(
-                        b, {}, {cu::BatchArray::rnea_vjp_q_bar},
+                        b, { }, { cu::BatchArray::rnea_vjp_q_bar },
                         [kept, entries](auto& device, auto& batch, cudaStream_t s) {
                             require(cu::detail::rnea_state_layout(batch).entries() == entries,
                                 "kept state: wrong size for this batch");
@@ -7824,8 +7918,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle x, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::da, x}},
-                        {{0, cu::BatchArray::mass_matvec_Mx}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::da, x } },
+                        { { 0, cu::BatchArray::mass_matvec_Mx } }, out, stream);
                     return mass_matvec_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "x"_a, nb::kw_only(), "stream"_a = 0,
@@ -7858,11 +7952,11 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::da, x},
-                            {cu::BatchArray::y_bar, y_bar}},
-                        {{0, cu::BatchArray::mass_matvec_Mx},
-                            {1, cu::BatchArray::mass_matvec_vjp_q_bar},
-                            {2, cu::BatchArray::mass_matvec_vjp_x_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::da, x },
+                            { cu::BatchArray::y_bar, y_bar } },
+                        { { 0, cu::BatchArray::mass_matvec_Mx },
+                            { 1, cu::BatchArray::mass_matvec_vjp_q_bar },
+                            { 2, cu::BatchArray::mass_matvec_vjp_x_bar } },
                         out, stream);
                     return mass_matvec_vjp_impl(b, stream, call.out());
                 },
@@ -7914,8 +8008,8 @@ namespace articulus_py {
                 [=](DM& model, nb::handle q, nb::handle x, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dtau, x}},
-                        {{0, cu::BatchArray::inverse_mass_matvec_z}}, out, stream);
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dtau, x } },
+                        { { 0, cu::BatchArray::inverse_mass_matvec_z } }, out, stream);
                     return inverse_mass_matvec_impl(b, stream, call.out());
                 },
                 "model"_a, "q"_a, "x"_a, nb::kw_only(), "stream"_a = 0,
@@ -7950,11 +8044,11 @@ namespace articulus_py {
                     nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
-                        {{cu::BatchArray::q, q}, {cu::BatchArray::dtau, x},
-                            {cu::BatchArray::y_bar, y_bar}},
-                        {{0, cu::BatchArray::inverse_mass_matvec_z},
-                            {1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar},
-                            {2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar}},
+                        { { cu::BatchArray::q, q }, { cu::BatchArray::dtau, x },
+                            { cu::BatchArray::y_bar, y_bar } },
+                        { { 0, cu::BatchArray::inverse_mass_matvec_z },
+                            { 1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar },
+                            { 2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar } },
                         out, stream);
                     return inverse_mass_matvec_vjp_impl(b, stream, call.out());
                 },
@@ -8190,11 +8284,9 @@ namespace articulus_py {
                     launch(b, release, [&] {
                         if (acceleration) {
                             cu::center_of_mass_acceleration(b.model.device, b.batch);
-                        }
-                        else if (velocity) {
+                        } else if (velocity) {
                             cu::center_of_mass_velocity(b.model.device, b.batch);
-                        }
-                        else {
+                        } else {
                             cu::center_of_mass(b.model.device, b.batch);
                         }
                     });
@@ -8934,7 +9026,7 @@ namespace articulus_py {
             // callers).
             const auto as_3d = [](Owned<T>& d, std::size_t b0, std::size_t b1, std::size_t b2) {
                 return nb::cast(
-                    nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), {b0, b1, b2}, d.owner));
+                    nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { b0, b1, b2 }, d.owner));
             };
             const auto zero_scratch = [](B& b, int slot, std::size_t count) -> T* {
                 T* dst = b.batch.scratch_device(slot, count);
@@ -9578,8 +9670,8 @@ namespace articulus_py {
                       const std::int64_t fstride = static_cast<std::int64_t>(nv * 6);
                       const std::int64_t rstride = static_cast<std::int64_t>(fcount) * fstride;
                       auto to_4d = [&](Owned<T>& buf) {
-                          const std::size_t shape[4] = {robots, fcount, 6, nv};
-                          const std::int64_t strides[4] = {rstride, fstride, 1, 6};
+                          const std::size_t shape[4] = { robots, fcount, 6, nv };
+                          const std::int64_t strides[4] = { rstride, fstride, 1, 6 };
                           return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(
                               buf.data(), 4, shape, buf.owner, strides));
                       };
@@ -9589,7 +9681,7 @@ namespace articulus_py {
                 "frame_velocity_derivatives",
                 [=](B& b, int frame, ReferenceFrame reference, bool release) {
                     return frame_vel_derivs_host(
-                        b, std::vector<int>{frame}, reference, release, true);
+                        b, std::vector<int> { frame }, reference, release, true);
                 },
                 "batch"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "release_gil"_a = true,
@@ -9627,8 +9719,8 @@ namespace articulus_py {
                       const std::int64_t fstride = static_cast<std::int64_t>(nv * 6);
                       const std::int64_t rstride = static_cast<std::int64_t>(fcount) * fstride;
                       auto to_4d = [&](Owned<T>& buf) {
-                          const std::size_t shape[4] = {robots, fcount, 6, nv};
-                          const std::int64_t strides[4] = {rstride, fstride, 1, 6};
+                          const std::size_t shape[4] = { robots, fcount, 6, nv };
+                          const std::int64_t strides[4] = { rstride, fstride, 1, 6 };
                           return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(
                               buf.data(), 4, shape, buf.owner, strides));
                       };
@@ -9638,7 +9730,7 @@ namespace articulus_py {
                 "frame_acceleration_derivatives",
                 [=](B& b, int frame, ReferenceFrame reference, bool release) {
                     return frame_acc_derivs_host(
-                        b, std::vector<int>{frame}, reference, release, true);
+                        b, std::vector<int> { frame }, reference, release, true);
                 },
                 "batch"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "release_gil"_a = true,
@@ -9774,20 +9866,20 @@ namespace articulus_py {
         // same (no-suffix, dtype-overloaded) convention as the CPU python/src/manifold.cpp
         // bindings, not the dynamics ops' "32"-suffix convention (that suffix exists only to
         // distinguish Batch/DeviceModel *class* names, which don't exist here).
-        template <class T>
-        void bind_cuda_manifold_precision(nb::module_& m)
+        template <class T> void bind_cuda_manifold_precision(nb::module_& m)
         {
             // ---- the rest of each group's operations, from one table of dimensions -------------
-            struct GroupDims {
+            struct GroupDims
+            {
                 const char* name;
                 cu::ManifoldGroup group;
                 std::size_t value, tangent, point;
                 const char* log;
             };
             for (const GroupDims dims :
-                {GroupDims{"se3", cu::ManifoldGroup::se3, 7, 6, 3, "log6"},
-                    GroupDims{"so3", cu::ManifoldGroup::so3, 4, 3, 3, "log3"},
-                    GroupDims{"se2", cu::ManifoldGroup::se2, 3, 3, 2, "log"}}) {
+                { GroupDims { "se3", cu::ManifoldGroup::se3, 7, 6, 3, "log6" },
+                    GroupDims { "so3", cu::ManifoldGroup::so3, 4, 3, 3, "log3" },
+                    GroupDims { "se2", cu::ManifoldGroup::se2, 3, 3, 2, "log" } }) {
                 const auto def_op = [&](const std::string& op, cu::ManifoldOperation operation,
                                         std::vector<std::size_t> inputs,
                                         std::vector<std::size_t> outputs) {
@@ -9839,20 +9931,20 @@ namespace articulus_py {
                 };
                 using Op = cu::ManifoldOperation;
                 const std::size_t V = dims.value, D = dims.tangent, P = dims.point;
-                def_op("compose", Op::compose, {V, V}, {V});
-                def_op("compose_jvp", Op::compose_jvp, {V, D, D}, {D});
-                def_op("compose_vjp", Op::compose_vjp, {V, D}, {D, D});
-                def_op("inverse", Op::inverse, {V}, {V});
-                def_op("inverse_jvp", Op::inverse_jvp, {V, D}, {D});
-                def_op("inverse_vjp", Op::inverse_vjp, {V, D}, {D});
-                def_op("act", Op::act, {V, P}, {P});
-                def_op("act_jvp", Op::act_jvp, {V, P, D, P}, {P});
-                def_op("act_vjp", Op::act_vjp, {V, P, P}, {D, P});
-                def_op(dims.log, Op::log, {V, V}, {D});
-                def_op(std::string(dims.log) + "_jvp", Op::log_jvp, {V, V, D, D}, {D});
-                def_op(std::string(dims.log) + "_vjp", Op::log_vjp, {V, V, D}, {D, D});
-                def_op("adjoint", Op::adjoint, {V, D}, {D});
-                def_op("adjoint_transpose", Op::adjoint_transpose, {V, D}, {D});
+                def_op("compose", Op::compose, { V, V }, { V });
+                def_op("compose_jvp", Op::compose_jvp, { V, D, D }, { D });
+                def_op("compose_vjp", Op::compose_vjp, { V, D }, { D, D });
+                def_op("inverse", Op::inverse, { V }, { V });
+                def_op("inverse_jvp", Op::inverse_jvp, { V, D }, { D });
+                def_op("inverse_vjp", Op::inverse_vjp, { V, D }, { D });
+                def_op("act", Op::act, { V, P }, { P });
+                def_op("act_jvp", Op::act_jvp, { V, P, D, P }, { P });
+                def_op("act_vjp", Op::act_vjp, { V, P, P }, { D, P });
+                def_op(dims.log, Op::log, { V, V }, { D });
+                def_op(std::string(dims.log) + "_jvp", Op::log_jvp, { V, V, D, D }, { D });
+                def_op(std::string(dims.log) + "_vjp", Op::log_vjp, { V, V, D }, { D, D });
+                def_op("adjoint", Op::adjoint, { V, D }, { D });
+                def_op("adjoint_transpose", Op::adjoint_transpose, { V, D }, { D });
             }
 
             m.def(
@@ -10192,7 +10284,7 @@ namespace articulus_py {
                     require(group >= 0 && group <= 2, "invalid manifold group");
                     require(op >= 0 && op <= 6, "invalid manifold operation");
                     constexpr std::size_t dims[3][4]
-                        = {{7, 6, 3, 9}, {4, 3, 3, 6}, {3, 3, 2, 4}};
+                        = { { 7, 6, 3, 9 }, { 4, 3, 3, 6 }, { 3, 3, 2, 4 } };
                     const std::size_t V = dims[group][0], D = dims[group][1], P = dims[group][2],
                                       Z = dims[group][3];
                     const std::size_t n = in0.shape(0);
@@ -10202,8 +10294,7 @@ namespace articulus_py {
                     if (jop == articulus::manifold_detail::JvpGroupOp::act) {
                         out_p_cols = P;
                         out_t_cols = P;
-                    }
-                    else if (jop == articulus::manifold_detail::JvpGroupOp::log) {
+                    } else if (jop == articulus::manifold_detail::JvpGroupOp::log) {
                         out_p_cols = D;
                         out_t_cols = D;
                     }
@@ -10259,8 +10350,7 @@ namespace articulus_py {
                 if (release_gil) {
                     nb::gil_scoped_release release;
                     synchronize();
-                }
-                else {
+                } else {
                     synchronize();
                 }
             },

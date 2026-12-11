@@ -44,11 +44,64 @@ namespace articulus::cuda
                 }
             }
 
+            // Compute ABA positivity floors for one robot from its current compact inertias
+            // and Xtree placements (either shared stride=0 or per-robot stride=bodies).
+            template <class T>
+            __device__ void compute_robot_tolerances(T* floor, const CompactInertia<T>* inertias,
+                std::size_t inertia_stride, const SpatialTransform<T>* xtrees,
+                std::size_t xtree_stride, int robot, int bodies, const T* geometry, T scale)
+            {
+                constexpr int words = Model<T>::joint_inertia_tolerance_geometry_words;
+                const CompactInertia<T>* robot_in
+                    = inertias + static_cast<std::size_t>(robot) * inertia_stride;
+                const SpatialTransform<T>* robot_xt
+                    = xtrees + static_cast<std::size_t>(robot) * xtree_stride;
+                for (int slot = 0; slot < bodies; ++slot) {
+                    T angular_scale = T(0), cross_scale = T(0), linear_scale = T(0);
+                    for (int body = slot; body < bodies; ++body) {
+                        T distance = T(0);
+                        int ancestor = body;
+                        while (ancestor > slot) {
+                            if (xtree_stride != 0) {
+                                const Vec3<T>& r = robot_xt[ancestor].r;
+                                distance += math::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
+                            } else {
+                                distance += geometry[ancestor * words + 2];
+                            }
+                            ancestor = static_cast<int>(geometry[ancestor * words]);
+                        }
+                        if (ancestor != slot) {
+                            continue;
+                        }
+                        const CompactInertia<T>& ci = robot_in[body];
+                        const T body_mass = fabs(ci.mass);
+                        const T reach = distance
+                            + math::sqrt(ci.center.x * ci.center.x + ci.center.y * ci.center.y
+                                + ci.center.z * ci.center.z);
+                        angular_scale += fabs(ci.xx + ci.yy + ci.zz) + body_mass * reach * reach;
+                        cross_scale += body_mass * reach;
+                        linear_scale += body_mass;
+                    }
+                    const T* entry = geometry + slot * words;
+                    T largest = T(0);
+                    for (int column = 0; column < static_cast<int>(entry[1]); ++column) {
+                        const T angular = entry[3 + 2 * column];
+                        const T linear = entry[4 + 2 * column];
+                        const T column_scale = angular * angular * angular_scale
+                            + T(2) * angular * linear * cross_scale
+                            + linear * linear * linear_scale;
+                        largest = column_scale > largest ? column_scale : largest;
+                    }
+                    floor[slot] = scale * largest;
+                }
+            }
+
             // One thread per robot: its compact inertias and, as
             // Model::joint_inertia_tolerances (the same sums in the same order), the floor
             // of every body's subtree.
             template <class T>
-            __global__ void inertia_rows_kernel(T* inertias, T* tolerances, const T* mass,
+            __global__ void inertia_rows_kernel(T* inertias, T* tolerances,
+                const SpatialTransform<T>* xtrees, std::size_t xtree_stride, const T* mass,
                 const T* com, const T* inertia_com, const int* robots, int count, int batch_size,
                 int bodies, const T* geometry, T scale)
             {
@@ -60,7 +113,6 @@ namespace articulus::cuda
                 if (robot < 0 || robot >= batch_size) {
                     return;
                 }
-                constexpr int words = Model<T>::joint_inertia_tolerance_geometry_words;
                 const std::size_t row = static_cast<std::size_t>(i) * bodies;
                 const T* m = mass + row;
                 const T* c = com + row * 3;
@@ -81,41 +133,80 @@ namespace articulus::cuda
                     out[8] = inertia[5];
                     out[9] = inertia[8];
                 }
-                for (int slot = 0; slot < bodies; ++slot) {
-                    T angular_scale = T(0), cross_scale = T(0), linear_scale = T(0);
-                    for (int body = slot; body < bodies; ++body) {
-                        T distance = T(0);
-                        int ancestor = body;
-                        while (ancestor > slot) {
-                            distance += geometry[ancestor * words + 2];
-                            ancestor = static_cast<int>(geometry[ancestor * words]);
-                        }
-                        if (ancestor != slot) {
-                            continue;
-                        }
-                        const T* center = c + body * 3;
-                        const T* inertia = I + body * 9;
-                        const T body_mass = fabs(m[body]);
-                        const T reach = distance
-                            + math::sqrt(center[0] * center[0] + center[1] * center[1]
-                                + center[2] * center[2]);
-                        angular_scale += fabs(inertia[0] + inertia[4] + inertia[8])
-                            + body_mass * reach * reach;
-                        cross_scale += body_mass * reach;
-                        linear_scale += body_mass;
-                    }
-                    const T* entry = geometry + slot * words;
-                    T largest = T(0);
-                    for (int column = 0; column < static_cast<int>(entry[1]); ++column) {
-                        const T angular = entry[3 + 2 * column];
-                        const T linear = entry[4 + 2 * column];
-                        const T column_scale = angular * angular * angular_scale
-                            + T(2) * angular * linear * cross_scale
-                            + linear * linear * linear_scale;
-                        largest = column_scale > largest ? column_scale : largest;
-                    }
-                    floor[slot] = scale * largest;
+                compute_robot_tolerances(floor,
+                    reinterpret_cast<const CompactInertia<T>*>(inertias),
+                    static_cast<std::size_t>(bodies), xtrees, xtree_stride, robot, bodies, geometry,
+                    scale);
+            }
+
+            template <class T>
+            __global__ void placement_rows_kernel(SpatialTransform<T>* xtrees, T* tolerances,
+                const CompactInertia<T>* inertias, std::size_t inertia_stride, const T* poses,
+                const int* robots, int count, int batch_size, int bodies, const T* geometry,
+                T scale)
+            {
+                const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+                if (i >= count) {
+                    return;
                 }
+                const int robot = robots == nullptr ? i : robots[i];
+                if (robot < 0 || robot >= batch_size) {
+                    return;
+                }
+                const T* row = poses + static_cast<std::size_t>(i) * bodies * 7;
+                SpatialTransform<T>* dst = xtrees + static_cast<std::size_t>(robot) * bodies;
+                for (int body = 0; body < bodies; ++body) {
+                    const T* p = row + body * 7;
+                    const Quaternion<T> q = Quaternion<T>(p[0], p[1], p[2], p[3]).normalized();
+                    dst[body] = { q.unit_matrix().transpose(), { p[4], p[5], p[6] } };
+                }
+                T* floor = tolerances + static_cast<std::size_t>(robot) * bodies;
+                compute_robot_tolerances(floor, inertias, inertia_stride, xtrees,
+                    static_cast<std::size_t>(bodies), robot, bodies, geometry, scale);
+            }
+
+            template <class T>
+            __global__ void translation_rows_kernel(SpatialTransform<T>* xtrees, T* tolerances,
+                const CompactInertia<T>* inertias, std::size_t inertia_stride,
+                const T* translations, const int* robots, int count, int batch_size, int bodies,
+                const T* geometry, T scale)
+            {
+                const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+                if (i >= count) {
+                    return;
+                }
+                const int robot = robots == nullptr ? i : robots[i];
+                if (robot < 0 || robot >= batch_size) {
+                    return;
+                }
+                const T* row = translations + static_cast<std::size_t>(i) * bodies * 3;
+                SpatialTransform<T>* dst = xtrees + static_cast<std::size_t>(robot) * bodies;
+                for (int body = 0; body < bodies; ++body) {
+                    const T* t = row + body * 3;
+                    dst[body].r = { t[0], t[1], t[2] };
+                }
+                T* floor = tolerances + static_cast<std::size_t>(robot) * bodies;
+                compute_robot_tolerances(floor, inertias, inertia_stride, xtrees,
+                    static_cast<std::size_t>(bodies), robot, bodies, geometry, scale);
+            }
+
+            template <class T>
+            __global__ void recompute_tolerance_rows_kernel(T* tolerances,
+                const CompactInertia<T>* inertias, std::size_t inertia_stride,
+                const SpatialTransform<T>* xtrees, std::size_t xtree_stride, const int* robots,
+                int count, int batch_size, int bodies, const T* geometry, T scale)
+            {
+                const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+                if (i >= count) {
+                    return;
+                }
+                const int robot = robots == nullptr ? i : robots[i];
+                if (robot < 0 || robot >= batch_size) {
+                    return;
+                }
+                T* floor = tolerances + static_cast<std::size_t>(robot) * bodies;
+                compute_robot_tolerances(floor, inertias, inertia_stride, xtrees, xtree_stride,
+                    robot, bodies, geometry, scale);
             }
 
         } // namespace
@@ -129,23 +220,78 @@ namespace articulus::cuda
         }
 
         template <class T>
-        void upload_inertia_rows(T* inertias, T* tolerances, const T* mass, const T* com,
-            const T* inertia_com, const int* robots, int count, int batch_size, int bodies,
-            const T* geometry, cudaStream_t stream)
+        void upload_inertia_rows(T* inertias, T* tolerances, const SpatialTransform<T>* xtrees,
+            std::size_t xtree_stride, const T* mass, const T* com, const T* inertia_com,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream)
         {
             launch_kernel(count, 128, inertia_rows_kernel<T>, stream, "upload_inertia_rows",
-                inertias, tolerances, mass, com, inertia_com, robots, count, batch_size, bodies,
-                geometry, Model<T>::joint_inertia_tolerance_scale());
+                inertias, tolerances, xtrees, xtree_stride, mass, com, inertia_com, robots, count,
+                batch_size, bodies, geometry, Model<T>::joint_inertia_tolerance_scale());
+        }
+
+        template <class T>
+        void upload_placement_rows(SpatialTransform<T>* xtrees, T* tolerances,
+            const CompactInertia<T>* inertias, std::size_t inertia_stride, const T* poses,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream)
+        {
+            launch_kernel(count, 128, placement_rows_kernel<T>, stream, "upload_placement_rows",
+                xtrees, tolerances, inertias, inertia_stride, poses, robots, count, batch_size,
+                bodies, geometry, Model<T>::joint_inertia_tolerance_scale());
+        }
+
+        template <class T>
+        void upload_translation_rows(SpatialTransform<T>* xtrees, T* tolerances,
+            const CompactInertia<T>* inertias, std::size_t inertia_stride, const T* translations,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream)
+        {
+            launch_kernel(count, 128, translation_rows_kernel<T>, stream, "upload_translation_rows",
+                xtrees, tolerances, inertias, inertia_stride, translations, robots, count,
+                batch_size, bodies, geometry, Model<T>::joint_inertia_tolerance_scale());
+        }
+
+        template <class T>
+        void recompute_tolerance_rows(T* tolerances, const CompactInertia<T>* inertias,
+            std::size_t inertia_stride, const SpatialTransform<T>* xtrees, std::size_t xtree_stride,
+            const int* robots, int count, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream)
+        {
+            launch_kernel(count, 128, recompute_tolerance_rows_kernel<T>, stream,
+                "recompute_tolerance_rows", tolerances, inertias, inertia_stride, xtrees,
+                xtree_stride, robots, count, batch_size, bodies, geometry,
+                Model<T>::joint_inertia_tolerance_scale());
         }
 
         template void scatter_robot_rows<float>(
             float*, const float*, const int*, int, int, int, cudaStream_t);
         template void scatter_robot_rows<double>(
             double*, const double*, const int*, int, int, int, cudaStream_t);
-        template void upload_inertia_rows<float>(float*, float*, const float*, const float*,
-            const float*, const int*, int, int, int, const float*, cudaStream_t);
-        template void upload_inertia_rows<double>(double*, double*, const double*, const double*,
-            const double*, const int*, int, int, int, const double*, cudaStream_t);
+        template void upload_inertia_rows<float>(float*, float*, const SpatialTransform<float>*,
+            std::size_t, const float*, const float*, const float*, const int*, int, int, int,
+            const float*, cudaStream_t);
+        template void upload_inertia_rows<double>(double*, double*, const SpatialTransform<double>*,
+            std::size_t, const double*, const double*, const double*, const int*, int, int, int,
+            const double*, cudaStream_t);
+        template void upload_placement_rows<float>(SpatialTransform<float>*, float*,
+            const CompactInertia<float>*, std::size_t, const float*, const int*, int, int, int,
+            const float*, cudaStream_t);
+        template void upload_placement_rows<double>(SpatialTransform<double>*, double*,
+            const CompactInertia<double>*, std::size_t, const double*, const int*, int, int, int,
+            const double*, cudaStream_t);
+        template void upload_translation_rows<float>(SpatialTransform<float>*, float*,
+            const CompactInertia<float>*, std::size_t, const float*, const int*, int, int, int,
+            const float*, cudaStream_t);
+        template void upload_translation_rows<double>(SpatialTransform<double>*, double*,
+            const CompactInertia<double>*, std::size_t, const double*, const int*, int, int, int,
+            const double*, cudaStream_t);
+        template void recompute_tolerance_rows<float>(float*, const CompactInertia<float>*,
+            std::size_t, const SpatialTransform<float>*, std::size_t, const int*, int, int, int,
+            const float*, cudaStream_t);
+        template void recompute_tolerance_rows<double>(double*, const CompactInertia<double>*,
+            std::size_t, const SpatialTransform<double>*, std::size_t, const int*, int, int, int,
+            const double*, cudaStream_t);
 
         template <class T>
         void scatter_robot_words(T* dst, const T* src, const int* robots, int count, int words)
@@ -558,8 +704,11 @@ namespace articulus::cuda
         Batch& tangent = *tangent_batch_;
         ModelView<T>& view = tangent.model_;
         view.compact_inertia = model_.compact_inertia;
+        view.Xtree = model_.Xtree;
         view.joint_inertia_tolerance = model_.joint_inertia_tolerance;
         view.inertia_stride = model_.inertia_stride;
+        view.xtree_stride = model_.xtree_stride;
+        view.tolerance_stride = model_.tolerance_stride;
         view.robot_gravity = model_.robot_gravity;
         view.armature = model_.armature;
         view.damping = model_.damping;
@@ -846,8 +995,16 @@ namespace articulus::cuda
             }
         }
         detail::copy_to_device(robot_inertia_, compact.data(), compact.size());
-        detail::copy_to_device(
-            robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
+        if (model_.xtree_stride != 0) {
+            detail::recompute_tolerance_rows(robot_joint_inertia_tolerance_.get(),
+                model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
+                nullptr, batch_size_, batch_size_, static_cast<int>(bodies),
+                tolerance_geometry_.get(), cudaStream_t { });
+            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        } else {
+            detail::copy_to_device(
+                robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
+        }
         invalidate_computed_state();
     }
 
@@ -879,9 +1036,143 @@ namespace articulus::cuda
                     staged_inertias + i * inertia_words + body * 10, &compact, sizeof(compact));
             }
         }
-        staging.scatter(staging_device(),
+        T* device_staging = staging_device();
+        staging.scatter(device_staging,
             { { reinterpret_cast<T*>(robot_inertia_.get()), inertia_words },
                 { robot_joint_inertia_tolerance_, bodies } });
+        if (model_.xtree_stride != 0 && !robots.empty()) {
+            const int* device_robots = reinterpret_cast<const int*>(
+                device_staging + robots.size() * (inertia_words + bodies));
+            detail::recompute_tolerance_rows(robot_joint_inertia_tolerance_.get(),
+                model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
+                device_robots, static_cast<int>(robots.size()), batch_size_,
+                static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
+            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        }
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::upload_placements(const std::vector<SE3<T>>& placements)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (placements.size() != bodies * batch_size_) {
+            throw std::invalid_argument("CUDA placements need one entry per body and robot");
+        }
+        std::vector<SpatialTransform<T>> xtrees;
+        xtrees.reserve(placements.size());
+        for (const SE3<T>& pose : placements) {
+            const SpatialTransform<T> xtree = SpatialTransform<T>::from_pose(pose);
+            articulus::detail::check_placement(xtree, "CUDA body placement");
+            xtrees.push_back(xtree);
+        }
+        ensure_placement_overrides();
+        detail::copy_to_device(robot_Xtree_, xtrees.data(), xtrees.size());
+        if (batch_size_ > 0) {
+            detail::recompute_tolerance_rows(robot_joint_inertia_tolerance_.get(),
+                model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
+                nullptr, batch_size_, batch_size_, static_cast<int>(bodies),
+                tolerance_geometry_.get(), cudaStream_t { });
+            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        }
+        invalidate_computed_state();
+    }
+
+    template <class T>
+    void Batch<T>::upload_placements(
+        const std::vector<int>& robots, const std::vector<SE3<T>>& placements)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (placements.size() != bodies * robots.size()) {
+            throw std::invalid_argument("CUDA placements need one entry per body and robot");
+        }
+        std::vector<SpatialTransform<T>> xtrees;
+        xtrees.reserve(placements.size());
+        for (const SE3<T>& pose : placements) {
+            const SpatialTransform<T> xtree = SpatialTransform<T>::from_pose(pose);
+            articulus::detail::check_placement(xtree, "CUDA body placement");
+            xtrees.push_back(xtree);
+        }
+        check_robots(robots);
+        ensure_placement_overrides();
+        static_assert(sizeof(SpatialTransform<T>) == 12 * sizeof(T), "SpatialTransform layout");
+        const std::size_t xtree_words = bodies * 12;
+        RobotStaging staging(robots, xtree_words);
+        if (!xtrees.empty()) {
+            std::memcpy(
+                staging.values(), xtrees.data(), xtrees.size() * sizeof(SpatialTransform<T>));
+        }
+        T* device_staging = staging_device();
+        staging.scatter(
+            device_staging, { { reinterpret_cast<T*>(robot_Xtree_.get()), xtree_words } });
+        if (!robots.empty()) {
+            const int* device_robots
+                = reinterpret_cast<const int*>(device_staging + robots.size() * xtree_words);
+            detail::recompute_tolerance_rows(robot_joint_inertia_tolerance_.get(),
+                model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
+                device_robots, static_cast<int>(robots.size()), batch_size_,
+                static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
+            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        }
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::upload_translations(const std::vector<Vec3<T>>& translations)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (translations.size() != bodies * batch_size_) {
+            throw std::invalid_argument("CUDA translations need one entry per body and robot");
+        }
+        for (const Vec3<T>& offset : translations) {
+            articulus::detail::check_finite_vector(offset, "body translation");
+        }
+        ensure_placement_overrides();
+        if (batch_size_ == 0) {
+            return;
+        }
+        static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+        T* device_staging = staging_device();
+        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::copy_to_device(device_staging, reinterpret_cast<const T*>(translations.data()),
+            translations.size() * 3);
+        detail::upload_translation_rows(robot_Xtree_.get(), robot_joint_inertia_tolerance_.get(),
+            model_.compact_inertia, model_.inertia_stride, device_staging, nullptr, batch_size_,
+            batch_size_, static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
+        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        invalidate_computed_state();
+    }
+
+    template <class T>
+    void Batch<T>::upload_translations(
+        const std::vector<int>& robots, const std::vector<Vec3<T>>& translations)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (translations.size() != bodies * robots.size()) {
+            throw std::invalid_argument("CUDA translations need one entry per body and robot");
+        }
+        for (const Vec3<T>& offset : translations) {
+            articulus::detail::check_finite_vector(offset, "body translation");
+        }
+        check_robots(robots);
+        ensure_placement_overrides();
+        if (robots.empty()) {
+            return;
+        }
+        static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+        const std::size_t words = bodies * 3;
+        RobotStaging staging(robots, words);
+        std::memcpy(staging.values(), translations.data(), translations.size() * sizeof(Vec3<T>));
+        T* device_staging = staging_device();
+        const std::size_t value_count = robots.size() * words;
+        const std::size_t total_words
+            = value_count + (robots.size() * sizeof(int) + sizeof(T) - 1) / sizeof(T);
+        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::copy_to_device(device_staging, staging.values(), total_words);
+        const int* device_robots = reinterpret_cast<const int*>(device_staging + value_count);
+        detail::upload_translation_rows(robot_Xtree_.get(), robot_joint_inertia_tolerance_.get(),
+            model_.compact_inertia, model_.inertia_stride, device_staging, device_robots,
+            static_cast<int>(robots.size()), batch_size_, static_cast<int>(bodies),
+            tolerance_geometry_.get(), cudaStream_t { });
+        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
         invalidate_computed_state();
     }
 
@@ -968,6 +1259,7 @@ namespace articulus::cuda
     template <class T> void Batch<T>::clear_parameter_overrides()
     {
         robot_inertia_.reset();
+        robot_Xtree_.reset();
         robot_joint_inertia_tolerance_.reset();
         robot_gravity_.reset();
         robot_armature_.reset();
@@ -975,6 +1267,7 @@ namespace articulus::cuda
         robot_friction_.reset();
         robot_friction_velocity_.reset();
         robot_inertia_ = nullptr;
+        robot_Xtree_ = nullptr;
         robot_joint_inertia_tolerance_ = nullptr;
         robot_gravity_ = nullptr;
         robot_armature_ = nullptr;
@@ -990,8 +1283,11 @@ namespace articulus::cuda
         model_.damping_stride = 0;
         model_.friction_stride = 0;
         model_.compact_inertia = shared.compact_inertia;
+        model_.Xtree = shared.Xtree;
         model_.joint_inertia_tolerance = shared.joint_inertia_tolerance;
         model_.inertia_stride = 0;
+        model_.xtree_stride = 0;
+        model_.tolerance_stride = 0;
         model_.robot_gravity = nullptr;
         share_parameters_with_tree_batch();
         invalidate_computed_state();
@@ -1000,7 +1296,9 @@ namespace articulus::cuda
     template <class T> std::size_t Batch<T>::parameter_override_bytes() const
     {
         const std::size_t entries = static_cast<std::size_t>(model_.njoints) * batch_size_;
-        return (robot_inertia_ != nullptr ? entries * (sizeof(CompactInertia<T>) + sizeof(T)) : 0)
+        return (robot_inertia_ != nullptr ? entries * sizeof(CompactInertia<T>) : 0)
+            + (robot_Xtree_ != nullptr ? entries * sizeof(SpatialTransform<T>) : 0)
+            + (robot_joint_inertia_tolerance_ != nullptr ? entries * sizeof(T) : 0)
             + (robot_gravity_ != nullptr ? batch_size_ * sizeof(Vec3<T>) : 0)
             + joint_value_arrays() * static_cast<std::size_t>(model_.nv) * batch_size_ * sizeof(T);
     }
@@ -1621,8 +1919,11 @@ namespace articulus::cuda
     {
         if (tree_batch_ != nullptr) {
             tree_batch_->model_.compact_inertia = model_.compact_inertia;
+            tree_batch_->model_.Xtree = model_.Xtree;
             tree_batch_->model_.joint_inertia_tolerance = model_.joint_inertia_tolerance;
             tree_batch_->model_.inertia_stride = model_.inertia_stride;
+            tree_batch_->model_.xtree_stride = model_.xtree_stride;
+            tree_batch_->model_.tolerance_stride = model_.tolerance_stride;
             tree_batch_->model_.robot_gravity = model_.robot_gravity;
             tree_batch_->invalidate_computed_state();
         }
@@ -1646,12 +1947,37 @@ namespace articulus::cuda
     {
         if (staging_ == nullptr) {
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
-            const std::size_t words = std::max({ static_cast<std::size_t>(model_.njoints) * 11,
+            const std::size_t words = std::max({ static_cast<std::size_t>(model_.njoints) * 12,
                 std::size_t { 3 }, static_cast<std::size_t>(model_.nv) * 2 });
             staging_ = detail::allocate_buffer<T>(
                 batch * words + (batch * sizeof(int) + sizeof(T) - 1) / sizeof(T));
         }
         return staging_;
+    }
+
+    template <class T> void Batch<T>::ensure_tolerance_overrides()
+    {
+        if (robot_joint_inertia_tolerance_ != nullptr) {
+            return;
+        }
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        const std::size_t entries = bodies * batch_size_;
+        const Model<T>& host = model_owner_->host_model();
+        const ModelView<T> view = host.view();
+        std::vector<T> tolerances(entries);
+        for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+            std::copy_n(view.joint_inertia_tolerance, bodies, tolerances.begin() + robot * bodies);
+        }
+        robot_joint_inertia_tolerance_ = detail::allocate_buffer<T>(entries);
+        detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
+        if (tolerance_geometry_ == nullptr) {
+            const std::vector<T> geometry = host.joint_inertia_tolerance_geometry();
+            tolerance_geometry_ = detail::allocate_buffer<T>(geometry.size());
+            detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
+        }
+        model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
+        model_.tolerance_stride = bodies;
+        share_parameters_with_tree_batch();
     }
 
     template <class T> void Batch<T>::ensure_inertia_overrides()
@@ -1666,23 +1992,35 @@ namespace articulus::cuda
         const std::vector<CompactInertia<T>> compact
             = detail::compact_inertias(view.inertia, bodies);
         std::vector<CompactInertia<T>> inertias(entries);
-        std::vector<T> tolerances(entries);
         for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
             std::copy_n(compact.begin(), bodies, inertias.begin() + robot * bodies);
-            std::copy_n(view.joint_inertia_tolerance, bodies, tolerances.begin() + robot * bodies);
         }
         robot_inertia_ = detail::allocate_buffer<CompactInertia<T>>(entries);
-        robot_joint_inertia_tolerance_ = detail::allocate_buffer<T>(entries);
         detail::copy_to_device(robot_inertia_, inertias.data(), entries);
-        detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
-        if (tolerance_geometry_ == nullptr) {
-            const std::vector<T> geometry = host.joint_inertia_tolerance_geometry();
-            tolerance_geometry_ = detail::allocate_buffer<T>(geometry.size());
-            detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
-        }
         model_.compact_inertia = robot_inertia_;
-        model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
         model_.inertia_stride = bodies;
+        ensure_tolerance_overrides();
+        share_parameters_with_tree_batch();
+    }
+
+    template <class T> void Batch<T>::ensure_placement_overrides()
+    {
+        if (robot_Xtree_ != nullptr) {
+            return;
+        }
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        const std::size_t entries = bodies * batch_size_;
+        const Model<T>& host = model_owner_->host_model();
+        const ModelView<T> view = host.view();
+        std::vector<SpatialTransform<T>> xtrees(entries);
+        for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+            std::copy_n(view.Xtree, bodies, xtrees.begin() + robot * bodies);
+        }
+        robot_Xtree_ = detail::allocate_buffer<SpatialTransform<T>>(entries);
+        detail::copy_to_device(robot_Xtree_, xtrees.data(), entries);
+        model_.Xtree = robot_Xtree_;
+        model_.xtree_stride = bodies;
+        ensure_tolerance_overrides();
         share_parameters_with_tree_batch();
     }
 

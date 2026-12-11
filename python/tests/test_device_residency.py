@@ -377,10 +377,18 @@ def _batch_calls(model, contacts, frames):
     mass, com = tiled([i.mass for i in inertias]), tiled([i.com for i in inertias])
     inertia_com, gravity = tiled([i.inertia_com for i in inertias]), tiled(model.gravity)
     joint = torch.full((n, nv), 0.1, dtype=torch.float64, device="cuda")
+    poses = torch.zeros((n, model.num_bodies, 7), dtype=torch.float64, device="cuda")
+    poses[:, :, 0] = 1.0
+    poses_flat = poses.reshape(n, -1).contiguous()
+    trans_flat = poses[:, :, 4:].reshape(n, -1).contiguous()
     two = torch.tensor([2, 0], dtype=torch.int32, device="cuda")
     calls.update({
         "upload_inertias_cuda": lambda b: (b.upload_inertias_cuda(mass, com, inertia_com),
                                            b.upload_inertias_cuda(mass[:2], com[:2], inertia_com[:2], robots=two)),
+        "upload_placements_cuda": lambda b: (b.upload_placements_cuda(poses_flat),
+                                             b.upload_placements_cuda(poses_flat[:2], robots=two)),
+        "upload_translations_cuda": lambda b: (b.upload_translations_cuda(trans_flat),
+                                               b.upload_translations_cuda(trans_flat[:2], robots=two)),
         "upload_gravity_cuda": lambda b: (b.upload_gravity_cuda(gravity),
                                           b.upload_gravity_cuda(gravity[:2], robots=two)),
         "upload_armature_cuda": lambda b: (b.upload_armature_cuda(joint),
@@ -566,11 +574,18 @@ def test_torch_parameter_uploads_stay_on_the_device():
     com = tiled([i.com for i in inertias], model.num_bodies, 3)
     inertia_com = tiled([i.inertia_com for i in inertias], model.num_bodies, 3, 3)
     gravity, joint = tiled(model.gravity, 3), torch.full((n, nv), 0.1, dtype=torch.float64, device="cuda")
+    poses = torch.zeros((n, model.num_bodies, 7), dtype=torch.float64, device="cuda")
+    poses[:, :, 0] = 1.0
+    trans = torch.zeros((n, model.num_bodies, 3), dtype=torch.float64, device="cuda")
     robots = torch.tensor([1, 3], device="cuda")
 
     def upload():
         at.upload_inertias(workspace, mass, com, inertia_com)
         at.upload_inertias(workspace, mass[:2], com[:2], inertia_com[:2], robots=robots)
+        at.upload_placements(workspace, poses)
+        at.upload_placements(workspace, poses[:2], robots=robots)
+        at.upload_placements(workspace, trans)
+        at.upload_placements(workspace, trans[:2], robots=robots)
         at.upload_gravity(workspace, gravity)
         at.upload_armature(workspace, joint)
         at.upload_damping(workspace, joint[:2], robots=robots)

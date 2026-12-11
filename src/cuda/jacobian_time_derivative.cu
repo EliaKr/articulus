@@ -122,9 +122,9 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_jacobian_time_derivative_threads_(
                 batch),
-            stream, "Jacobian time derivative kernel launch", model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
-            batch.has_jacobians(), batch.has_jacobian_rates(),
+            stream, "Jacobian time derivative kernel launch", batch.model_view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), target_body, target_frame,
+            reference, poses, velocities, batch.has_jacobians(), batch.has_jacobian_rates(),
             articulus::cuda::detail::BatchAccess::jacobian_derivative_(batch).get());
         if (velocities) {
             articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
@@ -152,7 +152,7 @@ namespace articulus::cuda
             = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_joint_jacobian_rates_threads_(batch),
-            stream, "compute_jacobians_time_derivative kernel launch", model.view(),
+            stream, "compute_jacobians_time_derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
             batch.has_jacobians());
         if (velocities) {
@@ -219,7 +219,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_jacobian_time_derivative_threads_(
                 batch),
-            stream, "multi-target Jacobian time derivative kernel launch", model.view(),
+            stream, "multi-target Jacobian time derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), list, count, reference, poses,
             velocities, had_jacobians, had_rates, output);
         if (velocities) {
@@ -281,9 +281,9 @@ namespace articulus::cuda
                                   : target_velocity_derivatives_kernel<T, false>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_velocity_derivatives_threads_(batch),
-            stream, "velocity derivatives kernel launch", model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
-            batch.has_jacobians(), dv_dq, dv_dv);
+            stream, "velocity derivatives kernel launch", batch.model_view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), target_body, target_frame,
+            reference, poses, velocities, batch.has_jacobians(), dv_dq, dv_dv);
         if (velocities) {
             articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
