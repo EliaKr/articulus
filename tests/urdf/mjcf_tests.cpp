@@ -287,6 +287,97 @@ namespace articulus_test::mjcf
             std::filesystem::remove_all(tmp_dir);
         }
 
+        void test_official_menagerie_assets()
+        {
+#if defined(ARTICULUS_ASSET_MJCF_DIR)
+            const std::filesystem::path mjcf_dir(ARTICULUS_ASSET_MJCF_DIR);
+            struct AssetSpec
+            {
+                const char* rel_path;
+                bool constrain_mimic;
+                int expected_nq;
+                int expected_nv;
+                std::size_t expected_mimics;
+                double expected_mass;
+                const char* required_frame;
+            };
+            const AssetSpec specs[] = {
+                { "go2/go2.xml", false, 19, 18, 0, 15.21, "imu" },
+                { "panda/panda.xml", true, 8, 8, 1, 17.45, "hand" },
+                { "ur5e/ur5e.xml", false, 6, 6, 0, 20.99, "attachment_site" },
+                { "humanoid/humanoid.xml", false, 28, 27, 0, 40.84, "head" },
+            };
+
+            for (const AssetSpec& spec : specs) {
+                const auto path = mjcf_dir / spec.rel_path;
+                expect(std::filesystem::exists(path),
+                    std::string("MJCF asset exists: ") + spec.rel_path);
+
+                articulus::mjcf::MjcfOptions opts;
+                opts.constrain_mimic_joints = spec.constrain_mimic;
+                opts.apply_joint_dynamics = true;
+                const Model<double> model = articulus::mjcf::load_file(path.string(), opts);
+
+                expect(model.nq() == spec.expected_nq, std::string(spec.rel_path) + " expected nq");
+                expect(model.nv() == spec.expected_nv, std::string(spec.rel_path) + " expected nv");
+                expect(model.mimic_joints().size() == spec.expected_mimics,
+                    std::string(spec.rel_path) + " expected mimic count");
+                expect(model.frame_index(spec.required_frame) >= 0,
+                    std::string(spec.rel_path) + " has frame " + spec.required_frame);
+
+                double total_mass = 0.0;
+                for (int b = 0; b < model.num_bodies(); ++b) {
+                    total_mass += model.inertia()[static_cast<std::size_t>(b)].mass;
+                }
+                expect_near(total_mass, spec.expected_mass, 0.05,
+                    std::string(spec.rel_path) + " total mass");
+
+                // Verify ABA inverts RNEA and CRBA agrees with RNEA mass matrix at a non-zero state
+                std::vector<double> q(static_cast<std::size_t>(model.nq()), 0.0);
+                std::vector<double> v(static_cast<std::size_t>(model.nv()), 0.0);
+                std::vector<double> a(static_cast<std::size_t>(model.nv()), 0.0);
+                std::vector<double> zeros(static_cast<std::size_t>(model.nv()), 0.0);
+                neutral(model, q.data());
+                for (int i = 0; i < model.nv(); ++i) {
+                    v[static_cast<std::size_t>(i)] = 0.15 * std::sin(0.7 * (i + 1));
+                    a[static_cast<std::size_t>(i)] = 0.25 * std::cos(0.5 * (i + 1));
+                }
+                std::vector<double> q_pert(static_cast<std::size_t>(model.nq()), 0.0);
+                integrate(model, q.data(), v.data(), 1.0, q_pert.data());
+
+                Workspace<double> ws(model);
+                std::vector<double> tau(static_cast<std::size_t>(model.nv()));
+                std::vector<double> a_rec(static_cast<std::size_t>(model.nv()));
+                rnea(model, ws, q_pert.data(), v.data(), a.data(), tau.data());
+                aba(model, ws, q_pert.data(), v.data(), tau.data(), a_rec.data());
+                for (int i = 0; i < model.nv(); ++i) {
+                    expect_near(a_rec[static_cast<std::size_t>(i)], a[static_cast<std::size_t>(i)],
+                        1e-11, std::string(spec.rel_path) + " aba inverts rnea");
+                }
+
+                // CRBA symmetry + M*a == rnea(q, 0, a) - rnea(q, 0, 0)
+                std::vector<double> M(static_cast<std::size_t>(model.nv() * model.nv()), 0.0);
+                std::vector<double> tau_a(static_cast<std::size_t>(model.nv()));
+                std::vector<double> tau_0(static_cast<std::size_t>(model.nv()));
+                crba(model, ws, q_pert.data(), M.data());
+                rnea(model, ws, q_pert.data(), zeros.data(), a.data(), tau_a.data());
+                rnea(model, ws, q_pert.data(), zeros.data(), zeros.data(), tau_0.data());
+                for (int i = 0; i < model.nv(); ++i) {
+                    double ma = 0.0;
+                    for (int j = 0; j < model.nv(); ++j) {
+                        const double mij = M[static_cast<std::size_t>(i * model.nv() + j)];
+                        const double mji = M[static_cast<std::size_t>(j * model.nv() + i)];
+                        expect_near(mij, mji, 1e-12, std::string(spec.rel_path) + " CRBA symmetry");
+                        ma += mij * a[static_cast<std::size_t>(j)];
+                    }
+                    expect_near(ma,
+                        tau_a[static_cast<std::size_t>(i)] - tau_0[static_cast<std::size_t>(i)],
+                        1e-11, std::string(spec.rel_path) + " CRBA matches RNEA");
+                }
+            }
+#endif
+        }
+
     } // namespace
 
     TestCases cases()
@@ -299,6 +390,7 @@ namespace articulus_test::mjcf
                 &test_multi_joint_body_and_inertia_from_geom },
             { "mimic_equality_and_free_floating_and_include",
                 &test_mimic_equality_and_free_floating_and_include },
+            { "official_menagerie_assets", &test_official_menagerie_assets },
         };
     }
 

@@ -80,3 +80,67 @@ def test_mjcf_pytorch_differentiable():
     assert q.grad is not None and torch.isfinite(q.grad).all()
     assert v.grad is not None and torch.isfinite(v.grad).all()
     assert tau.grad is not None and torch.isfinite(tau.grad).all()
+
+
+_MJCF_ASSET_DIR = Path(__file__).resolve().parents[2] / "assets" / "mjcf"
+
+
+@pytest.mark.parametrize(
+    "rel_path,kwargs,nq,nv,mimics,frame_name",
+    [
+        ("go2/go2.xml", {}, 19, 18, 0, "imu"),
+        ("panda/panda.xml", {"constrain_mimic_joints": True}, 8, 8, 1, "hand"),
+        ("ur5e/ur5e.xml", {}, 6, 6, 0, "attachment_site"),
+        ("humanoid/humanoid.xml", {}, 28, 27, 0, "head"),
+    ],
+)
+def test_official_menagerie_models(rel_path, kwargs, nq, nv, mimics, frame_name):
+    path = _MJCF_ASSET_DIR / rel_path
+    assert path.is_file(), f"Missing MJCF fixture: {path}"
+    model = arti.load_mjcf(str(path), apply_joint_dynamics=True, **kwargs)
+    assert model.nq == nq and model.nv == nv
+    assert len(model.mimic_joints()) == mimics
+    assert model.frame_index(frame_name) >= 0
+
+    rng = np.random.default_rng(42)
+    q0 = np.asarray(arti.neutral(model), dtype=np.float64)
+    dq = rng.normal(0.0, 0.2, size=nv)
+    q = np.asarray(arti.integrate(model, q0, dq, 1.0), dtype=np.float64)
+    v = rng.normal(0.0, 0.3, size=nv)
+    a = rng.normal(0.0, 0.4, size=nv)
+
+    # Scalar RNEA <-> ABA
+    tau = arti.rnea(model, q, v, a)
+    a_rec = arti.aba(model, q, v, tau)
+    np.testing.assert_allclose(a_rec, a, atol=1e-11)
+
+    # SIMD batch parity
+    B = 8
+    ws = arti.batch.BatchWorkspace(model, B)
+    qs = np.repeat(q[None, :], B, axis=0)
+    vs = np.repeat(v[None, :], B, axis=0)
+    accs = np.repeat(a[None, :], B, axis=0)
+    taus_b = arti.batch.rnea(ws, qs, vs, accs)
+    a_b = arti.batch.aba(ws, qs, vs, taus_b)
+    np.testing.assert_allclose(a_b, accs, atol=1e-11)
+
+    # PyTorch differentiable forward + backward (CPU and CUDA if available)
+    torch = pytest.importorskip("torch")
+    import articulus.torch as at
+
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() and arti.cuda is not None else [])
+    for dev in devices:
+        q_raw = torch.tensor(qs[:4], device=dev, dtype=torch.float64)
+        dq_zero = torch.zeros((4, nv), device=dev, dtype=torch.float64, requires_grad=True)
+        q_base = (
+            at.Configuration.from_blocks(model, at.SE3.from_value(q_raw[:, :7]), q_raw[:, 7:])
+            if nq != nv
+            else q_raw
+        )
+        q_in = at.integrate(model, q_base, dq_zero, 1.0)
+        vt = torch.tensor(vs[:4], device=dev, dtype=torch.float64, requires_grad=True)
+        tt = torch.tensor(taus_b[:4], device=dev, dtype=torch.float64, requires_grad=True)
+        at_out = at.aba(model, q_in, vt, tt)
+        np.testing.assert_allclose(at_out.detach().cpu().numpy(), accs[:4], atol=1e-11)
+        at_out.square().sum().backward()
+        assert torch.isfinite(dq_zero.grad).all() and torch.isfinite(vt.grad).all() and torch.isfinite(tt.grad).all()

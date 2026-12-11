@@ -1034,7 +1034,9 @@ if(ARTICULUS_BUILD_TESTS)
                 tests/urdf/model_tests.cpp
                 tests/urdf/mjcf_tests.cpp
             LINK_LIBRARIES articulus::urdf
-            COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
+            COMPILE_DEFINITIONS
+                ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
+                ARTICULUS_ASSET_MJCF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/mjcf"
             LABELS "urdf")
 
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
