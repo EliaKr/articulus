@@ -36,6 +36,7 @@
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
+#include <articulus/algorithm/simd/parameter_regressor.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
@@ -2807,7 +2808,7 @@ namespace articulus_py
                 [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                     const In2<T>& dq, const In2<T>& contact_forces,
                     const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
-                    bool release_gil) {
+                    const nb::object& param_tangents, bool release_gil) {
                     require(tangent_group >= 1, "tangent_group must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
                     const T* pq = input(b, q, b.nq(), "q");
@@ -2817,21 +2818,33 @@ namespace articulus_py
                     require_shape(contact_force_tangents, rows, m, "contact_force_tangents");
                     articulus::ContactForces<T> cf { &contacts, contact_forces.data(),
                         contact_force_tangents ? contact_force_tangents->data() : nullptr };
+                    HostParameterTangents<T> params(param_tangents, rows, b.bodies(), b.nv(), true);
                     VecOut<T> y(b, b.nv());
                     Owned<T> dy(rows * b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::contact_jacobian_transpose_matvec_jvp(b.model(), b.workspace, cf, pq,
-                            dq.data(), y.data(), dy.data(), tangent_group);
+                        if (params.active()) {
+                            auto group = articulus::TangentGroup<T>(tangent_group)
+                                             .with_dq(dq.data())
+                                             .with_contact_forces(cf.tangents)
+                                             .with_parameters(params.get());
+                            simd::contact_jacobian_transpose_matvec_jvp(
+                                b.model(), b.workspace, cf, pq, group, y.data(), dy.data());
+                        } else {
+                            simd::contact_jacobian_transpose_matvec_jvp(b.model(), b.workspace, cf,
+                                pq, dq.data(), y.data(), dy.data(), tangent_group);
+                        }
                     });
                     return nb::make_tuple(y.object, make_matrix(dy, rows, b.nv(), false));
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "dq"_a, "contact_forces"_a, nb::kw_only(),
-                "contact_force_tangents"_a = none, "tangent_group"_a = 1, "release_gil"_a = true,
+                "contact_force_tangents"_a = none, "tangent_group"_a = 1, "param_tangents"_a = none,
+                "release_gil"_a = true,
                 "Coordinate arrays (batch, n), contact arrays (batch, force_dimension), (y, dy).");
             sub.def(
                 "contact_jacobian_transpose_matvec_vjp",
                 [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
-                    const In2<T>& y_bar, const In2<T>& contact_forces, bool release_gil) {
+                    const In2<T>& y_bar, const In2<T>& contact_forces,
+                    const nb::object& param_grads, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* py_bar = input(b, y_bar, b.nv(), "y_bar");
                     ContactArguments<T> contact(&contacts, std::optional<In2<T>>(contact_forces),
@@ -2839,16 +2852,24 @@ namespace articulus_py
                     VecOut<T> y(b, b.nv()), q_bar(b, b.nv()),
                         lambda_bar(b, static_cast<std::size_t>(contacts.force_dimension()));
                     contact.forces.cotangents = lambda_bar.data();
+                    HostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::contact_jacobian_transpose_matvec_vjp(b.model(), b.workspace,
-                            contact.forces, pq, py_bar, y.data(), q_bar.data());
+                        if (pgrads.active()) {
+                            simd::contact_jacobian_transpose_matvec_vjp(b.model(), b.workspace,
+                                contact.forces, pq, py_bar, y.data(), q_bar.data(), pgrads.get());
+                        } else {
+                            simd::contact_jacobian_transpose_matvec_vjp(b.model(), b.workspace,
+                                contact.forces, pq, py_bar, y.data(), q_bar.data());
+                        }
                     });
-                    return nb::make_tuple(y.object, q_bar.object, lambda_bar.object);
+                    nb::object out = nb::make_tuple(y.object, q_bar.object, lambda_bar.object);
+                    return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "y_bar"_a, "contact_forces"_a, nb::kw_only(),
-                "release_gil"_a = true,
+                "param_grads"_a = none, "release_gil"_a = true,
                 "Coordinate arrays (batch, n), contact arrays (batch, force_dimension), (y, q_bar, "
-                "lambda_bar).");
+                "lambda_bar[, param_grads]).");
             sub.def(
                 "contact_acceleration",
                 [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
@@ -2993,7 +3014,7 @@ namespace articulus_py
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces,
                         const std::optional<In3<T>>& external_force_tangents, int tangent_group,
-                        bool release_gil) {
+                        const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         if (tangent_group == 1) {
@@ -3002,12 +3023,22 @@ namespace articulus_py
                                 dlambda(b, rows_of(contacts));
                             const auto s = with_guess(b, contacts, settings, lambda_guess,
                                 lambda.data(), "lambda_guess must have the shape of lambda");
+                            HostParameterTangents<T> params(
+                                param_tangents, b.robots(), b.bodies(), b.nv(), true);
                             articulus::ConstraintResult<T> result;
                             run_native(b.mutex, release_gil, [&] {
-                                result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
-                                    q.data(), v.data(), tau.data(), dq.data(), dv.data(),
-                                    dtau.data(), s, a.data(), lambda.data(), da.data(),
-                                    dlambda.data(), r, wrenches, wrench_tangents);
+                                if (params.active()) {
+                                    result = simd::constrained_aba_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
+                                        dv.data(), dtau.data(), params.get(), s, a.data(),
+                                        lambda.data(), da.data(), dlambda.data(), r, wrenches,
+                                        wrench_tangents);
+                                } else {
+                                    result = simd::constrained_aba_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
+                                        dv.data(), dtau.data(), s, a.data(), lambda.data(),
+                                        da.data(), dlambda.data(), r, wrenches, wrench_tangents);
+                                }
                             });
                             return nb::make_tuple(a.object, lambda.object, da.object,
                                 dlambda.object, PyConstraintResult(result));
@@ -3022,6 +3053,8 @@ namespace articulus_py
                             b, tangent_group, external_force_tangents, "external_force_tangents");
                         const std::size_t rows
                             = b.robots() * static_cast<std::size_t>(tangent_group);
+                        HostParameterTangents<T> params(
+                            param_tangents, rows, b.bodies(), b.nv(), true);
                         Out a(b, b.nv()), da(rows, b.nv()), lambda(b, rows_of(contacts)),
                             dlambda(rows, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
@@ -3030,7 +3063,8 @@ namespace articulus_py
                                          .with_dq(pdq)
                                          .with_dv(pdv)
                                          .with_dtau(pdtau)
-                                         .with_external_forces(dw);
+                                         .with_external_forces(dw)
+                                         .with_parameters(params.get());
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts, pq,
@@ -3044,7 +3078,7 @@ namespace articulus_py
                     nb::kw_only(), "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none,
                     "external_force_tangents"_a = none, "tangent_group"_a = 1,
-                    "release_gil"_a = true,
+                    "param_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (a, lambda, da, dlambda, result).").c_str());
                 sub.def(
                     name("constrained_aba_vjp").c_str(),
@@ -3054,7 +3088,8 @@ namespace articulus_py
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
-                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        const std::optional<In3<T>>& external_forces, const nb::object& param_grads,
+                        bool release_gil) {
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         const T* pl = bar_of(b, contacts, lambda_bar,
@@ -3063,20 +3098,33 @@ namespace articulus_py
                             v_bar(b, b.nv()), tau_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
+                        HostParameterCotangents<T> pgrads(
+                            param_grads, b.robots(), b.bodies(), b.nv(), true);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
-                                lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
-                                wrenches);
+                            if (pgrads.active()) {
+                                result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
+                                    pgrads.get(), r, wrenches);
+                            } else {
+                                result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
+                                    wrenches);
+                            }
                         });
-                        return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
-                            tau_bar.object, PyConstraintResult(result));
+                        nb::object out = nb::make_tuple(a.object, lambda.object, q_bar.object,
+                            v_bar.object, tau_bar.object, PyConstraintResult(result));
+                        return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
-                    "lambda_guess"_a = none, "external_forces"_a = none, "release_gil"_a = true,
-                    (std::string(shapes) + " (a, lambda, q_bar, v_bar, tau_bar, result).").c_str());
+                    "lambda_guess"_a = none, "external_forces"_a = none, "param_grads"_a = none,
+                    "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (a, lambda, q_bar, v_bar, tau_bar, result[, param_grads]).")
+                        .c_str());
                 sub.def(
                     "_direct_factors_layout",
                     [](B& b, const articulus::ContactSet<T>& contacts) {
@@ -3241,18 +3289,27 @@ namespace articulus_py
                         const In2<T>& v, const In2<T>& dq, const In2<T>& dv, T restitution,
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& impulse_guess, int tangent_group,
-                        bool release_gil) {
+                        const nb::object& param_tangents, bool release_gil) {
                         if (tangent_group == 1) {
                             Out v_plus(b, b.nv()), dv_plus(b, b.nv()),
                                 impulse(b, rows_of(contacts)), dimpulse(b, rows_of(contacts));
                             const auto s = with_guess(b, contacts, settings, impulse_guess,
                                 impulse.data(), "impulse_guess must have the shape of impulse");
+                            HostParameterTangents<T> params(
+                                param_tangents, b.robots(), b.bodies(), b.nv(), true);
                             articulus::ConstraintResult<T> result;
                             run_native(b.mutex, release_gil, [&] {
-                                result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
-                                    contacts, q.data(), v.data(), restitution, dq.data(), dv.data(),
-                                    s, v_plus.data(), impulse.data(), dv_plus.data(),
-                                    dimpulse.data());
+                                if (params.active()) {
+                                    result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), restitution, dq.data(),
+                                        dv.data(), params.get(), s, v_plus.data(), impulse.data(),
+                                        dv_plus.data(), dimpulse.data());
+                                } else {
+                                    result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), restitution, dq.data(),
+                                        dv.data(), s, v_plus.data(), impulse.data(), dv_plus.data(),
+                                        dimpulse.data());
+                                }
                             });
                             return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
                                 dimpulse.object, PyConstraintResult(result));
@@ -3263,12 +3320,16 @@ namespace articulus_py
                         const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
                         const std::size_t rows
                             = b.robots() * static_cast<std::size_t>(tangent_group);
+                        HostParameterTangents<T> params(
+                            param_tangents, rows, b.bodies(), b.nv(), true);
                         Out v_plus(b, b.nv()), dv_plus(rows, b.nv()), impulse(b, rows_of(contacts)),
                             dimpulse(rows, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
-                        auto group
-                            = articulus::TangentGroup<T>(tangent_group).with_dq(pdq).with_dv(pdv);
+                        auto group = articulus::TangentGroup<T>(tangent_group)
+                                         .with_dq(pdq)
+                                         .with_dv(pdv)
+                                         .with_parameters(params.get());
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             result = simd::impulse_dynamics_jvp(b.model(), b.workspace, contacts,
@@ -3280,7 +3341,7 @@ namespace articulus_py
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
                     "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
-                    "tangent_group"_a = 1, "release_gil"_a = true,
+                    "tangent_group"_a = 1, "param_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes) + " (v_plus, impulse, dv_plus, dimpulse, result).")
                         .c_str());
                 sub.def(
@@ -3289,26 +3350,40 @@ namespace articulus_py
                         const In2<T>& v, const In2<T>& v_plus_bar,
                         const std::optional<In2<T>>& impulse_bar, T restitution,
                         const PyConstraintSettings* settings,
-                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        const std::optional<In2<T>>& impulse_guess, const nb::object& param_grads,
+                        bool release_gil) {
                         const T* pi = bar_of(b, contacts, impulse_bar,
                             "impulse_bar must hold force_dimension values per robot");
                         Out v_plus(b, b.nv()), impulse(b, rows_of(contacts)), q_bar(b, b.nv()),
                             v_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
+                        HostParameterCotangents<T> pgrads(
+                            param_grads, b.robots(), b.bodies(), b.nv(), true);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
-                                v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
+                            if (pgrads.active()) {
+                                result = simd::impulse_dynamics_vjp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), restitution, v_plus_bar.data(),
+                                    pi, s, v_plus.data(), impulse.data(), q_bar.data(),
+                                    v_bar.data(), pgrads.get());
+                            } else {
+                                result
+                                    = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
+                                        q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
+                                        v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
+                            }
                         });
-                        return nb::make_tuple(v_plus.object, impulse.object, q_bar.object,
+                        nb::object out = nb::make_tuple(v_plus.object, impulse.object, q_bar.object,
                             v_bar.object, PyConstraintResult(result));
+                        return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "v_plus_bar"_a, nb::kw_only(),
                     "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none,
-                    "impulse_guess"_a = none, "release_gil"_a = true,
-                    (std::string(shapes) + " (v_plus, impulse, q_bar, v_bar, result).").c_str());
+                    "impulse_guess"_a = none, "param_grads"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (v_plus, impulse, q_bar, v_bar, result[, param_grads]).")
+                        .c_str());
                 // Private (articulus.torch): impulse_dynamics (recursive or direct) also
                 // returning its kept factors, the velocity jump (in a's place) and the parameter
                 // version in one array, and impulse_dynamics_vjp from it.
@@ -3468,7 +3543,7 @@ namespace articulus_py
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces,
                         const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
-                        bool release_gil) {
+                        const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         if (tangent_group == 1) {
                             const T* wrench_tangents = wrenches_of(
@@ -3478,11 +3553,20 @@ namespace articulus_py
                             ContactArguments<T> contact(
                                 contacts, contact_forces, contact_force_tangents, b.robots());
                             const auto* forces = contact ? &contact.forces : nullptr;
+                            HostParameterTangents<T> params(
+                                param_tangents, b.robots(), b.bodies(), b.nv(), true);
                             run_native(b.mutex, release_gil, [&] {
-                                simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                    tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
-                                    wrench_tangents, forces, q_next.data(), v_next.data(),
-                                    dq_next.data(), dv_next.data());
+                                if (params.active()) {
+                                    simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                        tau.data(), dq.data(), dv.data(), dtau.data(), params.get(),
+                                        dt, q_next.data(), v_next.data(), dq_next.data(),
+                                        dv_next.data(), wrenches, wrench_tangents, forces);
+                                } else {
+                                    simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                        tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
+                                        wrench_tangents, forces, q_next.data(), v_next.data(),
+                                        dq_next.data(), dv_next.data());
+                                }
                             });
                             return nb::make_tuple(
                                 q_next.object, v_next.object, dq_next.object, dv_next.object);
@@ -3497,6 +3581,8 @@ namespace articulus_py
                             b, tangent_group, external_force_tangents, "external_force_tangents");
                         const std::size_t rows
                             = b.robots() * static_cast<std::size_t>(tangent_group);
+                        HostParameterTangents<T> params(
+                            param_tangents, rows, b.bodies(), b.nv(), true);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(rows, b.nv()),
                             dv_next(rows, b.nv());
                         ContactArguments<T> contact(contacts, contact_forces,
@@ -3508,7 +3594,8 @@ namespace articulus_py
                                   .with_dv(pdv)
                                   .with_dtau(pdtau)
                                   .with_external_forces(dw)
-                                  .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                                  .with_contact_forces(contact ? contact.forces.tangents : nullptr)
+                                  .with_parameters(params.get());
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
                             simd::step_jvp(b.model(), b.workspace, pq, pv, ptau, group, dt,
@@ -3522,7 +3609,7 @@ namespace articulus_py
                     nb::kw_only(), "external_forces"_a = none, "external_force_tangents"_a = none,
                     "contacts"_a = none, "contact_forces"_a = none,
                     "contact_force_tangents"_a = none, "tangent_group"_a = 1,
-                    "release_gil"_a = true,
+                    "param_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, dq_next, dv_next); dq and dq_next "
                           "in the tangent layout of v.")
@@ -3534,7 +3621,8 @@ namespace articulus_py
                         const std::optional<In2<T>>& v_next_bar,
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
-                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
+                        bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* pq_bar
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
@@ -3550,21 +3638,31 @@ namespace articulus_py
                             contact.forces.cotangents = forces_bar->data();
                         }
                         const auto* forces = contact ? &contact.forces : nullptr;
+                        HostParameterCotangents<T> pgrads(
+                            param_grads, b.robots(), b.bodies(), b.nv(), true);
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step_vjp(b.model(), b.workspace, q.data(), v.data(), tau.data(),
-                                dt, v_next.data(), pq_bar, pv_bar, wrenches, forces, q_bar.data(),
-                                v_bar.data(), tau_bar.data());
+                            if (pgrads.active()) {
+                                simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dt, v_next.data(), pq_bar, pv_bar, q_bar.data(),
+                                    v_bar.data(), tau_bar.data(), pgrads.get(), wrenches, forces);
+                            } else {
+                                simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dt, v_next.data(), pq_bar, pv_bar, wrenches, forces,
+                                    q_bar.data(), v_bar.data(), tau_bar.data());
+                            }
                         });
-                        return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
-                                             forces_bar->object)
-                                       : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                        nb::object out = contact
+                            ? nb::make_tuple(
+                                  q_bar.object, v_bar.object, tau_bar.object, forces_bar->object)
+                            : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                        return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                     },
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
                     "q_next_bar"_a = none, "v_next_bar"_a = none, "external_forces"_a = none,
-                    "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                    "contacts"_a = none, "contact_forces"_a = none, "param_grads"_a = none,
+                    "release_gil"_a = true,
                     (std::string(shapes)
-                        + " (q_bar, v_bar, tau_bar[, contact_forces_bar]); v_next is step's own "
-                          "output, q_next_bar and q_bar in the tangent layout of v.")
+                        + " (q_bar, v_bar, tau_bar[, contact_forces_bar][, param_grads]).")
                         .c_str());
                 // Private (articulus.torch): step also returning ABA's kept factorization, a
                 // and the parameter version in one array (as _aba_keep_factors), and step_vjp
@@ -3705,7 +3803,7 @@ namespace articulus_py
                         const articulus::ContactSet<T>* applied,
                         const std::optional<In2<T>>& applied_forces,
                         const std::optional<In2<T>>& applied_force_tangents, int tangent_group,
-                        bool release_gil) {
+                        const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         if (tangent_group == 1) {
@@ -3719,13 +3817,24 @@ namespace articulus_py
                             ContactArguments<T> given(
                                 applied, applied_forces, applied_force_tangents, b.robots());
                             const auto* forces = given ? &given.forces : nullptr;
+                            HostParameterTangents<T> params(
+                                param_tangents, b.robots(), b.bodies(), b.nv(), true);
                             articulus::ConstraintResult<T> result;
                             run_native(b.mutex, release_gil, [&] {
-                                result = simd::constrained_step_jvp(b.model(), b.workspace,
-                                    contacts, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
-                                    dtau.data(), dt, s, q_next.data(), v_next.data(), lambda.data(),
-                                    dq_next.data(), dv_next.data(), dlambda.data(), r, forces,
-                                    wrenches, wrench_tangents);
+                                if (params.active()) {
+                                    result = simd::constrained_step_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
+                                        dv.data(), dtau.data(), params.get(), dt, s, q_next.data(),
+                                        v_next.data(), lambda.data(), dq_next.data(),
+                                        dv_next.data(), dlambda.data(), r, forces, wrenches,
+                                        wrench_tangents);
+                                } else {
+                                    result = simd::constrained_step_jvp(b.model(), b.workspace,
+                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
+                                        dv.data(), dtau.data(), dt, s, q_next.data(), v_next.data(),
+                                        lambda.data(), dq_next.data(), dv_next.data(),
+                                        dlambda.data(), r, forces, wrenches, wrench_tangents);
+                                }
                             });
                             return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                                 dq_next.object, dv_next.object, dlambda.object,
@@ -3741,6 +3850,8 @@ namespace articulus_py
                             b, tangent_group, external_force_tangents, "external_force_tangents");
                         const std::size_t rows
                             = b.robots() * static_cast<std::size_t>(tangent_group);
+                        HostParameterTangents<T> params(
+                            param_tangents, rows, b.bodies(), b.nv(), true);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
                             dq_next(rows, b.nv()), dv_next(rows, b.nv()),
                             dlambda(rows, rows_of(contacts));
@@ -3754,7 +3865,8 @@ namespace articulus_py
                                   .with_dv(pdv)
                                   .with_dtau(pdtau)
                                   .with_external_forces(dw)
-                                  .with_contact_forces(given ? given.forces.tangents : nullptr);
+                                  .with_contact_forces(given ? given.forces.tangents : nullptr)
+                                  .with_parameters(params.get());
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
@@ -3772,7 +3884,7 @@ namespace articulus_py
                     "lambda_guess"_a = none, "external_forces"_a = none,
                     "external_force_tangents"_a = none, "applied"_a = none,
                     "applied_forces"_a = none, "applied_force_tangents"_a = none,
-                    "tangent_group"_a = 1, "release_gil"_a = true,
+                    "tangent_group"_a = 1, "param_tangents"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, dq_next, dv_next, dlambda, result).")
                         .c_str());
@@ -3788,7 +3900,8 @@ namespace articulus_py
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* applied,
-                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        const std::optional<In2<T>>& applied_forces, const nb::object& param_grads,
+                        bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         const T* pq_bar
@@ -3810,26 +3923,38 @@ namespace articulus_py
                             given.forces.cotangents = forces_bar->data();
                         }
                         const auto* forces = given ? &given.forces : nullptr;
+                        HostParameterCotangents<T> pgrads(
+                            param_grads, b.robots(), b.bodies(), b.nv(), true);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_step_vjp(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dt, v_next.data(), pq_bar, pv_bar,
-                                pl, s, lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
-                                forces, wrenches);
+                            if (pgrads.active()) {
+                                result
+                                    = simd::constrained_step_vjp(b.model(), b.workspace, contacts,
+                                        q.data(), v.data(), tau.data(), dt, v_next.data(), pq_bar,
+                                        pv_bar, pl, s, lambda.data(), q_bar.data(), v_bar.data(),
+                                        tau_bar.data(), pgrads.get(), r, forces, wrenches);
+                            } else {
+                                result = simd::constrained_step_vjp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), dt, v_next.data(),
+                                    pq_bar, pv_bar, pl, s, lambda.data(), q_bar.data(),
+                                    v_bar.data(), tau_bar.data(), r, forces, wrenches);
+                            }
                         });
-                        return given
+                        nb::object out = given
                             ? nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
                                   tau_bar.object, forces_bar->object, PyConstraintResult(result))
                             : nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
                                   tau_bar.object, PyConstraintResult(result));
+                        return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a,
                     nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none, "applied"_a = none,
-                    "applied_forces"_a = none, "release_gil"_a = true,
+                    "applied_forces"_a = none, "param_grads"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
-                        + " (lambda, q_bar, v_bar, tau_bar[, applied_forces_bar], result).")
+                        + " (lambda, q_bar, v_bar, tau_bar[, applied_forces_bar], result[, "
+                          "param_grads]).")
                         .c_str());
                 // Private (articulus.torch): constrained_step (recursive or direct) also returning
                 // its dynamics' kept factors, a, and the parameter version in one array (as
@@ -4264,7 +4389,7 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
                     const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
-                    bool release_gil) {
+                    const nb::object& param_tangents, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
@@ -4275,14 +4400,22 @@ namespace articulus_py
                         VecOut<T> tau(b, b.nv()), dtau(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, contact_force_tangents, b.robots());
+                        HostParameterTangents<T> params(
+                            param_tangents, b.robots(), b.bodies(), b.nv(), true);
+                        const T* ext = external_forces_data(b, external_forces, "external_forces");
+                        const T* dext = external_forces_data(
+                            b, external_force_tangents, "external_force_tangents");
                         run_native(b.mutex, release_gil, [&] {
-                            contact.call([&](const auto&... forces) {
+                            if (params.active()) {
                                 simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
-                                    external_forces_data(b, external_forces, "external_forces"),
-                                    external_forces_data(
-                                        b, external_force_tangents, "external_force_tangents"),
-                                    forces..., tau.data(), dtau.data());
-                            });
+                                    params.get(), tau.data(), dtau.data(), ext, dext,
+                                    contact ? &contact.forces : nullptr);
+                            } else {
+                                contact.call([&](const auto&... forces) {
+                                    simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv,
+                                        pda, ext, dext, forces..., tau.data(), dtau.data());
+                                });
+                            }
                         });
                         return nb::make_tuple(tau.object, dtau.object);
                     }
@@ -4292,6 +4425,7 @@ namespace articulus_py
                     const T* dw = group_external_forces_data(
                         b, tangent_group, external_force_tangents, "external_force_tangents");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    HostParameterTangents<T> params(param_tangents, rows, b.bodies(), b.nv(), true);
                     VecOut<T> tau(b, b.nv()), dtau(rows, b.nv());
                     ContactArguments<T> contact(contacts, contact_forces, contact_force_tangents,
                         b.robots(), static_cast<std::size_t>(tangent_group));
@@ -4301,7 +4435,8 @@ namespace articulus_py
                               .with_dv(pdv)
                               .with_da(pda)
                               .with_external_forces(dw)
-                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr)
+                              .with_parameters(params.get());
                     const auto* c_ptr = contact ? &contact.forces : nullptr;
                     run_native(b.mutex, release_gil, [&] {
                         simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, group,
@@ -4313,7 +4448,7 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
                 "contact_forces"_a = none, "contact_force_tangents"_a = none, "tangent_group"_a = 1,
-                "release_gil"_a = true,
+                "param_tangents"_a = none, "release_gil"_a = true,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau), each (batch, nv).");
             sub.def(
                 "mass_matvec",
@@ -4336,7 +4471,7 @@ namespace articulus_py
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces,
                     const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
-                    bool release_gil) {
+                    const nb::object& param_tangents, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
@@ -4347,14 +4482,22 @@ namespace articulus_py
                         VecOut<T> a(b, b.nv()), da(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, contact_force_tangents, b.robots());
+                        HostParameterTangents<T> params(
+                            param_tangents, b.robots(), b.bodies(), b.nv(), true);
+                        const T* ext = external_forces_data(b, external_forces, "external_forces");
+                        const T* dext = external_forces_data(
+                            b, external_force_tangents, "external_force_tangents");
                         run_native(b.mutex, release_gil, [&] {
-                            contact.call([&](const auto&... forces) {
+                            if (params.active()) {
                                 simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
-                                    external_forces_data(b, external_forces, "external_forces"),
-                                    external_forces_data(
-                                        b, external_force_tangents, "external_force_tangents"),
-                                    forces..., a.data(), da.data());
-                            });
+                                    params.get(), a.data(), da.data(), ext, dext,
+                                    contact ? &contact.forces : nullptr);
+                            } else {
+                                contact.call([&](const auto&... forces) {
+                                    simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv,
+                                        pdtau, ext, dext, forces..., a.data(), da.data());
+                                });
+                            }
                         });
                         return nb::make_tuple(a.object, da.object);
                     }
@@ -4364,6 +4507,7 @@ namespace articulus_py
                     const T* dw = group_external_forces_data(
                         b, tangent_group, external_force_tangents, "external_force_tangents");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(tangent_group);
+                    HostParameterTangents<T> params(param_tangents, rows, b.bodies(), b.nv(), true);
                     VecOut<T> a(b, b.nv()), da(rows, b.nv());
                     ContactArguments<T> contact(contacts, contact_forces, contact_force_tangents,
                         b.robots(), static_cast<std::size_t>(tangent_group));
@@ -4373,7 +4517,8 @@ namespace articulus_py
                               .with_dv(pdv)
                               .with_dtau(pdtau)
                               .with_external_forces(dw)
-                              .with_contact_forces(contact ? contact.forces.tangents : nullptr);
+                              .with_contact_forces(contact ? contact.forces.tangents : nullptr)
+                              .with_parameters(params.get());
                     const auto* c_ptr = contact ? &contact.forces : nullptr;
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, group,
@@ -4385,7 +4530,7 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
                 "contact_forces"_a = none, "contact_force_tangents"_a = none, "tangent_group"_a = 1,
-                "release_gil"_a = true,
+                "param_tangents"_a = none, "release_gil"_a = true,
                 "Forward-mode (JVP) companion to aba: (a, da), each (batch, nv).");
             sub.def(
                 "inverse_mass_matvec",
@@ -4406,7 +4551,8 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
@@ -4420,29 +4566,40 @@ namespace articulus_py
                             b, static_cast<std::size_t>(contact.set->force_dimension()));
                         contact.forces.cotangents = lambda_bar->data();
                     }
+                    HostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), true);
+                    const T* ext = external_forces_data(b, external_forces, "external_forces");
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                forces..., tau.data(), q_bar.data(), v_bar.data(), a_bar.data());
-                        });
+                        if (pgrads.active()) {
+                            simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar, tau.data(),
+                                q_bar.data(), v_bar.data(), a_bar.data(), pgrads.get(), ext,
+                                contact ? &contact.forces : nullptr);
+                        } else {
+                            contact.call([&](const auto&... forces) {
+                                simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar, ext,
+                                    forces..., tau.data(), q_bar.data(), v_bar.data(),
+                                    a_bar.data());
+                            });
+                        }
                     });
-                    return contact
+                    nb::object out = contact
                         ? nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object,
                               lambda_bar->object)
                         : nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                    return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
-                "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar), each (batch, "
-                "nv).");
+                "param_grads"_a = none, "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar[, lambda_bar][, "
+                "param_grads]).");
             sub.def(
                 "aba_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
@@ -4456,23 +4613,33 @@ namespace articulus_py
                             b, static_cast<std::size_t>(contact.set->force_dimension()));
                         contact.forces.cotangents = lambda_bar->data();
                     }
+                    HostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), true);
+                    const T* ext = external_forces_data(b, external_forces, "external_forces");
                     run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                forces..., a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
-                        });
+                        if (pgrads.active()) {
+                            simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar, a.data(),
+                                tau_bar.data(), q_bar.data(), v_bar.data(), pgrads.get(), ext,
+                                contact ? &contact.forces : nullptr);
+                        } else {
+                            contact.call([&](const auto&... forces) {
+                                simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar, ext,
+                                    forces..., a.data(), tau_bar.data(), q_bar.data(),
+                                    v_bar.data());
+                            });
+                        }
                     });
-                    return contact
+                    nb::object out = contact
                         ? nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object,
                               lambda_bar->object)
                         : nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
+                    return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
-                "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (batch, "
-                "nv).");
+                "param_grads"_a = none, "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar[, lambda_bar][, "
+                "param_grads]).");
             // Private (articulus.torch): aba also returning its factorization, a and the
             // parameter version in one array (see KeptBuffer; _aba_factors_layout gives the
             // factors' entries per group of `width` robots, and `width`), and aba_vjp from it.
@@ -5216,6 +5383,116 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, nb::kw_only(), "tolerance"_a = none, "release_gil"_a = true,
                 "Validity of every robot's configuration, shape (batch,), bool.");
+            // ---- dense RNEA parameter regressors & Jacobians -------------------------------
+            sub.def(
+                "joint_torque_regressor",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool placements,
+                    bool gravity, bool armature, bool damping, bool friction, bool joint_dynamics,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) -> nb::object {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    const T* ext = external_forces_data(b, external_forces, "external_forces");
+                    if (joint_dynamics) {
+                        armature = true;
+                        damping = true;
+                        friction = true;
+                    }
+                    const bool multi = placements || gravity || armature || damping || friction;
+                    auto Y = tensor_output<T>(nb::none(), b.robots(), b.nv(), b.bodies() * 10);
+                    articulus::ParameterRegressorOutputs<T> outs { };
+                    outs.inertial_params = Y.data;
+                    if (!multi) {
+                        run_native(b.mutex, release_gil, [&] {
+                            simd::joint_torque_regressor(
+                                b.model(), b.workspace, pq, pv, pa, outs, ext);
+                        });
+                        return Y.object;
+                    }
+                    nb::dict dict;
+                    dict["inertial_params"] = Y.object;
+                    std::optional<Output<T, Out3C<T>>> p_out, g_out;
+                    std::optional<VecOut<T>> arm_out, damp_out, fric_out;
+                    if (placements) {
+                        p_out.emplace(nb::none(),
+                            std::vector<std::size_t> { b.robots(), b.nv(), b.bodies() * 6 },
+                            "placements");
+                        outs.placements = p_out->data;
+                        dict["placements"] = p_out->object;
+                    }
+                    if (gravity) {
+                        g_out.emplace(nb::none(),
+                            std::vector<std::size_t> { b.robots(), b.nv(), 3 }, "gravity");
+                        outs.gravity = g_out->data;
+                        dict["gravity"] = g_out->object;
+                    }
+                    if (armature) {
+                        arm_out.emplace(b, b.nv());
+                        outs.armature = arm_out->data();
+                        dict["armature"] = arm_out->object;
+                    }
+                    if (damping) {
+                        damp_out.emplace(b, b.nv());
+                        outs.damping = damp_out->data();
+                        dict["damping"] = damp_out->object;
+                    }
+                    if (friction) {
+                        fric_out.emplace(b, b.nv());
+                        outs.friction = fric_out->data();
+                        dict["friction"] = fric_out->object;
+                    }
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::joint_torque_regressor(b.model(), b.workspace, pq, pv, pa, outs, ext);
+                    });
+                    return dict;
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "placements"_a = false,
+                "gravity"_a = false, "armature"_a = false, "damping"_a = false,
+                "friction"_a = false, "joint_dynamics"_a = false, "external_forces"_a = none,
+                "release_gil"_a = true,
+                "Batched dense RNEA inertial regressor Y of shape (batch, nv, 10 * num_bodies), "
+                "or a dict when any optional Jacobian flag is True.");
+            sub.def(
+                "rnea_gravity_jacobian",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    auto Jg = tensor_output<T>(nb::none(), b.robots(), b.nv(), 3);
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::rnea_gravity_jacobian(b.model(), b.workspace, pq, Jg.data); });
+                    return Jg.object;
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "Lightweight O(N_b) batched gravity Jacobian d(tau)/d(g) of shape (batch, nv, 3).");
+            sub.def(
+                "rnea_joint_dynamics_jacobian",
+                [](B& b, const In2<T>& v, const In2<T>& a, bool armature, bool damping,
+                    bool friction, bool release_gil) {
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    std::optional<VecOut<T>> arm_out, damp_out, fric_out;
+                    if (armature) {
+                        arm_out.emplace(b, b.nv());
+                    }
+                    if (damping) {
+                        damp_out.emplace(b, b.nv());
+                    }
+                    if (friction) {
+                        fric_out.emplace(b, b.nv());
+                    }
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::rnea_joint_dynamics_jacobian(b.model(), b.workspace, pv, pa,
+                            arm_out ? arm_out->data() : nullptr,
+                            damp_out ? damp_out->data() : nullptr,
+                            fric_out ? fric_out->data() : nullptr);
+                    });
+                    return nb::make_tuple(arm_out ? arm_out->object : nb::none(),
+                        damp_out ? damp_out->object : nb::none(),
+                        fric_out ? fric_out->object : nb::none());
+                },
+                "workspace"_a, "v"_a, "a"_a, nb::kw_only(), "armature"_a = true, "damping"_a = true,
+                "friction"_a = true, "release_gil"_a = true,
+                "Batched O(nv) joint-dynamics Jacobian diagonals: (d_armature, d_damping, "
+                "d_friction), each (batch, nv) or None when disabled.");
         }
 
     } // namespace

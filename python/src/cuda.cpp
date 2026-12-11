@@ -580,6 +580,276 @@ namespace articulus_py
                 what + " must have shape (batch, " + std::to_string(dims) + ")");
         }
 
+        template <class T>
+        nb::object new_cuda_tensor_shape(
+            const std::vector<std::size_t>& shape, int device_id, cudaStream_t stream)
+        {
+            static nb::object* torch_module = new nb::object(nb::module_::import_("torch"));
+            static nb::object* empty = new nb::object(torch_module->attr("empty"));
+            static nb::object* dtype = new nb::object(
+                torch_module->attr(std::is_same_v<T, double> ? "float64" : "float32"));
+            static nb::object* current_stream = new nb::object(
+                nb::module_::import_("torch._C").attr("_cuda_getCurrentRawStream"));
+            nb::object device = torch_module->attr("device")("cuda", device_id);
+            PyObject* raw_dims = PyTuple_New(static_cast<Py_ssize_t>(shape.size()));
+            if (raw_dims == nullptr) {
+                throw nb::python_error();
+            }
+            nb::object dims_tuple = nb::steal(raw_dims);
+            for (std::size_t i = 0; i < shape.size(); ++i) {
+                PyObject* extent = PyLong_FromSize_t(shape[i]);
+                if (extent == nullptr) {
+                    throw nb::python_error();
+                }
+                PyTuple_SET_ITEM(dims_tuple.ptr(), static_cast<Py_ssize_t>(i), extent);
+            }
+            const auto allocate
+                = [&] { return (*empty)(dims_tuple, "dtype"_a = *dtype, "device"_a = device); };
+            const auto handle = reinterpret_cast<std::uintptr_t>(stream);
+            if (nb::cast<std::uintptr_t>((*current_stream)(device_id)) == handle) {
+                return allocate();
+            }
+            static nb::object* cuda = new nb::object(torch_module->attr("cuda"));
+            nb::object target = stream == nullptr
+                ? cuda->attr("default_stream")(device)
+                : cuda->attr("ExternalStream")(handle, "device"_a = device);
+            nb::object context = cuda->attr("stream")(target);
+            context.attr("__enter__")();
+            nb::object tensor;
+            try {
+                tensor = allocate();
+            } catch (...) {
+                context.attr("__exit__")(nb::none(), nb::none(), nb::none());
+                throw;
+            }
+            context.attr("__exit__")(nb::none(), nb::none(), nb::none());
+            return tensor;
+        }
+
+        template <class T>
+        void check_cuda_tensor_shape(nb::handle given, const std::string& what,
+            const std::vector<std::size_t>& expected, int device_id)
+        {
+            static nb::object* dtype = new nb::object(nb::module_::import_("torch").attr(
+                std::is_same_v<T, double> ? "float64" : "float32"));
+            require(is_tensor(given), what + " must be a torch tensor");
+            require(nb::cast<bool>(given.attr("is_cuda"))
+                    && nb::cast<int>(given.attr("get_device")()) == device_id,
+                what + " must be on CUDA device " + std::to_string(device_id));
+            require(given.attr("dtype").equal(*dtype),
+                what + " must be " + (std::is_same_v<T, double> ? "float64" : "float32"));
+            require(nb::cast<bool>(given.attr("is_contiguous")()), what + " must be contiguous");
+            const nb::tuple shape = nb::tuple(given.attr("shape"));
+            require(nb::len(shape) == expected.size(),
+                what + " has wrong rank, expected " + std::to_string(expected.size()));
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                require(nb::cast<std::size_t>(shape[i]) == expected[i],
+                    what + " has wrong shape along axis " + std::to_string(i));
+            }
+        }
+
+        template <class T> struct CudaParameterTangents
+        {
+            articulus::ParameterTangents<T> tangents { };
+
+            CudaParameterTangents() = default;
+
+            CudaParameterTangents(
+                nb::handle spec, std::size_t rows, std::size_t nb, std::size_t nv, int device_id)
+            {
+                if (!spec.is_valid() || spec.is_none()) {
+                    return;
+                }
+                require(nb::isinstance<nb::dict>(spec),
+                    "param_tangents must be a dict mapping parameter names to CUDA tensors, or "
+                    "None");
+                const nb::dict dict = nb::borrow<nb::dict>(spec);
+                for (const auto item : dict) {
+                    if (item.second.is_none()) {
+                        continue;
+                    }
+                    const std::string name = nb::cast<std::string>(item.first);
+                    const std::vector<std::size_t> expected
+                        = parameter_field_shape(name, rows, nb, nv, true);
+                    check_cuda_tensor_shape<T>(item.second, name, expected, device_id);
+                    parameter_tangent_slot(tangents, name) = cuda_tensor_data<T>(item.second);
+                }
+                require(!(tangents.inertial_params != nullptr
+                            && (tangents.mass != nullptr || tangents.com != nullptr
+                                || tangents.inertia_com != nullptr)),
+                    "param_tangents cannot specify both inertial_params and physical "
+                    "(mass/com/inertia_com)");
+            }
+
+            bool active() const { return !tangents.empty(); }
+            const articulus::ParameterTangents<T>& get() const { return tangents; }
+        };
+
+        template <class T> struct CudaParameterCotangents
+        {
+            articulus::ParameterCotangents<T> cotangents { };
+            nb::dict result;
+            bool requested { false };
+
+            CudaParameterCotangents() = default;
+
+            CudaParameterCotangents(nb::handle spec, std::size_t rows, std::size_t nb,
+                std::size_t nv, int device_id, cudaStream_t stream)
+            {
+                if (!spec.is_valid() || spec.is_none()) {
+                    return;
+                }
+                if (nb::isinstance<nb::bool_>(spec)) {
+                    if (!nb::cast<bool>(spec)) {
+                        return;
+                    }
+                    throw nb::value_error(
+                        "param_grads must be a sequence/set of parameter names, a dict of CUDA "
+                        "output tensors, or None");
+                }
+                requested = true;
+                if (nb::isinstance<nb::dict>(spec)) {
+                    const nb::dict dict = nb::borrow<nb::dict>(spec);
+                    for (const auto item : dict) {
+                        const std::string name = nb::cast<std::string>(item.first);
+                        const std::vector<std::size_t> expected
+                            = parameter_field_shape(name, rows, nb, nv, true);
+                        nb::object tensor;
+                        if (item.second.is_none()) {
+                            tensor = new_cuda_tensor_shape<T>(expected, device_id, stream);
+                        } else {
+                            check_cuda_tensor_shape<T>(item.second, name, expected, device_id);
+                            tensor = nb::borrow(item.second);
+                        }
+                        parameter_cotangent_slot(cotangents, name) = cuda_tensor_data<T>(tensor);
+                        result[item.first] = std::move(tensor);
+                    }
+                    return;
+                }
+                require(!nb::isinstance<nb::str>(spec),
+                    "param_grads must be a sequence/set of parameter names (e.g. ['mass']), not "
+                    "a bare string");
+                for (const auto item : nb::iter(spec)) {
+                    const std::string name = nb::cast<std::string>(item);
+                    const std::vector<std::size_t> expected
+                        = parameter_field_shape(name, rows, nb, nv, true);
+                    nb::object tensor = new_cuda_tensor_shape<T>(expected, device_id, stream);
+                    parameter_cotangent_slot(cotangents, name) = cuda_tensor_data<T>(tensor);
+                    result[nb::str(name.c_str())] = std::move(tensor);
+                }
+            }
+
+            bool active() const { return requested; }
+            articulus::ParameterCotangents<T> get() const { return cotangents; }
+        };
+
+        template <class T> struct CudaHostParameterTangents
+        {
+            articulus::ParameterTangents<T> tangents { };
+            std::vector<cu::detail::DeviceBuffer<T>> buffers;
+
+            CudaHostParameterTangents() = default;
+
+            CudaHostParameterTangents(
+                nb::handle spec, std::size_t rows, std::size_t nb, std::size_t nv, int device_id)
+            {
+                if (!spec.is_valid() || spec.is_none()) {
+                    return;
+                }
+                HostParameterTangents<T> host(spec, rows, nb, nv, true);
+                if (!host.active()) {
+                    return;
+                }
+                const DeviceGuard device_guard(device_id);
+                const auto upload = [&](const T* src, std::size_t count) -> const T* {
+                    if (src == nullptr) {
+                        return nullptr;
+                    }
+                    cu::detail::DeviceBuffer<T> buf = cu::detail::allocate_buffer<T>(count);
+                    cu::detail::copy_to_device(buf.get(), src, count);
+                    const T* ptr = buf.get();
+                    buffers.push_back(std::move(buf));
+                    return ptr;
+                };
+                const auto& h = host.get();
+                tangents.mass = upload(h.mass, rows * nb);
+                tangents.com = upload(h.com, rows * nb * 3);
+                tangents.inertia_com = upload(h.inertia_com, rows * nb * 6);
+                tangents.inertial_params = upload(h.inertial_params, rows * nb * 10);
+                tangents.placements = upload(h.placements, rows * nb * 6);
+                tangents.translations = upload(h.translations, rows * nb * 3);
+                tangents.gravity = upload(h.gravity, rows * 3);
+                tangents.armature = upload(h.armature, rows * nv);
+                tangents.damping = upload(h.damping, rows * nv);
+                tangents.friction = upload(h.friction, rows * nv);
+            }
+
+            bool active() const { return !tangents.empty(); }
+            const articulus::ParameterTangents<T>& get() const { return tangents; }
+        };
+
+        template <class T> struct CudaHostParameterCotangents
+        {
+            articulus::ParameterCotangents<T> cotangents { };
+            HostParameterCotangents<T> host;
+            struct Entry
+            {
+                cu::detail::DeviceBuffer<T> device;
+                T* host_dst { };
+                std::size_t count { };
+            };
+            std::vector<Entry> entries;
+
+            CudaHostParameterCotangents() = default;
+
+            CudaHostParameterCotangents(
+                nb::handle spec, std::size_t rows, std::size_t nb, std::size_t nv, int device_id) :
+                host(spec, rows, nb, nv, true)
+            {
+                if (!host.active()) {
+                    return;
+                }
+                const DeviceGuard device_guard(device_id);
+                const auto alloc = [&](T* dst, std::size_t count) -> T* {
+                    if (dst == nullptr) {
+                        return nullptr;
+                    }
+                    cu::detail::DeviceBuffer<T> buf = cu::detail::allocate_buffer<T>(count);
+                    T* ptr = buf.get();
+                    entries.push_back(Entry { std::move(buf), dst, count });
+                    return ptr;
+                };
+                const auto& h = host.get();
+                cotangents.mass = alloc(h.mass, rows * nb);
+                cotangents.com = alloc(h.com, rows * nb * 3);
+                cotangents.inertia_com = alloc(h.inertia_com, rows * nb * 6);
+                cotangents.inertial_params = alloc(h.inertial_params, rows * nb * 10);
+                cotangents.placements = alloc(h.placements, rows * nb * 6);
+                cotangents.translations = alloc(h.translations, rows * nb * 3);
+                cotangents.gravity = alloc(h.gravity, rows * 3);
+                cotangents.armature = alloc(h.armature, rows * nv);
+                cotangents.damping = alloc(h.damping, rows * nv);
+                cotangents.friction = alloc(h.friction, rows * nv);
+            }
+
+            bool active() const { return host.active(); }
+            articulus::ParameterCotangents<T> get() const { return cotangents; }
+
+            template <class Batch> void download(Batch& b, bool release)
+            {
+                if (!active()) {
+                    return;
+                }
+                run_on_device(b, release, [&] {
+                    for (const auto& entry : entries) {
+                        cu::detail::check(cudaMemcpy(entry.host_dst, entry.device.get(),
+                                              sizeof(T) * entry.count, cudaMemcpyDeviceToHost),
+                            "parameter cotangent download");
+                    }
+                });
+            }
+        };
+
         // The batch size of a call given a DeviceModel: the rows of its first input.
         inline std::size_t input_rows(nb::handle q)
         {
@@ -2257,47 +2527,60 @@ namespace articulus_py
                 "(batch, num_bodies, 6) body-local wrenches, are read in place too.");
             m.def(
                 "rnea_vjp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
-                    return run_given<T>(
+                [](B& b, nb::handle param_grads, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
+                    nb::object res = run_given<T>(
                         b, { },
                         { cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
                             cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_vjp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (pgrads.active()) {
+                                cu::rnea_vjp(device, batch, pgrads.get(), s);
+                            } else {
+                                cu::rnea_vjp(device, batch, s);
+                            }
                         },
                         stream, out);
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "batch"_a, nb::kw_only(), nb::arg("param_grads").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "Reverse-mode (VJP) companion to rnea_cuda, entirely on the device: "
-                "(tau, q_bar, v_bar, a_bar), each a fresh CUDA (batch, nv) tensor. Needs tau_bar "
-                "uploaded via upload_cotangents_cuda; overwrites tau the same way rnea_cuda() "
-                "itself does.");
+                "(tau, q_bar, v_bar, a_bar[, param_grads]).");
             m.def(
                 "rnea_vjp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle tau_bar,
-                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_forces, nb::handle param_grads, std::uintptr_t stream,
+                    nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
-                    return run_given<T>(
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
+                    nb::object res = run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::a, a }, { cu::BatchArray::tau_bar, tau_bar },
                             { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::tau, cu::BatchArray::rnea_vjp_q_bar,
                             cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_vjp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (pgrads.active()) {
+                                cu::rnea_vjp(device, batch, pgrads.get(), s);
+                            } else {
+                                cu::rnea_vjp(device, batch, s);
+                            }
                         },
                         stream, out);
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
-                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
+                nb::arg("external_forces").none() = nb::none(),
+                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "(tau, q_bar, v_bar, a_bar), each (batch, nv) of the given q, v, a and tau_bar, "
-                "read in place, written into out= or fresh tensors (no copy in or out); computed "
-                "in a batch the DeviceModel keeps per batch size (shared parameters). "
-                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
-                "wrenches, are read in place too.");
+                "(tau, q_bar, v_bar, a_bar[, param_grads]) of the given q, v, a and tau_bar.");
             simple(
                 "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
                 "Forward dynamics (uses q, v, tau and any external forces): accelerations (batch, "
@@ -2343,24 +2626,33 @@ namespace articulus_py
                 "too.");
             m.def(
                 "rnea_jvp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
+                [](B& b, nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     return run_given<T>(
                         b, { }, { cu::BatchArray::rnea_jvp_dtau },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_jvp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (params.active()) {
+                                cu::rnea_jvp(device, batch, params.get(), s);
+                            } else {
+                                cu::rnea_jvp(device, batch, s);
+                            }
                         },
                         stream, out);
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "Analytical tangent of rnea along dq, dv and da uploaded via upload_tangents_cuda: "
-                "a fresh CUDA (batch, nv) tensor. Overwrites tau the same way rnea_cuda() does.");
+                "batch"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Analytical tangent of rnea along uploaded tangents and optional param_tangents.");
             m.def(
                 "rnea_jvp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle dq,
                     nb::handle dv, nb::handle da, nb::handle external_forces,
-                    nb::handle external_force_tangents, std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_force_tangents, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
@@ -2369,42 +2661,51 @@ namespace articulus_py
                             { cu::BatchArray::external_forces, external_forces },
                             { cu::BatchArray::external_force_tangents, external_force_tangents } },
                         { cu::BatchArray::rnea_jvp_dtau },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::rnea_jvp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (params.active()) {
+                                cu::rnea_jvp(device, batch, params.get(), s);
+                            } else {
+                                cu::rnea_jvp(device, batch, s);
+                            }
                         },
                         stream, out);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
                 nb::arg("external_forces").none() = nb::none(),
-                nb::arg("external_force_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("external_force_tangents").none() = nb::none(),
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "The tangent of the torques (batch, nv) of the given q, v, a, dq, dv and da, read "
-                "in place, written into out= or fresh tensors (no copy in or out); computed in a "
-                "batch the DeviceModel keeps per batch size (shared parameters). external_forces, "
-                "(batch, num_bodies * 6) or (batch, num_bodies, 6) body-local wrenches, and their "
-                "tangents external_force_tangents, are read in place too.");
+                "The tangent of the torques (batch, nv) of the given q, v, a, dq, dv, da and "
+                "optional param_tangents.");
             m.def(
                 "aba_jvp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
+                [](B& b, nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     return run_given<T>(
                         b, { }, { cu::BatchArray::aba_jvp_da },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba_jvp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (params.active()) {
+                                cu::aba_jvp(device, batch, params.get(), s);
+                            } else {
+                                cu::aba_jvp(device, batch, s);
+                            }
                         },
                         stream, out);
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "Analytical tangent of aba along dq, dv and dtau uploaded via "
-                "upload_tangents_cuda: "
-                "a fresh CUDA (batch, nv) tensor. Overwrites the accelerations the same way "
-                "aba_cuda() does.");
+                "batch"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Analytical tangent of aba along uploaded tangents and optional param_tangents.");
             m.def(
                 "aba_jvp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau, nb::handle dq,
                     nb::handle dv, nb::handle dtau, nb::handle external_forces,
-                    nb::handle external_force_tangents, std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_force_tangents, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     return run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
@@ -2413,20 +2714,22 @@ namespace articulus_py
                             { cu::BatchArray::external_forces, external_forces },
                             { cu::BatchArray::external_force_tangents, external_force_tangents } },
                         { cu::BatchArray::aba_jvp_da },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba_jvp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (params.active()) {
+                                cu::aba_jvp(device, batch, params.get(), s);
+                            } else {
+                                cu::aba_jvp(device, batch, s);
+                            }
                         },
                         stream, out);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 nb::arg("external_forces").none() = nb::none(),
-                nb::arg("external_force_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("external_force_tangents").none() = nb::none(),
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "The tangent of the accelerations (batch, nv) of the given q, v, tau, dq, dv and "
-                "dtau, read in place, written into out= or fresh tensors (no copy in or out); "
-                "computed in a batch the DeviceModel keeps per batch size (shared parameters). "
-                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
-                "wrenches, and their tangents external_force_tangents, are read in place too.");
+                "The tangent of the accelerations (batch, nv) of the given q, v, tau, dq, dv, "
+                "dtau and optional param_tangents.");
             const auto check_group_2d
                 = [](std::size_t rows, std::size_t dims, const auto& array, const char* name) {
                       require(array.shape(0) == rows && array.shape(1) == dims,
@@ -2437,8 +2740,8 @@ namespace articulus_py
                 [=](B& b, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
                     const CudaIn2<T>& da, CudaOut2<T> dtau,
                     const std::optional<CudaIn2<T>>& external_force_tangents,
-                    const std::optional<CudaIn2<T>>& contact_force_tangents, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& contact_force_tangents,
+                    nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     check_group_2d(rows, b.nv(), dq, "dq");
@@ -2456,16 +2759,19 @@ namespace articulus_py
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
-                    auto group = articulus::TangentGroup<T>(count)
-                                     .with_dq(dq.data())
-                                     .with_dv(dv.data())
-                                     .with_da(da.data())
-                                     .with_external_forces(external_force_tangents
-                                             ? external_force_tangents->data()
-                                             : nullptr)
-                                     .with_contact_forces(contact_force_tangents
-                                             ? contact_force_tangents->data()
-                                             : nullptr);
+                    CudaParameterTangents<T> params(
+                        param_tangents, rows, b.bodies(), b.nv(), b.model.device_id);
+                    auto group
+                        = articulus::TangentGroup<T>(count)
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_da(da.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(
+                                  contact_force_tangents ? contact_force_tangents->data() : nullptr)
+                              .with_parameters(params.get());
                     return run_given<T>(
                         b, { }, { cu::BatchArray::tau },
                         [&](auto& device, auto& batch, cudaStream_t s) {
@@ -2475,7 +2781,8 @@ namespace articulus_py
                 },
                 "batch"_a, "count"_a, "dq"_a, "dv"_a, "da"_a, "dtau"_a, nb::kw_only(),
                 "external_force_tangents"_a = none, "contact_force_tangents"_a = none,
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "Multi-tangent RNEA JVP: returns primal tau (batch, nv) and writes dtau "
                 "(batch * count, nv) in place.");
             m.def(
@@ -2483,8 +2790,8 @@ namespace articulus_py
                 [=](B& b, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
                     const CudaIn2<T>& dtau, CudaOut2<T> da,
                     const std::optional<CudaIn2<T>>& external_force_tangents,
-                    const std::optional<CudaIn2<T>>& contact_force_tangents, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& contact_force_tangents,
+                    nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     check_group_2d(rows, b.nv(), dq, "dq");
@@ -2502,16 +2809,19 @@ namespace articulus_py
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
-                    auto group = articulus::TangentGroup<T>(count)
-                                     .with_dq(dq.data())
-                                     .with_dv(dv.data())
-                                     .with_dtau(dtau.data())
-                                     .with_external_forces(external_force_tangents
-                                             ? external_force_tangents->data()
-                                             : nullptr)
-                                     .with_contact_forces(contact_force_tangents
-                                             ? contact_force_tangents->data()
-                                             : nullptr);
+                    CudaParameterTangents<T> params(
+                        param_tangents, rows, b.bodies(), b.nv(), b.model.device_id);
+                    auto group
+                        = articulus::TangentGroup<T>(count)
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_dtau(dtau.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(
+                                  contact_force_tangents ? contact_force_tangents->data() : nullptr)
+                              .with_parameters(params.get());
                     return run_given<T>(
                         b, { }, { cu::BatchArray::a },
                         [&](auto& device, auto& batch, cudaStream_t s) {
@@ -2521,7 +2831,8 @@ namespace articulus_py
                 },
                 "batch"_a, "count"_a, "dq"_a, "dv"_a, "dtau"_a, "da"_a, nb::kw_only(),
                 "external_force_tangents"_a = none, "contact_force_tangents"_a = none,
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "Multi-tangent ABA JVP: returns primal a (batch, nv) and writes da "
                 "(batch * count, nv) in place.");
             // ---- contacts (the batch's set; see Batch.upload_contacts) ------------------------
@@ -2570,47 +2881,67 @@ namespace articulus_py
                 "Jc^T lambda of the uploaded contact forces, (batch, nv).");
             m.def(
                 "contact_jacobian_transpose_matvec_jvp",
-                [=](B& b, bool release) {
+                [=](B& b, nb::handle param_tangents, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.batch.scratch_device(0, count);
                     T* dy = b.batch.scratch_device(1, count);
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     launch(b, release, [&] {
-                        cu::contact_jacobian_transpose_matvec_jvp(b.model.device, b.batch, y, dy);
+                        if (params.active()) {
+                            cu::contact_jacobian_transpose_matvec_jvp(
+                                b.model.device, b.batch, params.get(), y, dy);
+                        } else {
+                            cu::contact_jacobian_transpose_matvec_jvp(
+                                b.model.device, b.batch, y, dy);
+                        }
                     });
                     Owned<T> y_host = download_device(b, y, count, release);
                     Owned<T> dy_host = download_device(b, dy, count, release);
                     return nb::make_tuple(rows_by_batch(y_host, b.nv(), b.robots()),
                         rows_by_batch(dy_host, b.nv(), b.robots()));
                 },
-                "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "(y, dy): Jc^T lambda and its tangent along the uploaded dq and contact force "
-                "tangents.");
+                "batch"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "release_gil"_a = true,
+                "(y, dy): Jc^T lambda and its tangent along uploaded dq, contact force tangents "
+                "and optional param_tangents.");
             m.def(
                 "contact_jacobian_transpose_matvec_vjp",
-                [=](B& b, const In2<T>& y_bar, bool release) {
+                [=](B& b, const In2<T>& y_bar, nb::handle param_grads, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (batch, nv)");
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.batch.scratch_device(0, count);
                     T* bar = b.batch.scratch_device(1, y_bar.size());
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     launch(b, release, [&] {
                         cu::detail::copy_to_device(bar, y_bar.data(), y_bar.size());
-                        cu::contact_jacobian_transpose_matvec_vjp(b.model.device, b.batch, bar, y);
+                        if (pgrads.active()) {
+                            cu::contact_jacobian_transpose_matvec_vjp(
+                                b.model.device, b.batch, bar, y, pgrads.get());
+                        } else {
+                            cu::contact_jacobian_transpose_matvec_vjp(
+                                b.model.device, b.batch, bar, y);
+                        }
                     });
                     Owned<T> y_host = download_device(b, y, count, release);
                     Owned<T> q_bar = download_device(
                         b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
                     Owned<T> lambda_bar = download_device(
                         b, b.batch.contact_force_bar_device(), rows * b.robots(), release);
-                    return nb::make_tuple(rows_by_batch(y_host, b.nv(), b.robots()),
+                    pgrads.download(b, release);
+                    nb::object out = nb::make_tuple(rows_by_batch(y_host, b.nv(), b.robots()),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
                         rows_by_batch(lambda_bar, rows, b.robots()));
+                    return pgrads.active() ? append_to_tuple(out, pgrads.host.result) : out;
                 },
-                "batch"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "(y, q_bar, lambda_bar) for the cotangent y_bar (batch, nv) of Jc^T lambda.");
+                "batch"_a, "y_bar"_a, nb::kw_only(), nb::arg("param_grads").none() = nb::none(),
+                "release_gil"_a = true,
+                "(y, q_bar, lambda_bar[, param_grads]) for the cotangent y_bar (batch, nv).");
             m.def(
                 "contact_acceleration",
                 [=](B& b, bool release) {
@@ -2710,9 +3041,11 @@ namespace articulus_py
                 "Jc^T lambda, a CUDA (batch, nv) tensor.");
             m.def(
                 "contact_jacobian_transpose_matvec_jvp_cuda",
-                [=](B& b, std::uintptr_t stream, nb::handle out) {
+                [=](B& b, nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     contact_dimension(b);
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -2720,17 +3053,23 @@ namespace articulus_py
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* y = direct.output(0, 0, b.nv());
                     T* dy = direct.output(1, 1, b.nv());
-                    cu::contact_jacobian_transpose_matvec_jvp(
-                        b.model.device, b.batch, y, dy, cuda_stream);
+                    if (params.active()) {
+                        cu::contact_jacobian_transpose_matvec_jvp(
+                            b.model.device, b.batch, params.get(), y, dy, cuda_stream);
+                    } else {
+                        cu::contact_jacobian_transpose_matvec_jvp(
+                            b.model.device, b.batch, y, dy, cuda_stream);
+                    }
                     return nb::make_tuple(direct.result(0), direct.result(1));
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "batch"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(y, dy) as CUDA (batch, nv) tensors.");
             m.def(
                 "contact_jacobian_transpose_matvec_jvp_group_cuda",
                 [=](B& b, const CudaIn2<T>& dq,
                     const std::optional<CudaIn2<T>>& contact_force_tangents, int count,
-                    std::uintptr_t stream) {
+                    nb::handle param_tangents, std::uintptr_t stream) {
                     require(count >= 1, "tangent_group must be >= 1");
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t m = contact_dimension(b);
@@ -2741,6 +3080,8 @@ namespace articulus_py
                     if (contact_force_tangents) {
                         check_group_2d(rows, m, *contact_force_tangents, "contact_force_tangents");
                     }
+                    CudaParameterTangents<T> params(
+                        param_tangents, rows, b.bodies(), b.nv(), b.model.device_id);
                     nb::object y
                         = new_cuda_tensor<T>(b.robots(), b.nv(), b.model.device_id, cuda_stream);
                     nb::object dy
@@ -2748,19 +3089,23 @@ namespace articulus_py
                     articulus::TangentGroup<T> tangents;
                     tangents.count = count;
                     tangents.dq = dq.data();
+                    tangents.parameters = params.get();
                     cu::contact_jacobian_transpose_matvec_jvp(b.model.device, b.batch, tangents,
                         contact_force_tangents ? contact_force_tangents->data() : nullptr,
                         cuda_tensor_data<T>(y), cuda_tensor_data<T>(dy), cuda_stream);
                     return nb::make_tuple(y, dy);
                 },
                 "batch"_a, "dq"_a, "contact_force_tangents"_a = nb::none(), "count"_a,
-                nb::kw_only(), "stream"_a = 0,
+                nb::kw_only(), nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
                 "Multi-tangent JVP of contact_jacobian_transpose_matvec on CUDA.");
             m.def(
                 "contact_jacobian_transpose_matvec_vjp_cuda",
-                [=](B& b, const CudaIn2<T>& y_bar, std::uintptr_t stream, nb::handle out) {
+                [=](B& b, const CudaIn2<T>& y_bar, nb::handle param_grads, std::uintptr_t stream,
+                    nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -2770,14 +3115,20 @@ namespace articulus_py
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     const T* bar = direct.input(1, y_bar, b.nv());
                     T* y = direct.output(0, 0, b.nv());
-                    cu::contact_jacobian_transpose_matvec_vjp(
-                        b.model.device, b.batch, bar, y, cuda_stream);
-                    return nb::make_tuple(direct.result(0), arrays.result(1),
+                    if (pgrads.active()) {
+                        cu::contact_jacobian_transpose_matvec_vjp(
+                            b.model.device, b.batch, bar, y, pgrads.get(), cuda_stream);
+                    } else {
+                        cu::contact_jacobian_transpose_matvec_vjp(
+                            b.model.device, b.batch, bar, y, cuda_stream);
+                    }
+                    nb::object res = nb::make_tuple(direct.result(0), arrays.result(1),
                         outputs.to_batch(2, b.batch.contact_force_bar_device(), rows, cuda_stream));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
-                "batch"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
-                "(y, q_bar, lambda_bar) for a CUDA (batch, nv) cotangent y_bar.");
+                "batch"_a, "y_bar"_a, nb::kw_only(), nb::arg("param_grads").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(y, q_bar, lambda_bar[, param_grads]) for a CUDA (batch, nv) cotangent y_bar.");
             m.def(
                 "contact_acceleration_cuda",
                 [=](B& b, std::uintptr_t stream, nb::handle out) {
@@ -2893,10 +3244,12 @@ namespace articulus_py
                 "constrained_aba_jvp_cuda",
                 [=](B& b, const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
-                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& lambda_guess, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -2908,15 +3261,20 @@ namespace articulus_py
                     T* da = direct.output(2, 2, n);
                     T* lambda = direct.guessed(1, 3, s, lambda_guess, rows);
                     T* dlambda = direct.output(3, 4, rows);
-                    cu::constrained_aba_jvp(
-                        b.model.device, b.batch, s, a, lambda, da, dlambda, refs, cuda_stream);
+                    if (params.active()) {
+                        cu::constrained_aba_jvp(b.model.device, b.batch, s, params.get(), a, lambda,
+                            da, dlambda, refs, cuda_stream);
+                    } else {
+                        cu::constrained_aba_jvp(
+                            b.model.device, b.batch, s, a, lambda, da, dlambda, refs, cuda_stream);
+                    }
                     return nb::make_tuple(
                         direct.result(0), direct.result(1), direct.result(2), direct.result(3));
                 },
                 "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(a, lambda, da, dlambda) along the dq, dv and dtau uploaded via "
-                "upload_tangents_cuda.");
+                "lambda_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(a, lambda, da, dlambda) along uploaded tangents and optional param_tangents.");
             m.def(
                 "constrained_aba_jvp_group_cuda",
                 [=](B& b, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
@@ -2924,8 +3282,8 @@ namespace articulus_py
                     const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
                     const std::optional<CudaIn2<T>>& lambda_guess,
-                    const std::optional<CudaIn2<T>>& external_force_tangents, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& external_force_tangents,
+                    nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t tangent_rows = b.robots() * static_cast<std::size_t>(count);
@@ -2939,6 +3297,8 @@ namespace articulus_py
                         check_group_2d(tangent_rows, static_cast<std::size_t>(b.model.bodies) * 6,
                             *external_force_tangents, "external_force_tangents");
                     }
+                    CudaParameterTangents<T> params(
+                        param_tangents, tangent_rows, b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -2954,24 +3314,28 @@ namespace articulus_py
                                         .with_dtau(dtau.data())
                                         .with_external_forces(external_force_tangents
                                                 ? external_force_tangents->data()
-                                                : nullptr);
+                                                : nullptr)
+                                        .with_parameters(params.get());
                     cu::constrained_aba_jvp(b.model.device, b.batch, s, tangents, a, lambda,
                         da.data(), dlambda.data(), refs, cuda_stream);
                     return nb::make_tuple(direct.result(0), direct.result(1));
                 },
                 "batch"_a, "count"_a, "dq"_a, "dv"_a, "dtau"_a, "da"_a, "dlambda"_a, nb::kw_only(),
                 "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
-                "external_force_tangents"_a = none, "stream"_a = 0,
-                nb::arg("out").none() = nb::none(), "Multi-tangent constrained_aba_jvp.");
+                "external_force_tangents"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Multi-tangent constrained_aba_jvp.");
             m.def(
                 "constrained_aba_vjp_cuda",
                 [=](B& b, const CudaIn2<T>& a_bar, const std::optional<CudaIn2<T>>& lambda_bar,
                     const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
-                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& lambda_guess, nb::handle param_grads,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
+                    CudaParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id, cuda_stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -2986,16 +3350,22 @@ namespace articulus_py
                     T* q_bar = direct.output(2, 5, n);
                     T* v_bar = direct.output(3, 6, n);
                     T* tau_bar = direct.output(4, 7, n);
-                    cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a, lambda,
-                        q_bar, v_bar, tau_bar, refs, cuda_stream);
-                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2),
-                        direct.result(3), direct.result(4));
+                    if (pgrads.active()) {
+                        cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a, lambda,
+                            q_bar, v_bar, tau_bar, pgrads.get(), refs, cuda_stream);
+                    } else {
+                        cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a, lambda,
+                            q_bar, v_bar, tau_bar, refs, cuda_stream);
+                    }
+                    nb::object res = nb::make_tuple(direct.result(0), direct.result(1),
+                        direct.result(2), direct.result(3), direct.result(4));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, "a_bar"_a, nb::kw_only(), "lambda_bar"_a = none, "settings"_a = none,
-                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                "references"_a = none, "lambda_guess"_a = none,
+                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "(a, lambda, q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangent a_bar and "
-                "(batch, force_dimension) lambda_bar.");
+                "(a, lambda, q_bar, v_bar, tau_bar[, param_grads]) for CUDA cotangents.");
             const auto constrained_kept_entries
                 = [](B& b, const articulus::ConstraintSettings<T>& s) -> std::size_t {
                 return s.solver == articulus::ConstraintSolver::Direct
@@ -3143,8 +3513,10 @@ namespace articulus_py
                 "and tau.");
             m.def(
                 "step_jvp_cuda",
-                [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
+                [=](B& b, T dt, nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -3154,22 +3526,27 @@ namespace articulus_py
                     T* v_next = direct.output(1, 1, b.nv());
                     T* dq_next = direct.output(2, 2, b.nv());
                     T* dv_next = direct.output(3, 3, b.nv());
-                    cu::step_jvp(
-                        b.model.device, b.batch, dt, q_next, v_next, dq_next, dv_next, cuda_stream);
+                    if (params.active()) {
+                        cu::step_jvp(b.model.device, b.batch, dt, params.get(), q_next, v_next,
+                            dq_next, dv_next, cuda_stream);
+                    } else {
+                        cu::step_jvp(b.model.device, b.batch, dt, q_next, v_next, dq_next, dv_next,
+                            cuda_stream);
+                    }
                     return nb::make_tuple(
                         direct.result(0), direct.result(1), direct.result(2), direct.result(3));
                 },
-                "batch"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
-                "(q_next, v_next, dq_next, dv_next) along the uploaded dq, dv, dtau (and contact "
-                "force tangents); dq_next in the tangent layout of v.");
+                "batch"_a, "dt"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q_next, v_next, dq_next, dv_next) along uploaded tangents and optional "
+                "param_tangents.");
             m.def(
                 "step_jvp_group_cuda",
                 [=](B& b, T dt, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
                     const CudaIn2<T>& dtau, CudaOut2<T> dq_next, CudaOut2<T> dv_next,
                     const std::optional<CudaIn2<T>>& external_force_tangents,
-                    const std::optional<CudaIn2<T>>& contact_force_tangents, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& contact_force_tangents,
+                    nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     check_group_2d(rows, b.nv(), dq, "dq");
@@ -3188,6 +3565,8 @@ namespace articulus_py
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
+                    CudaParameterTangents<T> params(
+                        param_tangents, rows, b.bodies(), b.nv(), b.model.device_id);
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -3196,33 +3575,36 @@ namespace articulus_py
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* q_next = direct.output(0, 0, b.nq());
                     T* v_next = direct.output(1, 1, b.nv());
-                    auto group = articulus::TangentGroup<T>(count)
-                                     .with_dq(dq.data())
-                                     .with_dv(dv.data())
-                                     .with_dtau(dtau.data())
-                                     .with_external_forces(external_force_tangents
-                                             ? external_force_tangents->data()
-                                             : nullptr)
-                                     .with_contact_forces(contact_force_tangents
-                                             ? contact_force_tangents->data()
-                                             : nullptr);
+                    auto group
+                        = articulus::TangentGroup<T>(count)
+                              .with_dq(dq.data())
+                              .with_dv(dv.data())
+                              .with_dtau(dtau.data())
+                              .with_external_forces(external_force_tangents
+                                      ? external_force_tangents->data()
+                                      : nullptr)
+                              .with_contact_forces(
+                                  contact_force_tangents ? contact_force_tangents->data() : nullptr)
+                              .with_parameters(params.get());
                     cu::step_jvp(b.model.device, b.batch, dt, group, q_next, v_next, dq_next.data(),
                         dv_next.data(), cuda_stream);
                     return nb::make_tuple(direct.result(0), direct.result(1));
                 },
                 "batch"_a, "dt"_a, "count"_a, "dq"_a, "dv"_a, "dtau"_a, "dq_next"_a, "dv_next"_a,
                 nb::kw_only(), "external_force_tangents"_a = none,
-                "contact_force_tangents"_a = none, "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
+                "contact_force_tangents"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "Multi-tangent step JVP: returns (q_next, v_next) and writes dq_next, dv_next "
                 "(batch * count, nv) in place.");
             m.def(
                 "step_vjp_cuda",
                 [=](B& b, T dt, const CudaIn2<T>& v_next,
                     const std::optional<CudaIn2<T>>& q_next_bar,
-                    const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& v_next_bar, nb::handle param_grads,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -3234,15 +3616,22 @@ namespace articulus_py
                     T* q_bar = direct.output(0, 3, b.nv());
                     T* v_bar = direct.output(1, 4, b.nv());
                     T* tau_bar = direct.output(2, 5, b.nv());
-                    cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar, tau_bar,
-                        cuda_stream);
-                    return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                    if (pgrads.active()) {
+                        cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
+                            tau_bar, pgrads.get(), cuda_stream);
+                    } else {
+                        cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
+                            tau_bar, cuda_stream);
+                    }
+                    nb::object res
+                        = nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
-                "v_next_bar"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangents of q_next (tangent "
-                "layout) and v_next; v_next is step_cuda's own output, the state the uploaded one. "
-                "The contact forces' cotangent is then contact_force_bar_cuda().");
+                "v_next_bar"_a = none, nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q_bar, v_bar, tau_bar[, param_grads]) for the CUDA cotangents of q_next and "
+                "v_next.");
             // Private (articulus.torch): step_cuda also writing its ABA's factorization and a into
             // a caller-owned device array (as _aba_keep_factors_cuda), and step_vjp_cuda from it.
             m.def(
@@ -3883,10 +4272,12 @@ namespace articulus_py
                 "constrained_step_jvp_cuda",
                 [=](B& b, T dt, const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
-                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& lambda_guess, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -3900,15 +4291,21 @@ namespace articulus_py
                     T* dq_next = direct.output(3, 4, b.nv());
                     T* dv_next = direct.output(4, 5, b.nv());
                     T* dlambda = direct.output(5, 6, rows);
-                    cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next, lambda,
-                        dq_next, dv_next, dlambda, refs, cuda_stream);
+                    if (params.active()) {
+                        cu::constrained_step_jvp(b.model.device, b.batch, s, dt, params.get(),
+                            q_next, v_next, lambda, dq_next, dv_next, dlambda, refs, cuda_stream);
+                    } else {
+                        cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next,
+                            lambda, dq_next, dv_next, dlambda, refs, cuda_stream);
+                    }
                     return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2),
                         direct.result(3), direct.result(4), direct.result(5));
                 },
                 "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(q_next, v_next, lambda, dq_next, dv_next, dlambda) along the uploaded dq, dv and "
-                "dtau.");
+                "lambda_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q_next, v_next, lambda, dq_next, dv_next, dlambda) along uploaded tangents and "
+                "optional param_tangents.");
             m.def(
                 "constrained_step_jvp_group_cuda",
                 [=](B& b, T dt, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
@@ -3916,8 +4313,8 @@ namespace articulus_py
                     CudaOut2<T> dv_next, CudaOut2<T> dlambda, const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
                     const std::optional<CudaIn2<T>>& lambda_guess,
-                    const std::optional<CudaIn2<T>>& external_force_tangents, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& external_force_tangents,
+                    nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t tangent_rows = b.robots() * static_cast<std::size_t>(count);
@@ -3938,6 +4335,8 @@ namespace articulus_py
                             static_cast<std::size_t>(b.model.bodies) * 6,
                             "external_force_tangents");
                     }
+                    CudaParameterTangents<T> params(
+                        param_tangents, tangent_rows, b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -3954,7 +4353,8 @@ namespace articulus_py
                                         .with_dtau(dtau.data())
                                         .with_external_forces(external_force_tangents
                                                 ? external_force_tangents->data()
-                                                : nullptr);
+                                                : nullptr)
+                                        .with_parameters(params.get());
                     cu::constrained_step_jvp(b.model.device, b.batch, s, dt, tangents, q_next,
                         v_next, lambda, da.data(), dq_next.data(), dv_next.data(), dlambda.data(),
                         refs, cuda_stream);
@@ -3962,12 +4362,9 @@ namespace articulus_py
                 },
                 "batch"_a, "dt"_a, "count"_a, "dq"_a, "dv"_a, "dtau"_a, "da"_a, "dq_next"_a,
                 "dv_next"_a, "dlambda"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "external_force_tangents"_a = none, "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
-                "(q_next, v_next, lambda): one constrained step per robot of the uploaded q, v and "
-                "tau, with `count` tangents per robot on the same solve: dq, dv, dtau (batch * "
-                "count, nv), robot-major, written to the caller's da, dq_next, dv_next and "
-                "dlambda.");
+                "lambda_guess"_a = none, "external_force_tangents"_a = none,
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(), "Multi-tangent constrained_step_jvp.");
             m.def(
                 "constrained_step_vjp_cuda",
                 [=](B& b, T dt, const CudaIn2<T>& v_next,
@@ -3976,10 +4373,12 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& lambda_bar,
                     const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& references,
-                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& lambda_guess, nb::handle param_grads,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -3995,18 +4394,23 @@ namespace articulus_py
                     T* q_bar = direct.output(1, 6, b.nv());
                     T* v_bar = direct.output(2, 7, b.nv());
                     T* tau_bar = direct.output(3, 8, b.nv());
-                    cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv, pl,
-                        lambda, q_bar, v_bar, tau_bar, refs, cuda_stream);
-                    return nb::make_tuple(
+                    if (pgrads.active()) {
+                        cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv, pl,
+                            lambda, q_bar, v_bar, tau_bar, pgrads.get(), refs, cuda_stream);
+                    } else {
+                        cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv, pl,
+                            lambda, q_bar, v_bar, tau_bar, refs, cuda_stream);
+                    }
+                    nb::object res = nb::make_tuple(
                         direct.result(0), direct.result(1), direct.result(2), direct.result(3));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
                 "v_next_bar"_a = none, "lambda_bar"_a = none, "settings"_a = none,
-                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                "references"_a = none, "lambda_guess"_a = none,
+                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "(lambda, q_bar, v_bar, tau_bar) for the CUDA cotangents of q_next (tangent "
-                "layout), v_next and lambda; tau_bar is also the cotangent of any external J_e^T "
-                "f_e added to tau.");
+                "(lambda, q_bar, v_bar, tau_bar[, param_grads]) for CUDA cotangents.");
             // Private (articulus.torch): constrained_step_cuda (recursive or direct) also keeping
             // its dynamics' factors and a in a caller-owned device array, and
             // constrained_step_vjp_cuda from it.
@@ -4201,10 +4605,12 @@ namespace articulus_py
             m.def(
                 "impulse_dynamics_jvp_cuda",
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
-                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& impulse_guess, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
+                    CudaParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -4215,21 +4621,27 @@ namespace articulus_py
                     T* dv_plus = direct.output(2, 1, n);
                     T* impulse = direct.guessed(1, 2, s, impulse_guess, rows);
                     T* dimpulse = direct.output(3, 3, rows);
-                    cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s, v_plus,
-                        impulse, dv_plus, dimpulse, cuda_stream);
+                    if (params.active()) {
+                        cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s,
+                            params.get(), v_plus, impulse, dv_plus, dimpulse, cuda_stream);
+                    } else {
+                        cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s, v_plus,
+                            impulse, dv_plus, dimpulse, cuda_stream);
+                    }
                     return nb::make_tuple(
                         direct.result(0), direct.result(1), direct.result(2), direct.result(3));
                 },
                 "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
-                "impulse_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(v_plus, impulse, dv_plus, dimpulse) along the dq and dv uploaded via "
-                "upload_tangents_cuda.");
+                "impulse_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(v_plus, impulse, dv_plus, dimpulse) along uploaded tangents and optional "
+                "param_tangents.");
             m.def(
                 "impulse_dynamics_jvp_group_cuda",
                 [=](B& b, T restitution, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
                     CudaOut2<T> dv_plus, CudaOut2<T> dimpulse, const PyConstraintSettings* settings,
-                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& impulse_guess, nb::handle param_tangents,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t tangent_rows = b.robots() * static_cast<std::size_t>(count);
@@ -4238,6 +4650,8 @@ namespace articulus_py
                     check_group_2d(tangent_rows, b.nv(), dv, "dv");
                     check_group_2d(tangent_rows, b.nv(), dv_plus, "dv_plus");
                     check_group_2d(tangent_rows, rows, dimpulse, "dimpulse");
+                    CudaParameterTangents<T> params(
+                        param_tangents, tangent_rows, b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -4246,24 +4660,29 @@ namespace articulus_py
                     auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 0, b.nv());
                     T* impulse = direct.guessed(1, 1, s, impulse_guess, rows);
-                    auto tangents
-                        = cu::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data());
+                    auto tangents = cu::TangentGroup<T>(count)
+                                        .with_dq(dq.data())
+                                        .with_dv(dv.data())
+                                        .with_parameters(params.get());
                     cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s, tangents,
                         v_plus, impulse, dv_plus.data(), dimpulse.data(), cuda_stream);
                     return nb::make_tuple(direct.result(0), direct.result(1));
                 },
                 "batch"_a, "restitution"_a, "count"_a, "dq"_a, "dv"_a, "dv_plus"_a, "dimpulse"_a,
-                nb::kw_only(), "settings"_a = none, "impulse_guess"_a = none, "stream"_a = 0,
+                nb::kw_only(), "settings"_a = none, "impulse_guess"_a = none,
+                nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(), "Multi-tangent impulse_dynamics_jvp.");
             m.def(
                 "impulse_dynamics_vjp_cuda",
                 [=](B& b, const CudaIn2<T>& v_plus_bar,
                     const std::optional<CudaIn2<T>>& impulse_bar, T restitution,
                     const PyConstraintSettings* settings,
-                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& impulse_guess, nb::handle param_grads,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
+                    CudaParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id, cuda_stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
                     const Outputs<T> outputs(
@@ -4276,16 +4695,22 @@ namespace articulus_py
                     T* impulse = direct.guessed(1, 3, s, impulse_guess, rows);
                     T* q_bar = direct.output(2, 4, n);
                     T* v_bar = direct.output(3, 5, n);
-                    cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar, ibar,
-                        v_plus, impulse, q_bar, v_bar, cuda_stream);
-                    return nb::make_tuple(
+                    if (pgrads.active()) {
+                        cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
+                            ibar, v_plus, impulse, q_bar, v_bar, pgrads.get(), cuda_stream);
+                    } else {
+                        cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
+                            ibar, v_plus, impulse, q_bar, v_bar, cuda_stream);
+                    }
+                    nb::object res = nb::make_tuple(
                         direct.result(0), direct.result(1), direct.result(2), direct.result(3));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none,
                 "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "(v_plus, impulse, q_bar, v_bar) for the CUDA cotangents v_plus_bar and "
-                "impulse_bar.");
+                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(v_plus, impulse, q_bar, v_bar[, param_grads]) for CUDA cotangents.");
             m.def(
                 "impulse_dynamics_derivatives_cuda",
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
@@ -7464,47 +7889,60 @@ namespace articulus_py
                 "CUDA (DeviceModel overload).");
             m.def(
                 "aba_vjp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
-                    return run_given<T>(
+                [](B& b, nb::handle param_grads, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
+                    nb::object res = run_given<T>(
                         b, { },
                         { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
                             cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba_vjp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (pgrads.active()) {
+                                cu::aba_vjp(device, batch, pgrads.get(), s);
+                            } else {
+                                cu::aba_vjp(device, batch, s);
+                            }
                         },
                         stream, out);
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "Reverse-mode (VJP) companion to aba_cuda, entirely on the device: "
-                "(a, tau_bar, q_bar, v_bar), each a fresh CUDA (batch, nv) tensor. Needs a_bar "
-                "uploaded via upload_cotangents_cuda; overwrites the accelerations the same way "
-                "aba_cuda() itself does.");
+                "batch"_a, nb::kw_only(), nb::arg("param_grads").none() = nb::none(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Reverse-mode (VJP) companion to aba_cuda: (a, tau_bar, q_bar, v_bar[, "
+                "param_grads]).");
             m.def(
                 "aba_vjp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau, nb::handle a_bar,
-                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_forces, nb::handle param_grads, std::uintptr_t stream,
+                    nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
-                    return run_given<T>(
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
+                        b.model.device_id, cuda_stream);
+                    nb::object res = run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::tau, tau }, { cu::BatchArray::a_bar, a_bar },
                             { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
                             cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba_vjp(device, batch, s);
+                        [&](auto& device, auto& batch, cudaStream_t s) {
+                            if (pgrads.active()) {
+                                cu::aba_vjp(device, batch, pgrads.get(), s);
+                            } else {
+                                cu::aba_vjp(device, batch, s);
+                            }
                         },
                         stream, out);
+                    return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
-                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
+                nb::arg("external_forces").none() = nb::none(),
+                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "(a, tau_bar, q_bar, v_bar), each (batch, nv) of the given q, v, tau and a_bar, "
-                "read in place, written into out= or fresh tensors (no copy in or out); computed "
-                "in a batch the DeviceModel keeps per batch size (shared parameters). "
-                "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
-                "wrenches, are read in place too.");
+                "(a, tau_bar, q_bar, v_bar[, param_grads]) of the given q, v, tau and a_bar.");
             // Private (articulus.torch): aba also writing its factorization and a into a
             // caller-owned device array (algorithm/cuda/detail/aba_factors.hpp; its entries from
             // _aba_kept_entries_cuda), and aba_vjp from it, both on a batch's bound arrays.
@@ -7882,18 +8320,25 @@ namespace articulus_py
             // ---- forward-mode (JVP) and reverse-mode (VJP) companions ----------------------
             m.def(
                 "rnea_jvp",
-                [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::rnea_jvp(b.model.device, b.batch); });
+                [=](B& b, bool download, nb::handle param_tangents, bool release) -> nb::object {
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
+                    launch(b, release, [&] {
+                        if (params.active()) {
+                            cu::rnea_jvp(b.model.device, b.batch, params.get());
+                        } else {
+                            cu::rnea_jvp(b.model.device, b.batch);
+                        }
+                    });
                     if (!download) {
                         return nb::none();
                     }
                     sync(b, release);
                     return nb::make_tuple(fetch_tau(b, release), fetch_rnea_jvp_dtau(b, release));
                 },
-                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Forward-mode (JVP) companion to rnea: (tau, dtau). Needs dq/dv/da uploaded via "
-                "upload_tangents (and optionally external_force_tangents); overwrites tau the "
-                "same way rnea() itself does.");
+                "batch"_a, "download"_a = true, nb::kw_only(),
+                nb::arg("param_tangents").none() = nb::none(), "release_gil"_a = true,
+                "Forward-mode (JVP) companion to rnea: (tau, dtau).");
             simple(
                 "mass_matvec", [](B& b) { cu::mass_matvec(b.model.device, b.batch); },
                 fetch_mass_matvec_Mx,
@@ -7970,18 +8415,25 @@ namespace articulus_py
                 "or out; computed in a batch the DeviceModel keeps per batch size.");
             m.def(
                 "aba_jvp",
-                [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::aba_jvp(b.model.device, b.batch); });
+                [=](B& b, bool download, nb::handle param_tangents, bool release) -> nb::object {
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
+                    launch(b, release, [&] {
+                        if (params.active()) {
+                            cu::aba_jvp(b.model.device, b.batch, params.get());
+                        } else {
+                            cu::aba_jvp(b.model.device, b.batch);
+                        }
+                    });
                     if (!download) {
                         return nb::none();
                     }
                     sync(b, release);
                     return nb::make_tuple(fetch_acc(b, release), fetch_aba_jvp_da(b, release));
                 },
-                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Forward-mode (JVP) companion to aba: (a, da). Needs dq/dv/dtau "
-                "uploaded via upload_tangents; overwrites the accelerations the same way aba() "
-                "itself does.");
+                "batch"_a, "download"_a = true, nb::kw_only(),
+                nb::arg("param_tangents").none() = nb::none(), "release_gil"_a = true,
+                "Forward-mode (JVP) companion to aba: (a, da).");
             simple(
                 "inverse_mass_matvec",
                 [](B& b) { cu::inverse_mass_matvec(b.model.device, b.batch); },
@@ -8062,8 +8514,16 @@ namespace articulus_py
                 "or out; computed in a batch the DeviceModel keeps per batch size.");
             m.def(
                 "rnea_vjp",
-                [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::rnea_vjp(b.model.device, b.batch); });
+                [=](B& b, bool download, nb::handle param_grads, bool release) -> nb::object {
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
+                    launch(b, release, [&] {
+                        if (pgrads.active()) {
+                            cu::rnea_vjp(b.model.device, b.batch, pgrads.get());
+                        } else {
+                            cu::rnea_vjp(b.model.device, b.batch);
+                        }
+                    });
                     if (!download) {
                         return nb::none();
                     }
@@ -8075,19 +8535,28 @@ namespace articulus_py
                         b.batch.download(b.batch.rnea_vjp_v_bar_device(), v_bar.data());
                         b.batch.download(b.batch.rnea_vjp_a_bar_device(), a_bar.data());
                     });
-                    return nb::make_tuple(fetch_tau(b, release),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(fetch_tau(b, release),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
                         rows_by_batch(v_bar, b.nv(), b.robots()),
                         rows_by_batch(a_bar, b.nv(), b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
-                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar). Needs "
-                "tau_bar uploaded via upload_cotangents; overwrites tau the same way rnea() "
-                "itself does.");
+                "batch"_a, "download"_a = true, nb::kw_only(),
+                nb::arg("param_grads").none() = nb::none(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar[, param_grads]).");
             m.def(
                 "aba_vjp",
-                [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::aba_vjp(b.model.device, b.batch); });
+                [=](B& b, bool download, nb::handle param_grads, bool release) -> nb::object {
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
+                    launch(b, release, [&] {
+                        if (pgrads.active()) {
+                            cu::aba_vjp(b.model.device, b.batch, pgrads.get());
+                        } else {
+                            cu::aba_vjp(b.model.device, b.batch);
+                        }
+                    });
                     if (!download) {
                         return nb::none();
                     }
@@ -8099,15 +8568,16 @@ namespace articulus_py
                         b.batch.download(b.batch.aba_vjp_q_bar_device(), q_bar.data());
                         b.batch.download(b.batch.aba_vjp_v_bar_device(), v_bar.data());
                     });
-                    return nb::make_tuple(fetch_acc(b, release),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(fetch_acc(b, release),
                         rows_by_batch(tau_bar, b.nv(), b.robots()),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
                         rows_by_batch(v_bar, b.nv(), b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
-                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar). Needs "
-                "a_bar uploaded via upload_cotangents; overwrites the accelerations the same "
-                "way aba() itself does.");
+                "batch"_a, "download"_a = true, nb::kw_only(),
+                nb::arg("param_grads").none() = nb::none(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar[, param_grads]).");
             m.def(
                 "mass_matvec_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {
@@ -8799,7 +9269,8 @@ namespace articulus_py
                 "constrained_aba_vjp",
                 [=](B& b, const In2<T>& a_bar, const std::optional<In2<T>>& lambda_bar,
                     const PyConstraintSettings* settings, const std::optional<In2<T>>& references,
-                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const std::optional<In2<T>>& lambda_guess, nb::handle param_grads,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* abar = upload_required_bar(b, 0, a_bar, n, "a_bar must be (batch, nv)");
@@ -8822,27 +9293,38 @@ namespace articulus_py
                     T* q_bar = b.batch.scratch_device(5, b.robots() * n);
                     T* v_bar = b.batch.scratch_device(6, b.robots() * n);
                     T* tau_bar = b.batch.scratch_device(7, b.robots() * n);
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a, lambda,
-                            q_bar, v_bar, tau_bar, refs, nullptr);
+                        if (pgrads.active()) {
+                            cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a,
+                                lambda, q_bar, v_bar, tau_bar, pgrads.get(), refs, nullptr);
+                        } else {
+                            cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a,
+                                lambda, q_bar, v_bar, tau_bar, refs, nullptr);
+                        }
                     });
                     Owned<T> a_h = download_device(b, a, b.robots() * n, release);
                     Owned<T> l_h = download_device(b, lambda, b.robots() * rows, release);
                     Owned<T> qb_h = download_device(b, q_bar, b.robots() * n, release);
                     Owned<T> vb_h = download_device(b, v_bar, b.robots() * n, release);
                     Owned<T> tb_h = download_device(b, tau_bar, b.robots() * n, release);
-                    return nb::make_tuple(rows_by_batch(a_h, n, b.robots()),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(rows_by_batch(a_h, n, b.robots()),
                         rows_by_batch(l_h, rows, b.robots()), rows_by_batch(qb_h, n, b.robots()),
                         rows_by_batch(vb_h, n, b.robots()), rows_by_batch(tb_h, n, b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
                 "batch"_a, "a_bar"_a, nb::kw_only(), "lambda_bar"_a = none, "settings"_a = none,
-                "references"_a = none, "lambda_guess"_a = none, "release_gil"_a = true,
-                "(a, lambda, q_bar, v_bar, tau_bar) of constrained_aba.");
+                "references"_a = none, "lambda_guess"_a = none,
+                nb::arg("param_grads").none() = nb::none(), "release_gil"_a = true,
+                "(a, lambda, q_bar, v_bar, tau_bar[, param_grads]) of constrained_aba.");
             m.def(
                 "impulse_dynamics_vjp",
                 [=](B& b, const In2<T>& v_plus_bar, const std::optional<In2<T>>& impulse_bar,
                     T restitution, const PyConstraintSettings* settings,
-                    const std::optional<In2<T>>& impulse_guess, bool release) {
+                    const std::optional<In2<T>>& impulse_guess, nb::handle param_grads,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* vbar = upload_required_bar(
@@ -8862,25 +9344,35 @@ namespace articulus_py
                     }
                     T* q_bar = b.batch.scratch_device(4, b.robots() * n);
                     T* v_bar = b.batch.scratch_device(5, b.robots() * n);
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
-                            ibar, v_plus, impulse, q_bar, v_bar, nullptr);
+                        if (pgrads.active()) {
+                            cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
+                                ibar, v_plus, impulse, q_bar, v_bar, pgrads.get(), nullptr);
+                        } else {
+                            cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
+                                ibar, v_plus, impulse, q_bar, v_bar, nullptr);
+                        }
                     });
                     Owned<T> vp_h = download_device(b, v_plus, b.robots() * n, release);
                     Owned<T> im_h = download_device(b, impulse, b.robots() * rows, release);
                     Owned<T> qb_h = download_device(b, q_bar, b.robots() * n, release);
                     Owned<T> vb_h = download_device(b, v_bar, b.robots() * n, release);
-                    return nb::make_tuple(rows_by_batch(vp_h, n, b.robots()),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(rows_by_batch(vp_h, n, b.robots()),
                         rows_by_batch(im_h, rows, b.robots()), rows_by_batch(qb_h, n, b.robots()),
                         rows_by_batch(vb_h, n, b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
                 "batch"_a, "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none,
                 "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
-                "release_gil"_a = true, "(v_plus, impulse, q_bar, v_bar) of impulse_dynamics.");
+                nb::arg("param_grads").none() = nb::none(), "release_gil"_a = true,
+                "(v_plus, impulse, q_bar, v_bar[, param_grads]) of impulse_dynamics.");
             m.def(
                 "step_vjp",
                 [=](B& b, T dt, const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
-                    const std::optional<In2<T>>& v_next_bar, bool release) {
+                    const std::optional<In2<T>>& v_next_bar, nb::handle param_grads, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n = b.nv();
                     T* next = upload_required_bar(b, 0, v_next, n, "v_next must be (batch, nv)");
@@ -8891,26 +9383,36 @@ namespace articulus_py
                     T* q_bar = b.batch.scratch_device(3, b.robots() * n);
                     T* v_bar = b.batch.scratch_device(4, b.robots() * n);
                     T* tau_bar = b.batch.scratch_device(5, b.robots() * n);
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
-                            tau_bar, nullptr);
+                        if (pgrads.active()) {
+                            cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
+                                tau_bar, pgrads.get(), nullptr);
+                        } else {
+                            cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
+                                tau_bar, nullptr);
+                        }
                     });
                     Owned<T> qb_h = download_device(b, q_bar, b.robots() * n, release);
                     Owned<T> vb_h = download_device(b, v_bar, b.robots() * n, release);
                     Owned<T> tb_h = download_device(b, tau_bar, b.robots() * n, release);
-                    return nb::make_tuple(rows_by_batch(qb_h, n, b.robots()),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(rows_by_batch(qb_h, n, b.robots()),
                         rows_by_batch(vb_h, n, b.robots()), rows_by_batch(tb_h, n, b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
                 "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
-                "v_next_bar"_a = none, "release_gil"_a = true,
-                "(q_bar, v_bar, tau_bar) of semi-implicit Euler step.");
+                "v_next_bar"_a = none, nb::arg("param_grads").none() = nb::none(),
+                "release_gil"_a = true, "(q_bar, v_bar, tau_bar[, param_grads]) of step.");
             m.def(
                 "constrained_step_vjp",
                 [=](B& b, T dt, const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
                     const std::optional<In2<T>>& v_next_bar,
                     const std::optional<In2<T>>& lambda_bar, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& references,
-                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const std::optional<In2<T>>& lambda_guess, nb::handle param_grads,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
@@ -8936,22 +9438,32 @@ namespace articulus_py
                     T* q_bar = b.batch.scratch_device(6, b.robots() * n);
                     T* v_bar = b.batch.scratch_device(7, b.robots() * n);
                     T* tau_bar = b.batch.scratch_device(8, b.robots() * n);
+                    CudaHostParameterCotangents<T> pgrads(
+                        param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv, pl,
-                            lambda, q_bar, v_bar, tau_bar, refs, nullptr);
+                        if (pgrads.active()) {
+                            cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv,
+                                pl, lambda, q_bar, v_bar, tau_bar, pgrads.get(), refs, nullptr);
+                        } else {
+                            cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv,
+                                pl, lambda, q_bar, v_bar, tau_bar, refs, nullptr);
+                        }
                     });
                     Owned<T> l_h = download_device(b, lambda, b.robots() * rows, release);
                     Owned<T> qb_h = download_device(b, q_bar, b.robots() * n, release);
                     Owned<T> vb_h = download_device(b, v_bar, b.robots() * n, release);
                     Owned<T> tb_h = download_device(b, tau_bar, b.robots() * n, release);
-                    return nb::make_tuple(rows_by_batch(l_h, rows, b.robots()),
+                    pgrads.download(b, release);
+                    nb::object res = nb::make_tuple(rows_by_batch(l_h, rows, b.robots()),
                         rows_by_batch(qb_h, n, b.robots()), rows_by_batch(vb_h, n, b.robots()),
                         rows_by_batch(tb_h, n, b.robots()));
+                    return pgrads.active() ? append_to_tuple(res, pgrads.host.result) : res;
                 },
                 "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
                 "v_next_bar"_a = none, "lambda_bar"_a = none, "settings"_a = none,
-                "references"_a = none, "lambda_guess"_a = none, "release_gil"_a = true,
-                "(lambda, q_bar, v_bar, tau_bar) of constrained_step.");
+                "references"_a = none, "lambda_guess"_a = none,
+                nb::arg("param_grads").none() = nb::none(), "release_gil"_a = true,
+                "(lambda, q_bar, v_bar, tau_bar[, param_grads]) of constrained_step.");
             m.def(
                 "integrate_vjp",
                 [=](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& q_next_bar,
@@ -9463,7 +9975,8 @@ namespace articulus_py
                 "constrained_aba_jvp",
                 [=](B& b, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& references,
-                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const std::optional<In2<T>>& lambda_guess, nb::handle param_tangents,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
@@ -9482,9 +9995,16 @@ namespace articulus_py
                     }
                     T* da = b.batch.scratch_device(3, b.robots() * n);
                     T* dlambda = b.batch.scratch_device(4, b.robots() * rows);
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::constrained_aba_jvp(
-                            b.model.device, b.batch, s, a, lambda, da, dlambda, refs, nullptr);
+                        if (params.active()) {
+                            cu::constrained_aba_jvp(b.model.device, b.batch, s, params.get(), a,
+                                lambda, da, dlambda, refs, nullptr);
+                        } else {
+                            cu::constrained_aba_jvp(
+                                b.model.device, b.batch, s, a, lambda, da, dlambda, refs, nullptr);
+                        }
                     });
                     Owned<T> a_h = download_device(b, a, b.robots() * n, release);
                     Owned<T> l_h = download_device(b, lambda, b.robots() * rows, release);
@@ -9495,12 +10015,13 @@ namespace articulus_py
                         rows_by_batch(dl_h, rows, b.robots()));
                 },
                 "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "release_gil"_a = true,
-                "(a, lambda, da, dlambda) of constrained_aba along uploaded (dq, dv, dtau).");
+                "lambda_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "release_gil"_a = true, "(a, lambda, da, dlambda) of constrained_aba.");
             m.def(
                 "impulse_dynamics_jvp",
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
-                    const std::optional<In2<T>>& impulse_guess, bool release) {
+                    const std::optional<In2<T>>& impulse_guess, nb::handle param_tangents,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     auto s = constraint_settings<T>(settings);
@@ -9516,9 +10037,16 @@ namespace articulus_py
                     }
                     T* dv_plus = b.batch.scratch_device(2, b.robots() * n);
                     T* dimpulse = b.batch.scratch_device(3, b.robots() * rows);
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s, v_plus,
-                            impulse, dv_plus, dimpulse, nullptr);
+                        if (params.active()) {
+                            cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s,
+                                params.get(), v_plus, impulse, dv_plus, dimpulse, nullptr);
+                        } else {
+                            cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s,
+                                v_plus, impulse, dv_plus, dimpulse, nullptr);
+                        }
                     });
                     Owned<T> vp_h = download_device(b, v_plus, b.robots() * n, release);
                     Owned<T> im_h = download_device(b, impulse, b.robots() * rows, release);
@@ -9529,21 +10057,28 @@ namespace articulus_py
                         rows_by_batch(dim_h, rows, b.robots()));
                 },
                 "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
-                "impulse_guess"_a = none, "release_gil"_a = true,
-                "(v_plus, impulse, dv_plus, dimpulse) of impulse_dynamics along uploaded (dq, "
-                "dv).");
+                "impulse_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "release_gil"_a = true,
+                "(v_plus, impulse, dv_plus, dimpulse) of impulse_dynamics.");
             m.def(
                 "step_jvp",
-                [=](B& b, T dt, bool release) {
+                [=](B& b, T dt, nb::handle param_tangents, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nq = b.nq(), nv = b.nv();
                     T* q_next = b.batch.scratch_device(0, b.robots() * nq);
                     T* v_next = b.batch.scratch_device(1, b.robots() * nv);
                     T* dq_next = b.batch.scratch_device(2, b.robots() * nv);
                     T* dv_next = b.batch.scratch_device(3, b.robots() * nv);
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::step_jvp(
-                            b.model.device, b.batch, dt, q_next, v_next, dq_next, dv_next, nullptr);
+                        if (params.active()) {
+                            cu::step_jvp(b.model.device, b.batch, dt, params.get(), q_next, v_next,
+                                dq_next, dv_next, nullptr);
+                        } else {
+                            cu::step_jvp(b.model.device, b.batch, dt, q_next, v_next, dq_next,
+                                dv_next, nullptr);
+                        }
                     });
                     Owned<T> qn_h = download_device(b, q_next, b.robots() * nq, release);
                     Owned<T> vn_h = download_device(b, v_next, b.robots() * nv, release);
@@ -9553,7 +10088,8 @@ namespace articulus_py
                         rows_by_batch(vn_h, nv, b.robots()), rows_by_batch(dqn_h, nv, b.robots()),
                         rows_by_batch(dvn_h, nv, b.robots()));
                 },
-                "batch"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
+                "batch"_a, "dt"_a, nb::kw_only(), nb::arg("param_tangents").none() = nb::none(),
+                "release_gil"_a = true,
                 "(q_next, v_next, dq_next, dv_next) of semi-implicit Euler step.");
             m.def(
                 "step_derivatives",
@@ -9747,7 +10283,8 @@ namespace articulus_py
                 "constrained_step_jvp",
                 [=](B& b, T dt, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& references,
-                    const std::optional<In2<T>>& lambda_guess, bool release) {
+                    const std::optional<In2<T>>& lambda_guess, nb::handle param_tangents,
+                    bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), nq = b.nq(), nv = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
@@ -9768,9 +10305,16 @@ namespace articulus_py
                     T* dq_next = b.batch.scratch_device(4, b.robots() * nv);
                     T* dv_next = b.batch.scratch_device(5, b.robots() * nv);
                     T* dlambda = b.batch.scratch_device(6, b.robots() * rows);
+                    CudaHostParameterTangents<T> params(
+                        param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
                     launch(b, release, [&] {
-                        cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next,
-                            lambda, dq_next, dv_next, dlambda, refs, nullptr);
+                        if (params.active()) {
+                            cu::constrained_step_jvp(b.model.device, b.batch, s, dt, params.get(),
+                                q_next, v_next, lambda, dq_next, dv_next, dlambda, refs, nullptr);
+                        } else {
+                            cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next,
+                                lambda, dq_next, dv_next, dlambda, refs, nullptr);
+                        }
                     });
                     Owned<T> qn_h = download_device(b, q_next, b.robots() * nq, release);
                     Owned<T> vn_h = download_device(b, v_next, b.robots() * nv, release);
@@ -9784,7 +10328,8 @@ namespace articulus_py
                         rows_by_batch(dl_h, rows, b.robots()));
                 },
                 "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
-                "lambda_guess"_a = none, "release_gil"_a = true,
+                "lambda_guess"_a = none, nb::arg("param_tangents").none() = nb::none(),
+                "release_gil"_a = true,
                 "(q_next, v_next, lambda, dq_next, dv_next, dlambda) of constrained_step.");
             m.def(
                 "integrate_jvp",
@@ -9855,6 +10400,278 @@ namespace articulus_py
                 },
                 "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "dq0"_a, "dq1"_a, "dalpha"_a = T(0),
                 nb::kw_only(), "release_gil"_a = true, "(q, dq) of configuration interpolate.");
+
+            // ---- dense RNEA parameter regressors & Jacobians -------------------------------
+            m.def(
+                "joint_torque_regressor",
+                [=](B& b, bool placements, bool gravity, bool armature, bool damping, bool friction,
+                    bool joint_dynamics, bool release) -> nb::object {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    if (joint_dynamics) {
+                        armature = true;
+                        damping = true;
+                        friction = true;
+                    }
+                    const bool multi = placements || gravity || armature || damping || friction;
+                    const std::size_t robots = b.robots(), nv = b.nv(), bodies = b.bodies();
+                    const std::size_t y_count = robots * nv * bodies * 10;
+                    T* d_y = b.batch.scratch_device(0, y_count);
+                    articulus::ParameterRegressorOutputs<T> outs { };
+                    outs.inertial_params = d_y;
+                    T* d_p = placements ? b.batch.scratch_device(1, robots * nv * bodies * 6)
+                                        : nullptr;
+                    T* d_g = gravity ? b.batch.scratch_device(2, robots * nv * 3) : nullptr;
+                    T* d_a = armature ? b.batch.scratch_device(3, robots * nv) : nullptr;
+                    T* d_d = damping ? b.batch.scratch_device(4, robots * nv) : nullptr;
+                    T* d_f = friction ? b.batch.scratch_device(5, robots * nv) : nullptr;
+                    outs.placements = d_p;
+                    outs.gravity = d_g;
+                    outs.armature = d_a;
+                    outs.damping = d_d;
+                    outs.friction = d_f;
+                    launch(b, release,
+                        [&] { cu::joint_torque_regressor(b.model.device, b.batch, outs); });
+                    Owned<T> y_h = download_device(b, d_y, y_count, release);
+                    nb::object y_arr = make_tensor(y_h, robots, nv, bodies * 10);
+                    if (!multi) {
+                        return y_arr;
+                    }
+                    nb::dict dict;
+                    dict["inertial_params"] = y_arr;
+                    if (placements) {
+                        Owned<T> p_h = download_device(b, d_p, robots * nv * bodies * 6, release);
+                        dict["placements"] = make_tensor(p_h, robots, nv, bodies * 6);
+                    }
+                    if (gravity) {
+                        Owned<T> g_h = download_device(b, d_g, robots * nv * 3, release);
+                        dict["gravity"] = make_tensor(g_h, robots, nv, 3);
+                    }
+                    if (armature) {
+                        Owned<T> a_h = download_device(b, d_a, robots * nv, release);
+                        dict["armature"] = rows_by_batch(a_h, nv, robots);
+                    }
+                    if (damping) {
+                        Owned<T> d_h = download_device(b, d_d, robots * nv, release);
+                        dict["damping"] = rows_by_batch(d_h, nv, robots);
+                    }
+                    if (friction) {
+                        Owned<T> f_h = download_device(b, d_f, robots * nv, release);
+                        dict["friction"] = rows_by_batch(f_h, nv, robots);
+                    }
+                    return dict;
+                },
+                "batch"_a, nb::kw_only(), "placements"_a = false, "gravity"_a = false,
+                "armature"_a = false, "damping"_a = false, "friction"_a = false,
+                "joint_dynamics"_a = false, "release_gil"_a = true,
+                "Batched dense RNEA inertial regressor (batch, nv, 10 * num_bodies), or a dict "
+                "when optional flags are True.");
+            const auto regressor_cuda_impl =
+                [](B& b, bool placements, bool gravity, bool armature, bool damping, bool friction,
+                    bool joint_dynamics, std::uintptr_t stream, nb::handle out) -> nb::object {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                if (joint_dynamics) {
+                    armature = true;
+                    damping = true;
+                    friction = true;
+                }
+                const bool multi = placements || gravity || armature || damping || friction;
+                const std::size_t robots = b.robots(), nv = b.nv(), bodies = b.bodies();
+                nb::object y_t;
+                if (!multi && !out.is_none()) {
+                    check_cuda_tensor<T>(out, "out", robots, nv * bodies * 10, b.model.device_id);
+                    y_t = nb::borrow(out);
+                } else {
+                    require(!multi || out.is_none(),
+                        "out= is only supported when returning the inertial regressor alone");
+                    y_t = new_cuda_tensor_shape<T>(
+                        { robots, nv, bodies * 10 }, b.model.device_id, cuda_stream);
+                }
+                articulus::ParameterRegressorOutputs<T> outs { };
+                outs.inertial_params = cuda_tensor_data<T>(y_t);
+                if (!multi) {
+                    cu::joint_torque_regressor(b.model.device, b.batch, outs, cuda_stream);
+                    return y_t;
+                }
+                nb::dict dict;
+                dict["inertial_params"] = y_t;
+                if (placements) {
+                    nb::object t = new_cuda_tensor_shape<T>(
+                        { robots, nv, bodies * 6 }, b.model.device_id, cuda_stream);
+                    outs.placements = cuda_tensor_data<T>(t);
+                    dict["placements"] = std::move(t);
+                }
+                if (gravity) {
+                    nb::object t = new_cuda_tensor_shape<T>(
+                        { robots, nv, 3 }, b.model.device_id, cuda_stream);
+                    outs.gravity = cuda_tensor_data<T>(t);
+                    dict["gravity"] = std::move(t);
+                }
+                if (armature) {
+                    nb::object t = new_cuda_tensor<T>(robots, nv, b.model.device_id, cuda_stream);
+                    outs.armature = cuda_tensor_data<T>(t);
+                    dict["armature"] = std::move(t);
+                }
+                if (damping) {
+                    nb::object t = new_cuda_tensor<T>(robots, nv, b.model.device_id, cuda_stream);
+                    outs.damping = cuda_tensor_data<T>(t);
+                    dict["damping"] = std::move(t);
+                }
+                if (friction) {
+                    nb::object t = new_cuda_tensor<T>(robots, nv, b.model.device_id, cuda_stream);
+                    outs.friction = cuda_tensor_data<T>(t);
+                    dict["friction"] = std::move(t);
+                }
+                cu::joint_torque_regressor(b.model.device, b.batch, outs, cuda_stream);
+                return dict;
+            };
+            m.def("joint_torque_regressor_cuda", regressor_cuda_impl, "batch"_a, nb::kw_only(),
+                "placements"_a = false, "gravity"_a = false, "armature"_a = false,
+                "damping"_a = false, "friction"_a = false, "joint_dynamics"_a = false,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA dense RNEA inertial regressor (batch, nv, 10 * num_bodies), or "
+                "a dict of CUDA tensors when optional flags are True.");
+            m.def(
+                "joint_torque_regressor_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, nb::handle a, nb::handle external_forces,
+                    bool placements, bool gravity, bool armature, bool damping, bool friction,
+                    bool joint_dynamics, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const Outputs<T> dummy(
+                        nb::none(), 0, b.robots(), b.model.device_id, cuda_stream);
+                    CallArrays<T> arrays(b, dummy, cuda_stream);
+                    arrays.input(cu::BatchArray::q, q, "q");
+                    arrays.input(cu::BatchArray::v, v, "v");
+                    arrays.input(cu::BatchArray::a, a, "a");
+                    arrays.input(
+                        cu::BatchArray::external_forces, external_forces, "external_forces");
+                    return regressor_cuda_impl(b, placements, gravity, armature, damping, friction,
+                        joint_dynamics, stream, out);
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
+                nb::arg("external_forces").none() = nb::none(), "placements"_a = false,
+                "gravity"_a = false, "armature"_a = false, "damping"_a = false,
+                "friction"_a = false, "joint_dynamics"_a = false, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA dense RNEA inertial regressor from a DeviceModel and tensors.");
+            m.def(
+                "rnea_gravity_jacobian",
+                [=](B& b, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t robots = b.robots(), nv = b.nv();
+                    T* d_g = b.batch.scratch_device(0, robots * nv * 3);
+                    launch(b, release,
+                        [&] { cu::rnea_gravity_jacobian(b.model.device, b.batch, d_g); });
+                    Owned<T> g_h = download_device(b, d_g, robots * nv * 3, release);
+                    return make_tensor(g_h, robots, nv, 3);
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "Lightweight O(N_b) batched gravity Jacobian (batch, nv, 3).");
+            const auto gravity_jac_cuda_impl
+                = [](B& b, std::uintptr_t stream, nb::handle out) -> nb::object {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const std::size_t robots = b.robots(), nv = b.nv();
+                nb::object g_t;
+                if (!out.is_none()) {
+                    check_cuda_tensor<T>(out, "out", robots, nv * 3, b.model.device_id);
+                    g_t = nb::borrow(out);
+                } else {
+                    g_t = new_cuda_tensor_shape<T>(
+                        { robots, nv, 3 }, b.model.device_id, cuda_stream);
+                }
+                cu::rnea_gravity_jacobian(
+                    b.model.device, b.batch, cuda_tensor_data<T>(g_t), cuda_stream);
+                return g_t;
+            };
+            m.def("rnea_gravity_jacobian_cuda", gravity_jac_cuda_impl, "batch"_a, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA lightweight O(N_b) gravity Jacobian (batch, nv, 3).");
+            m.def(
+                "rnea_gravity_jacobian_cuda",
+                [=](DM& model, nb::handle q, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const Outputs<T> dummy(
+                        nb::none(), 0, b.robots(), b.model.device_id, cuda_stream);
+                    CallArrays<T> arrays(b, dummy, cuda_stream);
+                    arrays.input(cu::BatchArray::q, q, "q");
+                    return gravity_jac_cuda_impl(b, stream, out);
+                },
+                "model"_a, "q"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA lightweight O(N_b) gravity Jacobian from a DeviceModel.");
+            m.def(
+                "rnea_joint_dynamics_jacobian",
+                [=](B& b, bool armature, bool damping, bool friction, bool release) {
+                    const DeviceGuard device_guard(b.model.device_id);
+                    const std::size_t robots = b.robots(), nv = b.nv();
+                    T* d_a = armature ? b.batch.scratch_device(0, robots * nv) : nullptr;
+                    T* d_d = damping ? b.batch.scratch_device(1, robots * nv) : nullptr;
+                    T* d_f = friction ? b.batch.scratch_device(2, robots * nv) : nullptr;
+                    launch(b, release, [&] {
+                        cu::rnea_joint_dynamics_jacobian(b.model.device, b.batch, d_a, d_d, d_f);
+                    });
+                    nb::object o_a = nb::none(), o_d = nb::none(), o_f = nb::none();
+                    if (armature) {
+                        Owned<T> h = download_device(b, d_a, robots * nv, release);
+                        o_a = rows_by_batch(h, nv, robots);
+                    }
+                    if (damping) {
+                        Owned<T> h = download_device(b, d_d, robots * nv, release);
+                        o_d = rows_by_batch(h, nv, robots);
+                    }
+                    if (friction) {
+                        Owned<T> h = download_device(b, d_f, robots * nv, release);
+                        o_f = rows_by_batch(h, nv, robots);
+                    }
+                    return nb::make_tuple(o_a, o_d, o_f);
+                },
+                "batch"_a, nb::kw_only(), "armature"_a = true, "damping"_a = true,
+                "friction"_a = true, "release_gil"_a = true,
+                "Standalone O(nv) batched joint-dynamics Jacobian diagonals: (d_armature, "
+                "d_damping, d_friction).");
+            const auto jd_jac_cuda_impl = [](B& b, bool armature, bool damping, bool friction,
+                                              std::uintptr_t stream, nb::handle out) -> nb::object {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id, cuda_stream);
+                nb::object o_a = armature ? outputs.tensor(0, b.nv()) : nb::none();
+                nb::object o_d = damping ? outputs.tensor(1, b.nv()) : nb::none();
+                nb::object o_f = friction ? outputs.tensor(2, b.nv()) : nb::none();
+                cu::rnea_joint_dynamics_jacobian(b.model.device, b.batch,
+                    armature ? cuda_tensor_data<T>(o_a) : nullptr,
+                    damping ? cuda_tensor_data<T>(o_d) : nullptr,
+                    friction ? cuda_tensor_data<T>(o_f) : nullptr, cuda_stream);
+                return nb::make_tuple(o_a, o_d, o_f);
+            };
+            m.def("rnea_joint_dynamics_jacobian_cuda", jd_jac_cuda_impl, "batch"_a, nb::kw_only(),
+                "armature"_a = true, "damping"_a = true, "friction"_a = true, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA standalone O(nv) joint-dynamics Jacobian diagonals.");
+            m.def(
+                "rnea_joint_dynamics_jacobian_cuda",
+                [=](DM& model, nb::handle v, nb::handle a, bool armature, bool damping,
+                    bool friction, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(v));
+                    const std::lock_guard<std::mutex> guard(b.scratch_call);
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const Outputs<T> dummy(
+                        nb::none(), 0, b.robots(), b.model.device_id, cuda_stream);
+                    CallArrays<T> arrays(b, dummy, cuda_stream);
+                    arrays.input(cu::BatchArray::v, v, "v");
+                    arrays.input(cu::BatchArray::a, a, "a");
+                    return jd_jac_cuda_impl(b, armature, damping, friction, stream, out);
+                },
+                "model"_a, "v"_a, "a"_a, nb::kw_only(), "armature"_a = true, "damping"_a = true,
+                "friction"_a = true, "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "Zero-copy CUDA standalone O(nv) joint-dynamics Jacobian diagonals from a "
+                "DeviceModel.");
         }
 
         // ---- manifold ops (SE3/SO3/SE2 exp + Gram-Schmidt, and their JVP/VJP) ------------------

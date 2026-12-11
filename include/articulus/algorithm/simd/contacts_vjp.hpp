@@ -93,6 +93,16 @@ namespace articulus::simd
             model, workspace, contacts, q, y_bar, y, q_bar);
     }
 
+    /** @overload @brief With optional placement/parameter cotangents. */
+    template <class T, int Width>
+    void contact_jacobian_transpose_matvec_vjp(const Model<T>& model,
+        Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
+        const T* y_bar, T* y, T* q_bar, ParameterCotangents<T>& param_cotangents)
+    {
+        detail::contact_jacobian_transpose_matvec_vjp(
+            model, workspace, contacts, q, y_bar, y, q_bar, &param_cotangents, true);
+    }
+
     // clang-format off
     /** @brief The contact accelerations and the cotangents of @f$\bar r^{\mathsf T} r@f$ in @f$(q,v,a)@f$. */
     // clang-format on

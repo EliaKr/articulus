@@ -367,6 +367,11 @@ def _batch_calls(model, contacts, frames):
         "interpolate_jvp_cuda": lambda b: cu.interpolate_jvp_cuda(b, q0, q1, 0.3, a_bar, a_bar, 0.5),
         "interpolate_vjp_cuda": lambda b: cu.interpolate_vjp_cuda(b, q0, q1, 0.3, a_bar),
         "interpolate_derivatives_cuda": lambda b: cu.interpolate_derivatives_cuda(b, q0, q1, 0.3),
+        "joint_torque_regressor_cuda": lambda b: cu.joint_torque_regressor_cuda(
+            b, placements=True, gravity=True, armature=True, damping=True),
+        "rnea_gravity_jacobian_cuda": lambda b: cu.rnea_gravity_jacobian_cuda(b),
+        "rnea_joint_dynamics_jacobian_cuda": lambda b: cu.rnea_joint_dynamics_jacobian_cuda(
+            b, friction=False),
     })
     # The per-robot parameter uploads, of the model's own values (all robots, then two of them).
     inertias = [model.inertia(body) for body in range(model.num_bodies)]

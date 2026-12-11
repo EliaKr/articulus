@@ -128,9 +128,6 @@ namespace articulus::cuda
 
                 detail::DynamicsContext<T, false> context { tree_model, workspace, tree_v, tree_a,
                     env, external_forces, nullptr };
-                if constexpr (!MimicProject) {
-                    detail::attach_contacts(context);
-                }
 
                 CudaRegressorEmitter<MimicProject, T> emitter { out_Y, out_P, out_G, inertial_cols,
                     placement_cols, row_map, row_weight };

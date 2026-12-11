@@ -73,6 +73,30 @@ namespace articulus
         contact_jacobian_transpose_matvec_jvp(model.view(), workspace, contacts, q, dq, y, dy);
     }
 
+    /** @overload @brief With optional placement/parameter tangents. */
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const T* dq,
+        const ParameterTangents<T>& param_tangents, T* y, T* dy)
+    {
+        detail::require_coordinate_arrays(model, dq, y, dy);
+        detail::contact_jacobian_transpose_matvec_jvp_impl(
+            model, workspace, contacts, q, dq, &param_tangents, y, dy);
+    }
+
+    /** @overload */
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const Model<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const T* dq,
+        const ParameterTangents<T>& param_tangents, T* y, T* dy)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        contact_jacobian_transpose_matvec_jvp(
+            model.view(), workspace, contacts, q, dq, param_tangents, y, dy);
+    }
+
     // clang-format off
     /** @brief @f$r@f$ and its tangent @f$\delta r@f$ along @f$(\delta q,\delta v,\delta a)@f$. */
     // clang-format on

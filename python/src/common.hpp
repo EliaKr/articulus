@@ -10,6 +10,8 @@
 
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
+#include <articulus/algorithm/parameter_regressor.hpp>
 #include <articulus/algorithm/vjp_workspace.hpp>
 #include <articulus/articulus.hpp>
 
@@ -832,6 +834,352 @@ namespace articulus_py
             return articulus::ReferenceFrame::World;
         }
         throw nb::value_error("reference must be 'local', 'local_world_aligned' or 'world'");
+    }
+
+    // ---- parameter tangents & cotangents (scalar + SIMD host buffers) ----------------------
+
+    inline std::vector<std::size_t> parameter_field_shape(
+        const std::string& name, std::size_t rows, std::size_t nb, std::size_t nv, bool batched)
+    {
+        std::vector<std::size_t> shape;
+        if (batched) {
+            shape.push_back(rows);
+        }
+        if (name == "mass") {
+            shape.push_back(nb);
+        } else if (name == "com" || name == "translations") {
+            shape.push_back(nb);
+            shape.push_back(3);
+        } else if (name == "inertia_com" || name == "placements") {
+            shape.push_back(nb);
+            shape.push_back(6);
+        } else if (name == "inertial_params") {
+            shape.push_back(nb);
+            shape.push_back(10);
+        } else if (name == "gravity") {
+            shape.push_back(3);
+        } else if (name == "armature" || name == "damping" || name == "friction") {
+            shape.push_back(nv);
+        } else {
+            throw nb::value_error(("unknown parameter name '" + name
+                + "'; expected one of mass, com, inertia_com, inertial_params, "
+                  "placements, translations, gravity, armature, damping, friction")
+                    .c_str());
+        }
+        return shape;
+    }
+
+    template <class T>
+    inline T*& parameter_cotangent_slot(
+        articulus::ParameterCotangents<T>& cotangents, const std::string& name)
+    {
+        if (name == "mass") {
+            return cotangents.mass;
+        }
+        if (name == "com") {
+            return cotangents.com;
+        }
+        if (name == "inertia_com") {
+            return cotangents.inertia_com;
+        }
+        if (name == "inertial_params") {
+            return cotangents.inertial_params;
+        }
+        if (name == "placements") {
+            return cotangents.placements;
+        }
+        if (name == "translations") {
+            return cotangents.translations;
+        }
+        if (name == "gravity") {
+            return cotangents.gravity;
+        }
+        if (name == "armature") {
+            return cotangents.armature;
+        }
+        if (name == "damping") {
+            return cotangents.damping;
+        }
+        if (name == "friction") {
+            return cotangents.friction;
+        }
+        throw nb::value_error(("unknown parameter name '" + name + "'").c_str());
+    }
+
+    template <class T>
+    inline const T*& parameter_tangent_slot(
+        articulus::ParameterTangents<T>& tangents, const std::string& name)
+    {
+        if (name == "mass") {
+            return tangents.mass;
+        }
+        if (name == "com") {
+            return tangents.com;
+        }
+        if (name == "inertia_com") {
+            return tangents.inertia_com;
+        }
+        if (name == "inertial_params") {
+            return tangents.inertial_params;
+        }
+        if (name == "placements") {
+            return tangents.placements;
+        }
+        if (name == "translations") {
+            return tangents.translations;
+        }
+        if (name == "gravity") {
+            return tangents.gravity;
+        }
+        if (name == "armature") {
+            return tangents.armature;
+        }
+        if (name == "damping") {
+            return tangents.damping;
+        }
+        if (name == "friction") {
+            return tangents.friction;
+        }
+        throw nb::value_error(("unknown parameter name '" + name + "'").c_str());
+    }
+
+    template <class T> struct HostParameterTangents
+    {
+        articulus::ParameterTangents<T> tangents { };
+        std::vector<Py_buffer> views;
+        std::vector<nb::object> owned;
+
+        HostParameterTangents() = default;
+        HostParameterTangents(const HostParameterTangents&) = delete;
+        HostParameterTangents& operator=(const HostParameterTangents&) = delete;
+
+        HostParameterTangents(
+            nb::handle spec, std::size_t rows, std::size_t nb, std::size_t nv, bool batched)
+        {
+            if (!spec.is_valid() || spec.is_none()) {
+                return;
+            }
+            require(nb::isinstance<nb::dict>(spec),
+                "param_tangents must be a dict mapping parameter names to arrays, or None");
+            const nb::dict dict = nb::borrow<nb::dict>(spec);
+            for (const auto item : dict) {
+                if (item.second.is_none()) {
+                    continue;
+                }
+                const std::string name = nb::cast<std::string>(item.first);
+                const std::vector<std::size_t> expected
+                    = parameter_field_shape(name, rows, nb, nv, batched);
+                const T* ptr = acquire(item.second, expected, name);
+                parameter_tangent_slot(tangents, name) = ptr;
+            }
+            require(!(tangents.inertial_params != nullptr
+                        && (tangents.mass != nullptr || tangents.com != nullptr
+                            || tangents.inertia_com != nullptr)),
+                "param_tangents cannot specify both inertial_params and physical "
+                "(mass/com/inertia_com)");
+        }
+
+        ~HostParameterTangents()
+        {
+            for (auto& view : views) {
+                PyBuffer_Release(&view);
+            }
+        }
+
+        bool active() const { return !tangents.empty(); }
+        const articulus::ParameterTangents<T>& get() const { return tangents; }
+
+    private:
+        const T* acquire(
+            nb::handle value, const std::vector<std::size_t>& expected, const std::string& name)
+        {
+            const auto check_extents = [&](const std::vector<Py_ssize_t>& got) {
+                if (got.size() != expected.size()) {
+                    Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+                }
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    if (got[i] != static_cast<Py_ssize_t>(expected[i])) {
+                        Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+                    }
+                }
+            };
+            if (PyObject_CheckBuffer(value.ptr())) {
+                Py_buffer view { };
+                if (PyObject_GetBuffer(value.ptr(), &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT)
+                    == 0) {
+                    if (view.itemsize == static_cast<Py_ssize_t>(sizeof(T))
+                        && buffer_format_is<T>(view.format)) {
+                        const std::vector<Py_ssize_t> got(view.shape, view.shape + view.ndim);
+                        if (got.size() != expected.size()) {
+                            PyBuffer_Release(&view);
+                            Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+                        }
+                        for (std::size_t i = 0; i < expected.size(); ++i) {
+                            if (got[i] != static_cast<Py_ssize_t>(expected[i])) {
+                                PyBuffer_Release(&view);
+                                Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+                            }
+                        }
+                        views.push_back(view);
+                        return static_cast<const T*>(view.buf);
+                    }
+                    PyBuffer_Release(&view);
+                } else {
+                    PyErr_Clear();
+                }
+            }
+            static nb::object* ascontiguous
+                = new nb::object(nb::module_::import_("numpy").attr("ascontiguousarray"));
+            static nb::object* dtype = new nb::object(nb::module_::import_("numpy").attr(
+                std::is_same_v<T, double> ? "float64" : "float32"));
+            nb::object converted = (*ascontiguous)(value, "dtype"_a = *dtype);
+            Py_buffer view { };
+            if (PyObject_GetBuffer(converted.ptr(), &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT)
+                != 0) {
+                throw nb::python_error();
+            }
+            const std::vector<Py_ssize_t> got(view.shape, view.shape + view.ndim);
+            try {
+                check_extents(got);
+            } catch (...) {
+                PyBuffer_Release(&view);
+                throw;
+            }
+            owned.push_back(std::move(converted));
+            views.push_back(view);
+            return static_cast<const T*>(view.buf);
+        }
+    };
+
+    template <class T> struct HostParameterCotangents
+    {
+        articulus::ParameterCotangents<T> cotangents { };
+        nb::dict result;
+        bool requested { false };
+        std::vector<Py_buffer> views;
+
+        HostParameterCotangents() = default;
+        HostParameterCotangents(const HostParameterCotangents&) = delete;
+        HostParameterCotangents& operator=(const HostParameterCotangents&) = delete;
+
+        HostParameterCotangents(
+            nb::handle spec, std::size_t rows, std::size_t nb, std::size_t nv, bool batched)
+        {
+            if (!spec.is_valid() || spec.is_none()) {
+                return;
+            }
+            if (nb::isinstance<nb::bool_>(spec)) {
+                if (!nb::cast<bool>(spec)) {
+                    return;
+                }
+                throw nb::value_error(
+                    "param_grads must be a sequence/set of parameter names, a dict of output "
+                    "arrays, or None");
+            }
+            requested = true;
+            if (nb::isinstance<nb::dict>(spec)) {
+                const nb::dict dict = nb::borrow<nb::dict>(spec);
+                for (const auto item : dict) {
+                    const std::string name = nb::cast<std::string>(item.first);
+                    const std::vector<std::size_t> expected
+                        = parameter_field_shape(name, rows, nb, nv, batched);
+                    nb::object arr;
+                    T* ptr = acquire_out(item.second, expected, name, arr);
+                    parameter_cotangent_slot(cotangents, name) = ptr;
+                    result[item.first] = std::move(arr);
+                }
+                return;
+            }
+            require(!nb::isinstance<nb::str>(spec),
+                "param_grads must be a sequence/set of parameter names (e.g. ['mass']), not a "
+                "bare string");
+            for (const auto item : nb::iter(spec)) {
+                const std::string name = nb::cast<std::string>(item);
+                const std::vector<std::size_t> expected
+                    = parameter_field_shape(name, rows, nb, nv, batched);
+                nb::object arr;
+                T* ptr = acquire_out(nb::none(), expected, name, arr);
+                parameter_cotangent_slot(cotangents, name) = ptr;
+                result[nb::str(name.c_str())] = std::move(arr);
+            }
+        }
+
+        ~HostParameterCotangents()
+        {
+            for (auto& view : views) {
+                PyBuffer_Release(&view);
+            }
+        }
+
+        bool active() const { return requested; }
+        articulus::ParameterCotangents<T>& get() { return cotangents; }
+
+    private:
+        T* acquire_out(nb::handle out, const std::vector<std::size_t>& expected,
+            const std::string& name, nb::object& holder)
+        {
+            if (out.is_none()) {
+                holder = new_numpy_array<T>(expected, false);
+                Py_buffer raw { };
+                if (PyObject_GetBuffer(holder.ptr(), &raw, PyBUF_WRITABLE | PyBUF_C_CONTIGUOUS)
+                    != 0) {
+                    throw nb::python_error();
+                }
+                T* ptr = static_cast<T*>(raw.buf);
+                PyBuffer_Release(&raw);
+                return ptr;
+            }
+            require(PyObject_CheckBuffer(out.ptr()),
+                name + " output must be a writable C-contiguous array of the model's dtype");
+            Py_buffer view { };
+            if (PyObject_GetBuffer(
+                    out.ptr(), &view, PyBUF_WRITABLE | PyBUF_C_CONTIGUOUS | PyBUF_FORMAT)
+                != 0) {
+                PyErr_Clear();
+                throw nb::value_error(
+                    (name + " output must be a writable C-contiguous array of the model's dtype")
+                        .c_str());
+            }
+            if (view.itemsize != static_cast<Py_ssize_t>(sizeof(T))
+                || !buffer_format_is<T>(view.format)) {
+                PyBuffer_Release(&view);
+                throw nb::value_error(
+                    (name + " output must have the model's floating-point dtype").c_str());
+            }
+            const std::vector<Py_ssize_t> got(view.shape, view.shape + view.ndim);
+            if (got.size() != expected.size()) {
+                PyBuffer_Release(&view);
+                Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+            }
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                if (got[i] != static_cast<Py_ssize_t>(expected[i])) {
+                    PyBuffer_Release(&view);
+                    Output<T, Out1<T>>::throw_shape(got, expected, name.c_str());
+                }
+            }
+            holder = nb::borrow(out);
+            views.push_back(view);
+            return static_cast<T*>(view.buf);
+        }
+    };
+
+    inline nb::object append_to_tuple(const nb::object& tuple_obj, const nb::object& extra)
+    {
+        const nb::tuple tup = nb::borrow<nb::tuple>(tuple_obj);
+        const std::size_t n = tup.size();
+        PyObject* raw = PyTuple_New(static_cast<Py_ssize_t>(n + 1));
+        if (raw == nullptr) {
+            throw nb::python_error();
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            PyObject* item = tup[i].ptr();
+            Py_INCREF(item);
+            PyTuple_SET_ITEM(raw, static_cast<Py_ssize_t>(i), item);
+        }
+        PyObject* last = extra.ptr();
+        Py_INCREF(last);
+        PyTuple_SET_ITEM(raw, static_cast<Py_ssize_t>(n), last);
+        return nb::steal(raw);
     }
 
 } // namespace articulus_py
