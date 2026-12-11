@@ -1,0 +1,305 @@
+#include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
+
+#include <articulus/articulus.hpp>
+#include <articulus/io/mjcf.hpp>
+#include <articulus/io/urdf.hpp>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace articulus_test::mjcf
+{
+    namespace
+    {
+
+        using namespace articulus;
+
+        constexpr double kPi = 3.14159265358979323846;
+
+        void test_urdf_mjcf_dynamics_parity()
+        {
+            const std::string urdf_xml = R"XML(
+<robot name="two_link">
+  <link name="base"/>
+  <link name="link1">
+    <inertial>
+      <origin xyz="0.1 -0.05 0.2" rpy="0 0 0"/>
+      <mass value="2.5"/>
+      <inertia ixx="0.08" ixy="0.01" ixz="-0.005" iyy="0.06" iyz="0.004" izz="0.05"/>
+    </inertial>
+  </link>
+  <link name="link2">
+    <inertial>
+      <origin xyz="0.0 0.15 -0.1" rpy="0 0 0"/>
+      <mass value="1.4"/>
+      <inertia ixx="0.03" ixy="-0.002" ixz="0.003" iyy="0.04" iyz="-0.001" izz="0.02"/>
+    </inertial>
+  </link>
+  <joint name="j1" type="revolute">
+    <parent link="base"/>
+    <child link="link1"/>
+    <origin xyz="0 0 0.5" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.5" upper="1.5" effort="50" velocity="5"/>
+    <dynamics damping="0.2" friction="0.1"/>
+  </joint>
+  <joint name="j2" type="revolute">
+    <parent link="link1"/>
+    <child link="link2"/>
+    <origin xyz="0.4 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.0" upper="2.0" effort="30" velocity="4"/>
+    <dynamics damping="0.15" friction="0.05"/>
+  </joint>
+</robot>
+)XML";
+
+            // MuJoCo fullinertia order is: ixx iyy izz ixy ixz iyz
+            const std::string mjcf_xml = R"XML(
+<mujoco model="two_link">
+  <compiler angle="radian"/>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="link1" pos="0 0 0.5">
+      <inertial pos="0.1 -0.05 0.2" mass="2.5" fullinertia="0.08 0.06 0.05 0.01 -0.005 0.004"/>
+      <joint name="j1" type="hinge" axis="0 1 0" range="-1.5 1.5" damping="0.2" frictionloss="0.1"/>
+      <body name="link2" pos="0.4 0 0">
+        <inertial pos="0.0 0.15 -0.1" mass="1.4" fullinertia="0.03 0.04 0.02 -0.002 0.003 -0.001"/>
+        <joint name="j2" type="hinge" axis="0 0 1" range="-2.0 2.0" damping="0.15" frictionloss="0.05"/>
+        <site name="tip" pos="0.3 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor joint="j1" ctrlrange="-1 1" gear="50"/>
+    <general joint="j2" forcerange="-30 30"/>
+  </actuator>
+</mujoco>
+)XML";
+
+            const Model<double> m_urdf = articulus::urdf::parse(urdf_xml);
+            const Model<double> m_mjcf = articulus::mjcf::parse(mjcf_xml);
+
+            expect(m_urdf.nq() == 2 && m_mjcf.nq() == 2, "nq parity");
+            expect(m_urdf.nv() == 2 && m_mjcf.nv() == 2, "nv parity");
+            expect(m_mjcf.frame_index("tip") >= 0, "site frame registered");
+
+            // Check limits & descriptive joint dynamics
+            const auto lo = m_mjcf.lower_q_limits();
+            const auto hi = m_mjcf.upper_q_limits();
+            const auto eff = m_mjcf.effort_limits();
+            expect_near(lo[0], -1.5, 1e-12, "j1 lower limit");
+            expect_near(hi[1], 2.0, 1e-12, "j2 upper limit");
+            expect_near(eff[0], 50.0, 1e-12, "j1 effort limit from motor ctrlrange*gear");
+            expect_near(eff[1], 30.0, 1e-12, "j2 effort limit from general forcerange");
+
+            const double q[2] = { 0.4, -0.7 };
+            const double v[2] = { -0.5, 0.9 };
+            const double a[2] = { 1.2, -0.8 };
+            double tau_u[2] { }, tau_m[2] { }, a_u[2] { }, a_m[2] { }, M_u[4] { }, M_m[4] { };
+            Workspace<double> ws_u(m_urdf), ws_m(m_mjcf);
+            rnea(m_urdf, ws_u, q, v, a, tau_u);
+            rnea(m_mjcf, ws_m, q, v, a, tau_m);
+            aba(m_urdf, ws_u, q, v, tau_u, a_u);
+            aba(m_mjcf, ws_m, q, v, tau_m, a_m);
+            crba(m_urdf, ws_u, q, M_u);
+            crba(m_mjcf, ws_m, q, M_m);
+
+            for (int i = 0; i < 2; ++i) {
+                expect_near(tau_u[i], tau_m[i], 1e-13, "rnea parity");
+                expect_near(a_u[i], a_m[i], 1e-13, "aba parity");
+                expect_near(a_m[i], a[i], 1e-13, "aba inverts rnea");
+            }
+            for (int i = 0; i < 4; ++i) {
+                expect_near(M_u[i], M_m[i], 1e-13, "crba parity");
+            }
+        }
+
+        void test_orientations_defaults_and_joint_pos_ref()
+        {
+            const std::string xml = R"XML(
+<mujoco model="orient_defaults">
+  <compiler angle="degree" eulerseq="xyz"/>
+  <option gravity="0 0 -10"/>
+  <default>
+    <joint damping="0.5" armature="0.1" range="-90 90"/>
+    <default class="arm">
+      <joint damping="0.25" frictionloss="0.3"/>
+    </default>
+  </default>
+  <worldbody>
+    <body name="b1" pos="0 0 1" euler="0 0 90" childclass="arm">
+      <inertial pos="0 0 -0.2" mass="2.0" diaginertia="0.1 0.1 0.1"/>
+      <joint name="j1" type="hinge" pos="0 0 -0.2" axis="0 0 1" ref="90"/>
+      <site name="s_quat" pos="1 0 0" quat="0.70710678 0 0 0.70710678"/>
+      <site name="s_aa" pos="0 1 0" axisangle="0 1 0 90"/>
+      <site name="s_xy" pos="0 0 0" xyaxes="0 1 0 -1 0 0"/>
+      <site name="s_z" pos="0 0 0" zaxis="1 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>
+)XML";
+            articulus::mjcf::MjcfOptions opts;
+            opts.apply_joint_dynamics = true;
+            const Model<double> model = articulus::mjcf::parse(xml, opts);
+
+            expect_near(model.gravity().z, -10.0, 1e-14, "custom option gravity");
+            expect_near(model.armature()[0], 0.1, 1e-14, "inherited armature from root default");
+            expect_near(model.damping()[0], 0.25, 1e-14, "overridden damping from childclass");
+            expect_near(model.friction()[0], 0.3, 1e-14, "frictionloss from childclass");
+            expect_near(model.lower_q_limits()[0], -0.5 * kPi, 1e-12, "degree range converted");
+            expect_near(model.upper_q_limits()[0], 0.5 * kPi, 1e-12, "degree range converted");
+
+            // At q = ref = pi/2, the body's world pose should match XML (pos=(0,0,1), rot=Rz(90°)).
+            // And s_quat is at (1,0,0) in b1's XML frame -> world (0, 1, 1).
+            Workspace<double> ws(model);
+            const double q_ref[1] = { 0.5 * kPi };
+            std::vector<SE3<double>> frames(static_cast<std::size_t>(model.num_frames()));
+            forward_frame_kinematics(
+                model, ws, q_ref, static_cast<SE3<double>*>(nullptr), frames.data());
+
+            const SE3<double>& f_quat = frames[model.frame_index("s_quat")];
+            expect_near(f_quat.translation.x, 0.0, 1e-12, "s_quat world x at q=ref");
+            expect_near(f_quat.translation.y, 1.0, 1e-12, "s_quat world y at q=ref");
+            expect_near(f_quat.translation.z, 1.0, 1e-12, "s_quat world z at q=ref");
+
+            // At q = 0 (rotated -90° from XML), b1 has identity world rotation, so s_z has z-axis =
+            // (1,0,0)
+            const double q0[1] = { 0.0 };
+            forward_frame_kinematics(
+                model, ws, q0, static_cast<SE3<double>*>(nullptr), frames.data());
+            const Mat3<double>& Rz = frames[model.frame_index("s_z")].rotation.matrix();
+            expect_near(Rz(0, 2), 1.0, 1e-12, "zaxis x");
+            expect_near(Rz(1, 2), 0.0, 1e-12, "zaxis y");
+            expect_near(Rz(2, 2), 0.0, 1e-12, "zaxis z");
+        }
+
+        void test_multi_joint_body_and_inertia_from_geom()
+        {
+            // Walker/HalfCheetah-style 3-joint planar root + capsule leg with fromto + sphere head
+            const std::string xml = R"XML(
+<mujoco model="planar_walker">
+  <compiler angle="radian" inertiafromgeom="true"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="10 10 0.1"/>
+    <body name="torso" pos="0 0 1.2">
+      <joint name="rootx" type="slide" axis="1 0 0"/>
+      <joint name="rootz" type="slide" axis="0 0 1"/>
+      <joint name="rooty" type="hinge" axis="0 1 0"/>
+      <geom name="torso_geom" type="capsule" fromto="0 0 -0.2 0 0 0.2" size="0.07" mass="4.0"/>
+      <body name="head" pos="0 0 0.35">
+        <!-- fixed body merged into torso -->
+        <geom name="head_geom" type="sphere" size="0.1" mass="1.0"/>
+      </body>
+      <body name="thigh" pos="0 0 -0.2">
+        <joint name="hip" type="ball"/>
+        <geom name="thigh_geom" type="cylinder" size="0.05 0.2" density="1000"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+)XML";
+            const Model<double> model = articulus::mjcf::parse(xml);
+            // 2 slides (2) + 1 hinge (1) + 1 ball (nq=4, nv=3) -> nq=7, nv=6
+            expect(model.nq() == 7 && model.nv() == 6, "multi-joint + ball dimensions");
+            expect(model.frame_index("head") >= 0, "merged fixed body preserved as frame");
+
+            // Torso mass = 4.0 (capsule) + 1.0 (merged head sphere) = 5.0 kg
+            const int torso_b = model.body_index("torso");
+            expect_near(model.inertia()[torso_b].mass, 5.0, 1e-12, "merged inertiafromgeom mass");
+            // CoM of (4 kg at z=0) + (1 kg at z=0.35) = z=0.07
+            expect_near(model.inertia()[torso_b].center.z, 0.07, 1e-12, "merged CoM");
+
+            // Verify ABA inverts RNEA
+            std::vector<double> q(model.nq(), 0.0), v(model.nv(), 0.2), a(model.nv(), -0.3);
+            neutral(model, q.data());
+            q[0] = 0.3;
+            q[1] = -0.1;
+            q[2] = 0.25;
+            std::vector<double> tau(model.nv()), a_out(model.nv());
+            Workspace<double> ws(model);
+            rnea(model, ws, q.data(), v.data(), a.data(), tau.data());
+            aba(model, ws, q.data(), v.data(), tau.data(), a_out.data());
+            for (int i = 0; i < model.nv(); ++i) {
+                expect_near(a_out[i], a[i], 1e-12, "multi-joint aba inverts rnea");
+            }
+        }
+
+        void test_mimic_equality_and_free_floating_and_include()
+        {
+            const std::string xml = R"XML(
+<mujoco model="gripper">
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="palm" pos="0 0 0.5">
+      <inertial pos="0 0 0" mass="1.0" diaginertia="0.02 0.02 0.02"/>
+      <body name="left_finger" pos="0 0.04 0">
+        <inertial pos="0 0 0" mass="0.2" diaginertia="0.001 0.001 0.001"/>
+        <joint name="j_left" type="slide" axis="0 1 0"/>
+      </body>
+      <body name="right_finger" pos="0 -0.04 0">
+        <inertial pos="0 0 0" mass="0.2" diaginertia="0.001 0.001 0.001"/>
+        <joint name="j_right" type="slide" axis="0 1 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <joint joint1="j_right" joint2="j_left" polycoef="0 -1 0 0 0"/>
+  </equality>
+</mujoco>
+)XML";
+            // Default rejects equality joint without mimic flag
+            expect_throws_as<std::invalid_argument>(
+                [&] { (void)articulus::mjcf::parse(xml); }, "rejects unflagged equality joint");
+
+            articulus::mjcf::MjcfOptions opts;
+            opts.constrain_mimic_joints = true;
+            opts.free_floating_base = true;
+            const Model<double> model = articulus::mjcf::parse(xml, opts);
+            // free base (nq=7, nv=6) + 1 independent finger (nq=1, nv=1)
+            expect(model.nq() == 8 && model.nv() == 7, "free base + mimic gripper dims");
+            expect(model.mimic_joints().size() == 1, "one mimic joint registered");
+
+            // Test <include file="..."/> from disk
+            const auto tmp_dir = std::filesystem::temp_directory_path() / "articulus_mjcf_test";
+            std::filesystem::create_directories(tmp_dir);
+            {
+                std::ofstream f(tmp_dir / "part.xml");
+                f << R"XML(<mujoco><worldbody><body name="pend" pos="0 0 1">
+                    <inertial pos="0 0 -0.5" mass="1.5" diaginertia="0.05 0.05 0.05"/>
+                    <joint name="j" type="hinge" axis="0 1 0"/>
+                </body></worldbody></mujoco>)XML";
+            }
+            {
+                std::ofstream f(tmp_dir / "main.xml");
+                f << R"XML(<mujoco model="inc"><include file="part.xml"/></mujoco>)XML";
+            }
+            const Model<double> inc_model
+                = articulus::mjcf::load_file((tmp_dir / "main.xml").string());
+            expect(inc_model.nq() == 1 && inc_model.nv() == 1, "included file parsed");
+            expect_near(inc_model.inertia()[inc_model.body_index("pend")].mass, 1.5, 1e-12,
+                "included body mass");
+            std::filesystem::remove_all(tmp_dir);
+        }
+
+    } // namespace
+
+    TestCases cases()
+    {
+        return {
+            { "urdf_mjcf_dynamics_parity", &test_urdf_mjcf_dynamics_parity },
+            { "orientations_defaults_and_joint_pos_ref",
+                &test_orientations_defaults_and_joint_pos_ref },
+            { "multi_joint_body_and_inertia_from_geom",
+                &test_multi_joint_body_and_inertia_from_geom },
+            { "mimic_equality_and_free_floating_and_include",
+                &test_mimic_equality_and_free_floating_and_include },
+        };
+    }
+
+} // namespace articulus_test::mjcf

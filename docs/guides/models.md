@@ -54,6 +54,38 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 - **Merged links** keep their poses and Jacobians, as frames. With `merge_fixed_joints` off, every URDF
   link stays a body.
 
+## Loading an MJCF (MuJoCo XML)
+
+Articulus also loads MuJoCo XML (`.xml` / `<mujoco>`) models using the same optional TinyXML2 target
+(`articulus::mjcf`, aliased to `articulus::urdf`):
+
+=== "Python"
+
+    ```python
+    import articulus as arti
+
+    model = arti.load_mjcf("scene.xml")                                   # resolves <include file="..."/>
+    model = arti.parse_mjcf(xml_text, apply_joint_dynamics=True)          # activate damping & frictionloss
+    ```
+
+=== "C++"
+
+    ```cpp
+    #include <articulus/io/mjcf.hpp>   // links articulus::mjcf (alias of articulus::urdf)
+
+    articulus::mjcf::MjcfOptions options;
+    options.apply_joint_dynamics = true;
+    const articulus::Model<double> model = articulus::mjcf::load_file("scene.xml", options);
+    ```
+
+Supported MJCF features include `<include file="..."/>`, `<compiler>` (`angle`, `eulerseq`, `autolimits`,
+`inertiafromgeom`), `<option gravity="..."/>`, nested `<default class="..."/>` and `childclass`
+inheritance, all orientation attributes (`quat`, `euler`, `axisangle`, `xyaxes`, `zaxis`), multi-joint
+bodies (`hinge`, `slide`, `ball`, `free` / `<freejoint/>`) with non-zero joint `pos` and `ref`, analytic
+`inertiafromgeom` (`sphere`, `box`, `cylinder`, `capsule`, `ellipsoid`, `fromto`), `<site>` / `<geom>`
+frames, `<actuator>` effort limits (`ctrlrange * gear`, `forcerange`), and linear `<equality><joint>`
+mimic constraints.
+
 ## Building a model in code
 
 === "Python"

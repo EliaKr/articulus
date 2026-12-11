@@ -16,7 +16,11 @@ robots on the GPU (CUDA).
 - Mimic joints folded into the generalized coordinates on every algorithm, ABA included.
 - Joint armature, damping and Coulomb friction.
 - Named frames on bodies; merging of fixed joints.
-- URDF loading (optional, TinyXML2 fetched and embedded by the build).
+- URDF and MuJoCo XML (MJCF) loading (`articulus::urdf` / `articulus::mjcf`, TinyXML2 fetched and embedded
+  by the build), supporting MJCF `<include>`, `<compiler>`, `<option gravity>`, nested `<default>` /
+  `childclass` inheritance, all orientation attributes, multi-joint bodies with joint `pos` and `ref`,
+  analytic `inertiafromgeom` (`fromto` included), `<site>` frames, `<actuator>` effort limits, and linear
+  `<equality><joint>` mimic constraints.
 - Per-robot parameters on scalar, SIMD, CUDA and PyTorch, for domain randomization and co-design: inertias,
   parent-to-child body placements (6D `SE(3)` poses or 3D link offsets), gravity, armature, damping and friction,
   uploaded in full or in part (and from device memory on CUDA).

@@ -299,7 +299,7 @@ endif()
 if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
     OR ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
     if(ARTICULUS_TINYXML2_TARGET)
-        set(_articulus_urdf_sources src/urdf.cpp)
+        set(_articulus_urdf_sources src/urdf.cpp src/mjcf.cpp)
         set(_articulus_tinyxml2_embedded OFF)
         if(ARTICULUS_HIDE_URDF_DEPENDENCIES
             AND ARTICULUS_TINYXML2_SOURCE_DIR
@@ -323,6 +323,7 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
 
         add_library(articulus_urdf STATIC ${_articulus_urdf_sources})
         add_library(articulus::urdf ALIAS articulus_urdf)
+        add_library(articulus::mjcf ALIAS articulus_urdf)
         target_compile_features(articulus_urdf PUBLIC cxx_std_17)
         target_link_libraries(articulus_urdf PUBLIC articulus)
         if(_articulus_tinyxml2_embedded)
@@ -1031,6 +1032,7 @@ if(ARTICULUS_BUILD_TESTS)
                 tests/urdf/main.cpp
                 tests/urdf/parser_tests.cpp
                 tests/urdf/model_tests.cpp
+                tests/urdf/mjcf_tests.cpp
             LINK_LIBRARIES articulus::urdf
             COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
             LABELS "urdf")
