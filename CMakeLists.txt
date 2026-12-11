@@ -1069,4 +1069,13 @@ if(ARTICULUS_BUILD_TESTS)
             endif()
         endif()
     endif()
+
+    if(TARGET articulus_viewer)
+        articulus_configure_test(articulus_viz_tests
+            SOURCES
+                tests/viz/main.cpp
+                tests/viz/viewer_tests.cpp
+            LINK_LIBRARIES articulus::viewer
+            LABELS "viz")
+    endif()
 endif()
