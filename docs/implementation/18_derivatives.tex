@@ -236,3 +236,16 @@ dynamics JVP/VJP operators and dense regressor/Jacobian functions across \code{a
 parameter keyword arguments with isolated per-call workspace caches, batched and shared-across-batch
 broadcasting, \code{forward\_ad}, \code{tangent\_group}, \code{torch.compile(fullgraph=True)}
 (verified with \code{torch.library.opcheck}), and \code{at.cuda\_graph} capture/replay.
+
+\paragraph{Log-Cholesky SPD parameterization.}
+\code{algorithm/\allowbreak parameter\_derivatives.hpp} provides \code{ARTICULUS\_HD} scalar helpers
+\code{log\_cholesky\_\allowbreak to\_inertial\_params} (plus \code{\_jvp}, \code{\_vjp}, and
+\code{log\_cholesky\_\allowbreak to\_spatial}) and the inverse Cholesky maps
+\code{inertial\_params\_\allowbreak to\_log\_cholesky} and
+\code{spatial\_to\_\allowbreak log\_cholesky} (returning \code{false} if $\boldsymbol{J}\not\succ 0$).
+Python (\code{python/\allowbreak src/\allowbreak scalar.cpp}) exposes vectorized \code{(..., 10)} bindings
+alongside \code{inertial\_params\_\allowbreak from\_inertia} and
+\code{inertia\_from\_\allowbreak inertial\_params}, while \code{articulus.torch} implements
+\code{log\_cholesky\_\allowbreak to\_inertial\_params} and
+\code{inertial\_params\_\allowbreak to\_log\_cholesky} in pure differentiable PyTorch ops supporting
+CPU, CUDA, \code{backward}, \code{forward\_ad}, \code{torch.compile}, and CUDA graphs.

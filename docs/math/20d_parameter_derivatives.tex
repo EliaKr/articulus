@@ -60,12 +60,56 @@ $(m_i,\boldsymbol{c}_i,\boldsymbol{I}_{C,i})\mapsto\boldsymbol{\pi}_i$:
   \qquad \bar{\boldsymbol{I}}_{C,i} = \bar{\boldsymbol{I}}_{o,i}.
   \label{eq:std-to-phys-cotangent}
 \end{align}
-Because $\boldsymbol{\pi}_i$ is also a linear bijection with the $4\times 4$ pseudo-inertia matrix
-$\boldsymbol{J}_i=\mat{\boldsymbol{\Sigma}_i & \boldsymbol{h}_i \\ \boldsymbol{h}_i\transpose & m_i}\in\mathcal{S}_{++}^4$
-(where $\boldsymbol{I}_{o,i}=\operatorname{tr}(\boldsymbol{\Sigma}_i)\boldsymbol{I}_3-\boldsymbol{\Sigma}_i$)~\cite{wensing2018},
-unconstrained Log-Cholesky parameterizations $\boldsymbol{\theta}_i\mapsto\boldsymbol{L}_i\mapsto\boldsymbol{J}_i=\boldsymbol{L}_i\boldsymbol{L}_i\transpose\mapsto\boldsymbol{\pi}_i$~\cite{martinez2024}
-compose directly with Articulus's standard-parameter JVP/VJP in the outer loop while guaranteeing strict
-physical consistency at every iteration.
+\paragraph{Physically consistent inertias via Log-Cholesky parameterization.}
+A barycentric vector $\boldsymbol{\pi}_i\in\R^{10}$ corresponds to a physically realizable rigid body
+(positive mass, SPD center-of-mass inertia, and triangle inequalities) if and only if the $4\times 4$
+\emph{pseudo-inertia matrix}~\cite{wensing2018} is strictly symmetric positive definite:
+\begin{equation}
+  \boldsymbol{J}_i(\boldsymbol{\pi}_i)
+  = \mat{\boldsymbol{\Sigma}_i & \boldsymbol{h}_i \\ \boldsymbol{h}_i\transpose & m_i}
+  \in \mathcal{S}_{++}^4,
+  \qquad
+  \boldsymbol{\Sigma}_i = \tfrac{1}{2}\operatorname{tr}(\boldsymbol{I}_{o,i})\boldsymbol{I}_3 - \boldsymbol{I}_{o,i},
+  \qquad
+  \boldsymbol{I}_{o,i} = \operatorname{tr}(\boldsymbol{\Sigma}_i)\boldsymbol{I}_3 - \boldsymbol{\Sigma}_i.
+  \label{eq:pseudo-inertia}
+\end{equation}
+Factoring $\boldsymbol{J}_i = \boldsymbol{L}_i\boldsymbol{L}_i\transpose$ with lower-triangular
+$\boldsymbol{L}_i$ having strictly positive diagonal and taking logarithms of the diagonal entries yields
+the smooth \emph{Log-Cholesky} diffeomorphism $\R^{10}\leftrightarrow\mathcal{S}_{++}^4$~\cite{martinez2024}:
+\begin{gather}
+  \boldsymbol{\theta}_i
+  = \bigl(\log L_{00},\;\log L_{11},\;\log L_{22},\;\log L_{33},\;
+          L_{10},\;L_{20},\;L_{21},\;L_{30},\;L_{31},\;L_{32}\bigr)\transpose \in \R^{10},
+  \nonumber\\
+  \boldsymbol{L}_i(\boldsymbol{\theta}_i)
+  = \begin{bmatrix}
+      e^{\theta_0} & 0 & 0 & 0 \\
+      \theta_4 & e^{\theta_1} & 0 & 0 \\
+      \theta_5 & \theta_6 & e^{\theta_2} & 0 \\
+      \theta_7 & \theta_8 & \theta_9 & e^{\theta_3}
+    \end{bmatrix}.
+  \label{eq:log-cholesky-factor}
+\end{gather}
+Its exact directional derivative (JVP) and adjoint pullback (VJP) follow directly from
+$\delta\boldsymbol{J}_i = \delta\boldsymbol{L}_i\boldsymbol{L}_i\transpose + \boldsymbol{L}_i\delta\boldsymbol{L}_i\transpose$
+and the linear bijection $\boldsymbol{J}_i \leftrightarrow \boldsymbol{\pi}_i$:
+\begin{align}
+  \delta L_{kk} &= L_{kk}\,\delta\theta_k\quad (k=0,\dots,3),
+  & \delta L_{rs} &= \delta\theta_{\mathrm{off}(r,s)}\quad (r>s),
+  & \delta\boldsymbol{\Sigma}_i &= (\delta\boldsymbol{J}_i)_{0:3,0:3},
+  \label{eq:log-cholesky-jvp}\\
+  \bar{\boldsymbol{L}}_i &= \operatorname{tril}\!\bigl((\bar{\boldsymbol{J}}_i + \bar{\boldsymbol{J}}_i\transpose)\boldsymbol{L}_i\bigr),
+  & \bar{\theta}_k &= L_{kk}\,(\bar{\boldsymbol{L}}_i)_{kk},
+  & \bar{\theta}_{\mathrm{off}(r,s)} &= (\bar{\boldsymbol{L}}_i)_{rs},
+  \label{eq:log-cholesky-vjp}
+\end{align}
+where $\bar{\boldsymbol{\Sigma}}_i = \operatorname{tr}(\bar{\boldsymbol{I}}_{o,i})\boldsymbol{I}_3 - \bar{\boldsymbol{I}}_{o,i}$
+and $\bar{\boldsymbol{J}}_i = \mat{\bar{\boldsymbol{\Sigma}}_i & \tfrac{1}{2}\bar{\boldsymbol{h}}_i \\ \tfrac{1}{2}\bar{\boldsymbol{h}}_i\transpose & \bar{m}_i}$
+(using the symmetric off-diagonal convention $\bar{I}_{ab}^o = \tfrac{1}{2}\bar{\pi}_{ab}$ for $a\neq b$).
+Articulus natively exposes the forward map, inverse Cholesky check/map, JVP, and VJP in C++, Python,
+and PyTorch, composing directly with the standard-parameter derivatives below so unconstrained
+optimization stays strictly physically consistent at every iteration.
 
 \paragraph{Body placements (`parent\_to\_child\_at\_zero`) and 3D link offsets.}
 Let ${}^{\pi(i)}\boldsymbol{T}_i^0 = (\boldsymbol{R}_i^0,\boldsymbol{p}_i^0)\in\SE(3)$ denote body $i$'s
