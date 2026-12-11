@@ -96,7 +96,7 @@ frame rows are comparable across assets.
 `go2-floating`, `panda`, `panda-mimic`, `talos`, `talos-floating`, `talos-mimic` (`chain` is
 an alias of `arm`). The arm is a
 small synthetic 7-DoF model; the others load the URDF assets in `assets/urdf/` and
-need `ARTICULUS_BUILD_URDF=ON` (the default). `panda` and `talos` load the
+need `ARTICULUS_BUILD_IO=ON` (the default). `panda` and `talos` load the
 mimic-less copies of the URDFs (written by `scripts/benchmarks/strip_mimic.py`) that
 every library of the cross-library comparisons loads: the mimicked joints are
 ordinary joints. The `-mimic` variants load the original URDFs with the mimic joints

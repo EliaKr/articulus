@@ -5,8 +5,7 @@
  * @file mjcf.hpp
  * @brief Optional TinyXML2-backed MuJoCo XML (MJCF) model-loading interface.
  *
- * The parser is built alongside the TinyXML2-backed `articulus_urdf` archive
- * (also aliased as `articulus::mjcf`); TinyXML2 is not part of the header-only core.
+ * The parser is built in the optional TinyXML2-backed `articulus_io` (`articulus::io`) target; TinyXML2 is not part of the header-only core.
  */
 // clang-format on
 

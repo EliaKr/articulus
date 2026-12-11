@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 project(articulus VERSION 0.1.0 LANGUAGES CXX)
 
 option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
-option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
+option(ARTICULUS_BUILD_IO "Build the optional TinyXML2 URDF/MJCF loader" ON)
 option(ARTICULUS_BUILD_PYTHON "Build the nanobind Python bindings (module articulus._core)" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS
@@ -32,7 +32,7 @@ set(ARTICULUS_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH
     "Project-local examples, tests, and benchmark assets")
 set(ARTICULUS_URDF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/urdf" CACHE PATH
     "Directory containing the project-local URDF assets")
-option(ARTICULUS_HIDE_URDF_DEPENDENCIES
+option(ARTICULUS_HIDE_IO_DEPENDENCIES
     "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
     "Dependency provider: AUTO, SYSTEM, PREBUILT, or FETCH")
@@ -52,7 +52,7 @@ set(ARTICULUS_BOOST_DIR "" CACHE PATH "Boost package directory")
 set(ARTICULUS_TINYXML2_INCLUDE_DIR "" CACHE PATH "Raw pre-built TinyXML2 include directory")
 set(ARTICULUS_TINYXML2_LIBRARY "" CACHE FILEPATH "Raw pre-built TinyXML2 static library")
 set(ARTICULUS_TINYXML2_SOURCE_DIR "" CACHE PATH
-    "Private TinyXML2 source tree used to embed TinyXML2 in articulus_urdf")
+    "Private TinyXML2 source tree used to embed TinyXML2 in articulus_io")
 
 set(ARTICULUS_TINYXML2_GIT_REPOSITORY
     "https://github.com/leethomason/tinyxml2.git" CACHE STRING "TinyXML2 repository")
@@ -296,12 +296,12 @@ if(ARTICULUS_SLEEF_TARGET)
     target_compile_definitions(articulus INTERFACE ARTICULUS_USE_SLEEF=1)
 endif()
 
-if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
+if(ARTICULUS_BUILD_IO OR ARTICULUS_BUILD_PINOCCHIO_TESTS
     OR ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
     if(ARTICULUS_TINYXML2_TARGET)
-        set(_articulus_urdf_sources src/urdf.cpp src/mjcf.cpp)
+        set(_articulus_io_sources src/urdf.cpp src/mjcf.cpp)
         set(_articulus_tinyxml2_embedded OFF)
-        if(ARTICULUS_HIDE_URDF_DEPENDENCIES
+        if(ARTICULUS_HIDE_IO_DEPENDENCIES
             AND ARTICULUS_TINYXML2_SOURCE_DIR
             AND EXISTS "${ARTICULUS_TINYXML2_SOURCE_DIR}/tinyxml2.cpp")
             add_library(articulus_private_tinyxml2 OBJECT
@@ -310,30 +310,29 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
             target_compile_definitions(articulus_private_tinyxml2 PRIVATE _FILE_OFFSET_BITS=64)
             target_include_directories(articulus_private_tinyxml2 PRIVATE
                 "${ARTICULUS_TINYXML2_SOURCE_DIR}")
-            list(APPEND _articulus_urdf_sources
+            list(APPEND _articulus_io_sources
                 $<TARGET_OBJECTS:articulus_private_tinyxml2>)
             set(_articulus_tinyxml2_embedded ON)
-            message(STATUS "Embedding TinyXML2 in the static articulus_urdf archive")
-        elseif(ARTICULUS_HIDE_URDF_DEPENDENCIES)
+            message(STATUS "Embedding TinyXML2 in the static articulus_io archive")
+        elseif(ARTICULUS_HIDE_IO_DEPENDENCIES)
             message(WARNING
-                "TinyXML2 sources were not provided; articulus_urdf will retain a private "
+                "TinyXML2 sources were not provided; articulus_io will retain a private "
                 "static link to the TinyXML2 archive. Set ARTICULUS_TINYXML2_SOURCE_DIR "
                 "to make the parser archive self-contained.")
         endif()
 
-        add_library(articulus_urdf STATIC ${_articulus_urdf_sources})
-        add_library(articulus::urdf ALIAS articulus_urdf)
-        add_library(articulus::mjcf ALIAS articulus_urdf)
-        target_compile_features(articulus_urdf PUBLIC cxx_std_17)
-        target_link_libraries(articulus_urdf PUBLIC articulus)
+        add_library(articulus_io STATIC ${_articulus_io_sources})
+        add_library(articulus::io ALIAS articulus_io)
+        target_compile_features(articulus_io PUBLIC cxx_std_17)
+        target_link_libraries(articulus_io PUBLIC articulus)
         if(_articulus_tinyxml2_embedded)
-            target_include_directories(articulus_urdf PRIVATE
+            target_include_directories(articulus_io PRIVATE
                 "${ARTICULUS_TINYXML2_SOURCE_DIR}")
         endif()
         if(NOT _articulus_tinyxml2_embedded)
-            articulus_link_private_archive(articulus_urdf "${ARTICULUS_TINYXML2_TARGET}" tinyxml2)
+            articulus_link_private_archive(articulus_io "${ARTICULUS_TINYXML2_TARGET}" tinyxml2)
         endif()
-        target_include_directories(articulus_urdf PUBLIC
+        target_include_directories(articulus_io PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         )
@@ -474,7 +473,7 @@ if(ARTICULUS_INSTALL)
             EXPORT_NAME private_simd_math)
         list(APPEND _articulus_install_targets articulus_private_simd_math)
     endif()
-    foreach(_component IN ITEMS urdf viewer)
+    foreach(_component IN ITEMS io viewer)
         if(TARGET articulus_${_component})
             set_target_properties(articulus_${_component} PROPERTIES EXPORT_NAME ${_component})
             list(APPEND _articulus_install_targets articulus_${_component})
@@ -595,12 +594,12 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         endif()
 
         set(_urdf FALSE)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             set(_urdf TRUE)
             target_compile_definitions(${target} PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
                 ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-            target_link_libraries(${target} PRIVATE articulus::urdf)
+            target_link_libraries(${target} PRIVATE articulus::io)
         endif()
 
         # Pinocchio rows are host-only.
@@ -686,9 +685,9 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/simulation.cpp)
 
     # Pure C++ host whole-problem benchmarks (Articulus scalar CPU, Articulus SIMD, and Pinocchio).
-    if(TARGET articulus_urdf)
+    if(TARGET articulus_io)
         add_executable(articulus_problem_benchmarks benchmarks/problems/host_problems.cpp)
-        target_link_libraries(articulus_problem_benchmarks PRIVATE articulus articulus::urdf)
+        target_link_libraries(articulus_problem_benchmarks PRIVATE articulus articulus::io)
         target_compile_definitions(articulus_problem_benchmarks PRIVATE
             ARTICULUS_BENCHMARK_HAS_URDF=1)
         if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
@@ -699,10 +698,10 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     endif()
 
     # Pure C++/CUDA whole-problem benchmark for Articulus.
-    if(TARGET articulus_cuda AND TARGET articulus_urdf)
+    if(TARGET articulus_cuda AND TARGET articulus_io)
         add_executable(articulus_cuda_problem_benchmarks benchmarks/problems/cuda_problems.cu)
         target_link_libraries(articulus_cuda_problem_benchmarks PRIVATE
-            articulus::cuda articulus::urdf)
+            articulus::cuda articulus::io)
         set_target_properties(articulus_cuda_problem_benchmarks PROPERTIES
             CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         target_compile_definitions(articulus_cuda_problem_benchmarks PRIVATE
@@ -714,11 +713,11 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(articulus_parameter_cost benchmarks/host/parameter_cost.cpp)
         target_link_libraries(articulus_parameter_cost PRIVATE articulus)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_compile_definitions(articulus_parameter_cost PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
                 ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-            target_link_libraries(articulus_parameter_cost PRIVATE articulus::urdf)
+            target_link_libraries(articulus_parameter_cost PRIVATE articulus::io)
         endif()
     endif()
     if(TARGET articulus_cuda)
@@ -726,11 +725,11 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         target_link_libraries(articulus_cuda_parameter_cost PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_parameter_cost PROPERTIES
             CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_compile_definitions(articulus_cuda_parameter_cost PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
                 ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-            target_link_libraries(articulus_cuda_parameter_cost PRIVATE articulus::urdf)
+            target_link_libraries(articulus_cuda_parameter_cost PRIVATE articulus::io)
         endif()
     endif()
 
@@ -754,7 +753,7 @@ endif()
 # The guided examples in examples/cpp (mirrored in examples/python; see docs/examples/index.md): each one runs
 # headless by default, checks its own results, and takes --viewer to watch it in a browser when the viewer is
 # built. The SIMD example is always built, the CUDA one when the CUDA backend is.
-if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
     file(GLOB _articulus_guided_examples CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cu")
@@ -770,7 +769,7 @@ if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_UR
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp")
         target_compile_definitions(articulus_example_${_name} PRIVATE
             ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-        target_link_libraries(articulus_example_${_name} PRIVATE articulus::urdf)
+        target_link_libraries(articulus_example_${_name} PRIVATE articulus::io)
         if(_extension STREQUAL ".cu")
             target_link_libraries(articulus_example_${_name} PRIVATE articulus::cuda)
             set_target_properties(articulus_example_${_name} PROPERTIES
@@ -921,12 +920,12 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/umbrella_header_tests.cpp)
         set(_articulus_simd_test_libs articulus)
         set(_articulus_simd_test_defs)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             list(APPEND _articulus_simd_test_sources tests/simd/asset_tests.cpp)
             list(APPEND _articulus_simd_test_defs
                 ARTICULUS_SIMD_HAS_URDF_ASSETS=1
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-            list(APPEND _articulus_simd_test_libs articulus::urdf)
+            list(APPEND _articulus_simd_test_libs articulus::io)
         endif()
         articulus_configure_test(articulus_simd_tests
             SOURCES ${_articulus_simd_test_sources}
@@ -986,12 +985,12 @@ if(ARTICULUS_BUILD_TESTS)
             COMPILE_OPTIONS "--diag-suppress=20208")
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})
         set(_articulus_cuda_test_defs)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             list(APPEND _articulus_cuda_test_sources tests/cuda/asset_tests.cu)
             list(APPEND _articulus_cuda_test_defs
                 ARTICULUS_CUDA_HAS_URDF_ASSETS=1
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-            list(APPEND _articulus_cuda_test_libs articulus::urdf)
+            list(APPEND _articulus_cuda_test_libs articulus::io)
         endif()
         articulus_configure_test(articulus_cuda_tests
             CUDA
@@ -1026,14 +1025,14 @@ if(ARTICULUS_BUILD_TESTS)
         set_tests_properties(articulus_install PROPERTIES LABELS "install" RUN_SERIAL TRUE)
     endif()
 
-    if(TARGET articulus_urdf)
+    if(TARGET articulus_io)
         articulus_configure_test(articulus_urdf_tests
             SOURCES
                 tests/urdf/main.cpp
                 tests/urdf/parser_tests.cpp
                 tests/urdf/model_tests.cpp
                 tests/urdf/mjcf_tests.cpp
-            LINK_LIBRARIES articulus::urdf
+            LINK_LIBRARIES articulus::io
             COMPILE_DEFINITIONS
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
                 ARTICULUS_ASSET_MJCF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/mjcf"
@@ -1042,7 +1041,7 @@ if(ARTICULUS_BUILD_TESTS)
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             articulus_configure_test(articulus_asset_tests
                 SOURCES tests/assets/main.cpp tests/assets/asset_tests.cpp
-                LINK_LIBRARIES articulus::urdf
+                LINK_LIBRARIES articulus::io
                 COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
                 LABELS "cpu;urdf")
         endif()
@@ -1067,7 +1066,7 @@ if(ARTICULUS_BUILD_TESTS)
                 endif()
                 articulus_configure_test(articulus_pinocchio_tests
                     SOURCES ${_articulus_pinocchio_test_sources}
-                    LINK_LIBRARIES articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
+                    LINK_LIBRARIES articulus::io ${ARTICULUS_PINOCCHIO_TARGET}
                     COMPILE_DEFINITIONS ${_articulus_pinocchio_test_defs}
                     LABELS "pinocchio")
             else()

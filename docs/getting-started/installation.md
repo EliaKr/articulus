@@ -94,7 +94,7 @@ Each [GitHub Release](https://github.com/upatras-lar/articulus/releases) attache
 for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA):
 
 - **CPU `.deb` (`libarticulus-dev`):** Ubuntu 22.04 and 24.04 (`amd64`). Ships the core headers, CMake
-  package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf` (URDF and MJCF parsers, TinyXML2
+  package config, AVX2 SIMD math (with private SLEEF), `articulus::io` (URDF and MJCF parsers, TinyXML2
   embedded), and `articulus::viewer` (Three.js and TinyXML2 embedded) with no external dependencies beyond
   standard C/C++ development headers.
 - **CUDA add-on `.deb` (`libarticulus-cuda13-dev` / `libarticulus-cuda12-dev`):** Ubuntu 22.04 and
@@ -128,8 +128,8 @@ cmake -S your_project -B build -DCMAKE_PREFIX_PATH=/path/to/articulus-v0.1.0-lin
 Then find and link Articulus in your `CMakeLists.txt`:
 
 ```cmake
-find_package(articulus 0.1 REQUIRED COMPONENTS urdf viewer)
-target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf articulus::viewer)
+find_package(articulus 0.1 REQUIRED COMPONENTS io viewer)
+target_link_libraries(my_app PRIVATE articulus::articulus articulus::io articulus::viewer)
 ```
 
 With the CUDA add-on package (or CUDA archive) installed, add `cuda` to `COMPONENTS`, enable CUDA, and
@@ -137,8 +137,8 @@ link `articulus::cuda`:
 
 ```cmake
 enable_language(CUDA)
-find_package(articulus 0.1 REQUIRED COMPONENTS urdf cuda)
-target_link_libraries(my_gpu_app PRIVATE articulus::urdf articulus::cuda)
+find_package(articulus 0.1 REQUIRED COMPONENTS io cuda)
+target_link_libraries(my_gpu_app PRIVATE articulus::io articulus::cuda)
 ```
 
 For non-x86-64 / pre-AVX2 CPUs or pre-Ampere GPUs (compute capability < 8.0), build from source below.
@@ -159,14 +159,14 @@ cmake --install build --prefix /opt/articulus
 Then, in another project (with `CMAKE_PREFIX_PATH` containing the prefix):
 
 ```cmake
-find_package(articulus 0.1 REQUIRED COMPONENTS urdf)
-target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf)
+find_package(articulus 0.1 REQUIRED COMPONENTS io)
+target_link_libraries(my_app PRIVATE articulus::articulus articulus::io)
 ```
 
 | Target | Component | Installed when | Contents |
 | --- | --- | --- | --- |
 | `articulus::articulus` | always | always | the headers; links the SIMD math helper when SLEEF was found |
-| `articulus::urdf` | `urdf` | `ARTICULUS_BUILD_URDF=ON` | the URDF and MuJoCo XML (MJCF) parsers (also aliased as `articulus::mjcf` in-tree) |
+| `articulus::io` | `io` | `ARTICULUS_BUILD_IO=ON` | the URDF and MuJoCo XML (MJCF) parsers |
 | `articulus::viewer` | `viewer` | `ARTICULUS_BUILD_VIEWER=ON` | the browser viewer, with its page and Three.js 0.160.0 (MIT) embedded in the library |
 | `articulus::cuda` | `cuda` | `ARTICULUS_BUILD_CUDA=ON` | the CUDA backend; the consumer also needs `enable_language(CUDA)` |
 

@@ -18,7 +18,7 @@ in use. [Tutorial 1](../tutorials/01-models.md) is a gentler start.
 === "C++"
 
     ```cpp
-    #include <articulus/io/urdf.hpp>   // links articulus::urdf
+    #include <articulus/io/urdf.hpp>   // links articulus::io
 
     const articulus::Model<double> arm = articulus::urdf::load_file("robot.urdf");
 
@@ -27,8 +27,8 @@ in use. [Tutorial 1](../tutorials/01-models.md) is a gentler start.
     const articulus::Model<double> go2 = articulus::urdf::load_file("go2.urdf", options);
     ```
 
-- The URDF loader is optional: it is a separate library (`articulus::urdf`), not part of the header-only
-  core. `ARTICULUS_BUILD_URDF=OFF` leaves it out.
+- The URDF loader is optional: it is a separate library (`articulus::io`), not part of the header-only
+  core. `ARTICULUS_BUILD_IO=OFF` leaves it out.
 - **Floating base.** URDF files of mobile robots usually leave out the base's six degrees of freedom.
   `free_floating_base` adds them as one SE(3) joint: 7 configuration coordinates (a unit quaternion
   `(w, x, y, z)`, then a position) and 6 velocity coordinates (angular, then linear, in the base frame).
@@ -57,7 +57,7 @@ The same names in Python (keyword arguments) and C++ (`UrdfOptions` fields):
 ## Loading an MJCF (MuJoCo XML)
 
 Articulus also loads MuJoCo XML (`.xml` / `<mujoco>`) models using the same optional TinyXML2 target
-(`articulus::mjcf`, aliased to `articulus::urdf`):
+(`articulus::io`):
 
 === "Python"
 
@@ -71,7 +71,7 @@ Articulus also loads MuJoCo XML (`.xml` / `<mujoco>`) models using the same opti
 === "C++"
 
     ```cpp
-    #include <articulus/io/mjcf.hpp>   // links articulus::mjcf (alias of articulus::urdf)
+    #include <articulus/io/mjcf.hpp>   // links articulus::io
 
     articulus::mjcf::MjcfOptions options;
     options.apply_joint_dynamics = true;

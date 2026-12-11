@@ -91,7 +91,7 @@ jobs:
 
           # Ensure every expected component archive is packaged.
           contents="$(dpkg-deb --contents "${deb[0]}")"
-          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a; do
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_io.a libarticulus_viewer.a; do
             grep -q "${lib}" <<< "${contents}" || { echo "Missing ${lib} in package"; exit 1; }
           done
 
@@ -145,7 +145,7 @@ jobs:
           mkdir -p /tmp/relocated
           tar -xzf "dist/archive/${name}.tar.gz" -C /tmp/relocated
 
-          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a; do
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_io.a libarticulus_viewer.a; do
             test -f "/tmp/relocated/${name}/lib/${lib}" || { echo "Missing ${lib} in archive"; exit 1; }
           done
 
@@ -224,7 +224,7 @@ jobs:
           for expected in libarticulus_cuda.a articulusCudaTargets.cmake include/articulus/cuda.hpp; do
             grep -q "${expected}" <<< "${contents}" || { echo "Missing ${expected} in package"; exit 1; }
           done
-          for forbidden in articulusConfig.cmake articulusTargets.cmake libarticulus_urdf.a libarticulus_viewer.a; do
+          for forbidden in articulusConfig.cmake articulusTargets.cmake libarticulus_io.a libarticulus_viewer.a; do
             if grep -q "${forbidden}" <<< "${contents}"; then
               echo "Unexpected non-CUDA file ${forbidden} in CUDA add-on package"
               exit 1
@@ -305,7 +305,7 @@ jobs:
 
           mkdir -p /tmp/relocated
           tar -xzf "dist/archive/${ARCHIVE_NAME}.tar.gz" -C /tmp/relocated
-          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_urdf.a libarticulus_viewer.a libarticulus_cuda.a; do
+          for lib in libarticulus_private_simd_math.a libarticulus_private_sleef.a libarticulus_io.a libarticulus_viewer.a libarticulus_cuda.a; do
             test -f "/tmp/relocated/${ARCHIVE_NAME}/lib/${lib}" || { echo "Missing ${lib} in archive"; exit 1; }
           done
 

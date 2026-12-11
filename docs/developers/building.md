@@ -105,7 +105,7 @@ build artifacts.
 cmake -S . -B build-examples \
   -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_BUILD_EXAMPLES=ON \
-  -DARTICULUS_BUILD_URDF=ON
+  -DARTICULUS_BUILD_IO=ON
 cmake --build build-examples
 ./build-examples/articulus_example_01_inverse_kinematics
 ```
@@ -170,7 +170,7 @@ For an offline build, or one that must use only installed packages, set
 `-DARTICULUS_FETCH_SIMD_URDF_DEPENDENCIES=OFF` (a missing SLEEF falls back to
 scalar transcendentals, a missing TinyXML2 skips the URDF loader and the
 viewer, each with a configure message) or `-DARTICULUS_DEPENDENCY_MODE=SYSTEM`
-(a missing dependency is an error). Use `-DARTICULUS_BUILD_URDF=OFF` to disable
+(a missing dependency is an error). Use `-DARTICULUS_BUILD_IO=OFF` to disable
 the URDF loader.
 
 ### SLEEF (CPU SIMD transcendentals)
@@ -189,7 +189,7 @@ SLEEF can be fetched and built privately alongside Articulus:
 cmake -S . -B build-sleef \
   -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_DEPENDENCY_MODE=FETCH \
-  -DARTICULUS_BUILD_URDF=OFF
+  -DARTICULUS_BUILD_IO=OFF
 cmake --build build-sleef
 ctest --test-dir build-sleef --output-on-failure
 ```
@@ -272,7 +272,7 @@ cmake -S . -B build-prebuilt \
   -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
 ```
 
-For a fully self-contained static `articulus_urdf` archive in a pre-built
+For a fully self-contained static `articulus_io` archive in a pre-built
 workflow, also provide the private TinyXML2 source checkout with
 `ARTICULUS_TINYXML2_SOURCE_DIR` (the dependency-cache project keeps it at
 `build-dependencies/external/tinyxml2/src/articulus_dep_tinyxml2`). Otherwise
@@ -293,7 +293,7 @@ static `pinocchio` CMake package is found:
 cmake -S . -B build-pinocchio -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON
 ```
 
-The optional `articulus_urdf` target itself is a static parser library. When
+The optional `articulus_io` target itself is a static parser library. When
 the TinyXML2 source tree is available, its objects are compiled into that
 archive so TinyXML2 is not exposed as a link dependency. When only a
 pre-built TinyXML2 archive is available, it is still linked statically and

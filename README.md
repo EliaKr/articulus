@@ -87,7 +87,7 @@ tau_b = torch.ones(256, model.nv, dtype=torch.float64)
 at.aba(model, q_b, v_b, tau_b).sum().backward() # q_b.grad from the analytical VJP
 ```
 
-**C++** (header-only core; link `articulus::urdf` for URDF loading):
+**C++** (header-only core; link `articulus::io` for URDF/MJCF loading):
 
 ```cpp
 #include <articulus/articulus.hpp>

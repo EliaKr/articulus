@@ -26,7 +26,7 @@ routines).
 | Configuration operations | [`integrate`](cpp/articulus/configuration.md#articulus.integrate), [`difference`](cpp/articulus/configuration.md#articulus.difference), [`interpolate`](cpp/articulus/configuration.md#articulus.interpolate), [`neutral`](cpp/articulus/configuration.md#articulus.neutral) | `articulus/algorithm/configuration*.hpp` | [Configuration derivatives](../differentiation/configuration.md) |
 | SIMD batches | [`articulus::simd::Workspace`](cpp/simd/index.md#articulus.simd.Workspace), [`articulus::simd::Batch`](cpp/simd/index.md#articulus.simd.Batch), batched algorithms & `step` | `articulus/simd.hpp` | [SIMD batches](../guides/simd.md) |
 | CUDA batches | [`articulus::cuda::DeviceModel`](cpp/cuda/index.md#articulus.cuda.DeviceModel), [`articulus::cuda::Batch`](cpp/cuda/index.md#articulus.cuda.Batch), batched CUDA algorithms & `step` | `articulus/cuda.hpp` | [CUDA batches](../guides/cuda.md) |
-| URDF loader | [`articulus::urdf::load_file`](cpp/urdf.md#articulus.urdf.load_file), [`UrdfOptions`](cpp/urdf.md#articulus.urdf.UrdfOptions) | `articulus/io/urdf.hpp` | [Models and URDF](../guides/models.md) |
+| URDF loader | [`articulus::urdf::load_file`](cpp/urdf.md#articulus.urdf.load_file), [`UrdfOptions`](cpp/urdf.md#articulus.urdf.UrdfOptions) | `articulus/io/urdf.hpp` | [Models, URDF, and MJCF](../guides/models.md) |
 | Browser viewer | [`articulus::viz::Viewer`](cpp/viz.md#articulus.viz.Viewer), [`ViewerScene`](cpp/viz.md#articulus.viz.ViewerScene) | `articulus/viz/viewer.hpp` | [Viewer](../guides/viewer.md) |
 
 ## Namespaces
@@ -46,7 +46,7 @@ All public code lives under `articulus::`:
 
 The core algorithms are header-only: include `<articulus/articulus.hpp>` (plus `<articulus/simd.hpp>`,
 `<articulus/cuda.hpp>`, `<articulus/io/urdf.hpp>`, or `<articulus/viz/viewer.hpp>` as needed) and link
-against the CMake targets `articulus::articulus`, `articulus::urdf`, `articulus::cuda`, or `articulus::viewer`
+against the CMake targets `articulus::articulus`, `articulus::io`, `articulus::cuda`, or `articulus::viewer`
 (see [Installation](../getting-started/installation.md#c)).
 
 For the Python bindings, see the [Python API Reference](python/index.md) and the

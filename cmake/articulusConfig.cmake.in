@@ -17,7 +17,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/articulusCudaTargets.cmake")
     endif()
 endif()
 
-foreach(_articulus_component IN ITEMS urdf viewer cuda)
+foreach(_articulus_component IN ITEMS io viewer cuda)
     if(TARGET articulus::${_articulus_component})
         set(articulus_${_articulus_component}_FOUND TRUE)
     endif()

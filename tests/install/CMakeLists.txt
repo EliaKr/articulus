@@ -3,13 +3,13 @@
 cmake_minimum_required(VERSION 3.24)
 project(articulus_install_consumer LANGUAGES CXX)
 
-find_package(articulus 0.1 REQUIRED OPTIONAL_COMPONENTS urdf viewer cuda)
+find_package(articulus 0.1 REQUIRED OPTIONAL_COMPONENTS io viewer cuda)
 enable_testing()
 
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE articulus::articulus)
-if(TARGET articulus::urdf)
-    target_link_libraries(consumer PRIVATE articulus::urdf)
+if(TARGET articulus::io)
+    target_link_libraries(consumer PRIVATE articulus::io)
     target_compile_definitions(consumer PRIVATE CONSUMER_HAS_URDF=1)
 endif()
 if(TARGET articulus::viewer)

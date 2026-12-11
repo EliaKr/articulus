@@ -5,7 +5,7 @@
  * @file urdf.hpp
  * @brief Optional TinyXML2-backed URDF model-loading interface.
  *
- * The parser is built as the separate `articulus_urdf` target; the dependency
+ * The parser is built as the separate `articulus_io` (`articulus::io`) target; the dependency
  * is not part of the header-only core.
  */
 // clang-format on
@@ -54,7 +54,7 @@ namespace articulus::urdf
 
     /// Parse a URDF XML string into a `Model<double>`.
     ///
-    /// Linked only when the optional `articulus::urdf` TinyXML2 target is built.
+    /// Linked only when the optional `articulus::io` TinyXML2 target is built.
     /// @param xml URDF document contents.
     /// @param options Parsing and model-construction options.
     /// @return Constructed `Model<double>`.
@@ -62,7 +62,7 @@ namespace articulus::urdf
 
     /// Load and parse a URDF file from disk into a `Model<double>`.
     ///
-    /// Linked only when the optional `articulus::urdf` TinyXML2 target is built.
+    /// Linked only when the optional `articulus::io` TinyXML2 target is built.
     /// @param path Filesystem path to the `.urdf` file.
     /// @param options Parsing and model-construction options.
     /// @return Constructed `Model<double>`.

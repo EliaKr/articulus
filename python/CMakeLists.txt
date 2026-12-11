@@ -43,8 +43,8 @@ nanobind_add_module(_core
 target_link_libraries(_core PRIVATE articulus)
 # No extra checking: the bindings behave like the C++ API (the library's runtime validation follows the
 # project option ARTICULUS_ENABLE_RUNTIME_VALIDATION, off by default, exactly as in C++ builds).
-if(TARGET articulus_urdf)
-    target_link_libraries(_core PRIVATE articulus_urdf)
+if(TARGET articulus_io)
+    target_link_libraries(_core PRIVATE articulus_io)
     target_compile_definitions(_core PRIVATE ARTICULUS_PYTHON_HAS_URDF=1)
 endif()
 set_target_properties(_core PROPERTIES

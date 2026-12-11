@@ -12,7 +12,7 @@ private static SLEEF wrapper and link SLEEF through the build graph. SLEEF
 headers and types are not exposed by the Articulus API; disable this optional
 backend with `ARTICULUS_ENABLE_SLEEF=OFF` for a completely header-only target.
 
-The optional `articulus_urdf` target contains the URDF implementation. TinyXML2
+The optional `articulus_io` (`articulus::io`) target contains the URDF and MJCF loaders. TinyXML2
 is used only in `src/urdf.cpp`; when its source tree is available, TinyXML2 is
 compiled into the static parser archive. Pinocchio is used only by the optional
 comparison tests. The dependency-cache CMake project builds those private test

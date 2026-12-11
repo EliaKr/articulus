@@ -850,7 +850,7 @@ function(articulus_setup_dependencies)
         endif()
     endif()
 
-    if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
+    if(ARTICULUS_BUILD_IO OR ARTICULUS_BUILD_PINOCCHIO_TESTS
         OR ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
         if(ARTICULUS_DEPENDENCY_MODE STREQUAL "FETCH")
             _articulus_fetch_tinyxml2()

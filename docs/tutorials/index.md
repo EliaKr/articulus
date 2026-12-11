@@ -41,7 +41,7 @@ tutorial (in C++, close `main()` with `}` at the end, or download the linked `.c
 
     ```cmake
     add_executable(tutorial 01_models.cpp)
-    target_link_libraries(tutorial PRIVATE articulus::articulus articulus::urdf)
+    target_link_libraries(tutorial PRIVATE articulus::articulus articulus::io)
     ```
 
     - Tutorials 7, 11 and 12 run fastest built with `-march=native`. The SIMD backend comes with

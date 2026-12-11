@@ -16,7 +16,7 @@ robots on the GPU (CUDA).
 - Mimic joints folded into the generalized coordinates on every algorithm, ABA included.
 - Joint armature, damping and Coulomb friction.
 - Named frames on bodies; merging of fixed joints.
-- URDF and MuJoCo XML (MJCF) loading (`articulus::urdf` / `articulus::mjcf`, TinyXML2 fetched and embedded
+- URDF and MuJoCo XML (MJCF) loading (`articulus::io`, TinyXML2 fetched and embedded
   by the build), supporting MJCF `<include>`, `<compiler>`, `<option gravity>`, nested `<default>` /
   `childclass` inheritance, all orientation attributes, multi-joint bodies with joint `pos` and `ref`,
   analytic `inertiafromgeom` (`fromto` included), `<site>` frames, `<actuator>` effort limits, and linear
