@@ -1,6 +1,6 @@
 # C++ API Reference
 
-Articulus is a header-only C++17 library (`articulus::articulus`) with optional targets for the URDF loader,
+Articulus is a header-only C++17 library (`articulus::articulus`) with optional targets for the URDF/MJCF loader (`articulus::io`),
 CUDA backend, and embedded browser viewer. The headers live under
 [`include/articulus/`](https://github.com/upatras-lar/articulus/tree/master/include/articulus).
 

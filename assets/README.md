@@ -3,7 +3,7 @@
 This directory contains the URDF-only robot fixtures used by the examples,
 tests, and benchmarks.
 
-Only URDF files are kept here intentionally. Visual and collision mesh files
+Only URDF and MJCF XML files are kept here intentionally. Visual and collision mesh files
 are not required by Articulus' kinematics and dynamics parser and are not
 bundled at this stage. The mesh filenames remain in the URDF as source
 metadata for applications that resolve them separately.

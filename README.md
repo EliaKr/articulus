@@ -243,7 +243,7 @@ its sources in [Mathematics and Algorithms](https://lar.upatras.gr/articulus/art
 
 </details>
 
-Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), Three.js 0.160.0 (MIT,
+Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF/MJCF loaders), Three.js 0.160.0 (MIT,
 embedded in the optional browser viewer), the CUDA toolkit (CUDA backend), and, for the optional
 comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge. The
 URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are

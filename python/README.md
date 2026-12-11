@@ -2,7 +2,7 @@
 
 Python bindings (nanobind) of the Articulus rigid-body dynamics library: forward kinematics,
 geometric Jacobians and their time derivatives, center of mass, RNEA, ABA, CRBA, the inverse mass
-matrix and analytical derivatives, mimic joints, a URDF loader, and packed-SIMD batch evaluation of
+matrix and analytical derivatives, mimic joints, URDF and MJCF loaders, and packed-SIMD batch evaluation of
 many robots. Models exist in `float64` (`Model`) and `float32` (`Model32`); every function works in
 the precision of its model.
 

@@ -66,7 +66,7 @@ The backend directories use the same family names, so the same algorithm family 
   the Pinocchio comparison helpers (`pinocchio_center_of_mass.hpp`, `pinocchio_go2.hpp`,
   `pinocchio_manifold_joints.hpp`, ...).
 - `cuda/` contains the CUDA batch tests, compared with the scalar results.
-- `urdf/` contains the URDF parser and model/metadata/frame tests.
+- `io/` contains the URDF and MJCF parser and model/metadata/frame tests.
 - `assets/` contains the scalar tests on the project URDF assets (the SIMD, CUDA and
   Pinocchio asset tests are each backend's `asset` family).
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,

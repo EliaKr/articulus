@@ -31,7 +31,7 @@ tutorial (in C++, close `main()` with `}` at the end, or download the linked `.c
 
 !!! tip "Compiling the C++ programs"
 
-    Every C++ tutorial is one file that includes `<articulus/articulus.hpp>` and links the URDF loader.
+    Every C++ tutorial is one file that includes `<articulus/articulus.hpp>` and links `articulus::io` (URDF and MJCF loaders).
     The programs also include
     [`tutorial.hpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/tutorial.hpp),
     from the same folder: a few helpers to print and check results (`tutorial::allclose`,

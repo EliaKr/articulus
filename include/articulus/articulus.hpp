@@ -7,7 +7,7 @@
  *
  * Include this header for scalar CPU model construction, fixed-size math,
  * manifold operations, spatial quantities, workspaces, and scalar
- * algorithms. URDF loader declarations are included here as well (linking
+ * algorithms. URDF and MJCF loader declarations are included here as well (linking
  * `articulus::io` is still required when used); optional SIMD, CUDA, and
  * visualizer entry points have separate headers and build targets. See the
  * developer guide for their boundaries.
