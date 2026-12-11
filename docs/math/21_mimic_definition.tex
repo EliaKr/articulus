@@ -44,8 +44,7 @@ coordinates,
   \tilde{\boldsymbol{q}}=\boldsymbol{G}\boldsymbol{y}+b,\qquad \tilde{\boldsymbol{v}}=\boldsymbol{G}\dot{\boldsymbol{y}},\qquad \tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}},
   \label{eq:guide-mimic-G}
 \end{equation}
-where $\boldsymbol{G}\in\R^{n_t\times n_v}$ has an identity entry for every independent coordinate and $\kappa_i$ in the row
-of mimic $i$ and the column of its source, and $b$ collects the offsets $\beta_i$. The constraint forces
+where $\boldsymbol{G}\in\R^{n_t\times n_v}$ has an identity block for every independent joint (including non-Euclidean manifold joints such as spherical or floating-base joints, which remain independent and are mapped identically on their tangent spaces) and $\kappa_i$ in the row of scalar mimic $i$ and the column of its resolved scalar source, and $b$ collects the offsets $\beta_i$. Because $\boldsymbol{G}$ is constant, cycle-free, and contains an $n_v\times n_v$ identity submatrix, it has full column rank $n_v$; consequently $\boldsymbol{M}_r = \boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G} \succ 0$ whenever $\tilde{\boldsymbol{M}}\succ 0$. Joint dynamics (armature, damping, and friction) are defined on the independent coordinates $\boldsymbol{y}$ (not on slaved follower joints). The constraint forces
 that keep $\tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}}$ do no virtual work, $\boldsymbol{G}\transpose\boldsymbol{\tau}_c=0$ (Jourdain's principle, used for
 exactly this purpose in~\cite{kumar2017}), so the equations of motion in the independent coordinates are
 \begin{equation}

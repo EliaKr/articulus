@@ -16,9 +16,9 @@ double-precision accuracy. Background on floating-point error analysis is in~\ci
 
 \code{math::constants<T>} holds them: \code{small\_angle\_squared} is $\sqrt{\epsilon_T}$ and is compared with $\theta^2$, and
 \code{near\_pi\_squared} is $32\,\epsilon_T$ and is compared with the squared sine. The series and identities they select
-between are in Math.~Appendix~\ref{math:sec:numerics}. The ABA pivot floor of
+between are in Math.~Appendix~\ref{math:sec:numerics}. The ABA pivot rejection threshold of
 Math.~Section~\ref{math:sec:aba-positive-definite} is computed when the model is built, with the factor
-\code{joint\_inertia\_tolerance\_factor}.
+\code{joint\_inertia\_tolerance\_factor}; pivots are never clamped, so the residual is unchanged.
 
 
 \subsection{Failure}

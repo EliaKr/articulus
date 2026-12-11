@@ -18,9 +18,9 @@ Articulus; the subsections below document their derivation.
 $\SO(3)/\SE(3)$ $\Exp, \boldsymbol{J}_r$ & $0/0$ as $\theta\to 0$ & Taylor series for $\theta^2 < \sqrt{\epsilon}$ & Sec.~\ref{sec:numerics} \\
 $1-\cos\theta$ away from $0$ & Cancellation & Half-angle $2\sin^2(\theta/2)$ & Sec.~\ref{sec:numerics} \\
 $\SO(3)$ $\log$ near $\theta=\pi$ & Skew part $\to \boldsymbol{0}$ & Diagonal axis recovery~\cite{shepperd1978,markley2008} & Sec.~\ref{sec:numerics} \\
-ABA pivot $\boldsymbol{D}_i$ & Subtree roundoff & Scale-aware per-body floor $\tau_i$ & Sec.~\ref{sec:aba-positive-definite} \\
+ABA pivot $\boldsymbol{D}_i$ & Subtree roundoff & Scale-aware rejection threshold $\tau_i$ & Sec.~\ref{sec:aba-positive-definite} \\
 Coulomb friction & Non-smooth $\operatorname{sign}(v)$ & Hyperbolic $v/\sqrt{v^2+s^2}$ & Sec.~\ref{sec:joint-dynamics} \\
-Delassus solve $\boldsymbol{G}_f$ & Redundant contacts & Compliance $\epsilon\boldsymbol{I}$ / proximal $\mu>0$ & Sec.~\ref{sec:constrained-dynamics} \\
+Delassus solve $\boldsymbol{G}_f$ & Redundant contacts & Pivoted pseudoinverse / proximal $\mu>0$ / $\epsilon\boldsymbol{I}$ & Sec.~\ref{sec:constrained-dynamics} \\
 \bottomrule
 \end{tabular}
 \caption{Numerical safeguards used across Articulus's geometry, dynamics, and
@@ -50,7 +50,9 @@ implementation based only on $\boldsymbol{S}/\norm{\boldsymbol{S}}$ is therefore
 valid rotation. Articulus recovers an axis from the largest diagonal element,
 uses symmetric off-diagonal elements for the remaining components, normalizes
 the result, and uses the skew part only to choose the sign below $\pi$. The idea mirrors numerically
-stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}.
+stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}. Note that diagonal axis recovery
+stabilizes \emph{evaluation} at $\theta=\pi$, whereas the principal $\SO(3)$ logarithm remains non-differentiable
+across the cut locus $\theta=\pi$; all Lie-group derivatives assume evaluation on a smooth local branch away from $\theta=\pi$.
 
 \subsection{Positive definiteness in ABA}
 \label{sec:aba-positive-definite}
@@ -62,13 +64,13 @@ preserves this (Section~\ref{sec:aba}). A non-positive pivot therefore signals a
 than in the algorithm. Because positive definiteness can depend on both the configuration and the model parameters,
 it cannot be verified permanently at model construction time.
 
-\paragraph{Tolerance.}
+\paragraph{Rejection threshold (not a clamp).}
 Eliminating a child subtracts a rank-one term from its articulated inertia, and
 the parent's $\boldsymbol{D}$ inherits round-off of about $\epsilon$ times the child's
 \emph{unreduced} inertia even when the exact $\boldsymbol{D}$ is zero, for instance for a
-massless body followed by a collinear joint. A fixed absolute floor cannot
+massless body followed by a collinear joint. A fixed absolute threshold cannot
 separate that noise from a legitimately small $\boldsymbol{D}$ in a light link, so each body
-$i$ has its own floor
+$i$ has its own rejection threshold
 \begin{equation}
   \tau_i = 128\,\epsilon\,\max_c\bigl(\|\boldsymbol{w}_c\|^2 A_i
     + 2\|\boldsymbol{w}_c\|\|\boldsymbol{v}_c\|G_i + \|\boldsymbol{v}_c\|^2 L_i\bigr),
@@ -84,4 +86,7 @@ $i$ to $j$. The constants are computed once when the model is built. Rotational
 joints cannot exceed this reach, so the bound holds in every configuration;
 translation contributed by prismatic, screw, cylindrical, planar and free joints is left out, which can only
 make the test more permissive. A pivot of a multi-DoF block must additionally
-exceed $128\,\epsilon$ times the largest entry of that block.
+exceed $128\,\epsilon$ times the largest entry of that block. Crucially, $\tau_i$ is used strictly
+to \emph{detect and reject} non-positive pivots (throwing on scalar under runtime validation or NaN-poisoning
+the affected robot on SIMD/CUDA); pivots are never clamped or regularized, so the differentiated RNEA/ABA
+residual is never altered.
