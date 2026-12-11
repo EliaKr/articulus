@@ -38,14 +38,17 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | `step`, `constrained_step` (semi-implicit Euler) | ✓ | ✓ | ✓ | ✓ | scalar, SIMD and CUDA; dense: `step_derivatives`, `constrained_step_derivatives` |
 | **Configuration operations** | | | | | |
 | `integrate`, `difference`, `interpolate` | ✓ | ✓ | ✓ | ✓ | block-diagonal over the joints; no workspace |
+| **Model, inertial & placement parameters** | | | | | |
+| `rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step` w.r.t. parameters | | ✓ | ✓ | ✓ | physical `(mass, com, inertia_com)` or standard `inertial_params`, 6D `placements` / 3D link offsets, `gravity`, `armature`, `damping`, `friction`; supports `tangent_group` |
+| `joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian` | ✓ | | | ✓ | $O(N_b\bar{d})$ dense $\partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}$, plus optional placement, gravity, and joint-dynamics Jacobians |
+| `log_cholesky_to_inertial_params`, `inertial_params_to_log_cholesky` | | ✓ | ✓ | ✓ | smooth $\mathbb{R}^{10} \leftrightarrow \mathcal{S}_{++}^4$ diffeomorphism ([Log-Cholesky](../concepts/log-cholesky.md)) |
 
 The dynamics derivatives include [mimic joints](../concepts/mimic.md),
 [armature, damping and friction](../guides/joint-dynamics.md), external forces, and
 [per-robot parameters](../guides/parameters.md) on the batched backends.
 
-**Not differentiated:** the derivatives with respect to the model's parameters (masses, inertias,
-gravity); second-order derivatives; `crba` and `inverse_mass_matrix` themselves (use the products);
-`delassus`.
+**Not differentiated:** second-order derivatives; `crba` and `inverse_mass_matrix` themselves (use the
+products); `delassus`.
 
 ## Python
 
