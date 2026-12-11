@@ -86,7 +86,7 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
 | `with_armature(values)` | rotor inertia per coordinate (`nv` values) |
 | `with_damping(values)` | viscous damping per coordinate |
 | `with_friction(values, velocity_scale)` | Coulomb friction per coordinate |
-| `with_joint_info_dynamics()` | applies the damping and friction stored in the URDF `<dynamics>` tags |
+| `with_joint_info_dynamics()` | applies the damping and friction stored in URDF `<dynamics>` or MJCF `<joint>` tags |
 
 === "Python"
 
@@ -215,7 +215,7 @@ first threaded call.
   you choose.
 - **Joint limits are not enforced.** They are stored, and only `is_configuration_valid` and
   `random_configuration` use them. No algorithm enforces position, velocity or effort limits.
-- **No closed kinematic loops and no MJCF loading.** Only trees, from URDF or built in code.
+- **No general closed kinematic loops.** Only trees (from URDF, MJCF, or built in code), plus affine mimic joints; general nonlinear loops can be enforced as bilateral equality constraints.
 - **No user-defined joint types.**
 - **Per-robot parameters stop at the physics.** They cover inertias, gravity, armature, damping and
   friction, but not link placements, joint axes or topology.

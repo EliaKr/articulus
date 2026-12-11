@@ -1,6 +1,6 @@
 # Quickstart
 
-Five minutes from a URDF to dynamics and gradients. Run from the repository root (the robot files are
+Five minutes from a URDF or MJCF to dynamics and gradients. Run from the repository root (the robot files are
 in `assets/urdf/`), after [installing](installation.md).
 
 === "Python"

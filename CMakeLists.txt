@@ -33,7 +33,7 @@ set(ARTICULUS_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH
 set(ARTICULUS_URDF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/urdf" CACHE PATH
     "Directory containing the project-local URDF assets")
 option(ARTICULUS_HIDE_IO_DEPENDENCIES
-    "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
+    "Embed TinyXML2 in the static Articulus I/O archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
     "Dependency provider: AUTO, SYSTEM, PREBUILT, or FETCH")
 set_property(CACHE ARTICULUS_DEPENDENCY_MODE PROPERTY STRINGS AUTO SYSTEM PREBUILT FETCH)
@@ -337,7 +337,7 @@ if(ARTICULUS_BUILD_IO OR ARTICULUS_BUILD_PINOCCHIO_TESTS
             $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         )
     else()
-        message(WARNING "A suitable TinyXML2 target was not found; the URDF loader will not be built")
+        message(WARNING "A suitable TinyXML2 target was not found; the URDF/MJCF loader will not be built")
     endif()
 endif()
 
@@ -534,9 +534,9 @@ if(ARTICULUS_INSTALL)
         set(CPACK_PACKAGE_CONTACT "Konstantinos Chatzilygeroudis <costashatz@upatras.gr>")
         set(CPACK_PACKAGE_HOMEPAGE_URL "https://lar.upatras.gr/articulus/")
         set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
-            "Dependency-light C++17 rigid-body dynamics and kinematics library (scalar CPU, AVX2 SIMD, URDF, viewer)")
+            "Dependency-light C++17 rigid-body dynamics and kinematics library (scalar CPU, AVX2 SIMD, URDF/MJCF, viewer)")
         set(CPACK_PACKAGE_DESCRIPTION
-            "Articulus Dynamics provides forward kinematics, Jacobians and time derivatives, RNEA, ABA, CRBA, contacts, constrained dynamics, centroidal quantities, and closed-form analytical derivatives (dense, JVP, VJP) for scalar CPU and AVX2 SIMD batches, together with optional URDF loading and a browser viewer.")
+            "Articulus Dynamics provides forward kinematics, Jacobians and time derivatives, RNEA, ABA, CRBA, contacts, constrained dynamics, centroidal quantities, and closed-form analytical derivatives (dense, JVP, VJP, including model/inertial/placement parameters) for scalar CPU and AVX2 SIMD batches, together with optional URDF/MJCF loading and a browser viewer.")
         set(CPACK_PACKAGE_VERSION_MAJOR "${PROJECT_VERSION_MAJOR}")
         set(CPACK_PACKAGE_VERSION_MINOR "${PROJECT_VERSION_MINOR}")
         set(CPACK_PACKAGE_VERSION_PATCH "${PROJECT_VERSION_PATCH}")

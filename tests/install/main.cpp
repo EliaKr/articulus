@@ -3,7 +3,8 @@
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 
-#if defined(CONSUMER_HAS_URDF)
+#if defined(CONSUMER_HAS_IO)
+#include <articulus/io/mjcf.hpp>
 #include <articulus/io/urdf.hpp>
 #endif
 #if defined(CONSUMER_HAS_VIEWER)
@@ -62,8 +63,8 @@ namespace
         check(std::abs(value.lane(0) - std::sin(0.5)) < 1e-12, "SIMD sine");
     }
 
-#if defined(CONSUMER_HAS_URDF)
-    void check_urdf()
+#if defined(CONSUMER_HAS_IO)
+    void check_io()
     {
         const articulus::Model<double> model = articulus::urdf::parse(R"(
             <robot name="r">
@@ -74,6 +75,17 @@ namespace
                 <axis xyz="0 0 1"/></joint>
             </robot>)");
         check(model.nv() == 1, "URDF model dimension");
+
+        const articulus::Model<double> mjcf_model = articulus::mjcf::parse(R"(
+            <mujoco model="r">
+              <worldbody>
+                <body name="tip" pos="0 0 1">
+                  <inertial pos="0 0 -0.5" mass="1" diaginertia="1 1 1"/>
+                  <joint name="j" type="hinge" axis="0 0 1"/>
+                </body>
+              </worldbody>
+            </mujoco>)");
+        check(mjcf_model.nv() == 1, "MJCF model dimension");
     }
 #endif
 
@@ -125,8 +137,8 @@ int main()
 {
     check_dynamics();
     check_simd_math();
-#if defined(CONSUMER_HAS_URDF)
-    check_urdf();
+#if defined(CONSUMER_HAS_IO)
+    check_io();
 #endif
 #if defined(CONSUMER_HAS_VIEWER)
     check_viewer();

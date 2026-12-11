@@ -4,7 +4,7 @@ The data flow is deliberately narrow:
 
 ```text
                      build once
-    URDF / application ------------------> Model<T>
+    URDF / MJCF / application -----------> Model<T>
                                              |
                          +-------------------+-------------------+
                          |                   |                   |
@@ -88,7 +88,7 @@ convention.
 ## Host API versus optional dependencies
 
 The core target is interface/header-only and does not require Eigen, Boost,
-TinyXML2, Pinocchio, or SLEEF. TinyXML2 is confined to the optional URDF
+TinyXML2, Pinocchio, or SLEEF. TinyXML2 is confined to the optional I/O (URDF/MJCF)
 translation unit. Pinocchio is confined to comparison tests and benchmarks.
 SLEEF is used only through a private SIMD math bridge when available.
 
