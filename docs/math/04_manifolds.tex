@@ -16,7 +16,7 @@ This is the standard Lie-group toolbox; a robotics-oriented presentation is
 in~\cite{sola2018} (see also~\cite{barfoot2017,murray1994,hall2015}), and
 optimization on matrix manifolds in general is covered by~\cite{absil2008}.
 
-\subsection{$\SO(2)$}
+\subsection{\texorpdfstring{$\SO(2)$}{SO(2)}}
 
 In two dimensions a rotation is represented by an angle $\theta$. Its matrix
 is
@@ -40,7 +40,7 @@ Consequently, a continuous rotation can be integrated indefinitely while
 storing a bounded principal representative, since adding any integer multiple
 of $2\pi$ leaves the physical rotation unchanged.
 
-\subsection{$\SO(3)$ and Rodrigues' formula}
+\subsection{\texorpdfstring{$\SO(3)$}{SO(3)} and Rodrigues' formula}
 
 $\SO(3)$ is the set of matrices satisfying
 \begin{equation}
@@ -145,7 +145,7 @@ matrix and when the translational coupling of $\SE(3)$ is evaluated. The
 quaternion logarithm is used by the $\SO(3)$ joint configuration difference,
 where the input is stored as quaternions.
 
-\subsection{The $\SO(3)$ Jacobians}
+\subsection{The \texorpdfstring{$\SO(3)$}{SO(3)} Jacobians}
 
 Because the exponential map is nonlinear, small perturbations to a tangent
 vector do not compose additively in a fixed basis. The left and right Jacobians
@@ -195,7 +195,7 @@ $\theta^2$ ($\boldsymbol{K}^2$ or $\boldsymbol{w}\boldsymbol{w}\transpose$), so 
 of order $\epsilon$. Measured against a long-double reference, these functions
 stay within about $3\epsilon$ for every angle in $(0,\pi]$.
 
-\subsection{The $\SO(3)$ exponential and its Jacobians}
+\subsection{The \texorpdfstring{$\SO(3)$}{SO(3)} exponential and its Jacobians}
 \label{sec:so3-derivation}
 
 \paragraph{Rodrigues' formula.} With $\boldsymbol{K}=\skewmat{\boldsymbol{\phi}}$ and $\theta=\norm{\boldsymbol{\phi}}$,
@@ -282,7 +282,7 @@ $O(\theta^6)$ (below $10^{-18}$ for $B$ at $\theta\le10^{-3}$).
 The planar analogue is the $\SE(2)$ block $\boldsymbol{J}(\theta)=\int_0^1\boldsymbol{R}(s\theta)\,ds=a\boldsymbol{I}_2+b\boldsymbol{K}_2$ with the
 same two integrals, which is why $a=\sin\theta/\theta$ and $b=(1-\cos\theta)/\theta$.
 
-\subsection{$\SE(2)$}
+\subsection{\texorpdfstring{$\SE(2)$}{SE(2)}}
 
 A planar pose consists of a planar rotation and a two-dimensional translation:
 \begin{equation}
@@ -312,7 +312,7 @@ The inverse of $\boldsymbol{J}$ is especially cheap because $\boldsymbol{K}_2^2=
 Articulus uses Taylor expansions for $a$ and $b$ near zero and the half-angle
 form of $b$ elsewhere, since $1-\cos\theta$ cancels for small angles.
 
-\subsection{$\SE(3)$}
+\subsection{\texorpdfstring{$\SE(3)$}{SE(3)}}
 
 A rigid transformation is
 \begin{equation}
@@ -358,7 +358,7 @@ near zero, and away from zero the stable equivalent form is
   \beta&=\frac{1}{\theta^2}-\frac{\sin\theta}{2\theta(1-\cos\theta)}.
 \end{align}
 
-\subsection{The $\SE(3)$ exponential and its Jacobians}
+\subsection{The \texorpdfstring{$\SE(3)$}{SE(3)} exponential and its Jacobians}
 \label{sec:se3-derivation}
 
 \paragraph{Exponential.} Represent the twist $\boldsymbol{\mathcal{X}}=(\boldsymbol{\phi},\boldsymbol{\rho})$ by the $4\times4$ matrix

@@ -1,7 +1,7 @@
 # SIMD batches
 
 Many robots on the CPU: each SIMD lane holds one robot (4 doubles or 8 floats with AVX2), and the packs of
-robots are spread over worker threads. [Lesson 7](../tutorials/07-simd.md) is a gentler start.
+robots are spread over worker threads. [Tutorial 7](../tutorials/07-simd.md) is a gentler start.
 
 ## Batch layout
 

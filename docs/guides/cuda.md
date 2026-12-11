@@ -1,7 +1,7 @@
 # CUDA batches
 
 Thousands of robots on a GPU: one GPU thread per robot, the same algorithms and batch layout as the CPU,
-and the state kept on the device between calls. [Lesson 8](../tutorials/08-cuda.md) is a gentler start.
+and the state kept on the device between calls. [Tutorial 8](../tutorials/08-cuda.md) is a gentler start.
 
 ## Device model and batch
 
@@ -150,7 +150,8 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
 - **Every compute function** has a `*_cuda` form on CUDA PyTorch tensors that never goes through the host.
   Host-NumPy wrappers (without `_cuda`) exist for core dynamics (`rnea`, `aba`, `crba`, `inverse_mass_matrix`,
   `mass_matvec`, `inverse_mass_matvec`, and their dense derivatives, JVPs and VJPs), primal kinematics/Jacobians/COM,
-  and contact products; extended families (constrained dynamics, steps, configuration ops, nonlinear effects,
+  contact products, and the JVPs/VJPs and dense step/frame derivatives of the extended families; only the
+  *primals* of extended families (constrained dynamics, steps, configuration ops, nonlinear effects,
   energies, Coriolis, centroidal, and `frame_kinematics`) are `*_cuda`-only in Python.
 - **`stream=`** takes a raw stream handle; pass PyTorch's current stream to order the call with PyTorch's
   own work. The default is the default stream.

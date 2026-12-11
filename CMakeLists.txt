@@ -421,9 +421,10 @@ if(ARTICULUS_BUILD_CUDA)
     )
     add_library(articulus_cuda STATIC ${_articulus_cuda_sources})
     add_library(articulus::cuda ALIAS articulus_cuda)
+    # Exact complement of the EXCLUDE filter on _articulus_public_headers above.
     file(GLOB_RECURSE _articulus_cuda_headers CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/cuda.hpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/cuda/*.hpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/*.hpp")
+    list(FILTER _articulus_cuda_headers INCLUDE REGEX "/cuda(/|\\.hpp$)")
     target_sources(articulus_cuda PUBLIC
         FILE_SET articulus_cuda_headers
         TYPE HEADERS

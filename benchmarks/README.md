@@ -7,8 +7,11 @@ runner (`main.cpp` / `main.cu`) and one source per *family*, with the same famil
   `--threads` workers; `SIMD-<N>T` with several) and, when configured with
   `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, Pinocchio rows.
 - `cuda/` builds `articulus_cuda_benchmarks` (with `ARTICULUS_BUILD_CUDA=ON`): the CUDA rows, in
-  double (`CUDA-f64`) and single (`CUDA-f32`) precision. It exits with 77 (skipped) when there
+  double (`CUDA-f64`) and single (`CUDA-f32`) precision, plus `grid_single_op.cu` for single-op GRiD comparisons. It exits with 77 (skipped) when there
   is no device.
+- `problems/` holds the whole-problem C++/CUDA harnesses (`host_problems.cpp`, `cuda_problems.cu`,
+  `grid_problems.cu`) driven by `scripts/benchmarks/problem_benchmark.py`.
+- `python/` holds the compiled Python overhead benchmark loop helper (`loops.cpp`).
 - `support/` holds what both share: the option parser (`options.hpp`), the family runner
   (`runner.hpp`), the result rows, timing and checksums (`report.hpp`, `checksum.hpp`), the
   models and the model/pose/precision loops (`models.hpp`), the input states and JVP/VJP

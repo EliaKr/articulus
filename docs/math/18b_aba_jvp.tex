@@ -3,7 +3,7 @@
 
 Given one tangent direction $(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{\tau})$ (and optional external-wrench tangent $\delta\boldsymbol{\mathcal{F}}^{\mathrm{ext}}$), ABA-JVP computes $\delta\boldsymbol{a}$ directly in $O(N_b)$ without assembling $\boldsymbol{M}$, $\boldsymbol{M}^{-1}$, or any dense Jacobian: one RNEA-JVP call at $\boldsymbol{a}^*$ (with $\delta\boldsymbol{a}=\boldsymbol{0}$) produces the residual $\boldsymbol{g}$, and two lightweight $O(N_b)$ sweeps reusing ABA's cached factors $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$ apply $\boldsymbol{M}(\boldsymbol{q})^{-1}$ to $\delta\boldsymbol{\tau}-\boldsymbol{g}$.
 
-\subsubsection{Implicit-function residual and matrix-free $\boldsymbol{M}(\boldsymbol{q})^{-1}$ solve}
+\subsubsection{Implicit-function residual and matrix-free \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})^{-1}$}{M(q) inverse} solve}
 
 Rather than differentiating ABA's recursive Schur complements line by line, we exploit the defining
 equilibrium identity that connects forward and inverse dynamics. For every state and torque

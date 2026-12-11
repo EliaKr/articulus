@@ -52,13 +52,18 @@ equivalence between algorithms.
 | `model` | Batch-state layout and neutral initialisation; the static joint collection, its dimensions, poses and motion subspaces; casting; SO(3)/SE(3) joint layouts and joint manifold properties; free-floating base construction; construction errors, body/frame lookup, and FK through a fixed body. |
 | `configuration` | `neutral` and `zero` (including one-sided limits); random configurations (validity, limits, principal angles) with integrate/difference/distance/interpolate round trips; invalid quaternions, invalid sampling ranges, and the empty model. |
 | `kinematics` | Frames, body/frame FK and the split and combined velocity and acceleration paths in Local and LocalWorldAligned; the `World` convention; outputs against the workspace; the exact-axis specialisation against a tilted general path. |
+| `frame_kinematics` | Dedicated multi-frame kinematics, velocity, acceleration, dense derivative, JVP, and VJP checks across all reference frames. |
 | `jacobian` | Body, joint and frame Jacobians and their ordering; finite-difference Jacobians on a random chain; $Jv$ against body/frame velocities; Jacobian time derivatives on random trees (fixed/floating base, mimic joints) against finite differences, the cached-state overload and $Ja+\dot Jv$, including the joint-rate cache. |
 | `center_of_mass` | Total mass, COM, its velocity, acceleration, Jacobian and Jacobian derivative on a hand-checked chain and on random trees, against brute force and finite differences. |
+| `energy` | Generalized gravity, potential and kinetic energy, and their analytical JVPs/VJPs against finite differences and RNEA/mass-matrix identities. |
+| `joint_dynamics` | Armature, damping, and friction across RNEA, ABA, CRBA, inverse mass matrix, nonlinear effects, and their derivatives/JVPs/VJPs. |
 | `coriolis` | `nonlinear_effects` against RNEA at `a = 0` (with external forces and joint dynamics); `C v + g`; `dM/dt - 2C` skew-symmetric against differences of the mass matrix; products against the dense matrix; every JVP against central differences and every VJP as its adjoint. |
 | `centroidal` | Momentum against the body sum, `A_G v`, `dh = A_G a + dA_G v`, the linear rate against `m a_com` and the free root's wrench against `m (a_com - g)`; the composite inertia against the bodies; `dA_G` against differences of `A_G`; every JVP against central differences and every VJP as its adjoint; a massive root changes nothing. |
 | `rnea` | A one-link analytical case with external forces; the static torque as the gravity gradient of the potential energy, and the symmetric mass matrix RNEA applies. |
 | `aba` | ABA inverts RNEA (with external forces, and on an empty model); small but valid inertias, light links, singular collinear joints, subtree-local tolerances; failure policy (poisoned outputs, `inverse_mass_matrix`/`aba_derivatives` failures). |
 | `crba` | CRBA against RNEA columns and symmetry, the empty model, a branching tree, and a 20-body chain. |
+| `contacts` | Point and wrench contact sets, contact Jacobians, Delassus matrix, and contact-force RNEA/ABA/derivatives/JVPs/VJPs. |
+| `constrained_dynamics` | Recursive proximal and direct constrained ABA, Baumgarte stabilization, impulse dynamics, and their dense derivatives, JVPs, and VJPs. |
 | `derivatives` | `rnea_derivatives` (chain, branching tree with a dirtied workspace and stale outputs, Euler homogeneity, external forces), the `inverse_mass_matrix` inverse mass matrix (chain, branching tree, fixed body mid-chain), and `aba_derivatives` (chain, branching tree, a wide `float` chain crossing the AVX2/FMA block boundary), against finite differences and exact identities. |
 | `jvp` | `rnea_jvp`, `mass_matvec`, `aba_jvp` and `inverse_mass_matvec` against the dense analytical Jacobians, finite differences and exact identities, with and without mimic joints. |
 | `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp` and `inverse_mass_matvec_vjp` against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
@@ -82,9 +87,11 @@ threads, fixed and floating base).
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative (including the joint-rate cache) and the reduced-output overloads on random trees. |
 | `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal function per robot against scalar: both layouts and precisions, odd batches, mimic, floating base, massive root, per-robot parameters, external forces. |
 | `rnea` / `aba` / `crba` | RNEA and ABA on a mixed-joint chain; free-floating base batches; ABA numerical edges and per-robot failure; the mass matrix. |
+| `contacts` / `constrained_dynamics` | Point/wrench contacts, Delassus matrix, recursive and direct constrained ABA, impulse dynamics, and their derivatives/JVPs/VJPs against scalar. |
+| `step` | Semi-implicit Euler `step` and `constrained_step` (primals, dense derivatives, JVPs, and VJPs) against scalar. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
-| `parameters` | Every dynamics algorithm with different inertias and gravity per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
-| `batch` | The owning `Batch` facade and non-owning views; zero, short, exact-width and tail batch sizes. |
+| `parameters` | Every dynamics algorithm with different inertias, gravity, armature, damping, and friction per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
+| `batch` / `thread_team` | The owning `Batch` facade, non-owning views, zero/short/exact-width/tail batch sizes, and `ExternalThreadTeam` dispatch. |
 | `allocation` | No call allocates, across thread counts. |
 | `error` | Null buffers and invalid parameters, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
@@ -180,41 +187,23 @@ Pinocchio's linear-then-angular layout, quaternion order and free-flyer tangent 
 
 ## Guided examples
 
-Sources: [`../examples/cpp/`](../examples/cpp), [`../examples/python/`](../examples/python) (see
-[`../docs/examples/index.md`](../docs/examples/index.md)); Python driver:
-[`../python/tests/test_examples.py`](../python/tests/test_examples.py).
+Sources: [`../examples/cpp/`](../examples/cpp), [`../examples/python/`](../examples/python),
+[`../examples/pytorch/`](../examples/pytorch) (see [`../docs/examples/index.md`](../docs/examples/index.md));
+Python driver: [`../python/tests/test_examples.py`](../python/tests/test_examples.py).
 
-Each example exits non-zero when one of its own checks fails; CTest runs the C++ executables
-(`articulus_example_<name>`) and pytest runs the Python scripts.
+Each example exits non-zero when one of its own self-checks fails; CTest runs the C++ executables
+(`articulus_example_<name>`) and pytest runs the Python and PyTorch scripts.
 
-- `01_basics` checks $\mathrm{RNEA}(a)=Ma+\mathrm{RNEA}(0)$ (CRBA against RNEA),
-  $\mathrm{ABA}(\mathrm{RNEA}(a))=a$, $MM^{-1}=I$, $Jv$ and $\dot Jv$ against finite
-  differences of the frame pose and Jacobian, $J_{\mathrm{com}}v$ against the center-of-mass velocity
-  and $\partial\tau/\partial v$ against finite differences on a floating-base robot.
-- `02_fixed_base_simulation` checks the energy balance of a damped swinging arm (kinetic + potential +
-  dissipated, relative to the initial energy) and finite state.
-- `03_floating_base_simulation` (`gantry` and `ground`) checks finiteness, that the body stays upright, that the
-  external-wrench support holds the base near its hover point, and that the penalty contacts carry the robot's
-  weight on average without the body collapsing.
-- `04_inverse_kinematics` (pose and `--position-only`) checks that every random reachable target converges to
-  1e-9 in fewer than 30 iterations on average.
-- `05_inverse_dynamics_control` checks the RMS tracking error with an unmodelled payload, that plain PD is at least
-  5x worse, and that the commanded torques stay within the effort limits.
-- `06_gravity_compensation` checks that $\tau=g(q)$ holds the arm with no drift ($10^{-9}$), that damping stops a
-  pushed arm, and that PD on top of $g(q)$ reaches the target.
-- `07_floating_base_control` checks the RMS tracking error of the base position and orientation and of the legs
-  (including a push unknown to the controller) and the final error over all coordinates.
-- `08_simd_batch` checks RNEA, CRBA and a frame Jacobian of sample robots of an N-robot batch against the scalar
-  algorithms, and that ABA inverts RNEA for every robot.
-- `09_cuda_batch` does the same on the GPU (and skips when there is no CUDA device).
-- `10_visualize_robot` checks that the animated configuration stays valid and finite while the joint limits are
-  applied.
-- `11_multi_robot_viewer` checks two different model instances and their independent configuration validity;
-  with `--viewer` it additionally exercises the multi-model/object scene API.
-- `test_example_passes_its_own_checks` (pytest) runs the Python invocations (the CUDA one is skipped without a device); `test_viewer_runs_in_real_time_without_a_browser`
-  checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_converts_poses` the
-  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation); `test_viewer_supports_multiple_models_and_scene_objects`
-  covers multiple copied model instances, independent primitives, and whole-model/object pose updates; `test_viewer_uses_cache_headers_for_meshes`
-  checks that mesh responses are reusable by the browser;
-  `test_viewer_waits_until_a_tab_reports_its_meshes_loaded` drives the load handshake with a raw WebSocket tab
-  and a GET of `/ready` (`wait_until_loaded` is false with no tab and while loading, true after the report).
+- `01_inverse_kinematics` (C++, Python, PyTorch): damped least-squares / SE(3) IK on Panda, verifying pose and position convergence.
+- `02_inverse_dynamics_control` (C++, Python): computed-torque / inverse-dynamics control on Panda against plain PD tracking.
+- `03_contact_simulation` (C++, Python, PyTorch): constrained floating-base contact simulation on Go2 with external pushes and upright/contact-force checks.
+- `04_zero_copy_batched_rollouts` (C++ CPU & CUDA, Python, PyTorch): batched SIMD/CUDA rollouts checking numerical parity and finiteness.
+- `05_trajectory_optimization` (C++, Python): trajectory optimization using dense analytical derivatives.
+- `06_jvp_gauss_newton_contacts` (C++, Python, PyTorch): matrix-free JVP Gauss-Newton optimization with contacts on G1.
+- `07_vjp_contact_policy_friction` (C++, Python, PyTorch): VJP / BPTT contact policy optimization with friction-cone penalties on G1.
+- `08_system_identification` (C++, Python, PyTorch): inertial parameter identification on Panda.
+- `09_multi_robot_viewer` (C++, Python): multi-robot/object scene validation and `--viewer` browser visualization.
+- `10_pytorch_domain_randomized_learning` (PyTorch): domain-randomized policy training with per-robot parameter overrides.
+- `11_pytorch_compile_and_cuda_graphs` (PyTorch): `torch.compile` and CUDA-graph captured rollouts checked against eager execution.
+
+`python/tests/test_examples.py` drives the Python and PyTorch invocations (`test_example_passes_its_own_checks`), while `python/tests/test_viewer_server.py` and the viewer tests in `test_examples.py` cover real-time pacing, HTTP/WebSocket serving, multi-model/object updates, mesh cache headers, and the `/ready` load handshake.

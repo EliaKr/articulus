@@ -117,10 +117,12 @@ def main():
                     if "_" in name and name not in source and name not in ILLUSTRATIVE:
                         errors.append(f"{path.relative_to(ROOT)}:{number}: unknown name: {name}")
 
+    texorpdf = re.compile(r"\\texorpdfstring\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}\{([^{}]*)\}")
     headings = {}
     for doc, directory in DOCS.items():
         text = (ROOT / "docs" / f"articulus_{doc}.tex").read_text()
         text += "\n".join(p.read_text() for p in sorted(directory.glob("*.tex")))
+        text = texorpdf.sub(r"\1", text)
         headings[doc] = {clean(h).replace("SE(3)", "SE(3)") for h in HEADING.findall(text)}
         headings[doc] |= {h.replace("$SE(3)$", "SE(3)").replace("$SO(3)$", "SO(3)") for h in headings[doc]}
 

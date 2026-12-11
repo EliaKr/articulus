@@ -80,10 +80,10 @@ At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
 (equation~\eqref{eq:pose-tangent}), $\boldsymbol{\omega}_t$ its angular part and $\boldsymbol{v}_t$ its linear part. Then
 \begin{equation}
-  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr) ,\qquad
+  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr),\quad
   \theta_c=\begin{cases}
     0 & \text{Local},\\
-    \boldsymbol{\omega}_t\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{LocalWorldAligned, both parts},\\
+    \boldsymbol{\omega}_t\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{LWA, both parts},\\
     t_f\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{World},
   \end{cases}
   \label{eq:constraint-baumgarte-tangent}
@@ -106,7 +106,7 @@ $\delta \boldsymbol{e}=-[\boldsymbol{\omega}_t]_\times \boldsymbol{R}\transpose(
 by its right Jacobian's inverse, $\delta \boldsymbol{e}=\boldsymbol{J}_r^{-1}(\boldsymbol{e})t_f$ (Section~\ref{sec:manifolds}).
 \end{derivbox}
 
-\subsubsection{Solving with $\boldsymbol{K}$}
+\subsubsection{Solving with \texorpdfstring{$\boldsymbol{K}$}{K}}
 
 Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $\boldsymbol{M}\boldsymbol{x}-\boldsymbol{J}_c\transpose \boldsymbol{y}=\boldsymbol{\mathcal{B}}_1$, $\boldsymbol{J}_c\boldsymbol{x}=\boldsymbol{\mathcal{B}}_2$, with
 $\boldsymbol{\mathcal{B}}_1=\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1$ in place of $\boldsymbol{\tau}-\boldsymbol{h}$ and $\boldsymbol{\mathcal{B}}_2=-\delta \boldsymbol{R}_2$ in place of the offsets. Both solvers solve it as

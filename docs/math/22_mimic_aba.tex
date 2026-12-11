@@ -71,8 +71,8 @@ Figure~\ref{fig:mimic-cluster-tree} illustrates how an open variable travels up 
     \node[font=\scriptsize\itshape,orange!80!black,align=center] at (-1.35, 0.35) {fwd:\\[-1pt]broadcast $y_c$};
 
     % Right: compact phase summary
-    \node[draw=blue!40!black,fill=blue!4!white,rounded corners=3pt,inner sep=6pt,
-          anchor=west,font=\scriptsize,align=left] at (4.1, 1.15) {
+    \node[draw=blue!40!black,fill=blue!4!white,rounded corners=3pt,inner sep=5pt,
+          anchor=west,font=\scriptsize,align=left] at (3.75, 1.15) {
       \textbf{Lifecycle of open variable $y_c$}\\[3pt]
       \textcolor{teal!65!black}{\textbf{1. Born at members (3, 4):}}\\
       Each body adds its scaled column $\widetilde{\boldsymbol{\mathcal{S}}}_b=\kappa_b\boldsymbol{\mathcal{S}}_b$\\
@@ -198,8 +198,8 @@ Variables eliminated at $b$ (set $E$, remaining open set $O$) are then removed b
   \boldsymbol{\mathcal{I}}^r&\leftarrow \boldsymbol{\mathcal{I}}^r-\boldsymbol{\mathcal{U}}_E\boldsymbol{D}_{EE}^{-1}\boldsymbol{\mathcal{U}}_E\transpose,\qquad
   \boldsymbol{\mathcal{B}}^r\leftarrow \boldsymbol{\mathcal{B}}^r+\boldsymbol{\mathcal{U}}_E\boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E,\notag\\
   \boldsymbol{\mathcal{U}}_O&\leftarrow \boldsymbol{\mathcal{U}}_O-\boldsymbol{\mathcal{U}}_E\boldsymbol{D}_{EE}^{-1}\boldsymbol{D}_{EO},\qquad
-  \boldsymbol{D}_{OO}\leftarrow \boldsymbol{D}_{OO}-\boldsymbol{D}_{OE}\boldsymbol{D}_{EE}^{-1}\boldsymbol{D}_{EO},\qquad
-  \boldsymbol{e}_O\leftarrow \boldsymbol{e}_O-\boldsymbol{D}_{OE}\boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E.\notag
+  \boldsymbol{D}_{OO}\leftarrow \boldsymbol{D}_{OO}-\boldsymbol{D}_{OE}\boldsymbol{D}_{EE}^{-1}\boldsymbol{D}_{EO},\notag\\
+  \boldsymbol{e}_O&\leftarrow \boldsymbol{e}_O-\boldsymbol{D}_{OE}\boldsymbol{D}_{EE}^{-1}\boldsymbol{e}_E.\notag
 \end{align}
 Finally, shifting from $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}=\Ad{{}^{b}\!\boldsymbol{T}_{\pi}}\boldsymbol{\mathcal{A}}_{\pi}+\boldsymbol{\mathcal{C}}$ to the parent's acceleration transforms $\boldsymbol{\mathcal{U}}_O\leftarrow(\Ad{{}^{b}\!\boldsymbol{T}_{\pi}})\transpose \boldsymbol{\mathcal{U}}_O$ and $\boldsymbol{e}_O\leftarrow \boldsymbol{e}_O-\boldsymbol{\mathcal{U}}_O\transpose \boldsymbol{\mathcal{C}}$, while $\boldsymbol{\mathcal{I}}^r$ and $\boldsymbol{\mathcal{B}}^r+\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{C}}$ are pushed to the parent exactly as in plain ABA.
 \end{lemma}

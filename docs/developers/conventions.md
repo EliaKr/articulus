@@ -52,13 +52,15 @@ does not become a larger articulated system.
 
 ### Metadata is descriptive
 
-Joint limits, damping, friction, and effort limits are stored as model
-metadata. The current kinematics and dynamics algorithms do not apply damping,
-friction, limits, or contact constraints automatically. (Mimic joints are the
-exception: they are a structural constraint, see [Mimic joints](#mimic-joints).) A
-controller or simulation layer must apply those effects explicitly. If a new
-algorithm changes this policy, it needs a new documented API rather than
-silently changing RNEA or ABA.
+Joint limits, effort limits, and raw URDF `<dynamics>` tags are stored as model
+metadata in `joint_info()` and are not applied automatically by kinematics or
+dynamics. Joint-space dynamics (armature, viscous damping, and Coulomb friction)
+take effect in RNEA, ABA, CRBA, inverse mass matrix, and their derivatives only
+when explicitly configured on the model (via `with_armature`, `with_damping`,
+`with_friction`, or `with_joint_info_dynamics()`) or uploaded per robot on a
+batch. Mimic joints are a structural constraint (see [Mimic joints](#mimic-joints)).
+Position/effort limits and contact constraints are enforced only by explicit
+constraint or simulation APIs.
 
 ### Mimic joints
 
@@ -375,6 +377,6 @@ viewer binding is separate and may validate its scene/update inputs at its API b
 dropped when the model changes; batch functions use the library's robot-major layout (the batch is the first numpy
 axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes the same `(batch, dims)` layout as tensors: on the CPU it reads their memory in place, and on CUDA it binds them to the batch's arrays (`Batch.bind`), so the calls read and write them in place. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
 difference) in the same change; see [Python bindings](../guides/python.md). The CUDA extension (`articulus._cuda`) is separate so that a
-base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
-copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that
+base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links
+`articulus_cuda` directly. Types that
 the two extensions define privately must have distinct names (nanobind registers them by type name).

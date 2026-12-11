@@ -28,7 +28,7 @@ Because $\delta\boldsymbol{q}\in\mathbb{R}^{n_v}$ lives in the minimal tangent s
 Concatenating all input perturbations into $\delta\boldsymbol{x}=(\delta\boldsymbol{q},\delta\boldsymbol{v},\delta\boldsymbol{u})$, equation~\eqref{eq:product-differential} defines a linear operator $\boldsymbol{J}_F = \begin{bmatrix}F_q & F_v & F_u\end{bmatrix}$. Every subsequent section in Part~\ref{part:derivatives} organizes its algorithms around three ways to evaluate or apply $\boldsymbol{J}_F$ (Figure~\ref{fig:deriv-modes} and Table~\ref{tab:deriv-modes}):
 
 \begin{itemize}[leftmargin=2em,itemsep=2pt]
-  \item \textbf{Dense Jacobian ($\boldsymbol{J}_F$).} Materializes all $m\times n_v$ entries of $F_q, F_v, F_u$ at once, typically in world axes where rigid-body perturbations cancel cleanly~\cite{carpentier2018,singh2022}. Ideal when all columns are needed (e.g.\ trajectory optimization or SQP linearizations), at $O(n_v^2)$ memory per robot.
+  \item \textbf{Dense Jacobian ($\boldsymbol{J}_F$).} Materializes all $m\times n_v$ entries of $F_q, F_v, F_u$ at once, typically in world axes where rigid-body perturbations cancel cleanly~\cite{carpentier2018,singh2022} (contrasting with tape- or code-generation-based automatic differentiation of rigid-body dynamics~\cite{giftthaler2017}). Ideal when all columns are needed (e.g.\ trajectory optimization or SQP linearizations), at $O(n_v^2)$ memory per robot.
   \item \textbf{Forward-mode JVP ($\delta\boldsymbol{y} = \boldsymbol{J}_F\,\delta\boldsymbol{x}$).} Propagates a chosen input tangent $\delta\boldsymbol{x}$ forward in the exact same dependency order as the primal pass. For a composition $F = H\circ G$,
   \begin{equation}
     \delta\boldsymbol{z} = \boldsymbol{J}_G\,\delta\boldsymbol{x},

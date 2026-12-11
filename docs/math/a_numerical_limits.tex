@@ -45,8 +45,8 @@ expression algebraically to avoid cancellation is the standard remedy~\cite{high
 
 \subsection{Near-\texorpdfstring{$\pi$}{pi} rotations}
 
-At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
-implementation based only on $\boldsymbol{\mathcal{S}}/\norm{\boldsymbol{\mathcal{S}}}$ is therefore singular exactly at a
+At $\theta=\pi$, the skew part $\boldsymbol{S} = \tfrac{1}{2}(\boldsymbol{R}-\boldsymbol{R}\transpose)$ of a rotation matrix is zero. A matrix log
+implementation based only on $\boldsymbol{S}/\norm{\boldsymbol{S}}$ is therefore singular exactly at a
 valid rotation. Articulus recovers an axis from the largest diagonal element,
 uses symmetric off-diagonal elements for the remaining components, normalizes
 the result, and uses the skew part only to choose the sign below $\pi$. The idea mirrors numerically
@@ -75,7 +75,7 @@ $i$ has its own floor
 \end{equation}
 where $(\boldsymbol{w}_c,\boldsymbol{v}_c)$ is the $c$-th column of $\boldsymbol{\mathcal{S}}_i$ and
 \begin{equation}
-  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(\boldsymbol{\mathcal{I}}_j^{c})+m_j(d_{ij}+\|\boldsymbol{c}_j\|)^2,\quad
+  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(\boldsymbol{I}_{C,j})+m_j(d_{ij}+\|\boldsymbol{c}_j\|)^2,\quad
   G_i=\sum_j m_j(d_{ij}+\|\boldsymbol{c}_j\|),\quad
   L_i=\sum_j m_j .
 \end{equation}

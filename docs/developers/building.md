@@ -103,7 +103,7 @@ cmake -S . -B build-examples \
   -DARTICULUS_BUILD_EXAMPLES=ON \
   -DARTICULUS_BUILD_URDF=ON
 cmake --build build-examples
-./build-examples/articulus_example_01_basics
+./build-examples/articulus_example_01_inverse_kinematics
 ```
 
 Add `-DARTICULUS_BUILD_CUDA=ON` for the CUDA examples and

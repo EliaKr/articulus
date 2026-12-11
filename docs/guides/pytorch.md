@@ -2,7 +2,7 @@
 
 `articulus.torch` turns the batched algorithms into differentiable PyTorch operations, on CPU and CUDA
 tensors. Gradients come from the analytical JVPs and VJPs, not from tracing the algorithms.
-[Lesson 9](../tutorials/09-pytorch.md) is a gentler start.
+[Tutorial 9](../tutorials/09-pytorch.md) is a gentler start.
 
 ```python
 import numpy as np

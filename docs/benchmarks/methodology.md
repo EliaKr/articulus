@@ -193,11 +193,11 @@ Key implementation notes for whole problems:
 - **Scalar single-robot (`CPU`, `Pinocchio`):** 1 robot, 1 thread, pinned to a dedicated physical
   core via `taskset`.
 - **Threaded scalar loops (`CPU 8T/16T`, `Pinocchio 8T/16T`):** `B ≥ 16`, one robot per call across
-  8 physical cores (`0-7`) or all 16 hardware threads (`0-15`); each worker owns one workspace
-  (`pinocchio::Data`), processes a pack's worth of robots per job, and writes into the shared
-  batch-layout output. Cached-kinematics queries keep one pre-filled workspace per robot.
-- **Articulus SIMD (`SIMD`, `SIMD 8T`, `SIMD 16T`):** AVX2 packed lanes on 1 core, 8 physical cores
-  (`0-7`), and 16 hardware threads (`0-15`).
+  8 P-cores or 16 physical cores (`8P + 8E` on the 24-core Core Ultra 9 285K); each worker owns one
+  workspace (`pinocchio::Data`), processes a pack's worth of robots per job, and writes into the
+  shared batch-layout output. Cached-kinematics queries keep one pre-filled workspace per robot.
+- **Articulus SIMD (`SIMD`, `SIMD 8T`, `SIMD 16T`):** AVX2 packed lanes on 1 P-core, 8 P-cores, and
+  16 physical cores (`8P + 8E`).
 - **Articulus CUDA (`CUDA f64`, `CUDA f32`):** Automatic batch-aware launch selection and
   shared-memory `BlockScratch` where eligible; the `float` model is cast from the `double` model.
 - **External CPU threading:** Every process pins `OPENBLAS_NUM_THREADS=1` to avoid BLAS thread
@@ -231,8 +231,8 @@ Key implementation notes for whole problems:
   - Python overhead: **5 CPU processes** and **3 CUDA processes**.
   - Cross-library & whole-problem sweeps: **1 process** per `(library, device, precision, threads)`
     (each cell is still the median of 5 timed samples after warmup).
-- **Host environment:** The CPU governor was Linux `powersave` (not locked), which the measured
-  spread below reflects. A full from-scratch run takes ~4 hours.
+- **Host environment:** `scaling_governor=performance` with turbo enabled on the Core Ultra 9 285K
+  (the archived `2026-12-01` i7-10700K run used Linux `powersave`). A full from-scratch run takes ~4 hours.
 
 ### Compilation, JIT, and autotuning costs (excluded from timed rows)
 

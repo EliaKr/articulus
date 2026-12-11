@@ -359,7 +359,7 @@ clocks matter more than the number of repetitions. A full run takes about 3 hour
 at about 1.3 GB of host memory (a SIMD process at 4096 robots).
 
 `make_tables.py` first cross-checks every C++ row's checksum across backends and batch
-sizes (see "Important comparison details"; `--check-only` does only that; the cross-library
+sizes (see [Methodology](methodology.md); `--check-only` does only that; the cross-library
 and problem scripts check their outputs themselves), then rewrites only the blocks between
 `<!-- bench:begin ID -->` and `<!-- bench:end ID -->` in the documents, so the prose is never
 touched, and it refuses to run on fewer than five C++ repetitions (`--min-reps` overrides

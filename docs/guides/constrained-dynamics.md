@@ -1,7 +1,7 @@
 # Constrained dynamics
 
 The forward dynamics under contacts: the accelerations **and** the contact forces, so that the contacts do
-not accelerate. [Lesson 11](../tutorials/11-contacts.md) is a gentler start.
+not accelerate. [Tutorial 11](../tutorials/11-contacts.md) is a gentler start.
 
 $$
 \boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}, \qquad \mathrm{contact\_acceleration}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) + \boldsymbol{\gamma} = \boldsymbol{0}

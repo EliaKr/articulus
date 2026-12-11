@@ -1,6 +1,14 @@
 \section{SIMD}
 \label{sec:simd}
 
+\begin{ataglance}
+\textbf{Goal.} Execute the shared algorithmic core over $W$ independent robots per SIMD register ($W=4$ \code{double} or $W=8$ \code{float} on AVX2) with optional multi-threaded pack dispatch.
+
+\textbf{Picture.} Each packed scalar \code{Pack<T, W>} holds the same body/joint quantity across $W$ robots; in-register transposes gather/scatter robot-major storage at pack boundaries, while per-worker scratch stays L1/L2-resident.
+
+\textbf{Key files.} \code{simd/pack.hpp}, \code{batch/simd/workspace.hpp}, and \code{src/simd/math.cpp} (private SLEEF \code{sincos}).
+\end{ataglance}
+
 SIMD parallelizes independent robots, not coordinates within one robot. A
 packed scalar $P=\operatorname{Pack}(T,W)$ represents one quantity for $W$
 robots. The same body index and same joint type are evaluated in all lanes:

@@ -1,7 +1,7 @@
 # One robot on the CPU
 
 The scalar API computes one robot at a time. Every C++ function takes the model, a workspace, the inputs
-and the outputs, in that order. [Lessons 3 and 4](../tutorials/03-kinematics.md) are a gentler start.
+and the outputs, in that order. [Tutorials 3 and 4](../tutorials/03-kinematics.md) are a gentler start.
 
 ## The workspace
 

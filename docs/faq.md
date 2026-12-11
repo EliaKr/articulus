@@ -118,7 +118,7 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
   comes with the model; if you add bodies or frames to a model still being built, its default workspace is
   reset and any existing user-created `Workspace` or `BatchWorkspace` raises `ValueError` on use.
 - **Not changeable:** the topology, the joint types, the joint placements and the frames. Build a new
-  model for those ([lesson 1](tutorials/01-models.md#build-a-model-in-code)).
+  model for those ([tutorial 1](tutorials/01-models.md#build-a-model-in-code)).
 - **Different values per robot of a batch:** upload them to the batch instead
   ([per-robot parameters](guides/parameters.md)).
 
@@ -184,9 +184,10 @@ See [Single and double precision](concepts/precision.md).
 
 ## How do I check that my URDF loaded correctly?
 
-Look at it: `python examples/python/10_visualize_robot.py --viewer` animates every joint, and
-`--collision` shows the collision geometry ([tutorial 10](tutorials/10-viewer.md)). Print the model
-(`print(model)`, `model.body_names`, `model.joint_kinds`) to check the bodies, coordinates and frames.
+Look at it: `python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
+[tutorial 10](tutorials/10-viewer.md)) opens the robot in the browser, and `--collision` shows collision
+geometry. Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`) to check the bodies,
+coordinates and frames.
 
 ## ABA returns NaN or throws. Why?
 

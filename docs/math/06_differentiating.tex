@@ -1,6 +1,16 @@
 \section{Differentiating geometric operations}
 \label{sec:se3-differentiation}
 
+\begin{ataglance}
+\textbf{Goal.} Provide closed-form forward-mode (JVP) and reverse-mode (VJP) rules for every $\SO(3)$, $\SE(3)$, and $\SE(2)$ group operation in minimal body-local tangent coordinates.
+
+\textbf{Picture.} Every pose perturbation $\boldsymbol{T}' = \boldsymbol{T}\Exp(\delta\boldsymbol{\mathcal{X}})$ and cotangent $\bar{\boldsymbol{\mathcal{X}}}$ lives in $\mathbb{R}^6$ (or $\mathbb{R}^3$ for $\SO(3)$); composition, inversion, point action, and $\operatorname{Log}$ all reduce to short combinations of $\operatorname{Ad}_{\boldsymbol{T}}$ and the right Jacobian $\boldsymbol{J}_r$.
+
+\textbf{You need.} Configuration manifolds and right Jacobians (Section~\ref{sec:manifolds}) and spatial adjoints (Section~\ref{sec:spatial}).
+
+\textbf{Remember.} Never differentiate quaternion or rotation-matrix storage directly; keep all tangents and cotangents in the body-local Lie algebra so every rule is exact and singularity-free.
+\end{ataglance}
+
 The adjoint of Section~\ref{sec:spatial} and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
 closed-form math needed to differentiate every other pose operation: each rule below is a short
 combination of them, every incoming or outgoing quantity is a body tangent $\delta\boldsymbol{\mathcal{X}},\bar{\boldsymbol{\mathcal{X}}}\in

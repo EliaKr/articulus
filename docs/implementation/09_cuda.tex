@@ -1,6 +1,14 @@
 \section{CUDA}
 \label{sec:cuda}
 
+\begin{ataglance}
+\textbf{Goal.} Run the shared algorithmic core on GPU batches with one CUDA thread per robot environment, coalesced environment-fastest scratch, and automatic batch-aware launch selection.
+
+\textbf{Picture.} One generic compiled kernel library (\code{libarticulus\_cuda.a}) serves any URDF at runtime without per-robot codegen; shared-memory \code{BlockScratch} stages hot per-body arrays when eligible.
+
+\textbf{Key files.} \code{include/articulus/batch/cuda/batch.hpp}, \code{src/cuda/detail/dynamics\_context.hpp}, \code{src/cuda/*.cu}.
+\end{ataglance}
+
 CUDA uses one thread per robot environment
 (the execution model is described in~\cite{cudaguide}; for related GPU work on
 rigid-body dynamics see~\cite{plancher2022}):

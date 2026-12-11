@@ -1,4 +1,4 @@
-# 12. Add another feature
+# Add more features
 
 **Build:** a center of mass, kinetic energy, and one constrained acceleration solve.
 

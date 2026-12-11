@@ -87,16 +87,16 @@ Because armature multiplies $\boldsymbol{a}$ while damping and friction depend o
 \begin{table}[H]
   \centering
   \footnotesize
-  \setlength{\tabcolsep}{5pt}
+  \setlength{\tabcolsep}{3.5pt}
   \begin{tabular}{@{}llll@{}}
     \toprule
     \textbf{Algorithm / quantity} & \textbf{Armature $\boldsymbol{A}$} & \textbf{Damping $\boldsymbol{D}$} & \textbf{Friction $(\boldsymbol{F}, \boldsymbol{s})$}\\
     \midrule
     RNEA ($\boldsymbol{\tau}$) & $+\boldsymbol{A}\boldsymbol{a}$ & $+\boldsymbol{D}\boldsymbol{v}$ & $+\boldsymbol{\tau}^{\mathrm{fric}}(\boldsymbol{v})$\\
     CRBA ($\boldsymbol{M}$) & $\boldsymbol{M}\leftarrow\boldsymbol{M}+\boldsymbol{A}$ & --- & ---\\
-    ABA / $\boldsymbol{M}^{-1}$ & $\boldsymbol{D}_i\leftarrow\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i+\boldsymbol{A}_i$ & subtracted from $\boldsymbol{\tau}$ (ABA) & subtracted from $\boldsymbol{\tau}$ (ABA)\\
+    ABA / $\boldsymbol{M}^{-1}$ & $\boldsymbol{D}_i\leftarrow\boldsymbol{\mathcal{S}}_i\transpose\boldsymbol{\mathcal{I}}_i^A\boldsymbol{\mathcal{S}}_i+\boldsymbol{A}_i$ & $-\boldsymbol{D}\boldsymbol{v}$ in $\boldsymbol{\tau}$ (ABA) & $-\boldsymbol{\tau}^{\mathrm{fric}}$ in $\boldsymbol{\tau}$ (ABA)\\
     Kinetic energy ($T$) & $+\tfrac{1}{2}\boldsymbol{v}\transpose\boldsymbol{A}\boldsymbol{v}$ & --- & ---\\
-    Derivatives ($\partial\boldsymbol{\tau}$) & $+\boldsymbol{A}$ in $\partial\boldsymbol{\tau}/\partial\boldsymbol{a}$ & $+\boldsymbol{D}$ in $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$ & $+\operatorname{diag}\bigl(F_k s_k^2/(v_k^2+s_k^2)^{3/2}\bigr)$ in $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$\\
+    Derivatives ($\partial\boldsymbol{\tau}$) & $+\boldsymbol{A}$ in $\partial\boldsymbol{\tau}/\partial\boldsymbol{a}$ & $+\boldsymbol{D}$ in $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}$ & $+\operatorname{diag}\bigl(F_k s_k^2/(v_k^2+s_k^2)^{3/2}\bigr)$\\
     \bottomrule
   \end{tabular}
   \caption{Where armature, viscous damping, and smoothed Coulomb friction enter each dynamics algorithm.}

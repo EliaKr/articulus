@@ -1,6 +1,16 @@
 \section{Mimic-joint CRBA and analytical derivatives}
 \label{sec:guide-mimic-crba-proj}
 
+\begin{ataglance}
+\textbf{Goal.} Compute the reduced mass matrix $\boldsymbol{M}_r$, dense RNEA/ABA derivatives, and matrix-free JVPs and VJPs for robots with affine mimic-joint constraints.
+
+\textbf{Picture.} Dense matrices ($\boldsymbol{M}_r$, $\partial\boldsymbol{\tau}_r/\partial\boldsymbol{x}$) run on the tree layout and project via $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$; ABA derivatives compose clustered $\boldsymbol{M}_r^{-1}$ with projected RNEA derivatives; matrix-free JVPs and VJPs propagate directly through the cluster elimination in $O(N_b)$ without forming $\boldsymbol{M}_r$.
+
+\textbf{You need.} Mimic-joint embedding (Section~\ref{sec:guide-mimic}), cluster ABA (Section~\ref{sec:mimic-aba}), and RNEA/ABA derivatives (Sections~\ref{sec:rnea-derivatives}--\ref{sec:aba-derivatives}).
+
+\textbf{Remember.} Because $\boldsymbol{G}$ is constant, every reduced derivative satisfies the exact chain rule $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$, and mimic JVPs/VJPs reuse the cluster factors already computed by primal ABA.
+\end{ataglance}
+
 \subsection{Dense mimic derivatives (CRBA and RNEA/ABA projection)}
 
 CRBA and the derivatives have no elimination to embed, so they use the projection
@@ -10,7 +20,7 @@ a tree$\to$independent coordinate map $\pi$ and weights $w_i=\kappa_i$ or $1$, a
 independent coordinates,
 \begin{equation}
   \boldsymbol{M}_r[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\tilde{\boldsymbol{M}}[i][j],\qquad
-  \frac{\partial\tau_r}{\partial \boldsymbol{x}}[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\frac{\partial\tilde{\boldsymbol{\tau}}}{\partial \boldsymbol{x}}[i][j].
+  \frac{\partial\boldsymbol{\tau}_r}{\partial \boldsymbol{x}}[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\frac{\partial\tilde{\boldsymbol{\tau}}}{\partial \boldsymbol{x}}[i][j].
 \end{equation}
 The derivative identities follow directly from the chain rule with the constant embedding matrix $\boldsymbol{G}$.
 Recall from Section~\ref{sec:guide-mimic} that the reduced inverse-dynamics torque is
@@ -26,8 +36,8 @@ derivative recursion contains products of pairs of per-coordinate columns whose 
 
 ABA derivatives compose the reduced pieces exactly as in~\cite{carpentier2018}, applied to the reduced
 dynamics: the constraint-embedding ABA gives $\boldsymbol{a}^*$, the embedded $\boldsymbol{M}^{-1}$ gives $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$, the
-projected RNEA derivatives at $\boldsymbol{a}^*$ give $\partial\tau_r/\partial \boldsymbol{x}$, and
-$\partial \boldsymbol{a}/\partial \boldsymbol{x}=-\boldsymbol{M}_r^{-1}\partial\tau_r/\partial \boldsymbol{x}$. $\boldsymbol{M}^{-1}$ reuses the articulated quantities cached by ABA.
+projected RNEA derivatives at $\boldsymbol{a}^*$ give $\partial\boldsymbol{\tau}_r/\partial \boldsymbol{x}$, and
+$\partial \boldsymbol{a}/\partial \boldsymbol{x}=-\boldsymbol{M}_r^{-1}\partial\boldsymbol{\tau}_r/\partial \boldsymbol{x}$. $\boldsymbol{M}^{-1}$ reuses the articulated quantities cached by ABA.
 
 \begin{lstlisting}[style=pseudocode,caption={Mimic CRBA and dense RNEA/ABA derivatives by $\boldsymbol{G}\transpose(\cdot)\boldsymbol{G}$ projection}]
 # Expand independent state to tree layout: $(\tilde{\boldsymbol{q}}, \tilde{\boldsymbol{v}}, \tilde{\boldsymbol{a}}) \leftarrow (\boldsymbol{G}\boldsymbol{y} + \boldsymbol{b},\; \boldsymbol{G}\dot{\boldsymbol{y}},\; \boldsymbol{G}\ddot{\boldsymbol{y}})$

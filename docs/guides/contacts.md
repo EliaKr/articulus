@@ -2,7 +2,7 @@
 
 Contact forces as an input of the dynamics: you give the forces $\boldsymbol{\lambda}$, and RNEA and ABA add
 $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$. To solve for the forces, see [Constrained dynamics](constrained-dynamics.md).
-[Lesson 11](../tutorials/11-contacts.md) is a gentler start.
+[Tutorial 11](../tutorials/11-contacts.md) is a gentler start.
 
 $$
 \boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) - \boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}

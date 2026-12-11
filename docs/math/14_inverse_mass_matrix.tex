@@ -34,7 +34,7 @@ ABA already computes a tree-sparse factorization of $\boldsymbol{M}$: its positi
   \label{tab:minv-approaches}
 \end{table}
 
-\subsection{From ABA to $\boldsymbol{M}^{-1}$: the backward--forward split}
+\subsection{From ABA to \texorpdfstring{$\boldsymbol{M}^{-1}$}{M inverse}: the backward--forward split}
 \label{sec:minv-derivation-steps}
 
 Fix a velocity coordinate $c\in\{0,\dots,n_v-1\}$ belonging to body $b(c)$, and set $\boldsymbol{\tau}=\boldsymbol{e}_c$, $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{g}=\boldsymbol{0}$, and $\boldsymbol{\mathcal{F}}_{\mathrm{ext}}=\boldsymbol{0}$. Because RNEA is affine in $\boldsymbol{a}$ with slope $\boldsymbol{M}$ and all bias terms vanish ($\boldsymbol{h}=\boldsymbol{0}$), the resulting joint acceleration is column $c$ of $\boldsymbol{M}^{-1}$. Every velocity-dependent term in ABA vanishes ($\boldsymbol{\mathcal{C}}_i=\boldsymbol{0}$, $\boldsymbol{\mathcal{B}}_i=\boldsymbol{0}$), leaving only a backward pass on the articulated bias wrench and a forward pass on the spatial accelerations.

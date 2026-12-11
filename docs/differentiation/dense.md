@@ -41,7 +41,8 @@ pulled in by `articulus.hpp`:
     ```
 
 * `rnea_derivatives` returns $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ and $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$ at
-  the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$. ($\partial\boldsymbol{\tau}/\partial \boldsymbol{a}$ is the mass matrix $\boldsymbol{M}(\boldsymbol{q})$ from `crba`.)
+  the given $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$, and accepts an optional trailing `dtau_da` output to also write
+  the mass matrix $\partial\boldsymbol{\tau}/\partial \boldsymbol{a} = \boldsymbol{M}(\boldsymbol{q})$ (the same matrix returned by `crba`).
 * `inverse_mass_matrix` returns $\boldsymbol{M}(\boldsymbol{q})^{-1}$ directly from the articulated-body
   quantities (Featherstone's efficient recursion); it never factorizes or
   solves against a dense `M`.

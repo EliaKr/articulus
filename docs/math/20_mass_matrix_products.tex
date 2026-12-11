@@ -16,7 +16,7 @@ velocity-dependent term disappears, so only the part of the recursion that depen
 \end{enumerate}
 \end{ataglance}
 
-\subsection{The product $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}
+\subsection{The product \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}{M(q) x}}
 
 RNEA is affine in $\boldsymbol{a}$ (equation~\eqref{eq:crba-equations-of-motion}), so setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$
 in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation} must collapse to
@@ -37,7 +37,7 @@ with $\delta \boldsymbol{f}_{\pi(i)}\mathrel{+}=(\Ad{\boldsymbol{T}_i})\transpos
 defining recursion (one unit column at a time in the usual presentation, here generalized to an
 arbitrary direction $\boldsymbol{x}$). It needs only $\boldsymbol{q}$ and $\boldsymbol{x}$: no velocity, bias, gravity, or primal RNEA pass.
 
-\subsection{The product $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
+\subsection{The product \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}{M(q)\string^-1 x}}
 
 Setting $\delta \boldsymbol{q}=\delta \boldsymbol{v}=0$ in equation~\eqref{eq:guide-aba-jvp} makes $\boldsymbol{g}$ (RNEA-JVP) identically
 zero, leaving exactly $\delta\ddot{\boldsymbol{q}}=\boldsymbol{M}(\boldsymbol{q})^{-1}\delta\boldsymbol{\tau}$. Writing $\boldsymbol{x}=\delta\boldsymbol{\tau}$, the solve needs only
@@ -47,7 +47,7 @@ matrix-free backward and forward solve of Section~\ref{sec:aba-jvp} with right-h
 not need $\boldsymbol{v}$, $\boldsymbol{\tau}$, a bias, or an external force, and it skips the three further world-frame passes that
 assemble the dense $\boldsymbol{M}^{-1}$.
 
-\subsection{Reverse-mode VJP of $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}
+\subsection{Reverse-mode VJP of \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}{M(q) x}}
 
 Let $\boldsymbol{y}=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ and let $\bar{\boldsymbol{y}}$ be a cotangent on $\boldsymbol{y}$. By equation~\eqref{eq:crba-equations-of-motion} at
 $\boldsymbol{v}=0$, where only gravity remains in $\boldsymbol{h}$ and it does not depend on $\boldsymbol{a}$,
@@ -67,7 +67,7 @@ The second equation uses only the first evaluation because the second term of
 equation~\eqref{eq:mass-matvec-rnea} does not depend on $\boldsymbol{x}$; since $\partial \boldsymbol{y}/\partial \boldsymbol{x}=\boldsymbol{M}(\boldsymbol{q})$ is symmetric,
 it equals $\boldsymbol{M}(\boldsymbol{q})\bar{\boldsymbol{y}}$. The cost is two $O(N_b)$ passes.
 
-\subsection{Reverse-mode VJP of $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
+\subsection{Reverse-mode VJP of \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}{M(q)\string^-1 x}}
 
 Let $\boldsymbol{z}(\boldsymbol{q},\boldsymbol{x})=\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$ and let $\bar{\boldsymbol{z}}$ be a cotangent on $\boldsymbol{z}$.
 Instead of differentiating the matrix inverse directly, differentiate the linear system
@@ -95,7 +95,7 @@ In the second term, $\bar{\boldsymbol{w}}\transpose((\delta\boldsymbol{M})\,\bol
 where $\bar{\boldsymbol{q}}^{\,M}$ is the first equation of~\eqref{eq:mass-matvec-vjp}. The cost is two solves and one VJP of
 $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$, all $O(N_b)$; the third-order tensor $\partial_q\boldsymbol{M}$ is never formed.
 
-\subsection{Forward-mode JVP of $\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$ and $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}
+\subsection{Forward-mode JVP of \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$}{M(q) x} and \texorpdfstring{$\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$}{M(q)\string^-1 x}}
 
 The fact that $\boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$ is itself an acceleration-direction JVP of RNEA
 must be distinguished from differentiating the function $(\boldsymbol{q},\boldsymbol{x})\mapsto \boldsymbol{M}(\boldsymbol{q})\boldsymbol{x}$.

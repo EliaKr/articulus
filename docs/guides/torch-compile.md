@@ -2,7 +2,7 @@
 
 Every `articulus.torch` operation traces into `torch.compile(..., fullgraph=True)` with no graph break, on
 the CPU and on CUDA, and the compiled function gives the eager values and gradients.
-[Lesson 13](../tutorials/13-compile.md) is a gentler start.
+[Tutorial 13](../tutorials/13-compile.md) is a gentler start.
 
 ```python
 @torch.compile(fullgraph=True)
