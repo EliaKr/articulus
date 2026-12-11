@@ -117,17 +117,19 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
 - **Workspaces and device models:** build new ones for the new model. In Python the default workspace
   comes with the model; if you add bodies or frames to a model still being built, its default workspace is
   reset and any existing user-created `Workspace` or `BatchWorkspace` raises `ValueError` on use.
-- **Not changeable:** the topology, the joint types, the joint placements and the frames. Build a new
+- **Not changeable:** the topology, the joint types, and the frames. Build a new
   model for those ([tutorial 1](tutorials/01-models.md#build-a-model-in-code)).
-- **Different values per robot of a batch:** upload them to the batch instead
-  ([per-robot parameters](guides/parameters.md)).
+- **Different values per robot of a batch:** upload them to the batch instead — including inertias,
+  body placements, gravity, armature, damping, and friction ([per-robot parameters](guides/parameters.md)).
 
 ## How do I load a floating-base robot, and what is in `q`?
 
-Pass `free_floating_base=True` (Python) or set `UrdfOptions::free_floating_base` (C++) when the URDF has
-no floating joint of its own. The base's coordinates come first: `q[0:4]` is a unit quaternion
-`(w, x, y, z)` and `q[4:7]` the position; `v[0:3]` and `v[3:6]` are the base's angular and linear
-velocity, in the base frame. So `nq = nv + 1`. See [tutorial 2](tutorials/02-configurations.md).
+Pass `free_floating_base=True` (Python) or set `UrdfOptions::free_floating_base` /
+`MjcfOptions::free_floating_base` (C++) when the URDF or MJCF has no floating joint of its own (MJCF
+mobile robots usually declare `<freejoint/>` already, which is preserved automatically). The base's
+coordinates come first: `q[0:4]` is a unit quaternion `(w, x, y, z)` and `q[4:7]` the position;
+`v[0:3]` and `v[3:6]` are the base's angular and linear velocity, in the base frame. So `nq = nv + 1`.
+See [tutorial 2](tutorials/02-configurations.md).
 
 ## Why do I get a wrong result when I add `v * dt` to `q`?
 
@@ -156,12 +158,12 @@ given contact forces; `constrained_aba` solves for the accelerations and the for
 [Contacts](guides/contacts.md) and [Constrained dynamics](guides/constrained-dynamics.md). There is no
 collision detection: you choose which contacts are active.
 
-## My URDF has mimic joints. What happens?
+## My URDF or MJCF has mimic joints. What happens?
 
-By default the loader rejects them, so that nothing is silently wrong. `constrain_mimic_joints` enforces
-them (the mimic joint owns no coordinate; every algorithm, ABA and the derivatives included, folds it
-into its source), and `allow_mimic_joints` loads them as independent joints. See
-[Mimic joints](concepts/mimic.md).
+By default the loader rejects URDF `<mimic>` and linear MJCF `<equality><joint>` constraints, so that
+nothing is silently wrong. `constrain_mimic_joints` enforces them (the mimic joint owns no coordinate;
+every algorithm, ABA and the derivatives included, folds it into its source), and `allow_mimic_joints`
+loads them as independent joints. See [Mimic joints](concepts/mimic.md).
 
 ## How do I keep data on the GPU between steps?
 
@@ -182,12 +184,13 @@ Both, on every backend. The model decides which one runs (`model.to_float32()` i
 
 See [Single and double precision](concepts/precision.md).
 
-## How do I check that my URDF loaded correctly?
+## How do I check that my URDF or MJCF loaded correctly?
 
-Look at it: `python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
-[tutorial 10](tutorials/10-viewer.md)) opens the robot in the browser, and `--collision` shows collision
-geometry. Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`) to check the bodies,
-coordinates and frames.
+Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`, `model.frame_names`,
+`arti.total_mass(model)`) and verify `aba(model, q, v, rnea(model, q, v, a)) == a` to check the bodies,
+coordinates, frames, and inertias. For URDF models, you can also inspect the geometry visually with
+`python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
+[tutorial 10](tutorials/10-viewer.md)), with `--collision` showing collision geometry.
 
 ## ABA returns NaN or throws. Why?
 
@@ -217,12 +220,13 @@ first threaded call.
   `random_configuration` use them. No algorithm enforces position, velocity or effort limits.
 - **No general closed kinematic loops.** Only trees (from URDF, MJCF, or built in code), plus affine mimic joints; general nonlinear loops can be enforced as bilateral equality constraints.
 - **No user-defined joint types.**
-- **Per-robot parameters stop at the physics.** They cover inertias, gravity, armature, damping and
-  friction, but not link placements, joint axes or topology.
+- **Per-robot parameters keep the tree topology fixed.** They cover inertias, link placements (6D poses or
+  3D offsets), gravity, armature, damping and friction (all differentiable), but not joint axes or tree
+  topology.
 - **No second-order derivatives.**
 - **AVX2 is the only SIMD instruction set.** There are no NEON or AVX-512 backends.
 
-MJCF loading, closed loops, second-order derivatives and the NEON/AVX-512 backends are planned.
+Unilateral frictional contact, general closed loops, second-order derivatives and the NEON/AVX-512 backends are planned.
 
 ## How does it compare with Pinocchio, GRiD, frax and Bard?
 
