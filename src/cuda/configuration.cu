@@ -24,7 +24,8 @@ namespace articulus::cuda
         {
             static int& threads(Batch<T>& batch, int operation)
             {
-                return batch.automatic_configuration_derivative_threads_[operation];
+                return articulus::cuda::detail::BatchAccess::
+                    automatic_configuration_derivative_threads_(batch)[operation];
             }
         };
 
@@ -33,17 +34,18 @@ namespace articulus::cuda
     namespace
     {
 
-        // Only this file's entry points take caller-owned device pointers (q, v, q_next, ...) as
-        // separate arguments alongside Batch; every other CUDA entry point (aba.cu, rnea.cu,
-        // crba.cu, kinematics.cu, jacobian.cu, center_of_mass.cu, jacobian_time_derivative.cu,
-        // derivatives.cu) only ever reads/writes Batch's own internally-allocated storage, which
-        // is valid by construction, so there is no caller pointer there to check. That's why the
+        // Only this file's entry points take caller-owned device pointers (q, v,
+        // q_next, ...) as separate arguments alongside Batch; every other CUDA entry
+        // point (aba.cu, rnea.cu, crba.cu, kinematics.cu, jacobian.cu,
+        // center_of_mass.cu, jacobian_time_derivative.cu, derivatives.cu) only ever
+        // reads/writes Batch's own internally-allocated storage, which is valid by
+        // construction, so there is no caller pointer there to check. That's why the
         // null-checks below are local to this file rather than a gap in the others.
         //
-        // Gated by ARTICULUS_ENABLE_RUNTIME_VALIDATION like the rest of the library: off (the
-        // default for a release build) this compiles away to nothing, trusting the caller for
-        // speed; on, it turns a null/undersized device pointer into a clear exception instead of
-        // an out-of-bounds device read/write.
+        // Gated by ARTICULUS_ENABLE_RUNTIME_VALIDATION like the rest of the library:
+        // off (the default for a release build) this compiles away to nothing, trusting
+        // the caller for speed; on, it turns a null/undersized device pointer into a
+        // clear exception instead of an out-of-bounds device read/write.
         template <class T>
         void require_device_buffer(const T* pointer, std::size_t count, const char* name)
         {
@@ -58,8 +60,8 @@ namespace articulus::cuda
 #endif
         }
 
-        // Coordinates coordinate .. coordinate + n - 1 of robot `environment`'s row of a
-        // robot-major configuration array with `nq` values per robot.
+        // Coordinates coordinate .. coordinate + n - 1 of robot `environment`'s row of
+        // a robot-major configuration array with `nq` values per robot.
         template <class T>
         __device__ void load_configuration(
             const T* source, int coordinate, int nq, int environment, T* destination, int n)
@@ -356,8 +358,8 @@ namespace articulus::cuda
             interpolate_derivatives_kernel_index,
         };
 
-        // Robot `robot`'s row of a robot-major array with `dimension` values per robot (null stays
-        // null), which the per-robot maps read contiguously.
+        // Robot `robot`'s row of a robot-major array with `dimension` values per robot
+        // (null stays null), which the per-robot maps read contiguously.
         template <class P> __device__ P* robot_entry(P* array, int robot, int dimension)
         {
             return array == nullptr ? nullptr : array + static_cast<std::size_t>(robot) * dimension;
@@ -541,7 +543,8 @@ namespace articulus::cuda
                 robot_entry(dq_dalpha, robot, model.nv));
         }
 
-        // Launches a configuration derivative kernel on the batch, with its cached block size.
+        // Launches a configuration derivative kernel on the batch, with its cached
+        // block size.
         template <class T, class Kernel, class... Args>
         void launch_configuration_derivative(Batch<T>& batch, Kernel kernel, int operation,
             cudaStream_t stream, const char* error_message, Args&&... args)
@@ -573,8 +576,8 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, integrate_kernel<T>,
-            batch.automatic_configuration_integrate_threads_, stream, "integrate kernel launch",
-            view, batch.batch_size(), q, v, dt, q_next);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_integrate_threads_(batch),
+            stream, "integrate kernel launch", view, batch.batch_size(), q, v, dt, q_next);
     }
 
     template <class T>
@@ -596,8 +599,10 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, interpolate_kernel<T>,
-            batch.automatic_configuration_interpolate_threads_, stream, "interpolate kernel launch",
-            view, batch.batch_size(), q_from, q_to, alpha, q_interpolated);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_interpolate_threads_(
+                batch),
+            stream, "interpolate kernel launch", view, batch.batch_size(), q_from, q_to, alpha,
+            q_interpolated);
     }
 
     template <class T>
@@ -618,8 +623,9 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, difference_kernel<T>,
-            batch.automatic_configuration_difference_threads_, stream, "difference kernel launch",
-            view, batch.batch_size(), q_from, q_to, v);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_difference_threads_(
+                batch),
+            stream, "difference kernel launch", view, batch.batch_size(), q_from, q_to, v);
     }
 
     template <class T>
@@ -640,8 +646,8 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, distance_kernel<T>,
-            batch.automatic_configuration_distance_threads_, stream, "distance kernel launch", view,
-            batch.batch_size(), q_from, q_to, output);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_distance_threads_(batch),
+            stream, "distance kernel launch", view, batch.batch_size(), q_from, q_to, output);
     }
 
     template <class T>
@@ -656,7 +662,8 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        detail::launch_kernel(batch, zero_kernel<T>, batch.automatic_configuration_zero_threads_,
+        detail::launch_kernel(batch, zero_kernel<T>,
+            articulus::cuda::detail::BatchAccess::automatic_configuration_zero_threads_(batch),
             stream, "zero configuration kernel launch", view, batch.batch_size(), q);
     }
 
@@ -673,8 +680,8 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, neutral_kernel<T>,
-            batch.automatic_configuration_neutral_threads_, stream,
-            "neutral configuration kernel launch", view, batch.batch_size(), q);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_neutral_threads_(batch),
+            stream, "neutral configuration kernel launch", view, batch.batch_size(), q);
     }
 
     template <class T>
@@ -692,9 +699,9 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, random_configuration_kernel<T>,
-            batch.automatic_configuration_random_threads_, stream,
-            "random configuration kernel launch", view, batch.batch_size(), seed, unbounded_range,
-            q);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_random_threads_(batch),
+            stream, "random configuration kernel launch", view, batch.batch_size(), seed,
+            unbounded_range, q);
     }
 
     template <class T>
@@ -714,8 +721,9 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, configuration_validity_kernel<T>,
-            batch.automatic_configuration_valid_threads_, stream,
-            "configuration validity kernel launch", view, batch.batch_size(), q, tolerance, output);
+            articulus::cuda::detail::BatchAccess::automatic_configuration_valid_threads_(batch),
+            stream, "configuration validity kernel launch", view, batch.batch_size(), q, tolerance,
+            output);
     }
 
     template <class T>

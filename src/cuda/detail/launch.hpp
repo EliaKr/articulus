@@ -2,6 +2,8 @@
 
 #include <articulus/batch/cuda/batch.hpp>
 
+#include "batch_access.hpp"
+
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -49,8 +51,9 @@ namespace articulus::cuda::detail
         return std::min(occupancy_block_size, std::min(grid_limited_block, batch_limited_block));
     }
 
-    // launch_kernel below for a kernel declared with __launch_bounds__(max_block_size): a larger
-    // launch_config() block size is clamped to it (0: no bound).
+    // launch_kernel below for a kernel declared with
+    // __launch_bounds__(max_block_size): a larger launch_config() block size is
+    // clamped to it (0: no bound).
     template <class T, class Kernel, class... Args>
     void launch_bounded_kernel(const Batch<T>& batch, int max_block_size, Kernel kernel,
         int& automatic_threads_cache, cudaStream_t stream, const char* error_message,
@@ -74,7 +77,8 @@ namespace articulus::cuda::detail
         check(cudaGetLastError(), error_message);
     }
 
-    // Compute capability (major * 10 + minor) of the current device, cached per Batch.
+    // Compute capability (major * 10 + minor) of the current device, cached per
+    // Batch.
     inline int cached_compute_capability(int& cache)
     {
         if (cache < 0) {
@@ -91,11 +95,13 @@ namespace articulus::cuda::detail
         return cache;
     }
 
-    // Block size (batch.launch_config(), falling back to automatic_threads_per_block and
-    // automatic_threads_cache when set to LaunchConfig::automatic), grid size (blocks_for), launch,
-    // and error check, in one call. automatic_threads_cache is a caller-owned cache (normally one
-    // of Batch<T>'s private automatic_*_threads_ fields, passed by the friend wrapper function
-    // that has access to it) so the occupancy query runs at most once per Batch instance.
+    // Block size (batch.launch_config(), falling back to
+    // automatic_threads_per_block and automatic_threads_cache when set to
+    // LaunchConfig::automatic), grid size (blocks_for), launch, and error check, in
+    // one call. automatic_threads_cache is a caller-owned cache (normally one of
+    // Batch<T>'s private automatic_*_threads_ fields, passed by the friend wrapper
+    // function that has access to it) so the occupancy query runs at most once per
+    // Batch instance.
     template <class T, class Kernel, class... Args>
     void launch_kernel(const Batch<T>& batch, Kernel kernel, int& automatic_threads_cache,
         cudaStream_t stream, const char* error_message, Args&&... args)
@@ -104,9 +110,10 @@ namespace articulus::cuda::detail
             std::forward<Args>(args)...);
     }
 
-    // Same launch/error-check combinator as above, for internal kernels launched with a fixed
-    // block size instead of a Batch's launch_config()/occupancy policy (e.g. the mimic-tree
-    // expand/project kernels, which have no Batch to read a policy or cache from).
+    // Same launch/error-check combinator as above, for internal kernels launched
+    // with a fixed block size instead of a Batch's launch_config()/occupancy policy
+    // (e.g. the mimic-tree expand/project kernels, which have no Batch to read a
+    // policy or cache from).
     template <class Kernel, class... Args>
     void launch_kernel(int batch_size, int block_size, Kernel kernel, cudaStream_t stream,
         const char* error_message, Args&&... args)

@@ -24,7 +24,8 @@ namespace articulus::cuda
         {
             static int& threads(Batch<T>& batch, int operation)
             {
-                return batch.automatic_step_threads_[operation];
+                return articulus::cuda::detail::BatchAccess::automatic_step_threads_(
+                    batch)[operation];
             }
         };
 
@@ -79,7 +80,8 @@ namespace articulus::cuda
             }
         }
 
-        // dv_next = dv + dt da, then dq_next = d integrate [dq, dv_next] at v_next = v + dt a.
+        // dv_next = dv + dt da, then dq_next = d integrate [dq, dv_next] at v_next = v
+        // + dt a.
         template <class T>
         __global__ void step_update_jvp_kernel(ModelView<T> model, int batch_size, const T* v,
             const T* a, T dt, const T* dq, const T* dv, const T* da, T* dq_next, T* dv_next)
@@ -117,8 +119,8 @@ namespace articulus::cuda
             }
         }
 
-        // The integration's cotangents: q_bar its q's, v_bar = v_next_bar + its v_next's and
-        // a_bar = dt v_bar, the cotangent passed to the dynamics.
+        // The integration's cotangents: q_bar its q's, v_bar = v_next_bar + its
+        // v_next's and a_bar = dt v_bar, the cotangent passed to the dynamics.
         template <class T>
         __global__ void step_update_vjp_kernel(ModelView<T> model, int batch_size, const T* v_next,
             T dt, const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, T* a_bar)
@@ -154,8 +156,8 @@ namespace articulus::cuda
                     a_bar[entry] = dt * total;
                 }
             }
-            // Mimic and fixed joints own no coordinates; every tangent entry belongs to a joint
-            // visited above.
+            // Mimic and fixed joints own no coordinates; every tangent entry belongs to a
+            // joint visited above.
         }
 
         // q_bar += the dynamics' q_bar, v_bar += its v_bar.
@@ -239,9 +241,9 @@ namespace articulus::cuda
                 static_cast<const T*>(batch.aba_jvp_da_device()), dq_next, dv_next);
         }
 
-        // Direct dual-index step update tangent kernel: `total_rows = batch * count` threads,
-        // reading primal v and a at `robot = row / count` without repeat_rows; `da` may alias
-        // `dv_next`.
+        // Direct dual-index step update tangent kernel: `total_rows = batch * count`
+        // threads, reading primal v and a at `robot = row / count` without repeat_rows;
+        // `da` may alias `dv_next`.
         template <class T>
         __global__ void step_update_jvp_group_kernel(ModelView<T> model, std::size_t total_rows,
             int count, const T* v, const T* a, T dt, const T* dq, const T* dv, const T* da,
@@ -282,8 +284,8 @@ namespace articulus::cuda
             }
         }
 
-        // update_jvp of a tangent group (count > 1), one row per tangent on its tangent batch,
-        // after constrained_aba_jvp left the rows' v and a there.
+        // update_jvp of a tangent group (count > 1), one row per tangent on its tangent
+        // batch, after constrained_aba_jvp left the rows' v and a there.
         template <class T>
         void update_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt,
             const TangentGroup<T>& tangents, const T* da, T* dq_next, T* dv_next,
@@ -299,7 +301,8 @@ namespace articulus::cuda
                 dq_next, dv_next);
         }
 
-        // The integration's VJP; leaves a_bar in vjp_a_bar_data() for the dynamics' VJP.
+        // The integration's VJP; leaves a_bar in vjp_a_bar_data() for the dynamics'
+        // VJP.
         template <class T>
         void update_vjp(const DeviceModel<T>& model, Batch<T>& batch, T dt, const T* v_next,
             const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, cudaStream_t stream)
@@ -320,7 +323,8 @@ namespace articulus::cuda
                 dynamics_v_bar, q_bar, v_bar);
         }
 
-        // The dynamics' tau_bar to the caller's (a no-op when the caller passes the batch's own).
+        // The dynamics' tau_bar to the caller's (a no-op when the caller passes the
+        // batch's own).
         template <class T>
         void copy_tau_bar(Batch<T>& batch, T* tau_bar, cudaStream_t stream, const char* label)
         {

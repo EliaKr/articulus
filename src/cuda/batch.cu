@@ -44,8 +44,9 @@ namespace articulus::cuda
                 }
             }
 
-            // One thread per robot: its compact inertias and, as Model::joint_inertia_tolerances
-            // (the same sums in the same order), the floor of every body's subtree.
+            // One thread per robot: its compact inertias and, as
+            // Model::joint_inertia_tolerances (the same sums in the same order), the floor
+            // of every body's subtree.
             template <class T>
             __global__ void inertia_rows_kernel(T* inertias, T* tolerances, const T* mass,
                 const T* com, const T* inertia_com, const int* robots, int count, int batch_size,
@@ -157,6 +158,2552 @@ namespace articulus::cuda
         template void scatter_robot_words<double>(double*, const double*, const int*, int, int);
 
     } // namespace detail
+
+    template <class T>
+    DeviceModel<T>::DeviceModel(const Model<T>& model) :
+        host_model_(model),
+        njoints_(model.num_bodies()),
+        nframes_(model.num_frames()),
+        host_frames_(model.frames())
+    {
+        const ModelView<T> host = model.view();
+        d_parent_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_joint_models_ = detail::allocate_buffer<JointModelView<T>>(njoints_);
+        d_Xtree_ = detail::allocate_buffer<SpatialTransform<T>>(njoints_);
+        d_inertia_ = detail::allocate_buffer<SpatialInertia<T>>(njoints_);
+        d_compact_inertia_ = detail::allocate_buffer<CompactInertia<T>>(njoints_);
+        d_q_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_v_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_joint_nq_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_joint_nv_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_joint_subspaces_
+            = detail::allocate_buffer<SpatialMotion<T>>(static_cast<std::size_t>(njoints_) * 6);
+        d_inertia_matrix_ = detail::allocate_buffer<SpatialMatrix6<T>>(njoints_);
+        d_joint_inertia_tolerance_ = detail::allocate_buffer<T>(njoints_);
+        d_parent_v_index_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_parent_dimension_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_coordinate_parent_ = detail::allocate_buffer<std::int32_t>(host.nv);
+        d_joint_subspace_kind_
+            = detail::allocate_buffer<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
+        d_joint_info_ = detail::allocate_buffer<JointInfoView<T>>(njoints_);
+        const articulus::detail::SubtreeColumns subtree
+            = articulus::detail::build_subtree_columns(model);
+        subtree_total_ = subtree.offset.back();
+        const std::size_t ancestor_total
+            = static_cast<std::size_t>(host.ancestor_column_offset[njoints_]);
+        d_ancestor_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
+        d_ancestor_columns_ = detail::allocate_buffer<std::int32_t>(ancestor_total);
+        d_subtree_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
+        d_subtree_columns_ = detail::allocate_buffer<std::int32_t>(subtree.columns.size());
+        d_subtree_child_offset_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        d_minv_carry_slot_ = detail::allocate_buffer<std::int32_t>(njoints_);
+        minv_carry_slots_ = subtree.carry_slots;
+        detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
+            static_cast<std::size_t>(njoints_) + 1);
+        detail::copy_to_device(d_ancestor_columns_, host.ancestor_columns, ancestor_total);
+        detail::copy_to_device(d_subtree_column_offset_, subtree.offset.data(),
+            static_cast<std::size_t>(njoints_) + 1);
+        detail::copy_to_device(d_subtree_columns_, subtree.columns.data(), subtree.columns.size());
+        detail::copy_to_device(d_subtree_child_offset_, subtree.child_offset.data(),
+            static_cast<std::size_t>(njoints_));
+        detail::copy_to_device(
+            d_minv_carry_slot_, subtree.carry_slot.data(), static_cast<std::size_t>(njoints_));
+        d_lower_q_limits_ = detail::allocate_buffer<T>(host.nq);
+        d_upper_q_limits_ = detail::allocate_buffer<T>(host.nq);
+        d_velocity_limits_ = detail::allocate_buffer<T>(host.nv);
+        d_effort_limits_ = detail::allocate_buffer<T>(host.nv);
+        d_frames_ = detail::allocate_buffer<FrameModelView<T>>(nframes_);
+        detail::copy_to_device(d_parent_, host.parent, njoints_);
+        detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
+        detail::copy_to_device(d_Xtree_, host.Xtree, njoints_);
+        detail::copy_to_device(d_inertia_, host.inertia, njoints_);
+        const std::vector<CompactInertia<T>> compact_inertia
+            = detail::compact_inertias(host.inertia, static_cast<std::size_t>(njoints_));
+        detail::copy_to_device(d_compact_inertia_, compact_inertia.data(), compact_inertia.size());
+        detail::copy_to_device(d_q_index_, host.q_index, njoints_);
+        detail::copy_to_device(d_v_index_, host.v_index, njoints_);
+        detail::copy_to_device(d_joint_nq_, host.joint_nq, njoints_);
+        detail::copy_to_device(d_joint_nv_, host.joint_nv, njoints_);
+        detail::copy_to_device(
+            d_joint_subspaces_, host.joint_subspaces, static_cast<std::size_t>(njoints_) * 6);
+        detail::copy_to_device(d_inertia_matrix_, host.inertia_matrix, njoints_);
+        detail::copy_to_device(d_joint_inertia_tolerance_, host.joint_inertia_tolerance, njoints_);
+        detail::copy_to_device(d_parent_v_index_, host.parent_v_index, njoints_);
+        detail::copy_to_device(d_parent_dimension_, host.parent_dimension, njoints_);
+        detail::copy_to_device(d_coordinate_parent_, host.coordinate_parent, host.nv);
+        detail::copy_to_device(d_joint_subspace_kind_, host.joint_subspace_kind,
+            static_cast<std::size_t>(njoints_) * 6);
+        detail::copy_to_device(d_joint_info_, host.joint_info, njoints_);
+        detail::copy_to_device(d_lower_q_limits_, host.lower_q_limits, host.nq);
+        detail::copy_to_device(d_upper_q_limits_, host.upper_q_limits, host.nq);
+        detail::copy_to_device(d_velocity_limits_, host.velocity_limits, host.nv);
+        detail::copy_to_device(d_effort_limits_, host.effort_limits, host.nv);
+        detail::copy_to_device(d_frames_, host.frames, nframes_);
+        view_ = { host.njoints, host.nq, host.nv, d_parent_, d_joint_models_, d_Xtree_, d_inertia_,
+            d_q_index_, d_v_index_, d_joint_info_, d_lower_q_limits_, d_upper_q_limits_,
+            d_velocity_limits_, d_effort_limits_, host.nframes, d_frames_, host.gravity,
+            d_joint_nq_, d_joint_nv_, d_joint_subspaces_, d_inertia_matrix_,
+            d_joint_inertia_tolerance_, d_parent_v_index_, d_parent_dimension_,
+            d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
+            d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
+        view_.compact_inertia = d_compact_inertia_;
+        view_.coordinate_parent = d_coordinate_parent_;
+        view_.minv_carry_slot = d_minv_carry_slot_;
+        view_.minv_carry_slots = minv_carry_slots_;
+        {
+            std::vector<std::int32_t> d_factor_offset(static_cast<std::size_t>(njoints_), -1);
+            int d_factor_size = 0;
+            for (int body = 0; body < njoints_; ++body) {
+                const int dim = host.joint_nv[body];
+                if (dim > 1) {
+                    d_factor_offset[static_cast<std::size_t>(body)] = d_factor_size;
+                    d_factor_size += dim * 6;
+                }
+            }
+            view_.multi_dof_d_factor_size = d_factor_size;
+            if (d_factor_size > 0) {
+                view_.multi_dof_d_factor_offset = upload_extra(d_factor_offset);
+            }
+        }
+        if (!model.armature().empty()) {
+            view_.armature = upload_extra(model.armature());
+        }
+        if (!model.damping().empty()) {
+            view_.damping = upload_extra(model.damping());
+        }
+        if (!model.friction().empty()) {
+            view_.friction = upload_extra(model.friction());
+            view_.friction_velocity = upload_extra(model.friction_velocity());
+        }
+        if (model.num_mimic_joints() > 0) {
+            upload_mimic(model, host, subtree);
+        }
+    }
+
+    template <class T>
+    template <class Element>
+    Element* DeviceModel<T>::upload_extra(const std::vector<Element>& host)
+    {
+        detail::DeviceBuffer<Element> buffer = detail::allocate_buffer<Element>(host.size());
+        if (!host.empty()) {
+            detail::copy_to_device(buffer.get(), host.data(), host.size());
+        }
+        Element* device = buffer.get();
+        extra_allocations_.emplace_back(); // may throw: before the buffer is handed over
+        extra_allocations_.back() = detail::DeviceBuffer<void>(buffer.release());
+        return device;
+    }
+
+    template <class T>
+    void DeviceModel<T>::upload_mimic(const Model<T>& model, const ModelView<T>& host,
+        const articulus::detail::SubtreeColumns& subtree)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(njoints_);
+        const auto vector_of = [](const auto* data, std::size_t count) {
+            return std::vector<std::remove_cv_t<std::remove_pointer_t<decltype(data)>>>(
+                data, data + count);
+        };
+        view_.nmimic = host.nmimic;
+        view_.ncluster = host.ncluster;
+        view_.max_alive = host.max_alive;
+        const std::size_t slots = static_cast<std::size_t>(host.alive_offset[njoints_]);
+        view_.mimic_source = upload_extra(vector_of(host.mimic_source, bodies));
+        view_.mimic_multiplier = upload_extra(vector_of(host.mimic_multiplier, bodies));
+        view_.mimic_offset = upload_extra(vector_of(host.mimic_offset, bodies));
+        view_.mimic_bodies
+            = upload_extra(vector_of(host.mimic_bodies, static_cast<std::size_t>(host.nmimic)));
+        view_.cluster_leader
+            = upload_extra(vector_of(host.cluster_leader, static_cast<std::size_t>(host.ncluster)));
+        view_.cluster_lca
+            = upload_extra(vector_of(host.cluster_lca, static_cast<std::size_t>(host.ncluster)));
+        view_.body_cluster = upload_extra(vector_of(host.body_cluster, bodies));
+        view_.body_cluster_coeff = upload_extra(vector_of(host.body_cluster_coeff, bodies));
+        view_.alive_offset = upload_extra(vector_of(host.alive_offset, bodies + 1));
+        view_.alive_vars = upload_extra(vector_of(host.alive_vars, slots));
+        view_.alive_parent_slot = upload_extra(vector_of(host.alive_parent_slot, slots));
+
+        // Per-robot scratch layout, as in the SIMD workspace's MimicStorage.
+        std::vector<std::int32_t> sq_offset(bodies + 1, 0), e_offset(bodies + 1, 0),
+            start(bodies, 0), first_coordinate(bodies + 1, 0);
+        for (std::size_t body = 0; body < bodies; ++body) {
+            const int k = host.alive_offset[body + 1] - host.alive_offset[body];
+            const int columns = subtree.offset[body + 1] - subtree.offset[body];
+            sq_offset[body + 1] = sq_offset[body] + k * k;
+            e_offset[body + 1] = e_offset[body] + k * columns;
+            first_coordinate[body + 1] = first_coordinate[body] + host.joint_nv[body];
+        }
+        for (std::size_t body = 0; body < bodies; ++body) {
+            int first = first_coordinate[body];
+            for (int t = host.alive_offset[body]; t < host.alive_offset[body + 1]; ++t) {
+                first = std::min(first,
+                    first_coordinate[static_cast<std::size_t>(
+                        host.cluster_lca[host.alive_vars[t]])]);
+            }
+            start[body] = first;
+        }
+        layout_.k = static_cast<int>(slots);
+        layout_.k2 = sq_offset[bodies];
+        const int ma = host.max_alive;
+        layout_.tmp = 8 * ma * ma + 32 * ma + 64;
+        layout_.e = e_offset[bodies];
+        layout_.y = host.ncluster * host.nv;
+        layout_.sq_offset = upload_extra(sq_offset);
+        layout_.e_offset = upload_extra(e_offset);
+        layout_.start = upload_extra(start);
+
+        std::vector<std::int32_t> map;
+        std::vector<T> weight;
+        model.tree_coordinate_map(map, weight);
+        layout_.tree_map = upload_extra(map);
+        layout_.tree_weight = upload_extra(weight);
+        view_.tree_nq = host.tree_nq;
+        view_.tree_nv = host.tree_nv;
+        view_.tree_q_index = upload_extra(vector_of(host.tree_q_index, bodies));
+        view_.tree_v_index = upload_extra(vector_of(host.tree_v_index, bodies));
+        tree_nv_ = host.tree_nv;
+        tree_ = std::make_unique<DeviceModel>(model.independent_copy());
+    }
+
+    template <class T> void Batch<T>::invalidate_jacobians()
+    {
+        jacobians_valid_ = false;
+        jacobian_rates_valid_ = false;
+        jacobian_valid_ = false;
+        invalidate_center_of_mass_results(0);
+    }
+
+    template <class T> void Batch<T>::validate_model(const DeviceModel<T>& model) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (model_owner_ != &model) {
+            throw std::invalid_argument("CUDA batch belongs to a different device model");
+        }
+#else
+        (void)model;
+#endif
+    }
+
+    template <class T> void Batch<T>::set_launch_config(LaunchConfig launch_config)
+    {
+        launch_config_ = detail::validate_launch_config(launch_config);
+        block_scratch_aba_robots_[0] = -1;
+        block_scratch_aba_robots_[1] = -1;
+        block_scratch_aba_jvp_robots_ = -1;
+        block_scratch_aba_vjp_robots_ = -1;
+        for (auto& robots : block_scratch_aba_factor_robots_) {
+            robots[0] = -1;
+            robots[1] = -1;
+        }
+        automatic_forward_kinematics_threads_ = 0;
+        automatic_update_frames_threads_ = 0;
+        automatic_jacobian_threads_ = 0;
+        automatic_target_jacobian_threads_ = 0;
+        automatic_joint_jacobian_rates_threads_ = 0;
+        automatic_frame_velocity_threads_ = 0;
+        automatic_frame_acceleration_threads_ = 0;
+        automatic_body_jacobian_jvp_threads_ = 0;
+        automatic_body_jacobian_vjp_threads_ = 0;
+        automatic_center_of_mass_threads_ = 0;
+        automatic_center_of_mass_jacobian_threads_ = 0;
+        automatic_center_of_mass_vjp_threads_ = 0;
+        automatic_center_of_mass_jacobian_jvp_threads_ = 0;
+        automatic_center_of_mass_jacobian_vjp_threads_ = 0;
+        automatic_nonlinear_effects_threads_ = 0;
+        automatic_nonlinear_effects_jvp_threads_ = 0;
+        automatic_nonlinear_effects_vjp_threads_ = 0;
+        std::fill(std::begin(automatic_contact_threads_), std::end(automatic_contact_threads_), 0);
+        std::fill(
+            std::begin(automatic_constraint_threads_), std::end(automatic_constraint_threads_), 0);
+        std::fill(std::begin(automatic_dynamics_product_extra_threads_),
+            std::end(automatic_dynamics_product_extra_threads_), 0);
+        automatic_coriolis_matvec_threads_ = 0;
+        automatic_coriolis_transpose_matvec_threads_ = 0;
+        automatic_coriolis_matvec_jvp_threads_ = 0;
+        automatic_coriolis_transpose_matvec_jvp_threads_ = 0;
+        automatic_coriolis_matvec_vjp_threads_ = 0;
+        automatic_centroidal_momentum_threads_ = 0;
+        automatic_centroidal_momentum_jvp_threads_ = 0;
+        automatic_centroidal_momentum_vjp_threads_ = 0;
+        automatic_centroidal_momentum_keep_center_threads_ = 0;
+        automatic_centroidal_momentum_vjp_from_center_threads_ = 0;
+        automatic_centroidal_map_transpose_matvec_threads_ = 0;
+        automatic_centroidal_map_transpose_matvec_jvp_threads_ = 0;
+        automatic_centroidal_momentum_time_variation_threads_ = 0;
+        automatic_centroidal_momentum_time_variation_jvp_threads_ = 0;
+        automatic_centroidal_momentum_time_variation_vjp_threads_ = 0;
+        automatic_centroidal_map_rate_transpose_matvec_threads_ = 0;
+        automatic_centroidal_map_rate_matvec_jvp_threads_ = 0;
+        automatic_centroidal_map_rate_matvec_vjp_threads_ = 0;
+        automatic_centroidal_map_rate_transpose_matvec_jvp_threads_ = 0;
+        automatic_coriolis_matrix_threads_ = 0;
+        automatic_centroidal_map_threads_ = 0;
+        automatic_centroidal_dynamics_derivatives_threads_ = 0;
+        automatic_dense_jvp_threads_ = 0;
+        automatic_dense_vjp_threads_ = 0;
+        automatic_generalized_gravity_threads_ = 0;
+        automatic_generalized_gravity_jvp_threads_ = 0;
+        automatic_generalized_gravity_vjp_threads_ = 0;
+        automatic_potential_energy_threads_ = 0;
+        automatic_kinetic_energy_threads_ = 0;
+        automatic_jacobian_time_derivative_threads_ = 0;
+        automatic_velocity_derivatives_threads_ = 0;
+        automatic_rnea_threads_ = 0;
+        automatic_forward_velocities_threads_ = 0;
+        automatic_update_frame_velocities_threads_ = 0;
+        automatic_forward_accelerations_threads_ = 0;
+        automatic_update_frame_accelerations_threads_ = 0;
+        automatic_aba_threads_ = 0;
+        automatic_aba_shared_threads_ = 0;
+        automatic_crba_threads_ = 0;
+        automatic_crba_staged_threads_ = 0;
+        automatic_rnea_derivatives_threads_ = 0;
+        automatic_rnea_derivatives_mass_threads_ = 0;
+        automatic_rnea_derivatives_at_rest_threads_ = 0;
+        automatic_inverse_mass_matrix_threads_ = 0;
+        automatic_aba_derivatives_threads_ = 0;
+        automatic_rnea_jvp_threads_ = 0;
+        automatic_mass_matvec_threads_ = 0;
+        automatic_aba_jvp_threads_ = 0;
+        automatic_inverse_mass_matvec_threads_ = 0;
+        automatic_rnea_vjp_threads_ = 0;
+        automatic_frame_kinematics_threads_ = 0;
+        automatic_body_states_threads_ = 0;
+        automatic_frame_kinematics_jvp_threads_ = 0;
+        automatic_frame_kinematics_vjp_threads_ = 0;
+        automatic_frame_jacobian_jvp_threads_ = 0;
+        automatic_frame_jacobian_vjp_threads_ = 0;
+        automatic_aba_vjp_threads_ = 0;
+        automatic_mass_matvec_vjp_threads_ = 0;
+        automatic_inverse_mass_matvec_vjp_threads_ = 0;
+        automatic_configuration_integrate_threads_ = 0;
+        for (auto& row : automatic_aba_factor_threads_) {
+            for (int& threads : row) {
+                threads = 0;
+            }
+        }
+        for (int& threads : automatic_rnea_state_threads_) {
+            threads = 0;
+        }
+        for (int& threads : automatic_inverse_mass_factor_threads_) {
+            threads = 0;
+        }
+        for (int& threads : automatic_step_threads_) {
+            threads = 0;
+        }
+        for (int& threads : automatic_configuration_derivative_threads_) {
+            threads = 0;
+        }
+        automatic_configuration_interpolate_threads_ = 0;
+        automatic_configuration_difference_threads_ = 0;
+        automatic_configuration_distance_threads_ = 0;
+        automatic_configuration_zero_threads_ = 0;
+        automatic_configuration_neutral_threads_ = 0;
+        automatic_configuration_random_threads_ = 0;
+        automatic_configuration_valid_threads_ = 0;
+    }
+
+    template <class T> Batch<T>& Batch<T>::mimic_tree_batch()
+    {
+        if (tree_batch_ == nullptr) {
+            tree_batch_
+                = std::make_unique<Batch>(*model_owner_->tree_model(), batch_size_, launch_config_);
+            share_parameters_with_tree_batch();
+        }
+        return *tree_batch_;
+    }
+
+    template <class T> T* Batch<T>::tangent_state_scratch(std::size_t entries)
+    {
+        if (entries > tangent_state_capacity_) {
+            tangent_state_scratch_.reset();
+            tangent_state_capacity_ = 0;
+            tangent_state_scratch_ = detail::allocate_buffer<T>(entries);
+            tangent_state_capacity_ = entries;
+        }
+        return tangent_state_scratch_;
+    }
+
+    template <class T> T* Batch<T>::tangent_factor_scratch(std::size_t entries)
+    {
+        if (entries > tangent_factor_capacity_) {
+            tangent_factor_scratch_.reset();
+            tangent_factor_capacity_ = 0;
+            tangent_factor_scratch_ = detail::allocate_buffer<T>(entries);
+            tangent_factor_capacity_ = entries;
+        }
+        return tangent_factor_scratch_;
+    }
+
+    template <class T> T* Batch<T>::tangent_row_scratch(std::size_t entries)
+    {
+        if (entries > tangent_row_capacity_) {
+            tangent_row_scratch_.reset();
+            tangent_row_capacity_ = 0;
+            tangent_row_scratch_ = detail::allocate_buffer<T>(entries);
+            tangent_row_capacity_ = entries;
+        }
+        return tangent_row_scratch_;
+    }
+
+    template <class T> Batch<T>& Batch<T>::tangent_batch(int count)
+    {
+        if (count < 1) {
+            throw std::invalid_argument("CUDA tangent batch count must be >= 1");
+        }
+        if (tangent_batch_ == nullptr || tangent_batch_count_ != count) {
+            tangent_batch_
+                = std::make_unique<Batch>(*model_owner_, batch_size_ * count, launch_config_);
+            tangent_batch_count_ = count;
+        }
+        Batch& tangent = *tangent_batch_;
+        ModelView<T>& view = tangent.model_;
+        view.compact_inertia = model_.compact_inertia;
+        view.joint_inertia_tolerance = model_.joint_inertia_tolerance;
+        view.inertia_stride = model_.inertia_stride;
+        view.robot_gravity = model_.robot_gravity;
+        view.armature = model_.armature;
+        view.damping = model_.damping;
+        view.friction = model_.friction;
+        view.friction_velocity = model_.friction_velocity;
+        view.armature_stride = model_.armature_stride;
+        view.damping_stride = model_.damping_stride;
+        view.friction_stride = model_.friction_stride;
+        view.parameter_group = count;
+        if (contact_count_ == 0) {
+            tangent.clear_contacts();
+        } else if (tangent.contact_count_ != contact_count_
+            || tangent.contact_host_index_ != contact_host_index_
+            || tangent.contact_host_flags_ != contact_host_flags_
+            || std::memcmp(tangent.contact_host_placement_.data(), contact_host_placement_.data(),
+                   contact_host_placement_.size() * sizeof(SpatialTransform<T>))
+                != 0) {
+            tangent.attach_contact_arrays(contact_count_, contact_dimension_, contact_host_index_,
+                contact_host_flags_, contact_host_placement_);
+        }
+        tangent.invalidate_computed_state();
+        return tangent;
+    }
+
+    template <class T> void Batch<T>::copy_external_forces_to(Batch& other, cudaStream_t stream)
+    {
+        other.has_external_forces_ = has_external_forces_;
+        if (!has_external_forces_) {
+            return;
+        }
+        other.ensure_external_force_storage();
+        detail::check(cudaMemcpyAsync(other.external_forces_, external_forces_,
+                          static_cast<std::size_t>(6) * model_.njoints * batch_size_ * sizeof(T),
+                          cudaMemcpyDeviceToDevice, stream),
+            "cudaMemcpyAsync external forces D2D");
+    }
+
+    template <class T> BatchWorkspaceView<T> Batch<T>::workspace_view()
+    {
+        BatchWorkspaceView<T> view { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_,
+            f_, pose_, frame_pose_, joint_jacobian_, frame_v_, frame_a_, articulated_inertia_,
+            articulated_U_, articulated_bias_, articulated_D_factor_, articulated_D_inverse_scalar_,
+            articulated_u_, crba_composite_inertia_, world_transform_, world_subspace_,
+            subtree_force_, minv_fcrb_, minv_u_, minv_udinv_, world_v_, world_a_, inertia6_,
+            coriolis6_, coord_c0_, coord_dv_, coord_e_, mimic_force_, mimic_scalar_,
+            model_owner_->mimic_layout(), com_subtree_mass_, com_subtree_moment_,
+            com_subtree_moment_rate_, joint_jacobian_rate_, jvp_tangent_velocity_,
+            jvp_tangent_acceleration_, jvp_tangent_force_, vjp_velocity_cotangent_,
+            vjp_acceleration_cotangent_, vjp_force_cotangent_, tangent_inertia6_,
+            tangent_coriolis6_, contact_view(), contact_count_ > 0, contact_forces_,
+            has_contact_force_tangent_ ? contact_force_tangent_.get() : nullptr, contact_force_bar_,
+            contact_wrench_, contact_tangent_, contact_motion_ };
+        view.constraint_force = constraint_force_;
+        view.constraint_base_force = constraint_base_force_;
+        view.constraint_offset = constraint_offset_;
+        view.constraint_step = constraint_scalars_;
+        if (constraint_scalars_ != nullptr) {
+            const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch_size_;
+            view.constraint_base = constraint_scalars_ + coordinates;
+            view.constraint_vectors = view.constraint_base + coordinates;
+            view.constraint_values
+                = view.constraint_vectors + constraint_vector_count * coordinates;
+            view.constraint_residual = view.constraint_values
+                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+            view.constraint_cotangent_residual = view.constraint_residual + batch_size_;
+        }
+        view.constraint_iterations = constraint_iterations_;
+        view.constraint_dense = constraint_dense_;
+        view.constraint_dense_size = constraint_dense_size_;
+        view.contact_set_device = contact_view_device_;
+        return view;
+    }
+
+    template <class T> void Batch<T>::ensure_constraint_storage()
+    {
+        if (constraint_force_ != nullptr && constraint_count_ >= contact_count_
+            && constraint_dimension_ >= contact_dimension_) {
+            return;
+        }
+        release_constraint_storage();
+        constraint_count_ = contact_count_;
+        constraint_dimension_ = contact_dimension_;
+        const std::size_t batch = static_cast<std::size_t>(batch_size_);
+        const std::size_t contacts = static_cast<std::size_t>(constraint_count_) * batch;
+        constraint_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+        constraint_base_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+        constraint_offset_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(contacts);
+        const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch;
+        constraint_scalars_
+            = detail::allocate_zeroed_buffer<T>((2 + constraint_vector_count) * coordinates
+                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
+        // One more int: the flag of an unconverged cotangent solve.
+        constraint_iterations_ = detail::allocate_zeroed_buffer<int>(batch + 1);
+    }
+
+    template <class T> void Batch<T>::ensure_constraint_dense_storage(std::size_t size)
+    {
+        if (constraint_dense_ != nullptr && constraint_dense_size_ >= size) {
+            return;
+        }
+        constraint_dense_.reset();
+        constraint_dense_ = nullptr; // not dangling if the allocation below throws
+        constraint_dense_size_ = size;
+        constraint_dense_ = detail::allocate_zeroed_buffer<T>(size * batch_size_);
+    }
+
+    template <class T> T* Batch<T>::ensure_constraint_matrices_storage(std::size_t size)
+    {
+        if (constraint_matrices_ == nullptr || constraint_matrices_size_ < size) {
+            constraint_matrices_.reset();
+            constraint_matrices_ = nullptr; // not dangling if the allocation below throws
+            constraint_matrices_size_ = size;
+            constraint_matrices_ = detail::allocate_zeroed_buffer<T>(size);
+        }
+        return constraint_matrices_;
+    }
+
+    template <class T> T* Batch<T>::constraint_residual_device()
+    {
+        return constraint_scalars_ == nullptr ? nullptr
+                                              : constraint_scalars_
+                + (2 + constraint_vector_count) * static_cast<std::size_t>(model_.nv) * batch_size_
+                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+    }
+
+    template <class T>
+    void Batch<T>::download_constraint_status(
+        std::vector<int>& iterations, std::vector<T>& residuals)
+    {
+        if (constraint_iterations_ == nullptr) {
+            throw std::logic_error("CUDA download_constraint_status: no constrained call yet");
+        }
+        iterations.resize(static_cast<std::size_t>(batch_size_));
+        residuals.resize(static_cast<std::size_t>(batch_size_));
+        detail::check(cudaMemcpy(iterations.data(), constraint_iterations_,
+                          iterations.size() * sizeof(int), cudaMemcpyDeviceToHost),
+            "cudaMemcpy constraint iterations D2H");
+        detail::check(cudaMemcpy(residuals.data(), constraint_residual_device(),
+                          residuals.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy constraint residuals D2H");
+    }
+
+    template <class T> ContactSetView<T> Batch<T>::contact_view() const
+    {
+        if (contact_count_ == 0) {
+            return { };
+        }
+        return { contact_count_, contact_dimension_, contact_index_,
+            contact_index_ + contact_count_, contact_index_ + 2 * contact_count_, contact_flags_,
+            contact_flags_ + contact_count_, contact_placement_ };
+    }
+
+    template <class T> void Batch<T>::copy_contacts_to(Batch& other, cudaStream_t stream)
+    {
+        if (contact_count_ == 0) {
+            other.clear_contacts();
+            return;
+        }
+        const bool same = other.contact_count_ == contact_count_
+            && other.contact_host_index_ == contact_host_index_
+            && other.contact_host_flags_ == contact_host_flags_
+            && std::memcmp(other.contact_host_placement_.data(), contact_host_placement_.data(),
+                   contact_host_placement_.size() * sizeof(SpatialTransform<T>))
+                == 0;
+        if (!same) {
+            other.attach_contact_arrays(contact_count_, contact_dimension_, contact_host_index_,
+                contact_host_flags_, contact_host_placement_);
+        }
+        const std::size_t bytes
+            = static_cast<std::size_t>(contact_dimension_) * batch_size_ * sizeof(T);
+        detail::check(cudaMemcpyAsync(other.contact_forces_, contact_forces_, bytes,
+                          cudaMemcpyDeviceToDevice, stream),
+            "cudaMemcpyAsync contact forces D2D");
+        other.has_contact_force_tangent_ = has_contact_force_tangent_;
+        if (has_contact_force_tangent_) {
+            detail::check(cudaMemcpyAsync(other.contact_force_tangent_, contact_force_tangent_,
+                              bytes, cudaMemcpyDeviceToDevice, stream),
+                "cudaMemcpyAsync contact force tangents D2D");
+        }
+    }
+
+    template <class T> void Batch<T>::bind(BatchArray array, T* data)
+    {
+        if (data == nullptr) {
+            unbind(array);
+            return;
+        }
+        const std::size_t index = static_cast<std::size_t>(array);
+        const std::size_t size = array_size(array);
+        for (std::size_t other = 0; other < bound_.size(); ++other) {
+            if (other == index || !bound_[other] || size == 0) {
+                continue;
+            }
+            const BatchArray bound = static_cast<BatchArray>(other);
+            const T* begin = array_member(bound);
+            const std::less<const T*> pointer_less { };
+            if (pointer_less(data, begin + array_size(bound)) && pointer_less(begin, data + size)) {
+                throw std::invalid_argument(
+                    "CUDA batch: a bound array overlaps another bound array");
+            }
+        }
+        // The batch's own storage first: the lazy allocations test these pointers.
+        ensure_array_storage(array);
+        detail::DeviceBuffer<T>& member = array_member(array);
+        bool* present = presence_flag(array);
+        if (!bound_[index]) {
+            own_presence_[index] = present != nullptr && *present;
+            bound_[index] = true;
+        }
+        member.bind(data);
+        if (present != nullptr) {
+            *present = true;
+        }
+        invalidate_body_state();
+    }
+
+    template <class T> void Batch<T>::unbind(BatchArray array)
+    {
+        const std::size_t index = static_cast<std::size_t>(array);
+        if (!bound_[index]) {
+            return;
+        }
+        array_member(array).unbind();
+        bound_[index] = false;
+        if (bool* present = presence_flag(array)) {
+            *present = own_presence_[index];
+        }
+        invalidate_body_state();
+    }
+
+    template <class T> std::size_t Batch<T>::array_dims(BatchArray array) const
+    {
+        const std::size_t nv = static_cast<std::size_t>(model_.nv);
+        switch (array) {
+        case BatchArray::q:
+            return static_cast<std::size_t>(model_.nq);
+        case BatchArray::mass_matrix:
+        case BatchArray::inverse_mass_matrix:
+        case BatchArray::dtau_dq:
+        case BatchArray::dtau_dv:
+        case BatchArray::ddq_dq:
+        case BatchArray::ddq_dv:
+            return nv * nv;
+        case BatchArray::jacobian:
+        case BatchArray::jacobian_time_derivative:
+            return 6 * nv;
+        case BatchArray::center_of_mass_jacobian_time_derivative:
+            return 3 * nv;
+        case BatchArray::center_of_mass:
+        case BatchArray::center_of_mass_velocity:
+        case BatchArray::center_of_mass_acceleration:
+            return 3;
+        case BatchArray::external_forces:
+        case BatchArray::external_force_tangents:
+            return static_cast<std::size_t>(6) * model_.njoints;
+        case BatchArray::contact_forces:
+        case BatchArray::contact_force_tangents:
+        case BatchArray::contact_force_bar:
+            return static_cast<std::size_t>(contact_dimension_);
+        default:
+            return nv;
+        }
+    }
+
+    template <class T>
+    void Batch<T>::upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (inertias.size() != bodies * batch_size_) {
+            throw std::invalid_argument("CUDA inertias need one entry per body and robot");
+        }
+        for (const SpatialInertia<T>& inertia : inertias) {
+            articulus::detail::check_body_inertia(inertia);
+        }
+        ensure_inertia_overrides();
+        std::vector<CompactInertia<T>> compact(inertias.size());
+        std::vector<T> tolerances(inertias.size());
+        for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+            model_owner_->host_model().joint_inertia_tolerances(
+                inertias.data() + robot * bodies, 1, tolerances.data() + robot * bodies, 1);
+            for (std::size_t body = 0; body < bodies; ++body) {
+                compact[robot * bodies + body]
+                    = CompactInertia<T>::from(inertias[robot * bodies + body]);
+            }
+        }
+        detail::copy_to_device(robot_inertia_, compact.data(), compact.size());
+        detail::copy_to_device(
+            robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
+        invalidate_computed_state();
+    }
+
+    template <class T>
+    void Batch<T>::upload_inertias(
+        const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        if (inertias.size() != bodies * robots.size()) {
+            throw std::invalid_argument("CUDA inertias need one entry per body and robot");
+        }
+        for (const SpatialInertia<T>& inertia : inertias) {
+            articulus::detail::check_body_inertia(inertia);
+        }
+        check_robots(robots);
+        ensure_inertia_overrides();
+        static_assert(sizeof(CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
+        const std::size_t inertia_words = bodies * 10;
+        RobotStaging staging(robots, inertia_words + bodies);
+        T* staged_inertias = staging.values();
+        T* staged_tolerances = staged_inertias + robots.size() * inertia_words;
+        for (std::size_t i = 0; i < robots.size(); ++i) {
+            model_owner_->host_model().joint_inertia_tolerances(
+                inertias.data() + i * bodies, 1, staged_tolerances + i * bodies, 1);
+            for (std::size_t body = 0; body < bodies; ++body) {
+                const CompactInertia<T> compact
+                    = CompactInertia<T>::from(inertias[i * bodies + body]);
+                std::memcpy(
+                    staged_inertias + i * inertia_words + body * 10, &compact, sizeof(compact));
+            }
+        }
+        staging.scatter(staging_device(),
+            { { reinterpret_cast<T*>(robot_inertia_.get()), inertia_words },
+                { robot_joint_inertia_tolerance_, bodies } });
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::upload_gravity(const std::vector<Vec3<T>>& gravity)
+    {
+        if (gravity.size() != static_cast<std::size_t>(batch_size_)) {
+            throw std::invalid_argument("CUDA gravity needs one entry per robot");
+        }
+        for (const Vec3<T>& value : gravity) {
+            articulus::detail::check_finite_vector(value, "gravity");
+        }
+        ensure_gravity_override();
+        detail::copy_to_device(robot_gravity_, gravity.data(), gravity.size());
+        invalidate_computed_state();
+    }
+
+    template <class T>
+    void Batch<T>::upload_gravity(
+        const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
+    {
+        if (gravity.size() != robots.size()) {
+            throw std::invalid_argument("CUDA gravity needs one entry per robot");
+        }
+        for (const Vec3<T>& value : gravity) {
+            articulus::detail::check_finite_vector(value, "gravity");
+        }
+        check_robots(robots);
+        ensure_gravity_override();
+        static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+        RobotStaging staging(robots, 3);
+        std::memcpy(staging.values(), gravity.data(), gravity.size() * sizeof(Vec3<T>));
+        staging.scatter(staging_device(),
+            { { reinterpret_cast<T*>(robot_gravity_.get()), std::size_t { 3 } } });
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::upload_armature(const std::vector<T>& armature)
+    {
+        upload_joint_values(all_robots(),
+            { { &armature, false, "armature", T(0), &robot_armature_, &model_.armature,
+                model_owner_->view().armature } },
+            model_.armature_stride);
+    }
+
+    template <class T>
+    void Batch<T>::upload_armature(const std::vector<int>& robots, const std::vector<T>& armature)
+    {
+        upload_joint_values(robots,
+            { { &armature, false, "armature", T(0), &robot_armature_, &model_.armature,
+                model_owner_->view().armature } },
+            model_.armature_stride);
+    }
+
+    template <class T> void Batch<T>::upload_damping(const std::vector<T>& damping)
+    {
+        upload_joint_values(all_robots(),
+            { { &damping, false, "damping", T(0), &robot_damping_, &model_.damping,
+                model_owner_->view().damping } },
+            model_.damping_stride);
+    }
+
+    template <class T>
+    void Batch<T>::upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
+    {
+        upload_joint_values(robots,
+            { { &damping, false, "damping", T(0), &robot_damping_, &model_.damping,
+                model_owner_->view().damping } },
+            model_.damping_stride);
+    }
+
+    template <class T>
+    void Batch<T>::upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
+        const std::vector<T>& velocity_scale)
+    {
+        const ModelView<T> shared = model_owner_->view();
+        upload_joint_values(robots,
+            { { &friction, false, "friction", T(0), &robot_friction_, &model_.friction,
+                  shared.friction },
+                { &velocity_scale, true, "friction velocity scale", T(1), &robot_friction_velocity_,
+                    &model_.friction_velocity, shared.friction_velocity } },
+            model_.friction_stride);
+    }
+
+    template <class T> void Batch<T>::clear_parameter_overrides()
+    {
+        robot_inertia_.reset();
+        robot_joint_inertia_tolerance_.reset();
+        robot_gravity_.reset();
+        robot_armature_.reset();
+        robot_damping_.reset();
+        robot_friction_.reset();
+        robot_friction_velocity_.reset();
+        robot_inertia_ = nullptr;
+        robot_joint_inertia_tolerance_ = nullptr;
+        robot_gravity_ = nullptr;
+        robot_armature_ = nullptr;
+        robot_damping_ = nullptr;
+        robot_friction_ = nullptr;
+        robot_friction_velocity_ = nullptr;
+        const ModelView<T> shared = model_owner_->view();
+        model_.armature = shared.armature;
+        model_.damping = shared.damping;
+        model_.friction = shared.friction;
+        model_.friction_velocity = shared.friction_velocity;
+        model_.armature_stride = 0;
+        model_.damping_stride = 0;
+        model_.friction_stride = 0;
+        model_.compact_inertia = shared.compact_inertia;
+        model_.joint_inertia_tolerance = shared.joint_inertia_tolerance;
+        model_.inertia_stride = 0;
+        model_.robot_gravity = nullptr;
+        share_parameters_with_tree_batch();
+        invalidate_computed_state();
+    }
+
+    template <class T> std::size_t Batch<T>::parameter_override_bytes() const
+    {
+        const std::size_t entries = static_cast<std::size_t>(model_.njoints) * batch_size_;
+        return (robot_inertia_ != nullptr ? entries * (sizeof(CompactInertia<T>) + sizeof(T)) : 0)
+            + (robot_gravity_ != nullptr ? batch_size_ * sizeof(Vec3<T>) : 0)
+            + joint_value_arrays() * static_cast<std::size_t>(model_.nv) * batch_size_ * sizeof(T);
+    }
+
+    template <class T> void Batch<T>::upload_external_forces(const std::vector<T>& forces)
+    {
+        const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (forces.size() != count) {
+            throw std::invalid_argument("CUDA external-force input has an incorrect size");
+        }
+#endif
+        ensure_external_force_storage();
+        detail::copy_to_device(external_forces_, forces.data(), count);
+        has_external_forces_ = count != 0;
+        generalized_accelerations_valid_ = false;
+    }
+
+    template <class T> T* Batch<T>::external_forces_upload_device()
+    {
+        ensure_external_force_storage();
+        has_external_forces_ = true;
+        generalized_accelerations_valid_ = false;
+        return external_forces_;
+    }
+
+    template <class T> void Batch<T>::upload_contacts(const ContactSet<T>& set, bool reallocate)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (set.num_bodies() != model_.njoints) {
+            throw std::invalid_argument("ContactSet was built for another model");
+        }
+#endif
+        const ContactSetView<T> view = set.view();
+        std::vector<std::int32_t> index(static_cast<std::size_t>(3) * view.count);
+        std::vector<std::uint8_t> flags(static_cast<std::size_t>(2) * view.count);
+        std::vector<SpatialTransform<T>> placement(view.placement, view.placement + view.count);
+        for (int contact = 0; contact < view.count; ++contact) {
+            index[contact] = view.frame[contact];
+            index[view.count + contact] = view.body[contact];
+            index[2 * view.count + contact] = view.offset[contact];
+            flags[contact] = view.kind[contact];
+            flags[view.count + contact] = view.reference[contact];
+        }
+        unbind_contact_arrays();
+        if (reallocate) {
+            free_contact_storage();
+        }
+        attach_contact_arrays(view.count, view.force_dimension, index, flags, placement);
+    }
+
+    template <class T> void Batch<T>::download_contact_force_bar(std::vector<T>& values) const
+    {
+        values.resize(static_cast<std::size_t>(contact_dimension_) * batch_size_);
+        if (values.empty()) {
+            return;
+        }
+        detail::check(cudaMemcpy(values.data(), contact_force_bar_, values.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy D2H");
+    }
+
+    template <class T> void Batch<T>::upload_dq(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "dq");
+        ensure_jvp_input_storage();
+        detail::copy_to_device(
+            dq_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::upload_dv(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "dv");
+        ensure_jvp_input_storage();
+        detail::copy_to_device(
+            dv_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::upload_da(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "da");
+        ensure_jvp_input_storage();
+        detail::copy_to_device(
+            da_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::upload_dtau(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "dtau");
+        ensure_jvp_input_storage();
+        detail::copy_to_device(
+            dtau_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::upload_external_force_tangent(const std::vector<T>& forces)
+    {
+        const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (forces.size() != count) {
+            throw std::invalid_argument("CUDA external-force-tangent input has an incorrect size");
+        }
+#endif
+        ensure_external_force_tangent_storage();
+        detail::copy_to_device(external_force_tangent_, forces.data(), count);
+        has_external_force_tangent_ = count != 0;
+    }
+
+    template <class T> T* Batch<T>::rnea_jvp_dtau_device()
+    {
+        if (rnea_jvp_dtau_ == nullptr) {
+            rnea_jvp_dtau_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return rnea_jvp_dtau_;
+    }
+
+    template <class T> T* Batch<T>::mass_matvec_Mx_device()
+    {
+        if (mass_matvec_Mx_ == nullptr) {
+            mass_matvec_Mx_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return mass_matvec_Mx_;
+    }
+
+    template <class T> T* Batch<T>::aba_jvp_da_device()
+    {
+        if (aba_jvp_da_ == nullptr) {
+            aba_jvp_da_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return aba_jvp_da_;
+    }
+
+    template <class T> T* Batch<T>::inverse_mass_matvec_z_device()
+    {
+        if (inverse_mass_matvec_z_ == nullptr) {
+            inverse_mass_matvec_z_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return inverse_mass_matvec_z_;
+    }
+
+    template <class T> void Batch<T>::upload_tau_bar(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "tau_bar");
+        ensure_vjp_input_storage();
+        detail::copy_to_device(
+            vjp_tau_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::upload_a_bar(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "a_bar");
+        ensure_vjp_input_storage();
+        detail::copy_to_device(
+            vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> const int* Batch<T>::frame_list_device(const std::vector<int>& frames)
+    {
+        auto found = frame_lists_.find(frames);
+        if (found == frame_lists_.end()) {
+            for (const int frame : frames) {
+                if (frame < 0 || frame >= model_.nframes) {
+                    throw std::out_of_range("CUDA frame index is out of range");
+                }
+            }
+            // Layout: [frames (F), union support (S), chain_offsets (F+1), chain_bodies
+            // (...)].
+            std::vector<int> list(frames);
+            list.resize(frames.size() + static_cast<std::size_t>(model_.njoints));
+            const Model<T>& host = model_owner_->host_model();
+            const ModelView<T> view = host.view();
+            const int count = articulus::detail::algorithm_core::frame_support(
+                frames.data(), static_cast<int>(frames.size()), model_.njoints,
+                [&](int body) { return view.parent[body]; },
+                [&](int frame) { return view.frames[frame].parent_body; },
+                list.data() + frames.size());
+            const std::size_t prefix = frames.size() + static_cast<std::size_t>(count);
+            list.resize(prefix);
+            std::vector<int> chain_offsets(frames.size() + 1);
+            std::vector<int> chain_bodies(frames.size() * static_cast<std::size_t>(model_.njoints));
+            articulus::detail::algorithm_core::build_frame_chains(
+                frames.data(), static_cast<int>(frames.size()),
+                [&](int body) { return view.parent[body]; },
+                [&](int frame) { return view.frames[frame].parent_body; }, chain_offsets.data(),
+                chain_bodies.data());
+            const int total_chain = chain_offsets[frames.size()];
+            list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
+            list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
+            detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+            detail::copy_to_device(device.get(), list.data(), list.size());
+            found = frame_lists_.emplace(frames, SupportList { std::move(device), count }).first;
+        }
+        frame_support_count_ = found->second.count;
+        return found->second.device;
+    }
+
+    template <class T> const int* Batch<T>::body_support_device(int body)
+    {
+        auto found = body_supports_.find(body);
+        if (found == body_supports_.end()) {
+            if (body < 0 || body >= model_.njoints) {
+                throw std::out_of_range("CUDA body index is out of range");
+            }
+            std::vector<int> list(static_cast<std::size_t>(model_.njoints));
+            const Model<T>& host = model_owner_->host_model();
+            const ModelView<T> view = host.view();
+            const int count = articulus::detail::algorithm_core::frame_support(
+                &body, 1, model_.njoints, [&](int index) { return view.parent[index]; },
+                [](int index) { return index; }, list.data());
+            detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+            detail::copy_to_device(device.get(), list.data(), list.size());
+            found = body_supports_.emplace(body, SupportList { std::move(device), count }).first;
+        }
+        body_support_count_ = found->second.count;
+        return found->second.device;
+    }
+
+    template <class T> const int* Batch<T>::body_list_device(const std::vector<int>& bodies)
+    {
+        auto found = body_lists_.find(bodies);
+        if (found == body_lists_.end()) {
+            for (const int body : bodies) {
+                if (body < 0 || body >= model_.njoints) {
+                    throw std::out_of_range("CUDA body index is out of range");
+                }
+            }
+            // Layout: [bodies (B), union support (S), chain_offsets (B+1), chain_bodies
+            // (...)].
+            std::vector<int> list(bodies);
+            list.resize(bodies.size() + static_cast<std::size_t>(model_.njoints));
+            const Model<T>& host = model_owner_->host_model();
+            const ModelView<T> view = host.view();
+            const int count = articulus::detail::algorithm_core::build_body_support(
+                bodies.data(), static_cast<int>(bodies.size()), model_.njoints,
+                [&](int body) { return view.parent[body]; }, list.data() + bodies.size());
+            const std::size_t prefix = bodies.size() + static_cast<std::size_t>(count);
+            list.resize(prefix);
+            std::vector<int> chain_offsets(bodies.size() + 1);
+            std::vector<int> chain_bodies(bodies.size() * static_cast<std::size_t>(model_.njoints));
+            articulus::detail::algorithm_core::build_body_chains(
+                bodies.data(), static_cast<int>(bodies.size()),
+                [&](int body) { return view.parent[body]; }, chain_offsets.data(),
+                chain_bodies.data());
+            const int total_chain = chain_offsets[bodies.size()];
+            list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
+            list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
+            detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
+            detail::copy_to_device(device.get(), list.data(), list.size());
+            found = body_lists_.emplace(bodies, SupportList { std::move(device), count }).first;
+        }
+        body_support_count_ = found->second.count;
+        return found->second.device;
+    }
+
+    template <class T> T* Batch<T>::rnea_vjp_q_bar_device()
+    {
+        if (rnea_vjp_q_bar_ == nullptr) {
+            rnea_vjp_q_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return rnea_vjp_q_bar_;
+    }
+
+    template <class T> T* Batch<T>::rnea_vjp_v_bar_device()
+    {
+        if (rnea_vjp_v_bar_ == nullptr) {
+            rnea_vjp_v_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return rnea_vjp_v_bar_;
+    }
+
+    template <class T> T* Batch<T>::rnea_vjp_a_bar_device()
+    {
+        if (rnea_vjp_a_bar_ == nullptr) {
+            rnea_vjp_a_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return rnea_vjp_a_bar_;
+    }
+
+    template <class T> T* Batch<T>::aba_vjp_tau_bar_device()
+    {
+        if (aba_vjp_tau_bar_ == nullptr) {
+            aba_vjp_tau_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return aba_vjp_tau_bar_;
+    }
+
+    template <class T> T* Batch<T>::aba_vjp_q_bar_device()
+    {
+        if (aba_vjp_q_bar_ == nullptr) {
+            aba_vjp_q_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return aba_vjp_q_bar_;
+    }
+
+    template <class T> T* Batch<T>::aba_vjp_v_bar_device()
+    {
+        if (aba_vjp_v_bar_ == nullptr) {
+            aba_vjp_v_bar_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return aba_vjp_v_bar_;
+    }
+
+    template <class T> T* Batch<T>::vjp_discard_device()
+    {
+        if (vjp_discard_ == nullptr) {
+            vjp_discard_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+        return vjp_discard_;
+    }
+
+    template <class T> void Batch<T>::ensure_inverse_mass_matvec_vjp_scratch_storage()
+    {
+        if (inverse_mass_matvec_vjp_zero_v_ != nullptr) {
+            return;
+        }
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        inverse_mass_matvec_vjp_zero_v_ = detail::allocate_zeroed_buffer<T>(count);
+        inverse_mass_matvec_vjp_y_bar_ = detail::allocate_buffer<T>(count);
+        mass_matvec_vjp_q_bar_ = detail::allocate_buffer<T>(count);
+        mass_matvec_vjp_x_bar_ = detail::allocate_buffer<T>(count);
+        inverse_mass_matvec_vjp_q_bar_ = detail::allocate_buffer<T>(count);
+        inverse_mass_matvec_vjp_x_bar_ = detail::allocate_buffer<T>(count);
+        inverse_mass_matvec_vjp_tau0_ = detail::allocate_buffer<T>(count);
+    }
+
+    template <class T>
+    void Batch<T>::upload_inverse_mass_matvec_vjp_y_bar(const std::vector<T>& values)
+    {
+        require_coordinate_values(values, "inverse_mass_matvec_vjp y_bar");
+        ensure_inverse_mass_matvec_vjp_scratch_storage();
+        detail::copy_to_device(inverse_mass_matvec_vjp_y_bar_, values.data(),
+            static_cast<std::size_t>(model_.nv) * batch_size_);
+    }
+
+    template <class T> void Batch<T>::download(const T* source, T* output) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        if (count == 0) {
+            return;
+        }
+        detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy JVP output D2H");
+    }
+
+    template <class T> T* Batch<T>::scratch_device(int slot, std::size_t count)
+    {
+        if (slot < 0 || slot >= scratch_slots) {
+            throw std::out_of_range("CUDA scratch slot is out of range");
+        }
+        const auto index = static_cast<std::size_t>(slot);
+        if (count > scratch_capacity_[index]) {
+            scratch_[index].reset();
+            scratch_[index] = nullptr; // not dangling if the allocation below throws
+            scratch_capacity_[index] = 0;
+            scratch_[index] = detail::allocate_buffer<T>(count);
+            scratch_capacity_[index] = count;
+        }
+        return scratch_[index];
+    }
+
+    template <class T>
+    void Batch<T>::download_aba_derivatives(
+        std::vector<T>& ddq_dq, std::vector<T>& ddq_dv, std::vector<T>& ddq_dtau) const
+    {
+        download_matrix(ddq_dq, ddq_dq_, aba_derivatives_valid_, "da/dq");
+        download_matrix(ddq_dv, ddq_dv_, aba_derivatives_valid_, "da/dv");
+        download_matrix(ddq_dtau, minv_, aba_derivatives_valid_, "da/dtau");
+    }
+
+    template <class T> void Batch<T>::download_body_poses(std::vector<SE3<T>>& poses) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (poses.size() != count) {
+            throw std::invalid_argument("Body pose output has an incorrect size");
+        }
+#endif
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!body_poses_valid_) {
+            throw std::logic_error("No batched body poses have been computed");
+        }
+#endif
+        detail::check(
+            cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
+            "cudaMemcpy body poses D2H");
+        to_robot_major(poses, static_cast<std::size_t>(model_.njoints), batch_size_);
+    }
+
+    template <class T> void Batch<T>::download_frame_poses(std::vector<SE3<T>>& poses) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (poses.size() != count) {
+            throw std::invalid_argument("Frame pose output has an incorrect size");
+        }
+#endif
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!frame_poses_valid_) {
+            throw std::logic_error("No batched frame poses have been computed");
+        }
+#endif
+        detail::check(
+            cudaMemcpy(poses.data(), frame_pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
+            "cudaMemcpy frame poses D2H");
+        to_robot_major(poses, static_cast<std::size_t>(model_.nframes), batch_size_);
+    }
+
+    template <class T> void Batch<T>::download_jacobian(std::vector<T>& output) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != static_cast<std::size_t>(6) * model_.nv * batch_size_) {
+            throw std::invalid_argument("Jacobian output has an incorrect size");
+        }
+#endif
+        download_jacobian(output.data());
+    }
+
+    template <class T> void Batch<T>::download_jacobian(T* output) const
+    {
+        const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!jacobian_valid_) {
+            throw std::logic_error("No batched Jacobian has been computed");
+        }
+#endif
+        detail::check(cudaMemcpy(output, jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy Jacobian D2H");
+    }
+
+    template <class T> void Batch<T>::download_mass_matrix(std::vector<T>& output) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_) {
+            throw std::invalid_argument("Mass matrix output has an incorrect size");
+        }
+#endif
+        download_mass_matrix(output.data());
+    }
+
+    template <class T> void Batch<T>::download_mass_matrix(T* output) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!mass_matrix_valid_) {
+            throw std::logic_error("No batched mass matrix has been computed");
+        }
+#endif
+        detail::check(cudaMemcpy(output, mass_matrix_, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy mass matrix D2H");
+    }
+
+    template <class T>
+    void Batch<T>::download_matrix(
+        std::vector<T>& output, const T* source, bool valid, const char* label) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != matrix_count()) {
+            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+        }
+#endif
+        download_matrix(output.data(), source, valid, label);
+    }
+
+    template <class T>
+    void Batch<T>::download_matrix(T* output, const T* source, bool valid, const char* label) const
+    {
+        const std::size_t count = matrix_count();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (count != 0 && !valid) {
+            throw std::logic_error(std::string("No batched ") + label + " has been computed");
+        }
+#else
+        (void)valid;
+        (void)label;
+#endif
+        if (count == 0) {
+            return;
+        }
+        detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy derivative D2H");
+    }
+
+    template <class T> void Batch<T>::upload_state(const articulus::BatchState<T>& state)
+    {
+        validate_state(state);
+        detail::copy_to_device(q_, state.q.data(), state.q.size());
+        detail::copy_to_device(v_device_, state.v.data(), state.v.size());
+        detail::copy_to_device(a_device_, state.a.data(), state.a.size());
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::download_state(articulus::BatchState<T>& state) const
+    {
+        validate_state(state);
+        if (state.q.empty() && state.v.empty() && state.a.empty() && state.tau.empty()) {
+            return;
+        }
+        detail::check(
+            cudaMemcpy(state.q.data(), q_, state.q.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy q D2H");
+        detail::check(cudaMemcpy(state.v.data(), v_device_, state.v.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy v D2H");
+        detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy a D2H");
+        detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy tau D2H");
+    }
+
+    template <class T> void Batch<T>::download_tau(articulus::BatchState<T>& state) const
+    {
+        validate_state(state);
+        if (state.tau.empty()) {
+            return;
+        }
+        detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy D2H");
+    }
+
+    template <class T> void Batch<T>::download_accelerations(articulus::BatchState<T>& state) const
+    {
+        validate_state(state);
+        if (state.a.empty()) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!generalized_accelerations_valid_) {
+            throw std::logic_error("No batched generalized accelerations have been computed");
+        }
+#endif
+        detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy accelerations D2H");
+    }
+
+    template <class T> void Batch<T>::download_tau(T* output) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        if (count == 0) {
+            return;
+        }
+        detail::check(
+            cudaMemcpy(output, tau_, count * sizeof(T), cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+    }
+
+    template <class T> void Batch<T>::download_accelerations(T* output) const
+    {
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!generalized_accelerations_valid_) {
+            throw std::logic_error("No batched generalized accelerations have been computed");
+        }
+#endif
+        detail::check(cudaMemcpy(output, a_device_, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy accelerations D2H");
+    }
+
+    template <class T> int Batch<T>::checked_batch_size(int value)
+    {
+        if (value < 0) {
+            throw std::invalid_argument("CUDA batch size cannot be negative");
+        }
+        return value;
+    }
+
+    template <class T> void Batch<T>::validate_state(const articulus::BatchState<T>& state) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        state.validate();
+        if (state.batch_size != batch_size_) {
+            throw std::invalid_argument("CUDA batch size does not match BatchState");
+        }
+        if (state.nq != model_.nq || state.nv != model_.nv) {
+            throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
+        }
+#else
+        (void)state;
+#endif
+    }
+
+    template <class T> void Batch<T>::ensure_frame_pose_storage()
+    {
+        if (frame_pose_ == nullptr) {
+            frame_pose_ = detail::allocate_buffer<SE3<T>>(
+                static_cast<std::size_t>(model_.nframes) * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::share_parameters_with_tree_batch()
+    {
+        if (tree_batch_ != nullptr) {
+            tree_batch_->model_.compact_inertia = model_.compact_inertia;
+            tree_batch_->model_.joint_inertia_tolerance = model_.joint_inertia_tolerance;
+            tree_batch_->model_.inertia_stride = model_.inertia_stride;
+            tree_batch_->model_.robot_gravity = model_.robot_gravity;
+            tree_batch_->invalidate_computed_state();
+        }
+    }
+
+    template <class T> void Batch<T>::check_robots(const std::vector<int>& robots) const
+    {
+        std::vector<bool> seen(static_cast<std::size_t>(batch_size_));
+        for (const int robot : robots) {
+            if (robot < 0 || robot >= batch_size_) {
+                throw std::invalid_argument("CUDA robot index is out of range");
+            }
+            if (seen[static_cast<std::size_t>(robot)]) {
+                throw std::invalid_argument("CUDA robot index is repeated");
+            }
+            seen[static_cast<std::size_t>(robot)] = true;
+        }
+    }
+
+    template <class T> T* Batch<T>::staging_device()
+    {
+        if (staging_ == nullptr) {
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t words = std::max({ static_cast<std::size_t>(model_.njoints) * 11,
+                std::size_t { 3 }, static_cast<std::size_t>(model_.nv) * 2 });
+            staging_ = detail::allocate_buffer<T>(
+                batch * words + (batch * sizeof(int) + sizeof(T) - 1) / sizeof(T));
+        }
+        return staging_;
+    }
+
+    template <class T> void Batch<T>::ensure_inertia_overrides()
+    {
+        if (robot_inertia_ != nullptr) {
+            return;
+        }
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        const std::size_t entries = bodies * batch_size_;
+        const Model<T>& host = model_owner_->host_model();
+        const ModelView<T> view = host.view();
+        const std::vector<CompactInertia<T>> compact
+            = detail::compact_inertias(view.inertia, bodies);
+        std::vector<CompactInertia<T>> inertias(entries);
+        std::vector<T> tolerances(entries);
+        for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+            std::copy_n(compact.begin(), bodies, inertias.begin() + robot * bodies);
+            std::copy_n(view.joint_inertia_tolerance, bodies, tolerances.begin() + robot * bodies);
+        }
+        robot_inertia_ = detail::allocate_buffer<CompactInertia<T>>(entries);
+        robot_joint_inertia_tolerance_ = detail::allocate_buffer<T>(entries);
+        detail::copy_to_device(robot_inertia_, inertias.data(), entries);
+        detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
+        if (tolerance_geometry_ == nullptr) {
+            const std::vector<T> geometry = host.joint_inertia_tolerance_geometry();
+            tolerance_geometry_ = detail::allocate_buffer<T>(geometry.size());
+            detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
+        }
+        model_.compact_inertia = robot_inertia_;
+        model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
+        model_.inertia_stride = bodies;
+        share_parameters_with_tree_batch();
+    }
+
+    template <class T> std::size_t Batch<T>::joint_value_arrays() const
+    {
+        return static_cast<std::size_t>(robot_armature_ != nullptr)
+            + static_cast<std::size_t>(robot_damping_ != nullptr)
+            + static_cast<std::size_t>(robot_friction_ != nullptr)
+            + static_cast<std::size_t>(robot_friction_velocity_ != nullptr);
+    }
+
+    template <class T> std::vector<int> Batch<T>::all_robots() const
+    {
+        std::vector<int> robots(static_cast<std::size_t>(batch_size_));
+        for (int robot = 0; robot < batch_size_; ++robot) {
+            robots[static_cast<std::size_t>(robot)] = robot;
+        }
+        return robots;
+    }
+
+    template <class T>
+    void Batch<T>::upload_joint_values(const std::vector<int>& robots,
+        std::initializer_list<JointValues> arrays, std::size_t& stride)
+    {
+        const std::size_t nv = static_cast<std::size_t>(model_.nv);
+        for (const JointValues& array : arrays) {
+            if (array.values->size() != nv * robots.size()) {
+                throw std::invalid_argument(std::string("CUDA joint ") + array.name
+                    + " needs one entry per velocity coordinate and robot");
+            }
+            for (std::size_t i = 0; i < nv * robots.size(); ++i) {
+                const T value = (*array.values)[i];
+                if (!std::isfinite(value) || value < T(0) || (array.positive && value == T(0))) {
+                    throw std::invalid_argument(
+                        std::string("CUDA joint ") + array.name + " has an invalid value");
+                }
+            }
+        }
+        check_robots(robots);
+        if (nv == 0 || robots.empty()) {
+            return;
+        }
+        ensure_joint_values(arrays, stride);
+        RobotStaging staging(robots, nv * arrays.size());
+        T* staged = staging.values();
+        for (const JointValues& array : arrays) {
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    staged[i * nv + coordinate] = (*array.values)[i * nv + coordinate];
+                }
+            }
+            staged += robots.size() * nv;
+        }
+        if (arrays.size() == 1) {
+            staging.scatter(staging_device(), { { *arrays.begin()->robot_array, nv } });
+        } else {
+            staging.scatter(staging_device(),
+                { { *arrays.begin()->robot_array, nv },
+                    { *(arrays.begin() + 1)->robot_array, nv } });
+        }
+        invalidate_computed_state();
+    }
+
+    template <class T>
+    void Batch<T>::ensure_joint_values(
+        std::initializer_list<JointValues> arrays, std::size_t& stride)
+    {
+        const std::size_t nv = static_cast<std::size_t>(model_.nv);
+        for (const JointValues& array : arrays) {
+            if (*array.robot_array != nullptr) {
+                continue;
+            }
+            const std::size_t entries = nv * batch_size_;
+            *array.robot_array = detail::allocate_buffer<T>(entries);
+            std::vector<T> initial(entries, array.unset);
+            if (array.shared != nullptr) {
+                const std::vector<T>& model_values = joint_values_of(array.shared);
+                for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_);
+                    ++robot) {
+                    std::copy(
+                        model_values.begin(), model_values.end(), initial.begin() + robot * nv);
+                }
+            }
+            detail::copy_to_device(*array.robot_array, initial.data(), entries);
+            *array.view = *array.robot_array;
+        }
+        stride = nv;
+    }
+
+    template <class T>
+    void Batch<T>::upload_joint_values_device(const int* robots, int count,
+        std::initializer_list<JointValues> arrays, std::initializer_list<const T*> sources,
+        std::size_t& stride, cudaStream_t stream)
+    {
+        check_device_rows(robots, count);
+        if (model_.nv == 0) {
+            return;
+        }
+        ensure_joint_values(arrays, stride);
+        const T* const* source = sources.begin();
+        for (const JointValues& array : arrays) {
+            detail::scatter_robot_rows(
+                array.robot_array->get(), *source++, robots, count, model_.nv, batch_size_, stream);
+        }
+        invalidate_computed_state();
+    }
+
+    template <class T> void Batch<T>::check_device_rows(const int* robots, int count) const
+    {
+        if (count < 0 || (robots == nullptr && count != batch_size_)) {
+            throw std::invalid_argument(
+                "CUDA device-side upload needs one row per robot, or robot indices");
+        }
+    }
+
+    template <class T> const std::vector<T>& Batch<T>::joint_values_of(const T* shared) const
+    {
+        const Model<T>& host = model_owner_->host_model();
+        const ModelView<T> view = model_owner_->view();
+        return shared == view.armature ? host.armature()
+            : shared == view.damping   ? host.damping()
+            : shared == view.friction  ? host.friction()
+                                       : host.friction_velocity();
+    }
+
+    template <class T> void Batch<T>::ensure_gravity_override()
+    {
+        if (robot_gravity_ != nullptr) {
+            return;
+        }
+        const std::vector<Vec3<T>> nominal(static_cast<std::size_t>(batch_size_), model_.gravity);
+        robot_gravity_ = detail::allocate_buffer<Vec3<T>>(nominal.size());
+        detail::copy_to_device(robot_gravity_, nominal.data(), nominal.size());
+        model_.robot_gravity = robot_gravity_;
+        share_parameters_with_tree_batch();
+    }
+
+    template <class T>
+    void Batch<T>::attach_contact_arrays(int count, int dimension,
+        const std::vector<std::int32_t>& index, const std::vector<std::uint8_t>& flags,
+        const std::vector<SpatialTransform<T>>& placement)
+    {
+        detach_contacts();
+        if (count == 0) {
+            return;
+        }
+        if (count > contact_capacity_count_) {
+            contact_index_.reset();
+            contact_flags_.reset();
+            contact_placement_.reset();
+            // Not dangling, and reallocated next time, if an allocation below throws.
+            contact_index_ = nullptr;
+            contact_flags_ = nullptr;
+            contact_placement_ = nullptr;
+            contact_capacity_count_ = 0;
+            contact_index_ = detail::allocate_buffer<std::int32_t>(index.size());
+            contact_flags_ = detail::allocate_buffer<std::uint8_t>(flags.size());
+            contact_placement_ = detail::allocate_buffer<SpatialTransform<T>>(placement.size());
+            contact_capacity_count_ = count;
+        }
+        const std::size_t values = static_cast<std::size_t>(dimension) * batch_size_;
+        if (dimension > contact_capacity_dimension_) {
+            contact_forces_.reset();
+            contact_force_tangent_.reset();
+            contact_force_bar_.reset();
+            contact_forces_ = nullptr;
+            contact_force_tangent_ = nullptr;
+            contact_force_bar_ = nullptr;
+            contact_capacity_dimension_ = 0;
+            contact_forces_ = detail::allocate_buffer<T>(values);
+            contact_force_tangent_ = detail::allocate_buffer<T>(values);
+            contact_force_bar_ = detail::allocate_buffer<T>(values);
+            contact_capacity_dimension_ = dimension;
+        }
+        contact_count_ = count;
+        contact_dimension_ = dimension;
+        contact_host_index_ = index;
+        contact_host_flags_ = flags;
+        contact_host_placement_ = placement;
+        detail::copy_to_device(contact_index_, index.data(), index.size());
+        detail::copy_to_device(contact_flags_, flags.data(), flags.size());
+        detail::copy_to_device(contact_placement_, placement.data(), placement.size());
+        if (contact_view_device_ == nullptr) {
+            contact_view_device_ = detail::allocate_buffer<ContactSetView<T>>(1);
+        }
+        const ContactSetView<T> view = contact_view();
+        detail::copy_to_device(contact_view_device_, &view, 1);
+        for (T* array :
+            { contact_forces_.get(), contact_force_tangent_.get(), contact_force_bar_.get() }) {
+            detail::check(cudaMemset(array, 0, values * sizeof(T)), "cudaMemset contact values");
+        }
+        if (contact_wrench_ == nullptr) {
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            contact_wrench_ = detail::allocate_buffer<SpatialForce<T>>(bodies);
+            contact_tangent_ = detail::allocate_buffer<SpatialForce<T>>(bodies);
+            contact_motion_ = detail::allocate_buffer<SpatialMotion<T>>(bodies);
+        }
+        // Forces in world coordinates read the bodies' transforms from the world.
+        ensure_world_transform_storage();
+        generalized_accelerations_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::release_constraint_storage()
+    {
+        constraint_force_.reset();
+        constraint_base_force_.reset();
+        constraint_offset_.reset();
+        constraint_scalars_.reset();
+        constraint_iterations_.reset();
+        constraint_force_ = nullptr;
+        constraint_base_force_ = nullptr;
+        constraint_offset_ = nullptr;
+        constraint_scalars_ = nullptr;
+        constraint_iterations_ = nullptr;
+        constraint_count_ = 0;
+        constraint_dimension_ = 0;
+    }
+
+    template <class T> void Batch<T>::free_contact_storage()
+    {
+        detach_contacts();
+        contact_index_.reset();
+        contact_flags_.reset();
+        contact_placement_.reset();
+        contact_forces_.reset();
+        contact_force_tangent_.reset();
+        contact_force_bar_.reset();
+        contact_view_device_.reset();
+        contact_index_ = nullptr;
+        contact_flags_ = nullptr;
+        contact_placement_ = nullptr;
+        contact_view_device_ = nullptr;
+        contact_forces_ = nullptr;
+        contact_force_tangent_ = nullptr;
+        contact_force_bar_ = nullptr;
+        contact_capacity_count_ = 0;
+        contact_capacity_dimension_ = 0;
+        for (std::size_t slot = 0; slot < scratch_.size(); ++slot) {
+            scratch_[slot].reset();
+            scratch_[slot] = nullptr;
+            scratch_capacity_[slot] = 0;
+        }
+        release_constraint_storage();
+        constraint_dense_.reset();
+        constraint_matrices_.reset();
+        constraint_dense_ = nullptr;
+        constraint_matrices_ = nullptr;
+        constraint_dense_size_ = 0;
+        constraint_matrices_size_ = 0;
+    }
+
+    template <class T> void Batch<T>::detach_contacts()
+    {
+        contact_count_ = 0;
+        contact_dimension_ = 0;
+        has_contact_force_tangent_ = false;
+        contact_host_index_.clear();
+        contact_host_flags_.clear();
+        contact_host_placement_.clear();
+    }
+
+    template <class T>
+    void Batch<T>::require_coordinate_values(const std::vector<T>& values, const char* what) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (values.size() != static_cast<std::size_t>(model_.nv) * batch_size_) {
+            throw std::invalid_argument(
+                std::string("CUDA ") + what + " input has an incorrect size");
+        }
+#else
+        (void)values;
+        (void)what;
+#endif
+    }
+
+    template <class T>
+    void Batch<T>::require_contact_values(const std::vector<T>& values, const char* what) const
+    {
+        if (contact_count_ == 0) {
+            throw std::logic_error(std::string("CUDA ") + what + ": no contact set attached");
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (values.size() != static_cast<std::size_t>(contact_dimension_) * batch_size_) {
+            throw std::invalid_argument(
+                std::string("CUDA ") + what + " input has an incorrect size");
+        }
+#else
+        (void)values;
+#endif
+    }
+
+    template <class T> void Batch<T>::ensure_external_force_storage()
+    {
+        if (external_forces_ == nullptr) {
+            external_forces_ = detail::allocate_buffer<T>(
+                static_cast<std::size_t>(6) * model_.njoints * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_jvp_scratch_storage()
+    {
+        if (jvp_tangent_force_ != nullptr) {
+            return;
+        }
+        const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+        jvp_tangent_velocity_ = detail::allocate_buffer<SpatialMotion<T>>(count);
+        jvp_tangent_acceleration_ = detail::allocate_buffer<SpatialMotion<T>>(count);
+        jvp_tangent_force_ = detail::allocate_buffer<SpatialForce<T>>(count);
+    }
+
+    template <class T> void Batch<T>::ensure_jvp_input_storage()
+    {
+        if (dq_ != nullptr) {
+            return;
+        }
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        dq_ = detail::allocate_buffer<T>(count);
+        dv_ = detail::allocate_buffer<T>(count);
+        da_ = detail::allocate_buffer<T>(count);
+        dtau_ = detail::allocate_buffer<T>(count);
+    }
+
+    template <class T> void Batch<T>::ensure_vjp_scratch_storage()
+    {
+        if (vjp_force_cotangent_ != nullptr) {
+            return;
+        }
+        const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+        vjp_velocity_cotangent_ = detail::allocate_buffer<SpatialForce<T>>(count);
+        vjp_acceleration_cotangent_ = detail::allocate_buffer<SpatialForce<T>>(count);
+        vjp_force_cotangent_ = detail::allocate_buffer<SpatialMotion<T>>(count);
+    }
+
+    template <class T> void Batch<T>::ensure_vjp_input_storage()
+    {
+        if (vjp_tau_bar_ != nullptr) {
+            return;
+        }
+        const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+        vjp_tau_bar_ = detail::allocate_buffer<T>(count);
+        vjp_a_bar_ = detail::allocate_buffer<T>(count);
+    }
+
+    template <class T> void Batch<T>::ensure_external_force_tangent_storage()
+    {
+        if (external_force_tangent_ == nullptr) {
+            external_force_tangent_ = detail::allocate_buffer<T>(
+                static_cast<std::size_t>(6) * model_.njoints * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::mark_body_poses()
+    {
+        body_poses_valid_ = true;
+        frame_poses_valid_ = false;
+        body_velocities_valid_ = false;
+        frame_velocities_valid_ = false;
+        body_accelerations_valid_ = false;
+        frame_accelerations_valid_ = false;
+        frame_velocity_target_valid_ = false;
+        frame_velocity_target_ = -1;
+        frame_acceleration_target_valid_ = false;
+        frame_acceleration_target_ = -1;
+        generalized_accelerations_valid_ = false;
+        jacobian_valid_ = false;
+        jacobians_valid_ = false;
+        jacobian_rates_valid_ = false;
+        invalidate_center_of_mass_results(0);
+        mass_matrix_valid_ = false;
+        minv_valid_ = false;
+        rnea_derivatives_valid_ = false;
+        aba_derivatives_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::require_body_poses() const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (batch_size_ > 0 && model_.nframes > 0 && !body_poses_valid_) {
+            throw std::logic_error("Body poses must be computed before updating frames");
+        }
+#endif
+    }
+
+    template <class T> void Batch<T>::require_body_velocities() const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (batch_size_ > 0 && model_.nframes > 0 && !body_velocities_valid_) {
+            throw std::logic_error(
+                "Body velocities must be computed before updating frame velocities");
+        }
+#endif
+    }
+
+    template <class T> void Batch<T>::require_body_accelerations() const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (batch_size_ > 0 && model_.nframes > 0 && !body_accelerations_valid_) {
+            throw std::logic_error("Body accelerations must be computed before "
+                                   "updating frame accelerations");
+        }
+#endif
+    }
+
+    template <class T> void Batch<T>::mark_body_velocities()
+    {
+        body_poses_valid_ = true;
+        body_velocities_valid_ = true;
+        frame_poses_valid_ = false;
+        frame_velocities_valid_ = false;
+        body_accelerations_valid_ = false;
+        frame_accelerations_valid_ = false;
+        frame_velocity_target_valid_ = false;
+        frame_velocity_target_ = -1;
+        frame_acceleration_target_valid_ = false;
+        frame_acceleration_target_ = -1;
+        generalized_accelerations_valid_ = false;
+        jacobian_valid_ = false;
+        jacobians_valid_ = false;
+        jacobian_rates_valid_ = false;
+        invalidate_center_of_mass_results(1);
+        mass_matrix_valid_ = false;
+        minv_valid_ = false;
+        rnea_derivatives_valid_ = false;
+        aba_derivatives_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::mark_body_accelerations()
+    {
+        body_poses_valid_ = true;
+        body_velocities_valid_ = true;
+        body_accelerations_valid_ = true;
+        frame_poses_valid_ = false;
+        frame_velocities_valid_ = false;
+        frame_accelerations_valid_ = false;
+        frame_velocity_target_valid_ = false;
+        frame_velocity_target_ = -1;
+        frame_acceleration_target_valid_ = false;
+        frame_acceleration_target_ = -1;
+        generalized_accelerations_valid_ = false;
+        jacobian_valid_ = false;
+        jacobians_valid_ = false;
+        jacobian_rates_valid_ = false;
+        invalidate_center_of_mass_results(2);
+        mass_matrix_valid_ = false;
+        minv_valid_ = false;
+        rnea_derivatives_valid_ = false;
+        aba_derivatives_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::invalidate_center_of_mass_results(int level)
+    {
+        if (level <= 0) {
+            com_valid_ = false;
+            com_jacobian_valid_ = false;
+        }
+        if (level <= 1) {
+            jacobian_derivative_valid_ = false;
+            com_velocity_valid_ = false;
+            com_jacobian_derivative_valid_ = false;
+        }
+        com_acceleration_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::invalidate_computed_state()
+    {
+        body_poses_valid_ = false;
+        frame_poses_valid_ = false;
+        body_velocities_valid_ = false;
+        frame_velocities_valid_ = false;
+        body_accelerations_valid_ = false;
+        frame_accelerations_valid_ = false;
+        frame_velocity_target_valid_ = false;
+        frame_velocity_target_ = -1;
+        frame_acceleration_target_valid_ = false;
+        frame_acceleration_target_ = -1;
+        generalized_accelerations_valid_ = false;
+        jacobian_valid_ = false;
+        jacobians_valid_ = false;
+        jacobian_rates_valid_ = false;
+        invalidate_center_of_mass_results(0);
+        mass_matrix_valid_ = false;
+        minv_valid_ = false;
+        rnea_derivatives_valid_ = false;
+        aba_derivatives_valid_ = false;
+    }
+
+    template <class T> void Batch<T>::ensure_mimic_cluster_storage()
+    {
+        if (mimic_force_ != nullptr || model_.nmimic == 0) {
+            return;
+        }
+        const std::size_t batch = static_cast<std::size_t>(batch_size_);
+        const MimicLayout<T>& layout = model_owner_->mimic_layout();
+        const std::size_t slots = static_cast<std::size_t>(layout.k);
+        const std::size_t scalars = 2 * static_cast<std::size_t>(layout.k2) + 2 * slots
+            + static_cast<std::size_t>(model_.ncluster) + static_cast<std::size_t>(layout.tmp)
+            + static_cast<std::size_t>(layout.e) + static_cast<std::size_t>(layout.y);
+        mimic_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(2 * slots * batch);
+        mimic_scalar_ = detail::allocate_zeroed_buffer<T>(scalars * batch);
+    }
+
+    template <class T> void Batch<T>::ensure_world_transform_storage()
+    {
+        if (world_transform_ == nullptr) {
+            world_transform_ = detail::allocate_zeroed_buffer<SpatialTransform<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_minv_storage()
+    {
+        if (minv_ != nullptr || model_.nv == 0) {
+            return;
+        }
+        ensure_world_transform_storage();
+        const std::size_t batch = static_cast<std::size_t>(batch_size_);
+        const std::size_t nv = static_cast<std::size_t>(model_.nv);
+        // Host-derived: DeviceModel already computed these building the tables it
+        // uploaded (subtree_column_offset, minv_carry_slot), so this avoids a device
+        // round trip here.
+        const int subtree_total = model_owner_->subtree_column_total();
+        const std::size_t carry_slots
+            = static_cast<std::size_t>(model_owner_->minv_carry_slot_count());
+        world_subspace_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        subtree_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(
+            static_cast<std::size_t>(subtree_total) * batch);
+        minv_fcrb_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(carry_slots * nv * batch);
+        minv_u_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+        minv_udinv_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+        minv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+    }
+
+    template <class T> void Batch<T>::ensure_dense_derivative_storage()
+    {
+        ensure_derivative_storage();
+        if (tangent_inertia6_ != nullptr || model_.nv == 0) {
+            return;
+        }
+        const std::size_t batch = static_cast<std::size_t>(batch_size_);
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        tangent_inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        tangent_coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        dense_frames_ = detail::allocate_zeroed_buffer<T>(
+            (static_cast<std::size_t>(model_.nv) * 12 + 36) * batch);
+    }
+
+    template <class T> void Batch<T>::ensure_derivative_storage()
+    {
+        ensure_minv_storage();
+        if (dtau_dq_ != nullptr || model_.nv == 0) {
+            return;
+        }
+        const std::size_t batch = static_cast<std::size_t>(batch_size_);
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+        const std::size_t nv = static_cast<std::size_t>(model_.nv);
+        world_v_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+        world_a_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+        inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        coord_c0_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        coord_dv_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        coord_e_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        dtau_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+        dtau_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+        ddq_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+        ddq_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+    }
+
+    template <class T> T* Batch<T>::ensure_matrix_stage()
+    {
+        if (matrix_stage_ == nullptr) {
+            matrix_stage_ = detail::allocate_buffer<T>(matrix_count());
+        }
+        return matrix_stage_;
+    }
+
+    template <class T> void Batch<T>::ensure_mass_matrix_storage()
+    {
+        if (mass_matrix_ == nullptr) {
+            mass_matrix_ = detail::allocate_buffer<T>(
+                static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
+        }
+    }
+
+    template <class T> detail::DeviceBuffer<T>& Batch<T>::array_member(BatchArray array)
+    {
+        switch (array) {
+        case BatchArray::q:
+            return q_;
+        case BatchArray::v:
+            return v_device_;
+        case BatchArray::a:
+            return a_device_;
+        case BatchArray::tau:
+            return tau_;
+        case BatchArray::dq:
+            return dq_;
+        case BatchArray::dv:
+            return dv_;
+        case BatchArray::da:
+            return da_;
+        case BatchArray::dtau:
+            return dtau_;
+        case BatchArray::tau_bar:
+            return vjp_tau_bar_;
+        case BatchArray::a_bar:
+            return vjp_a_bar_;
+        case BatchArray::mass_matrix:
+            return mass_matrix_;
+        case BatchArray::inverse_mass_matrix:
+            return minv_;
+        case BatchArray::dtau_dq:
+            return dtau_dq_;
+        case BatchArray::dtau_dv:
+            return dtau_dv_;
+        case BatchArray::ddq_dq:
+            return ddq_dq_;
+        case BatchArray::ddq_dv:
+            return ddq_dv_;
+        case BatchArray::rnea_jvp_dtau:
+            return rnea_jvp_dtau_;
+        case BatchArray::aba_jvp_da:
+            return aba_jvp_da_;
+        case BatchArray::rnea_vjp_q_bar:
+            return rnea_vjp_q_bar_;
+        case BatchArray::rnea_vjp_v_bar:
+            return rnea_vjp_v_bar_;
+        case BatchArray::rnea_vjp_a_bar:
+            return rnea_vjp_a_bar_;
+        case BatchArray::aba_vjp_tau_bar:
+            return aba_vjp_tau_bar_;
+        case BatchArray::aba_vjp_q_bar:
+            return aba_vjp_q_bar_;
+        case BatchArray::aba_vjp_v_bar:
+            return aba_vjp_v_bar_;
+        case BatchArray::jacobian:
+            return jacobian_;
+        case BatchArray::jacobian_time_derivative:
+            return jacobian_derivative_;
+        case BatchArray::center_of_mass:
+            return com_;
+        case BatchArray::center_of_mass_velocity:
+            return com_velocity_;
+        case BatchArray::center_of_mass_acceleration:
+            return com_acceleration_;
+        case BatchArray::center_of_mass_jacobian_time_derivative:
+            return com_jacobian_derivative_;
+        case BatchArray::mass_matvec_Mx:
+            return mass_matvec_Mx_;
+        case BatchArray::inverse_mass_matvec_z:
+            return inverse_mass_matvec_z_;
+        case BatchArray::mass_matvec_vjp_q_bar:
+            return mass_matvec_vjp_q_bar_;
+        case BatchArray::mass_matvec_vjp_x_bar:
+            return mass_matvec_vjp_x_bar_;
+        case BatchArray::inverse_mass_matvec_vjp_q_bar:
+            return inverse_mass_matvec_vjp_q_bar_;
+        case BatchArray::inverse_mass_matvec_vjp_x_bar:
+            return inverse_mass_matvec_vjp_x_bar_;
+        case BatchArray::y_bar:
+            return inverse_mass_matvec_vjp_y_bar_;
+        case BatchArray::external_forces:
+            return external_forces_;
+        case BatchArray::external_force_tangents:
+            return external_force_tangent_;
+        case BatchArray::contact_forces:
+            return contact_forces_;
+        case BatchArray::contact_force_tangents:
+            return contact_force_tangent_;
+        case BatchArray::contact_force_bar:
+            return contact_force_bar_;
+        }
+        throw std::invalid_argument("CUDA batch: unknown array");
+    }
+
+    template <class T> bool* Batch<T>::presence_flag(BatchArray array)
+    {
+        switch (array) {
+        case BatchArray::external_forces:
+            return &has_external_forces_;
+        case BatchArray::external_force_tangents:
+            return &has_external_force_tangent_;
+        case BatchArray::contact_force_tangents:
+            return &has_contact_force_tangent_;
+        default:
+            return nullptr;
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_array_storage(BatchArray array)
+    {
+        switch (array) {
+        case BatchArray::dq:
+        case BatchArray::dv:
+        case BatchArray::da:
+        case BatchArray::dtau:
+            ensure_jvp_input_storage();
+            break;
+        case BatchArray::tau_bar:
+        case BatchArray::a_bar:
+            ensure_vjp_input_storage();
+            break;
+        case BatchArray::mass_matrix:
+            ensure_mass_matrix_storage();
+            break;
+        case BatchArray::inverse_mass_matrix:
+            ensure_minv_storage();
+            break;
+        case BatchArray::dtau_dq:
+        case BatchArray::dtau_dv:
+        case BatchArray::ddq_dq:
+        case BatchArray::ddq_dv:
+            ensure_derivative_storage();
+            break;
+        case BatchArray::rnea_jvp_dtau:
+            rnea_jvp_dtau_device();
+            break;
+        case BatchArray::aba_jvp_da:
+            aba_jvp_da_device();
+            break;
+        case BatchArray::rnea_vjp_q_bar:
+            rnea_vjp_q_bar_device();
+            break;
+        case BatchArray::rnea_vjp_v_bar:
+            rnea_vjp_v_bar_device();
+            break;
+        case BatchArray::rnea_vjp_a_bar:
+            rnea_vjp_a_bar_device();
+            break;
+        case BatchArray::aba_vjp_tau_bar:
+            aba_vjp_tau_bar_device();
+            break;
+        case BatchArray::aba_vjp_q_bar:
+            aba_vjp_q_bar_device();
+            break;
+        case BatchArray::aba_vjp_v_bar:
+            aba_vjp_v_bar_device();
+            break;
+        case BatchArray::jacobian:
+            ensure_jacobian_storage();
+            break;
+        case BatchArray::jacobian_time_derivative:
+            ensure_jacobian_derivative_storage();
+            break;
+        case BatchArray::center_of_mass:
+        case BatchArray::center_of_mass_velocity:
+        case BatchArray::center_of_mass_acceleration:
+        case BatchArray::center_of_mass_jacobian_time_derivative:
+            ensure_center_of_mass_storage();
+            break;
+        case BatchArray::mass_matvec_Mx:
+            mass_matvec_Mx_device();
+            break;
+        case BatchArray::inverse_mass_matvec_z:
+            inverse_mass_matvec_z_device();
+            break;
+        case BatchArray::mass_matvec_vjp_q_bar:
+        case BatchArray::mass_matvec_vjp_x_bar:
+        case BatchArray::inverse_mass_matvec_vjp_q_bar:
+        case BatchArray::inverse_mass_matvec_vjp_x_bar:
+        case BatchArray::y_bar:
+            ensure_inverse_mass_matvec_vjp_scratch_storage();
+            break;
+        case BatchArray::external_forces:
+            ensure_external_force_storage();
+            break;
+        case BatchArray::external_force_tangents:
+            ensure_external_force_tangent_storage();
+            break;
+        case BatchArray::contact_forces:
+        case BatchArray::contact_force_tangents:
+        case BatchArray::contact_force_bar:
+            if (contact_count_ == 0) {
+                throw std::logic_error("CUDA batch: no contact set attached");
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_center_of_mass_storage()
+    {
+        const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
+        const std::size_t vectors = static_cast<std::size_t>(3) * batch_size_;
+        const std::size_t matrices = static_cast<std::size_t>(3) * model_.nv * batch_size_;
+        if (com_subtree_mass_ == nullptr) {
+            com_subtree_mass_ = detail::allocate_buffer<T>(bodies);
+            com_subtree_moment_ = detail::allocate_buffer<Vec3<T>>(bodies);
+            com_subtree_moment_rate_ = detail::allocate_buffer<Vec3<T>>(bodies);
+            com_ = detail::allocate_buffer<T>(vectors);
+            com_velocity_ = detail::allocate_buffer<T>(vectors);
+            com_acceleration_ = detail::allocate_buffer<T>(vectors);
+            com_jacobian_ = detail::allocate_buffer<T>(matrices);
+            com_jacobian_derivative_ = detail::allocate_buffer<T>(matrices);
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_jacobian_rate_storage()
+    {
+        if (joint_jacobian_rate_ == nullptr) {
+            joint_jacobian_rate_ = detail::allocate_buffer<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_jacobian_derivative_storage()
+    {
+        if (jacobian_derivative_ == nullptr) {
+            jacobian_derivative_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+        }
+    }
+
+    template <class T> void Batch<T>::ensure_jacobian_storage()
+    {
+        if (joint_jacobian_ == nullptr) {
+            joint_jacobian_ = detail::allocate_buffer<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
+        }
+        if (jacobian_ == nullptr) {
+            jacobian_
+                = detail::allocate_buffer<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+        }
+    }
+
+    template <class T>
+    void Batch<T>::download_center_of_mass_buffer(const T* source, int per_environment, bool valid,
+        std::vector<T>& output, const char* label) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != static_cast<std::size_t>(per_environment) * batch_size_) {
+            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+        }
+#endif
+        download_center_of_mass_buffer(source, per_environment, valid, output.data(), label);
+    }
+
+    template <class T>
+    void Batch<T>::download_center_of_mass_buffer(
+        const T* source, int per_environment, bool valid, T* output, const char* label) const
+    {
+        const std::size_t count = static_cast<std::size_t>(per_environment) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (count != 0 && !valid) {
+            throw std::logic_error(std::string("No batched ") + label + " has been computed");
+        }
+#else
+        (void)valid;
+        (void)label;
+#endif
+        if (count == 0) {
+            return;
+        }
+        detail::check(cudaMemcpy(output, source, count * sizeof(T), cudaMemcpyDeviceToHost),
+            "cudaMemcpy center of mass D2H");
+    }
+
+    template <class T>
+    template <class U>
+    void Batch<T>::to_robot_major(std::vector<U>& values, std::size_t items, std::size_t robots)
+    {
+        const std::vector<U> device_order(values);
+        for (std::size_t robot = 0; robot < robots; ++robot) {
+            for (std::size_t item = 0; item < items; ++item) {
+                values[robot * items + item] = device_order[item * robots + robot];
+            }
+        }
+    }
+
+    template <class T>
+    void Batch<T>::download_body_motions(const SpatialMotion<T>* source,
+        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+#else
+        (void)label;
+#endif
+        const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != count) {
+            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+        }
+#endif
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const bool valid = std::string(label) == "body velocities" ? body_velocities_valid_
+                                                                   : body_accelerations_valid_;
+        if (!valid) {
+            throw std::logic_error(std::string("No batched ") + label + " have been computed");
+        }
+        if (reference != ReferenceFrame::Local && !body_poses_valid_) {
+            throw std::logic_error("Body poses must be computed before world-frame output");
+        }
+#endif
+        detail::check(cudaMemcpy(output.data(), source, count * sizeof(SpatialMotion<T>),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy body motion D2H");
+        if (reference != ReferenceFrame::Local) {
+            const SE3<T>* poses = download_poses(pose_, count);
+            for (std::size_t index = 0; index < count; ++index) {
+                output[index] = articulus::express_motion(output[index], poses[index], reference);
+            }
+        }
+        to_robot_major(output, static_cast<std::size_t>(model_.njoints), batch_size_);
+    }
+
+    template <class T>
+    const SE3<T>* Batch<T>::download_poses(const SE3<T>* source, std::size_t count) const
+    {
+        if (host_pose_scratch_.size() < count) {
+            host_pose_scratch_.resize(count);
+        }
+        detail::check(cudaMemcpy(host_pose_scratch_.data(), source, count * sizeof(SE3<T>),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy body poses D2H");
+        return host_pose_scratch_.data();
+    }
+
+    template <class T>
+    void Batch<T>::download_frame_motions(const SpatialMotion<T>* source,
+        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+#else
+        (void)label;
+#endif
+        const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != count) {
+            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+        }
+#endif
+        if (count == 0) {
+            return;
+        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const bool valid = std::string(label) == "frame velocities" ? frame_velocities_valid_
+                                                                    : frame_accelerations_valid_;
+        if (!valid) {
+            throw std::logic_error(std::string("No batched ") + label + " have been computed");
+        }
+        if (reference != ReferenceFrame::Local && !body_poses_valid_) {
+            throw std::logic_error("Body poses must be computed before world-frame output");
+        }
+#endif
+        detail::check(cudaMemcpy(output.data(), source, count * sizeof(SpatialMotion<T>),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy frame motion D2H");
+        if (reference == ReferenceFrame::Local) {
+            to_robot_major(output, static_cast<std::size_t>(model_.nframes), batch_size_);
+            return;
+        }
+        const std::size_t body_count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+        const SE3<T>* body_poses = download_poses(pose_, body_count);
+        for (std::size_t index = 0; index < count; ++index) {
+            const int frame = static_cast<int>(index / static_cast<std::size_t>(batch_size_));
+            const int env = static_cast<int>(index % static_cast<std::size_t>(batch_size_));
+            const int parent = frame_descriptors_[frame].parent_body;
+            const SE3<T> frame_pose
+                = body_poses[static_cast<std::size_t>(parent) * batch_size_ + env]
+                * frame_descriptors_[frame].Xframe.to_pose();
+            output[index] = articulus::express_motion(output[index], frame_pose, reference);
+        }
+        to_robot_major(output, static_cast<std::size_t>(model_.nframes), batch_size_);
+    }
+
+    template <class T>
+    void Batch<T>::download_target_frame_motion(const SpatialMotion<T>* source, int frame,
+        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label,
+        bool acceleration) const
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        if (frame < 0 || frame >= model_.nframes) {
+            throw std::out_of_range(std::string(label) + " index is out of range");
+        }
+#else
+        (void)label;
+        (void)acceleration;
+#endif
+        const std::size_t count = static_cast<std::size_t>(batch_size_);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (output.size() != count) {
+            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+        }
+        const bool all_valid = acceleration ? frame_accelerations_valid_ : frame_velocities_valid_;
+        const bool target_valid = acceleration
+            ? frame_acceleration_target_valid_ && frame_acceleration_target_ == frame
+            : frame_velocity_target_valid_ && frame_velocity_target_ == frame;
+        if (!all_valid && !target_valid) {
+            throw std::logic_error(std::string("No batched ") + label + " has been computed");
+        }
+        if (reference != ReferenceFrame::Local && !body_poses_valid_) {
+            throw std::logic_error("Body poses must be computed before world-frame output");
+        }
+#endif
+        if (count == 0) {
+            return;
+        }
+        const std::size_t offset = static_cast<std::size_t>(frame) * batch_size_;
+        detail::check(cudaMemcpy(output.data(), source + offset, count * sizeof(SpatialMotion<T>),
+                          cudaMemcpyDeviceToHost),
+            "cudaMemcpy target frame motion D2H");
+        if (reference == ReferenceFrame::Local) {
+            return;
+        }
+
+        const int parent = frame_descriptors_[frame].parent_body;
+        const std::size_t body_offset = static_cast<std::size_t>(parent) * batch_size_;
+        const SE3<T>* body_poses = download_poses(pose_ + body_offset, count);
+        const SE3<T> frame_transform = frame_descriptors_[frame].Xframe.to_pose();
+        for (std::size_t environment = 0; environment < count; ++environment) {
+            output[environment] = articulus::express_motion(
+                output[environment], body_poses[environment] * frame_transform, reference);
+        }
+    }
 
     template class DeviceModel<float>;
     template class DeviceModel<double>;

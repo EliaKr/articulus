@@ -47,10 +47,11 @@ namespace articulus::cuda
             coriolis_matrix_robot(model, workspace, q, v, C);
         }
 
-        // In float on compute capability 8.6 and 8.9 (48 warps per SM), four blocks of 256 threads
-        // per SM (at most 64 registers, a little spilled) run the kernel about 25% faster from 1024
-        // robots on than the compiler's own register choice. Measured on 8.6 only; in double the
-        // same occupancy spills too much, so every other case keeps coriolis_matrix_kernel.
+        // In float on compute capability 8.6 and 8.9 (48 warps per SM), four blocks of
+        // 256 threads per SM (at most 64 registers, a little spilled) run the kernel
+        // about 25% faster from 1024 robots on than the compiler's own register choice.
+        // Measured on 8.6 only; in double the same occupancy spills too much, so every
+        // other case keeps coriolis_matrix_kernel.
         constexpr int coriolis_bounded_threads = 256;
 
         __global__ void __launch_bounds__(coriolis_bounded_threads, 4)
@@ -71,7 +72,7 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_derivative_storage();
+        articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
         if (model.has_mimic()) {
             Batch<T>& tree = batch.mimic_tree_batch();
             detail::expand_mimic_state(batch.model_view(), batch.batch_size(), batch.q_data(),
@@ -81,27 +82,30 @@ namespace articulus::cuda
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);
         } else {
-            T* stage = batch.ensure_matrix_stage();
+            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             bool bounded = false;
             if constexpr (std::is_same_v<T, float>) {
-                const int capability = detail::cached_compute_capability(batch.compute_capability_);
+                const int capability = detail::cached_compute_capability(
+                    articulus::cuda::detail::BatchAccess::compute_capability_(batch));
                 bounded = capability == 86 || capability == 89;
                 if (bounded) {
                     detail::launch_bounded_kernel(batch, coriolis_bounded_threads,
-                        coriolis_matrix_bounded_kernel, batch.automatic_coriolis_matrix_threads_,
+                        coriolis_matrix_bounded_kernel,
+                        articulus::cuda::detail::BatchAccess::automatic_coriolis_matrix_threads_(
+                            batch),
                         stream, "Coriolis matrix kernel launch", batch.model_view(),
                         batch.workspace_view(), batch.q_data(), batch.v_data(), stage);
                 }
             }
             if (!bounded) {
                 detail::launch_kernel(batch, coriolis_matrix_kernel<T>,
-                    batch.automatic_coriolis_matrix_threads_, stream,
-                    "Coriolis matrix kernel launch", batch.model_view(), batch.workspace_view(),
-                    batch.q_data(), batch.v_data(), stage);
+                    articulus::cuda::detail::BatchAccess::automatic_coriolis_matrix_threads_(batch),
+                    stream, "Coriolis matrix kernel launch", batch.model_view(),
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), stage);
             }
             detail::stage_to_robot_major(batch, batch.dtau_dq_device(), stage, stream);
         }
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>

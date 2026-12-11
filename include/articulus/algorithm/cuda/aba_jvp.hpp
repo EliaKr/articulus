@@ -21,6 +21,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void aba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$\delta\ddot q@f$ for every environment in `batch`, given tangent inputs

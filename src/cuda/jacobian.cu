@@ -1,4 +1,5 @@
 #include <articulus/algorithm/cuda/jacobian.hpp>
+#include <articulus/algorithm/cuda/kinematics.hpp>
 
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 
@@ -23,7 +24,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_joint_jacobians(context);
         }
 
-        // Same as compute_joint_jacobians_kernel, but with mimic-joint resolution compiled in.
+        // Same as compute_joint_jacobians_kernel, but with mimic-joint resolution
+        // compiled in.
         template <class T>
         __global__ void compute_joint_jacobians_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace)
@@ -89,16 +91,17 @@ namespace articulus::cuda
         if (batch.batch_size() == 0 || batch.has_jacobians()) {
             return;
         }
-        batch.ensure_jacobian_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         if (!batch.has_body_poses()) {
             forward_kinematics(model, batch, stream);
         }
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? compute_joint_jacobians_mimic_kernel<T> : compute_joint_jacobians_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_jacobian_threads_(batch), stream,
             "compute_jacobians kernel launch", model.view(), batch.workspace_view());
-        batch.mark_jacobians();
+        articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
     }
 
     template <class T>
@@ -115,14 +118,15 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jacobian_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_target_jacobian_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_target_jacobian_threads_(batch), stream,
             "body Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             body, -1, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());
-        batch.mark_jacobian();
+        articulus::cuda::detail::BatchAccess::mark_jacobian(batch);
     }
 
     template <class T>
@@ -139,14 +143,15 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jacobian_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_target_jacobian_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_target_jacobian_threads_(batch), stream,
             "frame Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             -1, frame, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());
-        batch.mark_jacobian();
+        articulus::cuda::detail::BatchAccess::mark_jacobian(batch);
     }
 
     template void compute_jacobians<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

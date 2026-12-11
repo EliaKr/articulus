@@ -27,10 +27,10 @@ namespace articulus::cuda
             robot[2] = value.z;
         }
 
-        // HasMimic selects whether mimic-joint resolution is compiled in, same as the other
-        // kernel families (rnea_kernel/rnea_mimic_kernel, etc.); here it is a template
-        // parameter rather than a second named kernel because it must also propagate into
-        // prepare_motion_state and CenterOfMassContext.
+        // HasMimic selects whether mimic-joint resolution is compiled in, same as the
+        // other kernel families (rnea_kernel/rnea_mimic_kernel, etc.); here it is a
+        // template parameter rather than a second named kernel because it must also
+        // propagate into prepare_motion_state and CenterOfMassContext.
         template <class T, bool HasMimic>
         __global__ void center_of_mass_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, int level, bool poses, bool velocities,
@@ -304,17 +304,19 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_center_of_mass_storage();
+        articulus::cuda::detail::BatchAccess::ensure_center_of_mass_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
             = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_threads_(batch), stream,
             "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), static_cast<const T*>(batch.dq_data()), static_cast<const T*>(nullptr),
-            1, true, true, false, batch.com_.get(), batch.com_velocity_.get(),
-            batch.com_acceleration_.get());
+            1, true, true, false, articulus::cuda::detail::BatchAccess::com_(batch).get(),
+            articulus::cuda::detail::BatchAccess::com_velocity_(batch).get(),
+            articulus::cuda::detail::BatchAccess::com_acceleration_(batch).get());
         // The body velocities and the center's velocity are those along dq, not v.
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -377,30 +379,35 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_center_of_mass_storage();
+        articulus::cuda::detail::BatchAccess::ensure_center_of_mass_storage(batch);
         const bool poses = !batch.has_body_poses();
-        const bool velocities = level >= 1 && (poses || !batch.body_velocities_valid_);
-        const bool accelerations = level >= 2 && (poses || !batch.body_accelerations_valid_);
+        const bool velocities = level >= 1
+            && (poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch));
+        const bool accelerations = level >= 2
+            && (poses || !articulus::cuda::detail::BatchAccess::body_accelerations_valid_(batch));
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
             = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_threads_(batch), stream,
             "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), level, poses, velocities, accelerations,
-            batch.com_.get(), batch.com_velocity_.get(), batch.com_acceleration_.get());
+            articulus::cuda::detail::BatchAccess::com_(batch).get(),
+            articulus::cuda::detail::BatchAccess::com_velocity_(batch).get(),
+            articulus::cuda::detail::BatchAccess::com_acceleration_(batch).get());
         if (accelerations) {
-            batch.mark_body_accelerations();
+            articulus::cuda::detail::BatchAccess::mark_body_accelerations(batch);
         } else if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         } else if (poses) {
-            batch.mark_body_poses();
+            articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
         }
-        batch.com_valid_ = true;
+        articulus::cuda::detail::BatchAccess::com_valid_(batch) = true;
         if (level >= 1) {
-            batch.com_velocity_valid_ = true;
+            articulus::cuda::detail::BatchAccess::com_velocity_valid_(batch) = true;
         }
         if (level >= 2) {
-            batch.com_acceleration_valid_ = true;
+            articulus::cuda::detail::BatchAccess::com_acceleration_valid_(batch) = true;
         }
     }
 
@@ -415,19 +422,21 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_center_of_mass_storage();
-        batch.ensure_jacobian_storage();
+        articulus::cuda::detail::BatchAccess::ensure_center_of_mass_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         const bool poses = !batch.has_body_poses();
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_jacobian_threads_(batch),
             stream, "center_of_mass_jacobian kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, false,
-            batch.has_jacobians(), false, false, batch.com_jacobian_.get());
+            batch.has_jacobians(), false, false,
+            articulus::cuda::detail::BatchAccess::com_jacobian_(batch).get());
         if (poses) {
-            batch.mark_body_poses();
+            articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
         }
-        batch.com_jacobian_valid_ = true;
+        articulus::cuda::detail::BatchAccess::com_jacobian_valid_(batch) = true;
     }
 
     template <class T>
@@ -442,21 +451,23 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_center_of_mass_storage();
-        batch.ensure_jacobian_storage();
+        articulus::cuda::detail::BatchAccess::ensure_center_of_mass_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         const bool poses = !batch.has_body_poses();
-        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool velocities
+            = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_jacobian_threads_(batch),
             stream, "center_of_mass_jacobian_time_derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
             batch.has_jacobians(), batch.has_jacobian_rates(), true,
-            batch.com_jacobian_derivative_.get());
+            articulus::cuda::detail::BatchAccess::com_jacobian_derivative_(batch).get());
         if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
-        batch.com_jacobian_derivative_valid_ = true;
+        articulus::cuda::detail::BatchAccess::com_jacobian_derivative_valid_(batch) = true;
     }
 
     template void center_of_mass_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
@@ -498,10 +509,11 @@ namespace articulus::cuda
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
             = mimic ? center_of_mass_vjp_kernel<T, true> : center_of_mass_vjp_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_vjp_threads_, stream,
-            "center of mass VJP kernel launch", batch.model_view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_vjp_threads_(batch),
+            stream, "center of mass VJP kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), com_bar, q_bar);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -577,14 +589,16 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_world_transform_storage();
+        articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? center_of_mass_jacobian_jvp_kernel<T, true>
                                   : center_of_mass_jacobian_jvp_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_jvp_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_jacobian_jvp_threads_(
+                batch),
             stream, "center of mass Jacobian JVP kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.dq_data(), jacobian, jacobian_tangent);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -623,17 +637,19 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_world_transform_storage();
+        articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
         detail::check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync q_bar");
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? center_of_mass_jacobian_vjp_kernel<T, true>
                                   : center_of_mass_jacobian_vjp_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_jacobian_vjp_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_center_of_mass_jacobian_vjp_threads_(
+                batch),
             stream, "center of mass Jacobian VJP kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), jacobian_bar, q_bar);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template void center_of_mass_jacobian_jvp<float>(

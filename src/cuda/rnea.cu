@@ -30,8 +30,9 @@ namespace articulus::cuda
                 motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
-        // Same as rnea_kernel, but with mimic-joint resolution compiled in; separate so the
-        // plain kernel keeps its register budget (mirrors aba_kernel/aba_mimic_kernel).
+        // Same as rnea_kernel, but with mimic-joint resolution compiled in; separate so
+        // the plain kernel keeps its register budget (mirrors
+        // aba_kernel/aba_mimic_kernel).
         template <class T>
         __global__ void rnea_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const T* external_forces, T* tau)
@@ -64,10 +65,12 @@ namespace articulus::cuda
         }
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_rnea_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_rnea_threads_(batch), stream,
             "rnea kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-            batch.v_data(), batch.a_data(), batch.external_forces_device(), batch.tau_data());
-        batch.invalidate_computed_state();
+            batch.v_data(), batch.a_data(),
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.tau_data());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template void rnea<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

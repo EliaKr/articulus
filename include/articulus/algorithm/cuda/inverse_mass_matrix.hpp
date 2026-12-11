@@ -18,6 +18,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void inverse_mass_matrix(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute the joint-space inverse mass matrix @f$M(q)^{-1}@f$ for every environment.

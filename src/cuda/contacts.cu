@@ -32,15 +32,28 @@ namespace articulus::cuda
         {
             static int& threads(Batch<T>& batch, ContactOperation operation)
             {
-                return batch.automatic_contact_threads_[static_cast<int>(operation)];
+                return articulus::cuda::detail::BatchAccess::automatic_contact_threads_(
+                    batch)[static_cast<int>(operation)];
             }
 
-            static void ensure_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
-            static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
-            static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
+            static void ensure_jvp(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
+            }
+
+            static void ensure_vjp(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
+            }
+
+            static void invalidate(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            }
         };
 
-        // The arrays of one operation; the coordinate ones are batch-layout like v_data().
+        // The arrays of one operation; the coordinate ones are batch-layout like
+        // v_data().
         template <class T> struct ContactArguments
         {
             const T* v { };

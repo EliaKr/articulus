@@ -20,11 +20,30 @@ namespace articulus::cuda
         // Reaches the Batch's dense-derivative caches and scratch.
         template <class T> struct DenseDerivativeAccess
         {
-            static int& jvp_threads(Batch<T>& batch) { return batch.automatic_dense_jvp_threads_; }
-            static int& vjp_threads(Batch<T>& batch) { return batch.automatic_dense_vjp_threads_; }
-            static T* frames(Batch<T>& batch) { return batch.dense_frames_.get(); }
-            static void ensure(Batch<T>& batch) { batch.ensure_dense_derivative_storage(); }
-            static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
+            static int& jvp_threads(Batch<T>& batch)
+            {
+                return articulus::cuda::detail::BatchAccess::automatic_dense_jvp_threads_(batch);
+            }
+
+            static int& vjp_threads(Batch<T>& batch)
+            {
+                return articulus::cuda::detail::BatchAccess::automatic_dense_vjp_threads_(batch);
+            }
+
+            static T* frames(Batch<T>& batch)
+            {
+                return articulus::cuda::detail::BatchAccess::dense_frames_(batch).get();
+            }
+
+            static void ensure(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_dense_derivative_storage(batch);
+            }
+
+            static void invalidate(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            }
         };
 
     } // namespace detail
@@ -166,8 +185,8 @@ namespace articulus::cuda
                                        : dense_vjp_kernel<T, false, false>;
         }
 
-        // The public side of a mimic model's dense arrays: n x entries per robot (n x n with
-        // `paired`), robot-major, like the tree side's (nt x entries per robot).
+        // The public side of a mimic model's dense arrays: n x entries per robot (n x n
+        // with `paired`), robot-major, like the tree side's (nt x entries per robot).
         template <class T> struct PublicLayout
         {
             int batch;
@@ -180,7 +199,8 @@ namespace articulus::cuda
             }
         };
 
-        // tree[i][e] = w(i) public[map(i)][e], or with `paired` w(i) w(e) public[map(i)][map(e)].
+        // tree[i][e] = w(i) public[map(i)][e], or with `paired` w(i) w(e)
+        // public[map(i)][map(e)].
         template <class T>
         __global__ void mimic_dense_lift_kernel(MimicLayout<T> layout, PublicLayout<T> side, int nt,
             bool paired, const T* public_array, T* tree)
@@ -259,7 +279,8 @@ namespace articulus::cuda
             }
         }
 
-        // C, dC (n x n) and the rates (6 x n), each optional, from the batch's q, v, dq and dv.
+        // C, dC (n x n) and the rates (6 x n), each optional, from the batch's q, v, dq
+        // and dv.
         template <class T>
         void dense_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* C, T* dC, T* rate, T* drate,
             cudaStream_t stream)
@@ -422,8 +443,8 @@ namespace articulus::cuda
             Access::invalidate(batch);
         }
 
-        // The gradients of the cotangents (each optional) onto rnea_vjp_q_bar_device and, when
-        // `with_v_bar`, rnea_vjp_v_bar_device, at the batch's q and v.
+        // The gradients of the cotangents (each optional) onto rnea_vjp_q_bar_device
+        // and, when `with_v_bar`, rnea_vjp_v_bar_device, at the batch's q and v.
         template <class T>
         void dense_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* C_bar,
             const T* map_bar, const T* rate_bar, bool with_v_bar, cudaStream_t stream,

@@ -20,41 +20,47 @@ namespace articulus::cuda::detail
     // Reaches the Batch's private scratch and caches.
     template <class T> struct ConstraintAccess
     {
-        // The body-local wrenches uploaded to the batch, and their tangents (null without).
+        // The body-local wrenches uploaded to the batch, and their tangents (null
+        // without).
         static const T* external_forces(const Batch<T>& batch)
         {
-            return batch.external_forces_device();
+            return articulus::cuda::detail::BatchAccess::external_forces_device(batch);
         }
 
         static const T* external_force_tangents(const Batch<T>& batch)
         {
-            return batch.external_force_tangent_device();
+            return articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch);
         }
 
         static int& threads(Batch<T>& batch, int operation)
         {
-            return batch.automatic_constraint_threads_[operation];
+            return articulus::cuda::detail::BatchAccess::automatic_constraint_threads_(
+                batch)[operation];
         }
 
         static void prepare(Batch<T>& batch, bool cotangents)
         {
             batch.ensure_constraint_storage();
-            batch.ensure_jvp_scratch_storage();
-            batch.ensure_world_transform_storage();
+            articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
+            articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
             if (cotangents) {
-                batch.ensure_vjp_scratch_storage();
+                articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
             }
             if (batch.model_view().nmimic > 0) {
-                batch.ensure_mimic_cluster_storage();
+                articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
             }
         }
 
-        static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
+        static void invalidate(Batch<T>& batch)
+        {
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        }
 
         // Set by a robot whose cotangent solve did not converge (after prepare).
         static int* unconverged(Batch<T>& batch)
         {
-            return batch.constraint_iterations_.get() + batch.batch_size();
+            return articulus::cuda::detail::BatchAccess::constraint_iterations_(batch).get()
+                + batch.batch_size();
         }
     };
 
@@ -69,20 +75,23 @@ namespace articulus::cuda::detail
         constraint_dense_derivatives,
         constraint_delassus_matrix,
         constraint_maps_only,
-        // The recursive dynamics and impulses keeping their factors, and the VJPs from them.
+        // The recursive dynamics and impulses keeping their factors, and the VJPs
+        // from them.
         constraint_dynamics_keep,
         constraint_dynamics_vjp_kept,
         constraint_impulses_keep,
         constraint_impulses_vjp_kept,
-        // The direct solver: VJPs from the forward's solution, and kept dense factors.
+        // The direct solver: VJPs from the forward's solution, and kept dense
+        // factors.
         constraint_dynamics_vjp_solution,
         constraint_impulses_vjp_solution,
         constraint_dynamics_direct_keep,
         constraint_dynamics_direct_vjp_kept,
         constraint_impulses_direct_keep,
         constraint_impulses_direct_vjp_kept,
-        // The recursive dynamics' tangents from kept factors: one tangent per row, the factors
-        // of robot row / kept_group (a tangent batch, Batch::tangent_batch).
+        // The recursive dynamics' tangents from kept factors: one tangent per row,
+        // the factors of robot row / kept_group (a tangent batch,
+        // Batch::tangent_batch).
         constraint_dynamics_jvp_kept,
         // The direct solver's counterpart, from kept dense factors.
         constraint_dynamics_direct_jvp_kept,
@@ -91,13 +100,15 @@ namespace articulus::cuda::detail
         constraint_impulses_direct_jvp_kept,
     };
 
-    // A recursive kernel's occupancy cache: the kept-factor kinds after the direct ones.
+    // A recursive kernel's occupancy cache: the kept-factor kinds after the direct
+    // ones.
     constexpr int recursive_constraint_slot(ConstraintOperation kind)
     {
         return kind >= constraint_dynamics_keep ? 16 + (kind - constraint_dynamics_keep) : kind;
     }
 
-    // A direct kernel's occupancy cache: slots 9..14 for the base ops, 20..25 for solution/kept.
+    // A direct kernel's occupancy cache: slots 9..14 for the base ops, 20..25 for
+    // solution/kept.
     constexpr int direct_constraint_slot(ConstraintOperation kind)
     {
         return kind >= constraint_dynamics_vjp_solution
@@ -105,7 +116,8 @@ namespace articulus::cuda::detail
             : 9 + kind;
     }
 
-    // Every array a kernel may need; the coordinate and contact ones are batch-layout.
+    // Every array a kernel may need; the coordinate and contact ones are
+    // batch-layout.
     template <class T> struct ConstraintArguments
     {
         ConstraintSettings<T> settings { };
@@ -129,25 +141,26 @@ namespace articulus::cuda::detail
         T* q_bar { };
         T* v_bar { };
         T* tau_bar { };
-        // The direct solver: M (CRBA), J in the contacts' frames and the frames' transforms
-        // (batch-layout).
+        // The direct solver: M (CRBA), J in the contacts' frames and the frames'
+        // transforms (batch-layout).
         const T* M { };
         T* Jc { };
         T* frames { };
-        // The dense derivatives: RNEA's at the solution, the residual's, and the outputs
-        // (da_dq, da_dv, da_dtau, dlambda_dq, dlambda_dv, dlambda_dtau; any null).
+        // The dense derivatives: RNEA's at the solution, the residual's, and the
+        // outputs (da_dq, da_dv, da_dtau, dlambda_dq, dlambda_dv, dlambda_dtau; any
+        // null).
         const T* Dq { };
         const T* Dv { };
         T* R2q { };
         T* R2v { };
         T* outputs[6] { };
-        // The recursive VJPs: project lambda_bar, and the flag of an unconverged cotangent;
-        // a launch with only_if does nothing unless *only_if is set.
+        // The recursive VJPs: project lambda_bar, and the flag of an unconverged
+        // cotangent; a launch with only_if does nothing unless *only_if is set.
         bool project { };
         int* unconverged { };
         const int* only_if { };
-        // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp); row `env`
-        // reads those of robot env / kept_group.
+        // The kept factors, mu and a (algorithm/cuda/detail/constrained_factors.hpp);
+        // row `env` reads those of robot env / kept_group.
         T* kept { };
         int kept_group { 1 };
         AbaFactorLayout<T> layout { };
@@ -205,8 +218,8 @@ namespace articulus::cuda::detail
         workspace.constraint_residual[env] = math::sqrt(residual_squared);
     }
 
-    // A robot whose factorization failed (a NaN status): NaN coordinates (a, or the velocity
-    // jump) and contact forces, so it is never read as a solved one.
+    // A robot whose factorization failed (a NaN status): NaN coordinates (a, or the
+    // velocity jump) and contact forces, so it is never read as a solved one.
     template <class Context, class T>
     inline __device__ void poison_failed_constraint(Context& context,
         const articulus::detail::algorithm_core::ConstraintStatus<T>& status, int nv,
@@ -225,8 +238,9 @@ namespace articulus::cuda::detail
         }
     }
 
-    // Robot `env`'s `entries` values of a robot-major batch array (null is zero), scaled; and
-    // the store back. `B` (the batch size) is unused: rows are contiguous.
+    // Robot `env`'s `entries` values of a robot-major batch array (null is zero),
+    // scaled; and the store back. `B` (the batch size) is unused: rows are
+    // contiguous.
     template <class T>
     inline __device__ void constraint_gather(const T* batch_array, std::size_t entries,
         std::size_t B, int env, T* values, T scale = T(1))
@@ -262,9 +276,9 @@ namespace articulus::cuda::detail
         }
     }
 
-    // This robot's frame-space dense solve, from the robot-major M and J, the lane-wise frames
-    // (and the robot-major derivative matrices), factored; `vectors` gets 2 n + 2 m values of
-    // scratch.
+    // This robot's frame-space dense solve, from the robot-major M and J, the
+    // lane-wise frames (and the robot-major derivative matrices), factored;
+    // `vectors` gets 2 n + 2 m values of scratch.
     template <class T>
     inline __device__ articulus::detail::ConstraintDirect<T> constraint_robot_direct(
         const ModelView<T>& model, const BatchWorkspaceView<T>& workspace,
@@ -293,8 +307,8 @@ namespace articulus::cuda::detail
         return { scratch, n, m };
     }
 
-    // This robot's J in the frames (its entries zeroed first) and its frames' transforms; the
-    // world transforms are done.
+    // This robot's J in the frames (its entries zeroed first) and its frames'
+    // transforms; the world transforms are done.
     template <class T, class Context>
     inline __device__ void constraint_frame_pass(Context& context,
         const ConstraintArguments<T>& arguments, int env, int n, int m, bool jacobian = true)
@@ -310,9 +324,10 @@ namespace articulus::cuda::detail
         articulus::detail::algorithm_core::constraint_frame_jacobian(context, arguments.Jc);
     }
 
-    // `given` onto what can change least-norm frame forces, into contact array `out`; when
-    // rank-deficient with nonzero null-space residual eta, also computes u = M^-1 J_f^T G_f^+
-    // lambda_f* and returns true with `u_out` and `eta_out` pointing into per-robot dense scratch.
+    // `given` onto what can change least-norm frame forces, into contact array
+    // `out`; when rank-deficient with nonzero null-space residual eta, also
+    // computes u = M^-1 J_f^T G_f^+ lambda_f* and returns true with `u_out` and
+    // `eta_out` pointing into per-robot dense scratch.
     template <class T>
     inline __device__ bool constraint_projected_cotangent(const ModelView<T>& model,
         const BatchWorkspaceView<T>& workspace, const ConstraintArguments<T>& arguments, int env,
@@ -351,9 +366,9 @@ namespace articulus::cuda::detail
         }
     }
 
-    // The factors and mu of robot `env` between the context's scratch and the kept array
-    // (algorithm/cuda/detail/constrained_factors.hpp): into it (Store) or out of it. A D row's
-    // columns past the joint's dimension are kept as zeros.
+    // The factors and mu of robot `env` between the context's scratch and the kept
+    // array (algorithm/cuda/detail/constrained_factors.hpp): into it (Store) or out
+    // of it. A D row's columns past the joint's dimension are kept as zeros.
     template <bool Store, class T, class Context>
     inline __device__ void copy_constrained_factors(
         Context& context, const AbaFactorLayout<T>& layout, T* kept, int env)
@@ -453,8 +468,8 @@ namespace articulus::cuda::detail
 #endif
     }
 
-    // The batch-layout matrices: J in the frames, the frames' transforms, the residual's
-    // derivatives and two n x n matrices, and M (CRBA at the batch's q).
+    // The batch-layout matrices: J in the frames, the frames' transforms, the
+    // residual's derivatives and two n x n matrices, and M (CRBA at the batch's q).
     template <class T> struct ConstraintMatrices
     {
         T *Jc, *frames, *R2q, *R2v, *D0, *D1;
@@ -489,8 +504,8 @@ namespace articulus::cuda::detail
         return result;
     }
 
-    // Dense scratch only (no CRBA and no batch-layout Jc/frames): used when the direct backward
-    // loads kept dense factors straight into each robot's scratch.
+    // Dense scratch only (no CRBA and no batch-layout Jc/frames): used when the
+    // direct backward loads kept dense factors straight into each robot's scratch.
     template <class T> inline void prepare_constraint_dense_only(Batch<T>& batch)
     {
         const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
@@ -511,7 +526,8 @@ namespace articulus::cuda::detail
         arguments.frames = m.frames;
     }
 
-    // Internal solver launchers, explicitly instantiated across the split constrained_dynamics TUs.
+    // Internal solver launchers, explicitly instantiated across the split
+    // constrained_dynamics TUs.
     template <ConstraintOperation Kind, class T>
     void launch_constrained_recursive(const DeviceModel<T>& model, Batch<T>& batch, const T* v,
         const ConstraintArguments<T>& arguments, cudaStream_t stream, const char* name);

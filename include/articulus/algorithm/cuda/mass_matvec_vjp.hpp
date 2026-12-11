@@ -17,6 +17,9 @@
 namespace articulus::cuda
 {
 
+    template <class T> void mass_matvec_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void inverse_mass_matvec_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$y=M(q)x@f$ and the cotangents @f$(\bar q,\bar x)@f$ of a given @f$\bar

@@ -1,3 +1,4 @@
+#include <articulus/algorithm/cuda/aba.hpp>
 #include <articulus/algorithm/cuda/aba_derivatives.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
@@ -31,11 +32,12 @@ namespace articulus::cuda
         // sixteen accumulators in registers across the k loop.
         //
         // This is intentionally not shared with the scalar or SIMD (algorithm/simd/
-        // aba_derivatives.hpp) versions of the same accumulation: each backend spends its
-        // available vector width on a different axis. Here, there is neither a free row axis
-        // (one robot per thread) nor a Pack<T, Width> lane axis, so the `Rows` unrolling below
-        // is left to the compiler (#pragma unroll) rather than explicit intrinsics, and reads
-        // go through the context.matrix_element() accessor (each robot's block) instead.
+        // aba_derivatives.hpp) versions of the same accumulation: each backend spends
+        // its available vector width on a different axis. Here, there is neither a free
+        // row axis (one robot per thread) nor a Pack<T, Width> lane axis, so the `Rows`
+        // unrolling below is left to the compiler (#pragma unroll) rather than explicit
+        // intrinsics, and reads go through the context.matrix_element() accessor (each
+        // robot's block) instead.
         template <class Context, class T>
         __device__ void negated_sparse_products(
             Context& context, const T* minv, T* ddq_dq, T* ddq_dv)
@@ -91,7 +93,8 @@ namespace articulus::cuda
         }
 
         // With AtRest, v must be zero, gravity is left out and dtau_dv is not written.
-        // With WithMass, M = dtau/da is written symmetrically from the same composite inertia.
+        // With WithMass, M = dtau/da is written symmetrically from the same composite
+        // inertia.
         template <class T, bool AtRest = false, bool WithMass = false>
         __global__ void rnea_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
@@ -105,7 +108,8 @@ namespace articulus::cuda
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            // dtau_dq, dtau_dv and (when WithMass) mass_matrix are coordinate-major staging.
+            // dtau_dq, dtau_dv and (when WithMass) mass_matrix are coordinate-major
+            // staging.
             detail::DynamicsContext<T, false, false, false, true> context { model, workspace, v, a,
                 env, external_forces, nullptr, nullptr, nullptr };
             detail::attach_contacts(context);
@@ -113,8 +117,8 @@ namespace articulus::cuda
             context.dtau_dv_output = dtau_dv;
             context.mass_matrix_output = mass_matrix;
             // Only structurally nonzero (ancestor-descendant) entries are written here;
-            // stage_to_robot_major_masked emits 0 for all structurally zero entries without
-            // reading staging memory.
+            // stage_to_robot_major_masked emits 0 for all structurally zero entries
+            // without reading staging memory.
             if constexpr (AtRest) {
                 articulus::detail::algorithm_core::rnea_derivatives<true>(
                     context, SpatialMotion<T> { });
@@ -124,7 +128,8 @@ namespace articulus::cuda
             }
         }
 
-        // Staged: Minv in coordinate-major staging (detail/staged_matrices.hpp), transposed after.
+        // Staged: Minv in coordinate-major staging (detail/staged_matrices.hpp),
+        // transposed after.
         template <class T, bool Staged, bool HasMultiDof = true>
         __global__ void inverse_mass_matrix_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
@@ -145,7 +150,8 @@ namespace articulus::cuda
             }
         }
 
-        // Constraint-embedding Minv (algorithm/detail/core/inverse_mass_matrix_mimic.hpp).
+        // Constraint-embedding Minv
+        // (algorithm/detail/core/inverse_mass_matrix_mimic.hpp).
         template <class T, bool Staged>
         __global__ void inverse_mass_matrix_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
@@ -175,11 +181,11 @@ namespace articulus::cuda
                 return;
             }
 
-            // In double this kernel is at the register limit. With its context in local memory
-            // (the address of the context's own contact set, below) and without the ScratchArrays
-            // copy of the scratch pointers, a 29-DoF robot runs 5-15% faster from 64 robots on and
-            // an 18-DoF one up to 8% slower below 4096. In float, and in every other kernel, the
-            // context in registers is faster.
+            // In double this kernel is at the register limit. With its context in local
+            // memory (the address of the context's own contact set, below) and without
+            // the ScratchArrays copy of the scratch pointers, a 29-DoF robot runs 5-15%
+            // faster from 64 robots on and an 18-DoF one up to 8% slower below 4096. In
+            // float, and in every other kernel, the context in registers is faster.
             constexpr bool local_context = std::is_same_v<T, double>;
             detail::KinematicsContext<T, false, local_context> kinematics_context { model,
                 workspace, q, env };
@@ -212,8 +218,8 @@ namespace articulus::cuda
     {
 
         // Structural-sparsity test for a non-mimic tree: (row, col) is written by
-        // rnea_derivatives_backward iff one coordinate is an ancestor of (or on the same body as)
-        // the other in coordinate_parent.
+        // rnea_derivatives_backward iff one coordinate is an ancestor of (or on the
+        // same body as) the other in coordinate_parent.
         __device__ inline bool tree_entry_nonzero(
             const std::int32_t* coordinate_parent, int nv, std::size_t entry)
         {
@@ -227,9 +233,9 @@ namespace articulus::cuda
             return p == lo;
         }
 
-        // Same coalesced transpose as detail::stage_to_robot_major_kernel, except structurally
-        // zero entries emit 0 directly without reading `src` (warp-uniform check since every
-        // thread in the warp shares `entry`).
+        // Same coalesced transpose as detail::stage_to_robot_major_kernel, except
+        // structurally zero entries emit 0 directly without reading `src` (warp-uniform
+        // check since every thread in the warp shares `entry`).
         template <class T>
         __global__ void stage_to_robot_major_masked_kernel(
             T* dst, const T* src, const std::int32_t* coordinate_parent, int nv, int batch)
@@ -320,11 +326,11 @@ namespace articulus::cuda
             return info;
         }
 
-        // L2-aware chunk size for memory-bandwidth-bound RNEA derivatives. Skips chunking on
-        // low-FP64-rate GPUs for double (where FP64 throughput, not L2 bandwidth, dominates),
-        // triggers only when the full batch exceeds ~1.15x L2, and skips chunking whenever even
-        // the minimum SM-saturating chunk would still exceed L2 (avoiding pure multi-launch
-        // overhead on smaller-L2 GPUs).
+        // L2-aware chunk size for memory-bandwidth-bound RNEA derivatives. Skips
+        // chunking on low-FP64-rate GPUs for double (where FP64 throughput, not L2
+        // bandwidth, dominates), triggers only when the full batch exceeds ~1.15x L2,
+        // and skips chunking whenever even the minimum SM-saturating chunk would still
+        // exceed L2 (avoiding pure multi-launch overhead on smaller-L2 GPUs).
         template <class T> int rnea_deriv_chunk_size(int batch_size, std::size_t bytes_per_robot)
         {
             if (batch_size <= 0 || bytes_per_robot == 0) {
@@ -348,8 +354,8 @@ namespace articulus::cuda
             const int min_chunk
                 = std::max(detail::warp_size, detail::round_up_to_warp(info.sm_count * 21));
             const std::size_t l2_fit_robots = target_bytes / bytes_per_robot;
-            // If even the minimum SM-saturating chunk does not fit in L2, chunking cannot avoid
-            // DRAM spills and only adds launch overhead / wave imbalance.
+            // If even the minimum SM-saturating chunk does not fit in L2, chunking cannot
+            // avoid DRAM spills and only adds launch overhead / wave imbalance.
             if (l2_fit_robots < static_cast<std::size_t>(min_chunk)) {
                 return batch_size;
             }
@@ -363,8 +369,8 @@ namespace articulus::cuda
                 batch_size, detail::round_up_to_warp((batch_size + chunks - 1) / chunks));
         }
 
-        // Slice a ModelView for robots [offset, offset + chunk) by shifting per-robot parameter
-        // pointers; shared (stride == 0) pointers stay unchanged.
+        // Slice a ModelView for robots [offset, offset + chunk) by shifting per-robot
+        // parameter pointers; shared (stride == 0) pointers stay unchanged.
         template <class T> ModelView<T> slice_model_view(ModelView<T> view, int offset)
         {
             if (offset == 0) {
@@ -391,9 +397,9 @@ namespace articulus::cuda
             return view;
         }
 
-        // Slice a BatchWorkspaceView for robots [offset, offset + chunk): scratch arrays are
-        // reused from index 0 with stride `chunk` (staying hot in L2), while per-robot contact
-        // force inputs shift by `offset`.
+        // Slice a BatchWorkspaceView for robots [offset, offset + chunk): scratch
+        // arrays are reused from index 0 with stride `chunk` (staying hot in L2), while
+        // per-robot contact force inputs shift by `offset`.
         template <class T>
         BatchWorkspaceView<T> slice_workspace_view(
             BatchWorkspaceView<T> view, int offset, int chunk)
@@ -423,9 +429,10 @@ namespace articulus::cuda
             detail::check(cudaGetLastError(), error_message);
         }
 
-        // Derivatives of the tree layout at the public (q, v, a), projected onto the independent
-        // coordinates into batch.dtau_dq_ / dtau_dv_ (and mass_matrix_ when WithMass; dtau_dq_
-        // alone with AtRest).
+        // Derivatives of the tree layout at the public (q, v, a), projected onto the
+        // independent coordinates into
+        // articulus::cuda::detail::BatchAccess::dtau_dq_(batch) / dtau_dv_ (and
+        // mass_matrix_ when WithMass; dtau_dq_ alone with AtRest).
         template <bool AtRest, bool WithMass = false, class T>
         void rnea_derivatives_mimic(
             const DeviceModel<T>& model, Batch<T>& batch, const T* a, cudaStream_t stream)
@@ -469,9 +476,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_derivative_storage();
+        articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
         if (with_mass_matrix) {
-            batch.ensure_mass_matrix_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mass_matrix_storage(batch);
         }
         if (model.has_mimic()) {
             if (with_mass_matrix) {
@@ -479,18 +486,19 @@ namespace articulus::cuda
             } else {
                 rnea_derivatives_mimic<false, false>(model, batch, batch.a_data(), stream);
             }
-            const bool keep_minv = batch.minv_valid_;
-            const bool keep_aba = batch.aba_derivatives_valid_;
-            batch.invalidate_computed_state();
-            batch.minv_valid_ = keep_minv;
-            batch.aba_derivatives_valid_ = keep_aba;
-            batch.mark_rnea_derivatives();
+            const bool keep_minv = articulus::cuda::detail::BatchAccess::minv_valid_(batch);
+            const bool keep_aba
+                = articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch);
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            articulus::cuda::detail::BatchAccess::minv_valid_(batch) = keep_minv;
+            articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch) = keep_aba;
+            articulus::cuda::detail::BatchAccess::mark_rnea_derivatives(batch);
             if (with_mass_matrix) {
-                batch.mark_mass_matrix();
+                articulus::cuda::detail::BatchAccess::mark_mass_matrix(batch);
             }
             return;
         }
-        T* stage = batch.ensure_matrix_stage();
+        T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
         const ModelView<T> full_model = batch.model_view();
         const BatchWorkspaceView<T> full_ws = batch.workspace_view();
         const int total = batch.batch_size();
@@ -501,7 +509,7 @@ namespace articulus::cuda
         const std::size_t num_matrices = with_mass_matrix ? 3 : 2;
         const std::size_t bytes_per_robot = (132 * nb + 24 * nv + num_matrices * nv2) * sizeof(T);
         const int chunk_cap = rnea_deriv_chunk_size<T>(total, bytes_per_robot);
-        const T* ext_base = batch.external_forces_device();
+        const T* ext_base = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
 
         for (int offset = 0; offset < total; offset += chunk_cap) {
             const int chunk = std::min(chunk_cap, total - offset);
@@ -509,15 +517,20 @@ namespace articulus::cuda
             const auto csz = static_cast<std::size_t>(chunk);
             const bool all_in_stage = csz * num_matrices <= static_cast<std::size_t>(total);
             T* stage_dq = stage;
-            T* stage_dv = all_in_stage ? (stage + csz * nv2) : (batch.dtau_dq_.get() + off * nv2);
+            T* stage_dv = all_in_stage
+                ? (stage + csz * nv2)
+                : (articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get() + off * nv2);
             T* stage_m = !with_mass_matrix
                 ? static_cast<T*>(nullptr)
-                : (all_in_stage ? (stage + 2 * csz * nv2) : (batch.dtau_dv_.get() + off * nv2));
+                : (all_in_stage ? (stage + 2 * csz * nv2)
+                                : (articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get()
+                                      + off * nv2));
             const T* ext = ext_base != nullptr ? (ext_base + off * nb * 6) : nullptr;
             if (with_mass_matrix) {
                 launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, false, true>,
-                    batch.automatic_rnea_derivatives_mass_threads_, stream,
-                    "RNEA derivatives with mass kernel launch",
+                    articulus::cuda::detail::BatchAccess::automatic_rnea_derivatives_mass_threads_(
+                        batch),
+                    stream, "RNEA derivatives with mass kernel launch",
                     slice_model_view(full_model, offset),
                     slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
                     batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage_dq, stage_dv,
@@ -526,26 +539,29 @@ namespace articulus::cuda
                     full_model.coordinate_parent, full_model.nv, chunk, stream);
             } else {
                 launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, false, false>,
-                    batch.automatic_rnea_derivatives_threads_, stream,
-                    "RNEA derivatives kernel launch", slice_model_view(full_model, offset),
+                    articulus::cuda::detail::BatchAccess::automatic_rnea_derivatives_threads_(
+                        batch),
+                    stream, "RNEA derivatives kernel launch", slice_model_view(full_model, offset),
                     slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
                     batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage_dq, stage_dv,
                     static_cast<T*>(nullptr));
             }
-            stage_to_robot_major_masked(batch.dtau_dv_.get() + off * nv2, stage_dv,
+            stage_to_robot_major_masked(
+                articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get() + off * nv2, stage_dv,
                 full_model.coordinate_parent, full_model.nv, chunk, stream);
-            stage_to_robot_major_masked(batch.dtau_dq_.get() + off * nv2, stage_dq,
+            stage_to_robot_major_masked(
+                articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get() + off * nv2, stage_dq,
                 full_model.coordinate_parent, full_model.nv, chunk, stream);
         }
-        const bool keep_minv = batch.minv_valid_;
-        const bool keep_aba = batch.aba_derivatives_valid_;
-        batch.invalidate_computed_state();
+        const bool keep_minv = articulus::cuda::detail::BatchAccess::minv_valid_(batch);
+        const bool keep_aba = articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch);
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         // Independent output buffers: the other derivative results stay valid.
-        batch.minv_valid_ = keep_minv;
-        batch.aba_derivatives_valid_ = keep_aba;
-        batch.mark_rnea_derivatives();
+        articulus::cuda::detail::BatchAccess::minv_valid_(batch) = keep_minv;
+        articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch) = keep_aba;
+        articulus::cuda::detail::BatchAccess::mark_rnea_derivatives(batch);
         if (with_mass_matrix) {
-            batch.mark_mass_matrix();
+            articulus::cuda::detail::BatchAccess::mark_mass_matrix(batch);
         }
     }
 
@@ -564,11 +580,11 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_derivative_storage();
+        articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
         if (model.has_mimic()) {
             rnea_derivatives_mimic<true>(model, batch, batch.a_data(), stream);
         } else {
-            T* stage = batch.ensure_matrix_stage();
+            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             const ModelView<T> full_model = batch.model_view();
             const BatchWorkspaceView<T> full_ws = batch.workspace_view();
             const int total = batch.batch_size();
@@ -578,27 +594,31 @@ namespace articulus::cuda
             const std::size_t nv2 = nv * nv;
             const std::size_t bytes_per_robot = (84 * nb + 12 * nv + nv2) * sizeof(T);
             const int chunk_cap = rnea_deriv_chunk_size<T>(total, bytes_per_robot);
-            const T* ext_base = batch.external_forces_device();
+            const T* ext_base = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             for (int offset = 0; offset < total; offset += chunk_cap) {
                 const int chunk = std::min(chunk_cap, total - offset);
                 const auto off = static_cast<std::size_t>(offset);
                 const T* ext = ext_base != nullptr ? (ext_base + off * nb * 6) : nullptr;
                 launch_chunk_kernel(batch, chunk, rnea_derivatives_kernel<T, true>,
-                    batch.automatic_rnea_derivatives_at_rest_threads_, stream,
-                    "RNEA derivatives at rest kernel launch", slice_model_view(full_model, offset),
+                    articulus::cuda::detail::BatchAccess::
+                        automatic_rnea_derivatives_at_rest_threads_(batch),
+                    stream, "RNEA derivatives at rest kernel launch",
+                    slice_model_view(full_model, offset),
                     slice_workspace_view(full_ws, offset, chunk), batch.q_data() + off * nq,
                     batch.v_data() + off * nv, batch.a_data() + off * nv, ext, stage,
-                    batch.dtau_dv_.get(), static_cast<T*>(nullptr));
-                stage_to_robot_major_masked(batch.dtau_dq_.get() + off * nv2, stage,
+                    articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+                    static_cast<T*>(nullptr));
+                stage_to_robot_major_masked(
+                    articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get() + off * nv2, stage,
                     full_model.coordinate_parent, full_model.nv, chunk, stream);
             }
         }
         // Not the derivatives of the batch's state: nothing is marked valid.
-        const bool keep_minv = batch.minv_valid_;
-        const bool keep_aba = batch.aba_derivatives_valid_;
-        batch.invalidate_computed_state();
-        batch.minv_valid_ = keep_minv;
-        batch.aba_derivatives_valid_ = keep_aba;
+        const bool keep_minv = articulus::cuda::detail::BatchAccess::minv_valid_(batch);
+        const bool keep_aba = articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch);
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::minv_valid_(batch) = keep_minv;
+        articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch) = keep_aba;
     }
 
     template <class T>
@@ -612,35 +632,38 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_minv_storage();
+        articulus::cuda::detail::BatchAccess::ensure_minv_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
-            batch.ensure_mimic_cluster_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         if (detail::stage_matrices(batch)) {
-            T* stage = batch.ensure_matrix_stage();
+            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, true>
                                       : (multi_dof ? inverse_mass_matrix_kernel<T, true, true>
                                                    : inverse_mass_matrix_kernel<T, true, false>);
-            detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
+            detail::launch_kernel(batch, kernel,
+                articulus::cuda::detail::BatchAccess::automatic_inverse_mass_matrix_threads_(batch),
                 stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
                 batch.q_data(), stage);
-            detail::stage_to_robot_major(batch, batch.minv_.get(), stage, stream);
+            detail::stage_to_robot_major(
+                batch, articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage, stream);
         } else {
             const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, false>
                                       : (multi_dof ? inverse_mass_matrix_kernel<T, false, true>
                                                    : inverse_mass_matrix_kernel<T, false, false>);
-            detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matrix_threads_,
+            detail::launch_kernel(batch, kernel,
+                articulus::cuda::detail::BatchAccess::automatic_inverse_mass_matrix_threads_(batch),
                 stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), batch.minv_.get());
+                batch.q_data(), articulus::cuda::detail::BatchAccess::minv_(batch).get());
         }
-        const bool keep_rnea = batch.rnea_derivatives_valid_;
-        const bool keep_aba = batch.aba_derivatives_valid_;
-        batch.invalidate_computed_state();
-        batch.rnea_derivatives_valid_ = keep_rnea;
-        batch.aba_derivatives_valid_ = keep_aba;
-        batch.mark_inverse_mass_matrix();
+        const bool keep_rnea = articulus::cuda::detail::BatchAccess::rnea_derivatives_valid_(batch);
+        const bool keep_aba = articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch);
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::rnea_derivatives_valid_(batch) = keep_rnea;
+        articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch) = keep_aba;
+        articulus::cuda::detail::BatchAccess::mark_inverse_mass_matrix(batch);
     }
 
     template <class T>
@@ -652,38 +675,51 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_derivative_storage();
+        articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
         if (model.has_mimic()) {
-            // Cluster ABA and Minv, tree RNEA derivatives projected onto the independent
-            // coordinates, and da/dx = -Minv dtau/dx.
+            // Cluster ABA and Minv, tree RNEA derivatives projected onto the
+            // independent coordinates, and da/dx = -Minv dtau/dx.
             aba(model, batch, stream);
             inverse_mass_matrix(model, batch, stream);
             rnea_derivatives_mimic<false>(model, batch, batch.a_data(), stream);
-            detail::mimic_chain_rule(batch.model_view().nv, batch.batch_size(), batch.minv_.get(),
-                batch.dtau_dq_.get(), batch.dtau_dv_.get(), batch.ddq_dq_.get(),
-                batch.ddq_dv_.get(), stream);
-            batch.invalidate_computed_state();
-            batch.mark_generalized_accelerations();
-            batch.mark_aba_derivatives();
-            batch.mark_inverse_mass_matrix();
+            detail::mimic_chain_rule(batch.model_view().nv, batch.batch_size(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(), stream);
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+            articulus::cuda::detail::BatchAccess::mark_aba_derivatives(batch);
+            articulus::cuda::detail::BatchAccess::mark_inverse_mass_matrix(batch);
             return;
         }
-        // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result): they stay staged in
-        // their own buffers. The outputs are staged one buffer along (da/dq in ddq_dv_, da/dv in
-        // minv_, da/dtau in the stage), each then transposed into the buffer its predecessor freed.
-        T* stage = batch.ensure_matrix_stage();
+        // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result): they
+        // stay staged in their own buffers. The outputs are staged one buffer along
+        // (da/dq in ddq_dv_, da/dv in minv_, da/dtau in the stage), each then
+        // transposed into the buffer its predecessor freed.
+        T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
         detail::launch_kernel(batch, aba_derivatives_kernel<T>,
-            batch.automatic_aba_derivatives_threads_, stream, "ABA derivatives kernel launch",
-            batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-            batch.tau_data(), batch.external_forces_device(), batch.a_data(), batch.dtau_dq_.get(),
-            batch.dtau_dv_.get(), batch.ddq_dv_.get(), batch.minv_.get(), stage);
-        detail::stage_to_robot_major(batch, batch.ddq_dq_.get(), batch.ddq_dv_.get(), stream);
-        detail::stage_to_robot_major(batch, batch.ddq_dv_.get(), batch.minv_.get(), stream);
-        detail::stage_to_robot_major(batch, batch.minv_.get(), stage, stream);
-        batch.invalidate_computed_state();
-        batch.mark_generalized_accelerations();
-        batch.mark_aba_derivatives();
-        batch.mark_inverse_mass_matrix();
+            articulus::cuda::detail::BatchAccess::automatic_aba_derivatives_threads_(batch), stream,
+            "ABA derivatives kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.tau_data(),
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
+            articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
+            articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+            articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage);
+        detail::stage_to_robot_major(batch,
+            articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
+            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(), stream);
+        detail::stage_to_robot_major(batch,
+            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+            articulus::cuda::detail::BatchAccess::minv_(batch).get(), stream);
+        detail::stage_to_robot_major(
+            batch, articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage, stream);
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+        articulus::cuda::detail::BatchAccess::mark_aba_derivatives(batch);
+        articulus::cuda::detail::BatchAccess::mark_inverse_mass_matrix(batch);
     }
 
     template void rnea_derivatives<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

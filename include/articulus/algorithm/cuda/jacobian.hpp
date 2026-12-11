@@ -46,6 +46,12 @@
 namespace articulus::cuda
 {
 
+    template <class T> void compute_jacobians(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T>
+    void body_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+    template <class T>
+    void frame_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute the body Jacobian of `body` on the default stream.

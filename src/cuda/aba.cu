@@ -13,10 +13,11 @@ namespace articulus::cuda
     namespace
     {
 
-        // The compact inertias cost nothing to read in any other kernel, but make this one about
-        // 10% slower in double precision at large batches, for no known reason; without per-robot
-        // inertias it keeps reading the model's own arrays. BlockScratch: the per-body scratch in
-        // shared memory (detail/block_scratch.hpp).
+        // The compact inertias cost nothing to read in any other kernel, but make this
+        // one about 10% slower in double precision at large batches, for no known
+        // reason; without per-robot inertias it keeps reading the model's own arrays.
+        // BlockScratch: the per-body scratch in shared memory
+        // (detail/block_scratch.hpp).
         template <class T, bool PrecomputedInertia, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             const T* v, const T* tau, const T* external_forces, T* a)
@@ -50,8 +51,8 @@ namespace articulus::cuda
                 dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
-        // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp); separate so the plain
-        // kernel keeps its register budget.
+        // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp); separate so
+        // the plain kernel keeps its register budget.
         template <class T>
         __global__ void aba_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* external_forces, T* a)
@@ -86,7 +87,7 @@ namespace articulus::cuda
         }
         const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
-            batch.ensure_mimic_cluster_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool shared = batch.model_view().inertia_stride == 0;
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
@@ -95,7 +96,8 @@ namespace articulus::cuda
                 ? (shared ? aba_kernel<T, true, true, true> : aba_kernel<T, false, true, true>)
                 : (shared ? aba_kernel<T, true, true, false> : aba_kernel<T, false, true, false>);
             const detail::BlockScratch<T> layout { };
-            int& robots = batch.block_scratch_aba_robots_[shared ? 1 : 0];
+            int& robots = articulus::cuda::detail::BatchAccess::block_scratch_aba_robots_(
+                batch)[shared ? 1 : 0];
             if (robots < 0) {
                 robots = detail::block_scratch_robots(
                     scratch_kernel, batch.batch_size(), layout, batch.model_view());
@@ -104,9 +106,11 @@ namespace articulus::cuda
                 detail::launch_block_scratch_kernel(batch.batch_size(), robots, layout,
                     batch.model_view(), scratch_kernel, stream, "ABA kernel launch",
                     batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
-                    batch.tau_data(), batch.external_forces_device(), batch.a_data());
-                batch.invalidate_computed_state();
-                batch.mark_generalized_accelerations();
+                    batch.tau_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    batch.a_data());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
                 return;
             }
         }
@@ -116,11 +120,14 @@ namespace articulus::cuda
                                                : (shared ? aba_kernel<T, true, false, false>
                                                          : aba_kernel<T, false, false, false>));
         detail::launch_kernel(batch, kernel,
-            !mimic && shared ? batch.automatic_aba_shared_threads_ : batch.automatic_aba_threads_,
+            !mimic && shared
+                ? articulus::cuda::detail::BatchAccess::automatic_aba_shared_threads_(batch)
+                : articulus::cuda::detail::BatchAccess::automatic_aba_threads_(batch),
             stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-            batch.v_data(), batch.tau_data(), batch.external_forces_device(), batch.a_data());
-        batch.invalidate_computed_state();
-        batch.mark_generalized_accelerations();
+            batch.v_data(), batch.tau_data(),
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
     }
 
     template void aba<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

@@ -72,7 +72,8 @@ namespace articulus::cuda
                 context, v, a, dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
         }
 
-        // The map, its rate along `direction` and the inertia with its rate, each optional.
+        // The map, its rate along `direction` and the inertia with its rate, each
+        // optional.
         template <class T>
         void launch_centroidal_map(Batch<T>& batch, int& threads, const T* direction, T* map,
             T* map_rate, T* inertia, T* inertia_rate, cudaStream_t stream)
@@ -110,11 +111,12 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_world_transform_storage();
-        launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
+        articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
+        launch_centroidal_map(batch,
+            articulus::cuda::detail::BatchAccess::automatic_centroidal_map_threads_(batch),
             static_cast<const T*>(batch.v_data()), map, map_rate, inertia, static_cast<T*>(nullptr),
             stream);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -129,11 +131,12 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_world_transform_storage();
-        launch_centroidal_map(batch, batch.automatic_centroidal_map_threads_,
+        articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
+        launch_centroidal_map(batch,
+            articulus::cuda::detail::BatchAccess::automatic_centroidal_map_threads_(batch),
             static_cast<const T*>(batch.dq_data()), map, map_tangent, inertia, inertia_tangent,
             stream);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -148,16 +151,17 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_world_transform_storage();
+        articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? centroidal_dynamics_derivatives_kernel<T, true>
                                   : centroidal_dynamics_derivatives_kernel<T, false>;
         detail::launch_kernel(batch, kernel,
-            batch.automatic_centroidal_dynamics_derivatives_threads_, stream,
-            "centroidal dynamics derivatives kernel launch", batch.model_view(),
+            articulus::cuda::detail::BatchAccess::
+                automatic_centroidal_dynamics_derivatives_threads_(batch),
+            stream, "centroidal dynamics derivatives kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), dh_dq, dhdot_dq,
             dhdot_dv, dhdot_da);
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>

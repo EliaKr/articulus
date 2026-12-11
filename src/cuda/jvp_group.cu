@@ -29,21 +29,40 @@ namespace articulus::cuda
     {
         template <class T> struct TangentGroupAccess
         {
-            static void prepare_mimic(Batch<T>& batch) { batch.ensure_mimic_cluster_storage(); }
-            static void prepare_jvp(Batch<T>& batch) { batch.ensure_jvp_scratch_storage(); }
-            static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
-            static void mark_accel(Batch<T>& batch) { batch.mark_generalized_accelerations(); }
+            static void prepare_mimic(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
+            }
+
+            static void prepare_jvp(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
+            }
+
+            static void invalidate(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            }
+
+            static void mark_accel(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+            }
 
             static int& aba_threads(Batch<T>& batch, bool shared)
             {
-                return batch.automatic_aba_factor_threads_[0][shared ? 1 : 0];
+                return articulus::cuda::detail::BatchAccess::automatic_aba_factor_threads_(
+                    batch)[0][shared ? 1 : 0];
             }
 
-            static int& rnea_threads(Batch<T>& batch) { return batch.automatic_rnea_threads_; }
+            static int& rnea_threads(Batch<T>& batch)
+            {
+                return articulus::cuda::detail::BatchAccess::automatic_rnea_threads_(batch);
+            }
 
             static const T* external_forces(const Batch<T>& batch)
             {
-                return batch.external_forces_device();
+                return articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             }
 
             static const T* contact_forces(Batch<T>& batch)
@@ -62,10 +81,12 @@ namespace articulus::cuda
             return SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) };
         }
 
-        // ---- Primal kept-state / kept-factors kernels (B threads) ------------------------------
+        // ---- Primal kept-state / kept-factors kernels (B threads)
+        // ------------------------------
 
-        // ABA + primal RNEA forces once per robot: writes AbaFactorLayout into `factor_kept`,
-        // RneaStateLayout (Xup, v, a, f) into `state_kept`, and accelerations into `a`.
+        // ABA + primal RNEA forces once per robot: writes AbaFactorLayout into
+        // `factor_kept`, RneaStateLayout (Xup, v, a, f) into `state_kept`, and
+        // accelerations into `a`.
         template <class T, bool HasMimic, bool PrecomputedInertia, bool HasMultiDof = true>
         __global__ void aba_keep_factors_and_state_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, detail::AbaFactorLayout<T> factor_layout,
@@ -106,7 +127,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::aba_jvp_prepare_forces(context);
         }
 
-        // Gravity-free RNEA at (v=0, a=x) once per robot: writes y = M x and RneaStateLayout.
+        // Gravity-free RNEA at (v=0, a=x) once per robot: writes y = M x and
+        // RneaStateLayout.
         template <class T, bool HasMimic>
         __global__ void mass_matvec_keep_state_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> state_layout, T* state_kept,
@@ -207,7 +229,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::propagate_rnea_forces(context);
         }
 
-        // ---- Tangent group kernels (B * count threads, reading kept[row / count]) --------------
+        // ---- Tangent group kernels (B * count threads, reading kept[row / count])
+        // --------------
 
         template <class T, bool HasMimic, bool PrecomputedInertia, bool UseShared>
         __global__ void rnea_jvp_from_state_group_kernel(ModelView<T> model,
@@ -386,45 +409,49 @@ namespace articulus::cuda
                 }
             };
 
-            // Mirrors add_world_rate_transpose(context, dq, root, dg) using scratch.{tangent_v,
-            // tangent_a, tangent_f} for T_i, m_i, and (W_i + dP_i) / P_i.
-            // First pass: T_i in tangent_v, m_i in tangent_a, P_i in tangent_f (computed on fly).
-            // Wait: add_world_rate_transpose needs both P_i and W_i! We have tangent_v (T_i),
-            // tangent_a (m_i -> overwritten with P_i after forward? No, m_i only read in forward!).
-            // So during forward: m_i is transported top-down into tangent_a(body), and we can
-            // compute p = I_i m_i and store P_i in tangent_a(body) right after reading m_parent?
-            // Careful: child reads parent's m_parent! So keep m_i in tangent_a until forward ends,
-            // OR compute g_lin = X.E * parent_g (only 3 scalars -> fits in tangent_f.force, while
-            // P_i isn't needed until backward!). Even simpler: root is pure linear (-gravity), so
-            // m_i = (0, g_i) -> 3 scalars! Let's use the exact pure-translation identity:
+            // Mirrors add_world_rate_transpose(context, dq, root, dg) using
+            // scratch.{tangent_v, tangent_a, tangent_f} for T_i, m_i, and (W_i + dP_i) /
+            // P_i. First pass: T_i in tangent_v, m_i in tangent_a, P_i in tangent_f
+            // (computed on fly). Wait: add_world_rate_transpose needs both P_i and W_i!
+            // We have tangent_v (T_i), tangent_a (m_i -> overwritten with P_i after
+            // forward? No, m_i only read in forward!). So during forward: m_i is
+            // transported top-down into tangent_a(body), and we can compute p = I_i m_i
+            // and store P_i in tangent_a(body) right after reading m_parent? Careful:
+            // child reads parent's m_parent! So keep m_i in tangent_a until forward ends,
+            // OR compute g_lin = X.E * parent_g (only 3 scalars -> fits in
+            // tangent_f.force, while P_i isn't needed until backward!). Even simpler:
+            // root is pure linear (-gravity), so m_i = (0, g_i) -> 3 scalars! Let's use
+            // the exact pure-translation identity:
             //   g_i = X_i.E * (parent >= 0 ? g_parent : root.linear)
             //   p_i = (c_i x (m_i g_i), m_i g_i)
             //   W_i = T_i x* p_i - I_i (T_i x (0, g_i))
-            // Wait: we can store P_i in tangent_a (as motion) and W_i in tangent_f, while keeping
-            // g_i in tangent_v? No, T_i is in tangent_v (6 scalars). Let's store g_i in
-            // tangent_a(body).linear during forward, then in backward recompute? No, P_i is
-            // accumulated bottom-up! Let's just use tangent_a for P_i in backward:
-            // Pass 1 (forward): tangent_v(body) = T_i, tangent_a(body).linear = g_i,
+            // Wait: we can store P_i in tangent_a (as motion) and W_i in tangent_f, while
+            // keeping g_i in tangent_v? No, T_i is in tangent_v (6 scalars). Let's store
+            // g_i in tangent_a(body).linear during forward, then in backward recompute?
+            // No, P_i is accumulated bottom-up! Let's just use tangent_a for P_i in
+            // backward: Pass 1 (forward): tangent_v(body) = T_i, tangent_a(body).linear =
+            // g_i,
             //                   tangent_f(body) = W_i (local).
-            // Wait: P_i is only needed in Pass 2 (backward) starting from local p_i = I_i (0, g_i)!
-            // In Pass 2 (bottom-up), a parent's g_parent is NO LONGER NEEDED once its children are
-            // processed, so reading g_i from tangent_a(body).linear and then accumulating P_i into
-            // tangent_a(parent) works ONLY if parent's local p_parent is initialized before its
-            // children add to it! So simply initialize tangent_a(body) = as_motion(p_i) in a tiny
-            // second pass (or reverse order? No, forward pass only needs parent's g_i which is
-            // 3 scalars — store g_i in tangent_f(body).force during Pass 1, wait no!).
-            // Simplest & zero extra memory: Pass 1 computes T_i in tangent_v(body) and g_i in
-            // tangent_a(body).linear; Pass 2 (bottom-up) computes local p_i from g_i, stores
-            // W_i = T_i x* p_i - I_i (T_i x (0, g_i)) in tangent_f(body) and p_i in
-            // tangent_a(body) (wait: bottom-up visits children BEFORE parent, so parent's
-            // tangent_a(parent).linear would get clobbered!).
-            // Fix: Pass 1 (top-down) computes T_i in tangent_v(body) and g_i in
-            // tangent_f(body).force (3 scalars), Pass 1b (bottom-up? No, top-down!) — wait:
-            // Pass 1 computes T_i in tangent_v(body) and g_i in tangent_a(body).linear.
-            // Pass 2 (top-down, body 0..n-1) reads g_i from tangent_a(body).linear, computes p_i
-            // and W_i, and writes p_i into tangent_a(body) and W_i into tangent_f(body)!
-            // Pass 3 (bottom-up, body n-1..1) accumulates P and W and projects onto dg!
-            // Zero aliasing bugs, 100% exact, pure L1/shared-memory!
+            // Wait: P_i is only needed in Pass 2 (backward) starting from local p_i = I_i
+            // (0, g_i)! In Pass 2 (bottom-up), a parent's g_parent is NO LONGER NEEDED
+            // once its children are processed, so reading g_i from tangent_a(body).linear
+            // and then accumulating P_i into tangent_a(parent) works ONLY if parent's
+            // local p_parent is initialized before its children add to it! So simply
+            // initialize tangent_a(body) = as_motion(p_i) in a tiny second pass (or
+            // reverse order? No, forward pass only needs parent's g_i which is 3 scalars
+            // — store g_i in tangent_f(body).force during Pass 1, wait no!). Simplest &
+            // zero extra memory: Pass 1 computes T_i in tangent_v(body) and g_i in
+            // tangent_a(body).linear; Pass 2 (bottom-up) computes local p_i from g_i,
+            // stores W_i = T_i x* p_i - I_i (T_i x (0, g_i)) in tangent_f(body) and p_i
+            // in tangent_a(body) (wait: bottom-up visits children BEFORE parent, so
+            // parent's tangent_a(parent).linear would get clobbered!). Fix: Pass 1
+            // (top-down) computes T_i in tangent_v(body) and g_i in tangent_f(body).force
+            // (3 scalars), Pass 1b (bottom-up? No, top-down!) — wait: Pass 1 computes T_i
+            // in tangent_v(body) and g_i in tangent_a(body).linear. Pass 2 (top-down,
+            // body 0..n-1) reads g_i from tangent_a(body).linear, computes p_i and W_i,
+            // and writes p_i into tangent_a(body) and W_i into tangent_f(body)! Pass 3
+            // (bottom-up, body n-1..1) accumulates P and W and projects onto dg! Zero
+            // aliasing bugs, 100% exact, pure L1/shared-memory!
             for (int body = 0; body < model.njoints; ++body) {
                 const int parent = model.parent[body];
                 const auto& X = xup_of(body);
@@ -481,7 +508,8 @@ namespace articulus::cuda
             }
         }
 
-        // ---- Host launch helpers ---------------------------------------------------------------
+        // ---- Host launch helpers
+        // ---------------------------------------------------------------
 
         template <class T>
         void launch_rnea_tangent_group(Batch<T>& batch, const detail::RneaStateLayout<T>& layout,
@@ -592,7 +620,8 @@ namespace articulus::cuda
 
     } // namespace
 
-    // ---- Public multi-tangent CUDA APIs --------------------------------------------------------
+    // ---- Public multi-tangent CUDA APIs
+    // --------------------------------------------------------
 
     template <class T>
     void rnea_jvp(const DeviceModel<T>& model, Batch<T>& batch, const TangentGroup<T>& tangents,

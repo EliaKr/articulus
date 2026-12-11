@@ -17,6 +17,22 @@
 namespace articulus::cuda
 {
 
+    template <class T>
+    void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
+    template <class T>
+    void interpolate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
+    template <class T>
+    void difference(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T*, cudaStream_t);
+    template <class T>
+    void distance(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T*, cudaStream_t);
+    template <class T> void zero(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+    template <class T> void neutral(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+    template <class T>
+    void random_configuration(const DeviceModel<T>&, Batch<T>&, std::uint64_t, T*, T, cudaStream_t);
+    template <class T>
+    void is_configuration_valid(
+        const DeviceModel<T>&, Batch<T>&, const T*, T, std::uint8_t*, cudaStream_t);
+
     // Configuration buffers use the same robot-major layout as BatchState:
     // values[environment * dofs + dof]. The input and
     // output pointers are device pointers owned by the caller. This keeps the

@@ -87,7 +87,8 @@ namespace articulus::cuda
         // the primal aba() pass. Same failure handling as aba_jvp_kernel: this thread's
         // own backward_aba() result is captured directly and used to re-poison the VJP
         // outputs below, rather than relying on propagation through already-NaN data.
-        // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
+        // BlockScratch: the per-body scratch in shared memory
+        // (detail/block_scratch.hpp).
         template <class T, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a,
@@ -217,7 +218,7 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_vjp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
         T* v_bar = batch.rnea_vjp_v_bar_device();
@@ -230,11 +231,13 @@ namespace articulus::cuda
             cudaMemsetAsync(a_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp a_bar");
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? rnea_vjp_mimic_kernel<T> : rnea_vjp_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_rnea_vjp_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_rnea_vjp_threads_(batch), stream,
             "RNEA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.a_data(), batch.vjp_tau_bar_data(),
-            batch.external_forces_device(), batch.tau_data(), q_bar, v_bar, a_bar);
-        batch.invalidate_computed_state();
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.tau_data(),
+            q_bar, v_bar, a_bar);
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -248,11 +251,11 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_vjp_scratch_storage();
-        batch.ensure_jvp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
-            batch.ensure_mimic_cluster_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.aba_vjp_q_bar_device();
@@ -266,32 +269,36 @@ namespace articulus::cuda
             const auto scratch_kernel
                 = multi_dof ? aba_vjp_kernel<T, true, true> : aba_vjp_kernel<T, true, false>;
             const detail::BlockScratch<T> layout { true, true };
-            if (batch.block_scratch_aba_vjp_robots_ < 0) {
-                batch.block_scratch_aba_vjp_robots_ = detail::block_scratch_robots(
-                    scratch_kernel, batch.batch_size(), layout, batch.model_view());
+            if (articulus::cuda::detail::BatchAccess::block_scratch_aba_vjp_robots_(batch) < 0) {
+                articulus::cuda::detail::BatchAccess::block_scratch_aba_vjp_robots_(batch)
+                    = detail::block_scratch_robots(
+                        scratch_kernel, batch.batch_size(), layout, batch.model_view());
             }
-            if (batch.block_scratch_aba_vjp_robots_ > 0) {
+            if (articulus::cuda::detail::BatchAccess::block_scratch_aba_vjp_robots_(batch) > 0) {
                 detail::launch_block_scratch_kernel(batch.batch_size(),
-                    batch.block_scratch_aba_vjp_robots_, layout, batch.model_view(), scratch_kernel,
-                    stream, "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
-                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
-                    batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(),
-                    q_bar, v_bar, batch.vjp_discard_device());
-                batch.invalidate_computed_state();
-                batch.mark_generalized_accelerations();
+                    articulus::cuda::detail::BatchAccess::block_scratch_aba_vjp_robots_(batch),
+                    layout, batch.model_view(), scratch_kernel, stream, "ABA-VJP kernel launch",
+                    batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
+                    batch.tau_data(), batch.vjp_a_bar_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    batch.a_data(), batch.aba_vjp_tau_bar_device(), q_bar, v_bar,
+                    batch.vjp_discard_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
                 return;
             }
         }
         const auto kernel = mimic
             ? aba_vjp_mimic_kernel<T>
             : (multi_dof ? aba_vjp_kernel<T, false, true> : aba_vjp_kernel<T, false, false>);
-        detail::launch_kernel(batch, kernel, batch.automatic_aba_vjp_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_aba_vjp_threads_(batch), stream,
             "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
-            batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(), q_bar,
-            v_bar, batch.vjp_discard_device());
-        batch.invalidate_computed_state();
-        batch.mark_generalized_accelerations();
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
+            batch.aba_vjp_tau_bar_device(), q_bar, v_bar, batch.vjp_discard_device());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
     }
 
     template void rnea_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

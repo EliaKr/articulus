@@ -9,6 +9,24 @@
 namespace articulus::cuda
 {
 
+    template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void update_frames(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T>
+    void forward_frame_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void forward_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void update_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T>
+    void frame_velocity(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+    template <class T>
+    void forward_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void forward_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T>
+    void update_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T>
+    void frame_acceleration(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+    template <class T>
+    void forward_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     template <class T> inline void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch)
     {
         forward_kinematics(model, batch, nullptr);

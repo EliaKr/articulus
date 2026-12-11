@@ -13,7 +13,8 @@ namespace articulus::cuda
     namespace
     {
 
-        // Staged: M in coordinate-major staging (detail/staged_matrices.hpp), transposed after.
+        // Staged: M in coordinate-major staging (detail/staged_matrices.hpp),
+        // transposed after.
         template <class T, bool Staged>
         __global__ void crba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             T* M, const int* only_if)
@@ -56,10 +57,10 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_mass_matrix_storage();
+        articulus::cuda::detail::BatchAccess::ensure_mass_matrix_storage(batch);
         if (model.has_mimic()) {
-            // CRBA of the tree layout, projected onto the independent coordinates (the expansion
-            // and the projection are cheap and run either way).
+            // CRBA of the tree layout, projected onto the independent coordinates (the
+            // expansion and the projection are cheap and run either way).
             Batch<T>& tree = batch.mimic_tree_batch();
             detail::expand_mimic_state(batch.model_view(), batch.batch_size(), batch.q_data(),
                 static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tree.q_data(),
@@ -70,21 +71,23 @@ namespace articulus::cuda
             detail::add_mimic_armature(
                 batch.model_view(), batch.batch_size(), batch.mass_matrix_device(), stream);
         } else if (only_if != nullptr || !detail::stage_matrices(batch)) {
-            // In place: a conditional launch may skip the kernel, and a transpose would then
-            // overwrite M with a stale stage.
-            detail::launch_kernel(batch, crba_kernel<T, false>, batch.automatic_crba_threads_,
-                stream, "CRBA kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), batch.mass_matrix_device(), only_if);
+            // In place: a conditional launch may skip the kernel, and a transpose would
+            // then overwrite M with a stale stage.
+            detail::launch_kernel(batch, crba_kernel<T, false>,
+                articulus::cuda::detail::BatchAccess::automatic_crba_threads_(batch), stream,
+                "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
+                batch.mass_matrix_device(), only_if);
         } else {
-            T* stage = batch.ensure_matrix_stage();
-            detail::launch_kernel(batch, crba_kernel<T, true>, batch.automatic_crba_staged_threads_,
-                stream, "CRBA kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), stage, only_if);
+            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
+            detail::launch_kernel(batch, crba_kernel<T, true>,
+                articulus::cuda::detail::BatchAccess::automatic_crba_staged_threads_(batch), stream,
+                "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
+                stage, only_if);
             detail::stage_to_robot_major(batch, batch.mass_matrix_device(), stage, stream);
         }
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         if (only_if == nullptr) {
-            batch.mark_mass_matrix();
+            articulus::cuda::detail::BatchAccess::mark_mass_matrix(batch);
         }
     }
 

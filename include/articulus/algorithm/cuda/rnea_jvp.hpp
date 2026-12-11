@@ -17,6 +17,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$\delta\tau@f$ for every environment in `batch`, given tangent inputs

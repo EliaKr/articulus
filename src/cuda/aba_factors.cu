@@ -24,8 +24,8 @@ namespace articulus::cuda
             return SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) };
         }
 
-        // BlockScratch: the per-body scratch other than the kept factors in shared memory, as in
-        // aba_kernel / aba_vjp_kernel (detail/block_scratch.hpp).
+        // BlockScratch: the per-body scratch other than the kept factors in shared
+        // memory, as in aba_kernel / aba_vjp_kernel (detail/block_scratch.hpp).
         template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch,
             bool HasMultiDof = true>
         __global__ void aba_keep_factors_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
@@ -87,7 +87,8 @@ namespace articulus::cuda
                 scratch = detail::BlockScratch<T> { true, true, true, true }.carve(
                     workspace, block_scratch, model);
             }
-            // Only the factor accessors' setters write through it, and the backward calls none.
+            // Only the factor accessors' setters write through it, and the backward calls
+            // none.
             T* factors = const_cast<T*>(kept);
             const T* a = layout.a(factors);
             detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
@@ -173,7 +174,7 @@ namespace articulus::cuda
             }
             const bool mimic = batch.model_view().nmimic > 0;
             if (mimic) {
-                batch.ensure_mimic_cluster_storage();
+                articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
             }
             const bool shared = batch.model_view().inertia_stride == 0;
             const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
@@ -184,7 +185,9 @@ namespace articulus::cuda
                     : (shared ? aba_keep_factors_kernel<T, false, true, true, false>
                               : aba_keep_factors_kernel<T, false, false, true, false>);
                 const BlockScratch<T> layout { false, false, true, false };
-                int& robots = batch.block_scratch_aba_factor_robots_[0][shared ? 1 : 0];
+                int& robots
+                    = articulus::cuda::detail::BatchAccess::block_scratch_aba_factor_robots_(
+                        batch)[0][shared ? 1 : 0];
                 if (robots < 0) {
                     robots = block_scratch_robots(
                         scratch_kernel, batch.batch_size(), layout, batch.model_view());
@@ -194,9 +197,10 @@ namespace articulus::cuda
                         batch.model_view(), scratch_kernel, stream, "kept-factor ABA kernel launch",
                         batch.model_view(), batch.workspace_view(), aba_factor_layout(batch), kept,
                         batch.q_data(), batch.v_data(), batch.tau_data(),
-                        batch.external_forces_device(), batch.a_data());
-                    batch.invalidate_computed_state();
-                    batch.mark_generalized_accelerations();
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                        batch.a_data());
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                    articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
                     return;
                 }
             }
@@ -207,12 +211,14 @@ namespace articulus::cuda
                              : (shared ? aba_keep_factors_kernel<T, false, true, false, false>
                                        : aba_keep_factors_kernel<T, false, false, false, false>));
             launch_kernel(batch, kernel,
-                batch.automatic_aba_factor_threads_[0][!mimic && shared ? 1 : 0], stream,
-                "kept-factor ABA kernel launch", batch.model_view(), batch.workspace_view(),
+                articulus::cuda::detail::BatchAccess::automatic_aba_factor_threads_(
+                    batch)[0][!mimic && shared ? 1 : 0],
+                stream, "kept-factor ABA kernel launch", batch.model_view(), batch.workspace_view(),
                 aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(), batch.tau_data(),
-                batch.external_forces_device(), batch.a_data());
-            batch.invalidate_computed_state();
-            batch.mark_generalized_accelerations();
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                batch.a_data());
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
         }
 
         template <class T>
@@ -227,11 +233,11 @@ namespace articulus::cuda
             if (batch.batch_size() == 0) {
                 return;
             }
-            batch.ensure_vjp_scratch_storage();
-            batch.ensure_jvp_scratch_storage();
+            articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
+            articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
             const bool mimic = batch.model_view().nmimic > 0;
             if (mimic) {
-                batch.ensure_mimic_cluster_storage();
+                articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
             }
             const std::size_t n
                 = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
@@ -250,7 +256,9 @@ namespace articulus::cuda
                     : (shared ? aba_vjp_from_factors_kernel<T, false, true, true, false>
                               : aba_vjp_from_factors_kernel<T, false, false, true, false>);
                 const BlockScratch<T> layout { true, true, true, true };
-                int& robots = batch.block_scratch_aba_factor_robots_[1][shared ? 1 : 0];
+                int& robots
+                    = articulus::cuda::detail::BatchAccess::block_scratch_aba_factor_robots_(
+                        batch)[1][shared ? 1 : 0];
                 if (robots < 0) {
                     robots = block_scratch_robots(
                         scratch_kernel, batch.batch_size(), layout, batch.model_view());
@@ -261,9 +269,9 @@ namespace articulus::cuda
                         "kept-factor ABA-VJP kernel launch", batch.model_view(),
                         batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                         batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
-                        batch.external_forces_device(), batch.aba_vjp_tau_bar_device(), q_bar,
-                        v_bar, batch.vjp_discard_device());
-                    batch.invalidate_computed_state();
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                        batch.aba_vjp_tau_bar_device(), q_bar, v_bar, batch.vjp_discard_device());
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
                     return;
                 }
             }
@@ -275,12 +283,14 @@ namespace articulus::cuda
                           : (shared ? aba_vjp_from_factors_kernel<T, false, true, false, false>
                                     : aba_vjp_from_factors_kernel<T, false, false, false, false>));
             launch_kernel(batch, kernel,
-                batch.automatic_aba_factor_threads_[1][!mimic && shared ? 1 : 0], stream,
-                "kept-factor ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(),
-                aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(), batch.tau_data(),
-                batch.vjp_a_bar_data(), batch.external_forces_device(),
+                articulus::cuda::detail::BatchAccess::automatic_aba_factor_threads_(
+                    batch)[1][!mimic && shared ? 1 : 0],
+                stream, "kept-factor ABA-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
+                batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch),
                 batch.aba_vjp_tau_bar_device(), q_bar, v_bar, batch.vjp_discard_device());
-            batch.invalidate_computed_state();
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         }
 
         template AbaFactorLayout<float> aba_factor_layout<float>(Batch<float>&);

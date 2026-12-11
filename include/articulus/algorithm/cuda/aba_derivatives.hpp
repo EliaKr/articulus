@@ -17,6 +17,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute dense @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and

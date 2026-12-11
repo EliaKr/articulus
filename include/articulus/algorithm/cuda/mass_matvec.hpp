@@ -16,6 +16,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void mass_matvec(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$Mx=M(q)x@f$ for every environment in `batch`, given `x` uploaded via

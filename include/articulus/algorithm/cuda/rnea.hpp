@@ -16,6 +16,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void rnea(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$\tau=\mathrm{RNEA}(q,v,a)@f$ for every environment in `batch`.

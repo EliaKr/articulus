@@ -27,9 +27,9 @@ namespace articulus::cuda
         }
 
         // rnea_jvp(): one forward+backward tree pass on top of rnea() itself, in each
-        // thread's own local frame (see detail/core/rnea_jvp.hpp). Mimic gets a separate
-        // kernel so the plain kernel keeps its register budget (mirrors aba_kernel/
-        // aba_mimic_kernel).
+        // thread's own local frame (see detail/core/rnea_jvp.hpp). Mimic gets a
+        // separate kernel so the plain kernel keeps its register budget (mirrors
+        // aba_kernel/ aba_mimic_kernel).
         template <class T>
         __global__ void rnea_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
@@ -78,10 +78,11 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model, env));
         }
 
-        // mass_matvec(): M(q) . x directly (see detail/core/mass_matvec.hpp), position-only.
-        // Stays in each body's own local frame -- unlike crba() itself, no tree expansion
-        // is needed for a mimic model (project_mimic_mass_matrix_vector_product mirrors
-        // rnea_jvp's own mimic projection).
+        // mass_matvec(): M(q) . x directly (see detail/core/mass_matvec.hpp),
+        // position-only. Stays in each body's own local frame -- unlike crba() itself,
+        // no tree expansion is needed for a mimic model
+        // (project_mimic_mass_matrix_vector_product mirrors rnea_jvp's own mimic
+        // projection).
         template <class T>
         __global__ void mass_matvec_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
@@ -120,17 +121,18 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::mass_matrix_vector_product(context);
         }
 
-        // aba_jvp(): one rnea_jvp-style tangent pass at the ABA-consistent acceleration,
-        // plus a matrix-free M(q)^-1 application reusing aba()'s own cached U/D-factor --
-        // all in the same kernel invocation as the primal aba() pass (see
-        // detail/core/aba_jvp.hpp). Unlike the scalar backend (which throws on failure
-        // and never reaches the JVP phase) or SIMD (which records a per-lane mask), this
-        // thread's primal backward_aba() result is captured directly: on failure,
-        // handle_aba_failure() has already poisoned a (so the JVP phase computes a
-        // tangent of already-NaN data, which is still explicitly re-poisoned below rather
-        // than relying on that propagation, since forward_aba() having been skipped
-        // leaves some primal workspace entries at whatever was there before this call).
-        // BlockScratch: the per-body scratch in shared memory (detail/block_scratch.hpp).
+        // aba_jvp(): one rnea_jvp-style tangent pass at the ABA-consistent
+        // acceleration, plus a matrix-free M(q)^-1 application reusing aba()'s own
+        // cached U/D-factor -- all in the same kernel invocation as the primal aba()
+        // pass (see detail/core/aba_jvp.hpp). Unlike the scalar backend (which throws
+        // on failure and never reaches the JVP phase) or SIMD (which records a per-lane
+        // mask), this thread's primal backward_aba() result is captured directly: on
+        // failure, handle_aba_failure() has already poisoned a (so the JVP phase
+        // computes a tangent of already-NaN data, which is still explicitly re-poisoned
+        // below rather than relying on that propagation, since forward_aba() having
+        // been skipped leaves some primal workspace entries at whatever was there
+        // before this call). BlockScratch: the per-body scratch in shared memory
+        // (detail/block_scratch.hpp).
         template <class T, bool BlockScratch, bool HasMultiDof = true>
         __global__ void aba_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
@@ -234,8 +236,9 @@ namespace articulus::cuda
 
         // inverse_mass_matvec(): M(q)^-1 . x, via aba_jvp's own matrix-free solve
         // against the position-only articulated-inertia factorization
-        // inverse_mass_matrix() itself builds, with dq = dv = 0 so no primal aba()/rnea()
-        // pass runs at all (see detail/core/{inverse_mass_matrix,aba_jvp}.hpp).
+        // inverse_mass_matrix() itself builds, with dq = dv = 0 so no primal
+        // aba()/rnea() pass runs at all (see
+        // detail/core/{inverse_mass_matrix,aba_jvp}.hpp).
         template <class T, bool HasMultiDof = true>
         __global__ void inverse_mass_matvec_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* z)
@@ -323,15 +326,17 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jvp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? rnea_jvp_mimic_kernel<T> : rnea_jvp_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_rnea_jvp_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_rnea_jvp_threads_(batch), stream,
             "RNEA-JVP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(), batch.da_data(),
-            batch.external_forces_device(), batch.external_force_tangent_device(), batch.tau_data(),
-            batch.rnea_jvp_dtau_device());
-        batch.invalidate_computed_state();
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+            articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+            batch.tau_data(), batch.rnea_jvp_dtau_device());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -345,13 +350,14 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jvp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? mass_matvec_mimic_kernel<T> : mass_matvec_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_mass_matvec_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_mass_matvec_threads_(batch), stream,
             "mass-matvec kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.da_data(), batch.mass_matvec_Mx_device());
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -365,43 +371,47 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jvp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
-            batch.ensure_mimic_cluster_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         if (!mimic && batch.launch_config().block_scratch) {
             const auto scratch_kernel
                 = multi_dof ? aba_jvp_kernel<T, true, true> : aba_jvp_kernel<T, true, false>;
             const detail::BlockScratch<T> layout { true, false };
-            if (batch.block_scratch_aba_jvp_robots_ < 0) {
-                batch.block_scratch_aba_jvp_robots_ = detail::block_scratch_robots(
-                    scratch_kernel, batch.batch_size(), layout, batch.model_view());
+            if (articulus::cuda::detail::BatchAccess::block_scratch_aba_jvp_robots_(batch) < 0) {
+                articulus::cuda::detail::BatchAccess::block_scratch_aba_jvp_robots_(batch)
+                    = detail::block_scratch_robots(
+                        scratch_kernel, batch.batch_size(), layout, batch.model_view());
             }
-            if (batch.block_scratch_aba_jvp_robots_ > 0) {
+            if (articulus::cuda::detail::BatchAccess::block_scratch_aba_jvp_robots_(batch) > 0) {
                 detail::launch_block_scratch_kernel(batch.batch_size(),
-                    batch.block_scratch_aba_jvp_robots_, layout, batch.model_view(), scratch_kernel,
-                    stream, "ABA-JVP kernel launch", batch.model_view(), batch.workspace_view(),
-                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.dq_data(),
-                    batch.dv_data(), batch.dtau_data(), batch.external_forces_device(),
-                    batch.external_force_tangent_device(), batch.a_data(),
-                    batch.aba_jvp_da_device());
-                batch.invalidate_computed_state();
-                batch.mark_generalized_accelerations();
+                    articulus::cuda::detail::BatchAccess::block_scratch_aba_jvp_robots_(batch),
+                    layout, batch.model_view(), scratch_kernel, stream, "ABA-JVP kernel launch",
+                    batch.model_view(), batch.workspace_view(), batch.q_data(), batch.v_data(),
+                    batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+                    batch.a_data(), batch.aba_jvp_da_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
                 return;
             }
         }
         const auto kernel = mimic
             ? aba_jvp_mimic_kernel<T>
             : (multi_dof ? aba_jvp_kernel<T, false, true> : aba_jvp_kernel<T, false, false>);
-        detail::launch_kernel(batch, kernel, batch.automatic_aba_jvp_threads_, stream,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_aba_jvp_threads_(batch), stream,
             "ABA-JVP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),
-            batch.external_forces_device(), batch.external_force_tangent_device(), batch.a_data(),
-            batch.aba_jvp_da_device());
-        batch.invalidate_computed_state();
-        batch.mark_generalized_accelerations();
+            articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+            articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+            batch.a_data(), batch.aba_jvp_da_device());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
     }
 
     template <class T>
@@ -415,19 +425,20 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        batch.ensure_jvp_scratch_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
-            batch.ensure_mimic_cluster_storage();
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         const auto kernel = mimic ? inverse_mass_matvec_mimic_kernel<T>
                                   : (multi_dof ? inverse_mass_matvec_kernel<T, true>
                                                : inverse_mass_matvec_kernel<T, false>);
-        detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matvec_threads_, stream,
-            "inverse-mass-matvec kernel launch", batch.model_view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_inverse_mass_matvec_threads_(batch),
+            stream, "inverse-mass-matvec kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.dtau_data(), batch.inverse_mass_matvec_z_device());
-        batch.invalidate_computed_state();
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

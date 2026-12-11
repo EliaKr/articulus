@@ -18,6 +18,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute a dense @f$n_v\times n_v@f$ mass matrix @f$M(q)@f$ for every environment.

@@ -19,6 +19,8 @@
 namespace articulus::cuda
 {
 
+    template <class T> void inverse_mass_matvec(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     // clang-format off
     /**
      * @brief Compute @f$z=M(q)^{-1}x@f$ for every environment in `batch`, given `x` uploaded

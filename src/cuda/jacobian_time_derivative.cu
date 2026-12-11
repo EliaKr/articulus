@@ -11,9 +11,9 @@ namespace articulus::cuda
     namespace
     {
 
-        // HasMimic selects whether mimic-joint resolution is compiled in, same as the other
-        // kernel families; here it is a template parameter (rather than a second named kernel)
-        // because it must also propagate into prepare_motion_state and
+        // HasMimic selects whether mimic-joint resolution is compiled in, same as the
+        // other kernel families; here it is a template parameter (rather than a second
+        // named kernel) because it must also propagate into prepare_motion_state and
         // JacobianDerivativeContext.
         template <class T, bool HasMimic>
         __global__ void target_jacobian_derivative_kernel(ModelView<T> model,
@@ -110,22 +110,26 @@ namespace articulus::cuda
     void target_jacobian_derivative_launch(const DeviceModel<T>& model, Batch<T>& batch,
         int target_body, int target_frame, ReferenceFrame reference, cudaStream_t stream)
     {
-        batch.ensure_jacobian_storage();
-        batch.ensure_jacobian_derivative_storage();
-        batch.ensure_jacobian_rate_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_derivative_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_rate_storage(batch);
         const bool poses = !batch.has_body_poses();
-        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool velocities
+            = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_derivative_kernel<T, true>
                                   : target_jacobian_derivative_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_jacobian_time_derivative_threads_(
+                batch),
             stream, "Jacobian time derivative kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
-            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_.get());
+            batch.has_jacobians(), batch.has_jacobian_rates(),
+            articulus::cuda::detail::BatchAccess::jacobian_derivative_(batch).get());
         if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
-        batch.jacobian_derivative_valid_ = true;
+        articulus::cuda::detail::BatchAccess::jacobian_derivative_valid_(batch) = true;
     }
 
     template <class T>
@@ -138,21 +142,24 @@ namespace articulus::cuda
         if (batch.batch_size() == 0 || batch.has_jacobian_rates()) {
             return;
         }
-        batch.ensure_jacobian_storage();
-        batch.ensure_jacobian_rate_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_rate_storage(batch);
         const bool poses = !batch.has_body_poses();
-        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool velocities
+            = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_joint_jacobian_rates_threads_, stream,
-            "compute_jacobians_time_derivative kernel launch", model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians());
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_joint_jacobian_rates_threads_(batch),
+            stream, "compute_jacobians_time_derivative kernel launch", model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+            batch.has_jacobians());
         if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
-        batch.mark_jacobians();
-        batch.jacobian_rates_valid_ = true;
+        articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+        articulus::cuda::detail::BatchAccess::jacobian_rates_valid_(batch) = true;
     }
 
     template <class T>
@@ -196,28 +203,31 @@ namespace articulus::cuda
         if (batch.batch_size() == 0 || targets.empty()) {
             return;
         }
-        batch.ensure_jacobian_storage();
-        batch.ensure_jacobian_rate_storage();
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
+        articulus::cuda::detail::BatchAccess::ensure_jacobian_rate_storage(batch);
         const int* list
             = IsFrame ? batch.frame_list_device(targets) : batch.body_list_device(targets);
         const int count = static_cast<int>(targets.size());
         const bool poses = !batch.has_body_poses();
-        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool velocities
+            = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool had_jacobians = batch.has_jacobians() && !poses;
         const bool had_rates = batch.has_jacobian_rates() && !poses && !velocities;
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? targets_jacobian_derivative_kernel<T, true, IsFrame>
                                   : targets_jacobian_derivative_kernel<T, false, IsFrame>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_jacobian_time_derivative_threads_(
+                batch),
             stream, "multi-target Jacobian time derivative kernel launch", model.view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), list, count, reference, poses,
             velocities, had_jacobians, had_rates, output);
         if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
         if (count > 1 && !had_rates) {
-            batch.mark_jacobians();
-            batch.jacobian_rates_valid_ = true;
+            articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+            articulus::cuda::detail::BatchAccess::jacobian_rates_valid_(batch) = true;
         }
     }
 
@@ -264,16 +274,18 @@ namespace articulus::cuda
             return;
         }
         const bool poses = !batch.has_body_poses();
-        const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool velocities
+            = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_velocity_derivatives_kernel<T, true>
                                   : target_velocity_derivatives_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_velocity_derivatives_threads_, stream,
-            "velocity derivatives kernel launch", model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_velocity_derivatives_threads_(batch),
+            stream, "velocity derivatives kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
             batch.has_jacobians(), dv_dq, dv_dv);
         if (velocities) {
-            batch.mark_body_velocities();
+            articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
         }
     }
 

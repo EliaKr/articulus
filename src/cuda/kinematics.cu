@@ -10,8 +10,8 @@ namespace articulus::cuda
     namespace
     {
 
-        // The batch's body states, exported (see body_states): poses as 12 entries, motions as 6 in
-        // `reference`, robot-major.
+        // The batch's body states, exported (see body_states): poses as 12 entries,
+        // motions as 6 in `reference`, robot-major.
         template <class T>
         __global__ void body_states_kernel(BatchWorkspaceView<T> workspace, T* pose, T* velocity,
             T* acceleration, ReferenceFrame reference)
@@ -68,8 +68,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_kinematics(context);
         }
 
-        // Same as forward_kinematics_kernel, but with mimic-joint resolution compiled in;
-        // separate so the plain kernel keeps its register budget.
+        // Same as forward_kinematics_kernel, but with mimic-joint resolution compiled
+        // in; separate so the plain kernel keeps its register budget.
         template <class T>
         __global__ void forward_kinematics_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q)
@@ -107,7 +107,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_velocities(motion_context);
         }
 
-        // Same as forward_velocities_kernel, but with mimic-joint resolution compiled in.
+        // Same as forward_velocities_kernel, but with mimic-joint resolution compiled
+        // in.
         template <class T>
         __global__ void forward_velocities_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v)
@@ -137,7 +138,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_accelerations(motion_context);
         }
 
-        // Same as forward_accelerations_kernel, but with mimic-joint resolution compiled in.
+        // Same as forward_accelerations_kernel, but with mimic-joint resolution
+        // compiled in.
         template <class T>
         __global__ void forward_accelerations_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a)
@@ -215,10 +217,11 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_kinematics_mimic_kernel<T> : forward_kinematics_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_forward_kinematics_threads_, stream,
-            "forward_kinematics kernel launch", model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_forward_kinematics_threads_(batch),
+            stream, "forward_kinematics kernel launch", model.view(), batch.workspace_view(),
             batch.q_data());
-        batch.mark_body_poses();
+        articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
     }
 
     template <class T>
@@ -231,13 +234,13 @@ namespace articulus::cuda
             return;
         }
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        batch.require_body_poses();
+        articulus::cuda::detail::BatchAccess::require_body_poses(batch);
 #endif
-        batch.ensure_frame_pose_storage();
+        articulus::cuda::detail::BatchAccess::ensure_frame_pose_storage(batch);
         detail::launch_kernel(batch, update_frames_kernel<T>,
-            batch.automatic_update_frames_threads_, stream, "update_frames kernel launch",
-            model.view(), batch.workspace_view());
-        batch.mark_frame_poses();
+            articulus::cuda::detail::BatchAccess::automatic_update_frames_threads_(batch), stream,
+            "update_frames kernel launch", model.view(), batch.workspace_view());
+        articulus::cuda::detail::BatchAccess::mark_frame_poses(batch);
     }
 
     template <class T>
@@ -259,10 +262,11 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_velocities_mimic_kernel<T> : forward_velocities_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_forward_velocities_threads_, stream,
-            "forward_velocities kernel launch", model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_forward_velocities_threads_(batch),
+            stream, "forward_velocities kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data());
-        batch.mark_body_velocities();
+        articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
     }
 
     template <class T>
@@ -275,12 +279,12 @@ namespace articulus::cuda
             return;
         }
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        batch.require_body_velocities();
+        articulus::cuda::detail::BatchAccess::require_body_velocities(batch);
 #endif
         detail::launch_kernel(batch, update_frame_velocities_kernel<T>,
-            batch.automatic_update_frame_velocities_threads_, stream,
-            "update_frame_velocities kernel launch", model.view(), batch.workspace_view());
-        batch.mark_frame_velocities();
+            articulus::cuda::detail::BatchAccess::automatic_update_frame_velocities_threads_(batch),
+            stream, "update_frame_velocities kernel launch", model.view(), batch.workspace_view());
+        articulus::cuda::detail::BatchAccess::mark_frame_velocities(batch);
     }
 
     template <class T>
@@ -293,7 +297,7 @@ namespace articulus::cuda
         if (frame < 0 || frame >= model.view().nframes) {
             throw std::out_of_range("Articulus CUDA frame velocity index is out of range");
         }
-        batch.require_body_velocities();
+        articulus::cuda::detail::BatchAccess::require_body_velocities(batch);
 #else
         (void)reference;
 #endif
@@ -301,9 +305,9 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, frame_velocity_kernel<T>,
-            batch.automatic_frame_velocity_threads_, stream, "frame_velocity kernel launch",
-            model.view(), batch.workspace_view(), frame);
-        batch.mark_frame_velocity_target(frame);
+            articulus::cuda::detail::BatchAccess::automatic_frame_velocity_threads_(batch), stream,
+            "frame_velocity kernel launch", model.view(), batch.workspace_view(), frame);
+        articulus::cuda::detail::BatchAccess::mark_frame_velocity_target(batch, frame);
     }
 
     template <class T>
@@ -325,10 +329,11 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_accelerations_mimic_kernel<T> : forward_accelerations_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_forward_accelerations_threads_, stream,
-            "forward_accelerations kernel launch", model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel,
+            articulus::cuda::detail::BatchAccess::automatic_forward_accelerations_threads_(batch),
+            stream, "forward_accelerations kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data());
-        batch.mark_body_accelerations();
+        articulus::cuda::detail::BatchAccess::mark_body_accelerations(batch);
     }
 
     template <class T>
@@ -342,12 +347,14 @@ namespace articulus::cuda
             return;
         }
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        batch.require_body_accelerations();
+        articulus::cuda::detail::BatchAccess::require_body_accelerations(batch);
 #endif
         detail::launch_kernel(batch, update_frame_accelerations_kernel<T>,
-            batch.automatic_update_frame_accelerations_threads_, stream,
-            "update_frame_accelerations kernel launch", model.view(), batch.workspace_view());
-        batch.mark_frame_accelerations();
+            articulus::cuda::detail::BatchAccess::automatic_update_frame_accelerations_threads_(
+                batch),
+            stream, "update_frame_accelerations kernel launch", model.view(),
+            batch.workspace_view());
+        articulus::cuda::detail::BatchAccess::mark_frame_accelerations(batch);
     }
 
     template <class T>
@@ -360,7 +367,7 @@ namespace articulus::cuda
         if (frame < 0 || frame >= model.view().nframes) {
             throw std::out_of_range("Articulus CUDA frame acceleration index is out of range");
         }
-        batch.require_body_accelerations();
+        articulus::cuda::detail::BatchAccess::require_body_accelerations(batch);
 #else
         (void)reference;
 #endif
@@ -368,9 +375,10 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, frame_acceleration_kernel<T>,
-            batch.automatic_frame_acceleration_threads_, stream, "frame_acceleration kernel launch",
-            model.view(), batch.workspace_view(), frame);
-        batch.mark_frame_acceleration_target(frame);
+            articulus::cuda::detail::BatchAccess::automatic_frame_acceleration_threads_(batch),
+            stream, "frame_acceleration kernel launch", model.view(), batch.workspace_view(),
+            frame);
+        articulus::cuda::detail::BatchAccess::mark_frame_acceleration_target(batch, frame);
     }
 
     template <class T>
@@ -403,9 +411,10 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        detail::launch_kernel(batch, body_states_kernel<T>, batch.automatic_body_states_threads_,
-            stream, "body_states kernel launch", batch.workspace_view(), pose, velocity,
-            acceleration, reference);
+        detail::launch_kernel(batch, body_states_kernel<T>,
+            articulus::cuda::detail::BatchAccess::automatic_body_states_threads_(batch), stream,
+            "body_states kernel launch", batch.workspace_view(), pose, velocity, acceleration,
+            reference);
     }
 
     template void body_states<float>(const DeviceModel<float>&, Batch<float>&, float*, float*,

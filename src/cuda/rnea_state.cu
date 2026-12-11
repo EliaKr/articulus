@@ -19,7 +19,8 @@ namespace articulus::cuda
         static_assert(sizeof(SpatialTransform<float>) == 12 * sizeof(float));
         static_assert(sizeof(SpatialTransform<double>) == 12 * sizeof(double));
 
-        // The per-body state of `context` in `kept` instead of the workspace (same layout).
+        // The per-body state of `context` in `kept` instead of the workspace (same
+        // layout).
         template <class Context, class T>
         __device__ void use_kept_state(
             Context& context, const detail::RneaStateLayout<T>& layout, T* kept)
@@ -230,8 +231,8 @@ namespace articulus::cuda
                 nullptr };
             context.frame_blocks = 1;
             use_kept_state(context, layout, kept);
-            // composite_center uses a and f as scratch, so run it before world_momentum_rate
-            // populates the final (v, a, f) in `kept`.
+            // composite_center uses a and f as scratch, so run it before
+            // world_momentum_rate populates the final (v, a, f) in `kept`.
             const auto center = articulus::detail::algorithm_core::composite_center(
                 context, static_cast<const T*>(nullptr));
             const auto rate = articulus::detail::algorithm_core::world_momentum_rate(context);
@@ -278,8 +279,8 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::reverse_initialize_rnea_forces(context);
             articulus::detail::algorithm_core::reverse_forward_accelerations(context);
             articulus::detail::algorithm_core::reverse_forward_velocities(context);
-            // add_world_translation_transpose uses acceleration().linear and force() as scratch;
-            // switch those back to the workspace so `kept` remains read-only.
+            // add_world_translation_transpose uses acceleration().linear and force() as
+            // scratch; switch those back to the workspace so `kept` remains read-only.
             context.scratch.a = workspace.a;
             context.scratch.f = workspace.f;
             articulus::detail::algorithm_core::add_world_translation_transpose(
@@ -295,12 +296,13 @@ namespace articulus::cuda
         {
             static int& threads(Batch<T>& batch, int slot)
             {
-                return batch.automatic_rnea_state_threads_[slot];
+                return articulus::cuda::detail::BatchAccess::automatic_rnea_state_threads_(
+                    batch)[slot];
             }
 
             static const T* external_forces(Batch<T>& batch)
             {
-                return batch.external_forces_device();
+                return articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             }
 
             static void validate(const DeviceModel<T>& model, Batch<T>& batch)
@@ -313,8 +315,15 @@ namespace articulus::cuda
 #endif
             }
 
-            static void ensure_vjp(Batch<T>& batch) { batch.ensure_vjp_scratch_storage(); }
-            static void invalidate(Batch<T>& batch) { batch.invalidate_computed_state(); }
+            static void ensure_vjp(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
+            }
+
+            static void invalidate(Batch<T>& batch)
+            {
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+            }
         };
 
         template <class T>
@@ -332,11 +341,13 @@ namespace articulus::cuda
             const bool mimic = batch.model_view().nmimic > 0;
             const auto kernel
                 = mimic ? rnea_keep_state_kernel<T, true> : rnea_keep_state_kernel<T, false>;
-            launch_kernel(batch, kernel, batch.automatic_rnea_state_threads_[0], stream,
-                "kept-state rnea kernel launch", batch.model_view(), batch.workspace_view(),
+            launch_kernel(batch, kernel,
+                articulus::cuda::detail::BatchAccess::automatic_rnea_state_threads_(batch)[0],
+                stream, "kept-state rnea kernel launch", batch.model_view(), batch.workspace_view(),
                 rnea_state_layout(batch), kept, batch.q_data(), batch.v_data(), batch.a_data(),
-                batch.external_forces_device(), batch.tau_data());
-            batch.invalidate_computed_state();
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                batch.tau_data());
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         }
 
         template <class T>
@@ -351,7 +362,7 @@ namespace articulus::cuda
             if (batch.batch_size() == 0) {
                 return;
             }
-            batch.ensure_vjp_scratch_storage();
+            articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
             const std::size_t n
                 = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
             T* q_bar = batch.rnea_vjp_q_bar_device();
@@ -366,11 +377,14 @@ namespace articulus::cuda
             const bool mimic = batch.model_view().nmimic > 0;
             const auto kernel = mimic ? rnea_vjp_from_state_kernel<T, true>
                                       : rnea_vjp_from_state_kernel<T, false>;
-            launch_kernel(batch, kernel, batch.automatic_rnea_state_threads_[1], stream,
-                "kept-state rnea-VJP kernel launch", batch.model_view(), batch.workspace_view(),
-                rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),
-                batch.vjp_tau_bar_data(), batch.external_forces_device(), q_bar, v_bar, a_bar);
-            batch.invalidate_computed_state();
+            launch_kernel(batch, kernel,
+                articulus::cuda::detail::BatchAccess::automatic_rnea_state_threads_(batch)[1],
+                stream, "kept-state rnea-VJP kernel launch", batch.model_view(),
+                batch.workspace_view(), rnea_state_layout(batch), kept, batch.v_data(),
+                batch.a_data(), batch.vjp_tau_bar_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch), q_bar, v_bar,
+                a_bar);
+            articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         }
 
         template <class T>
