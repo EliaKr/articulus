@@ -1,13 +1,13 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/dynamics_context_helpers.hpp>
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
 #include <articulus/model/contacts.hpp>
 
 #include <array>
 #include <limits>
 
-namespace articulus::simd::detail
-{
+namespace articulus::simd::detail {
 
     // WorkerScratch keeps the per-body scratch in the worker's block of the workspace: the dynamics
     // algorithms, which run for_each_dynamics_pack and read nothing back after the job. Without it,
@@ -15,8 +15,7 @@ namespace articulus::simd::detail
     // queries.
     template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false,
         bool FrameTiled = false>
-    struct DynamicsContext
-    {
+    struct DynamicsContext {
         static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
         using scalar_type = T;
@@ -30,69 +29,69 @@ namespace articulus::simd::detail
         int packed_robot;
         // Optional body/component/robot SoA forces:
         // external_forces[(robot * num_bodies + body) * 6 + component].
-        const T* external_forces { nullptr };
-        T* tau_output { nullptr };
-        const T* tau_input { nullptr };
-        T* acceleration_output { nullptr };
+        const T* external_forces{nullptr};
+        T* tau_output{nullptr};
+        const T* tau_input{nullptr};
+        T* acceleration_output{nullptr};
         // Lanes whose joint-space inertia was not clearly positive (ABA only).
-        Mask<T, Width> aba_failed { };
+        Mask<T, Width> aba_failed{};
         // Minv / derivative scratch (Workspace::minv_storage() or
         // derivative_storage()); only set by the algorithms that need it.
-        typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
-        T* rnea_mass_tile { nullptr };
+        typename Workspace<T, Width>::DerivativeStorage* storage{nullptr};
+        T* rnea_mass_tile{nullptr};
         // Which of the storage's per-worker scratch slots this job uses.
-        int slot { 0 };
+        int slot{0};
         // Pack-local coordinate arrays (PackBlock) always have stride Width and base 0.
         static constexpr int io_batch_size = Width;
         static constexpr int io_base = 0;
         // Where the large outputs (matrices) are: the whole batch, or a worker's tile
         // (OutputTile).
-        int out_batch_size { workspace.batch_size() };
-        int out_base { packed_robot * Width };
+        int out_batch_size{workspace.batch_size()};
+        int out_base{packed_robot * Width};
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
-        typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
+        typename Workspace<T, Width>::MimicStorage* mimic_storage{nullptr};
 
         // JVP (rnea_jvp/mass_matvec/aba_jvp/inverse_mass_matvec) scratch and tangent
         // inputs; only set by those algorithms. dq_input/dv_input/da_input and
         // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
         // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
-        const T* dq_input { nullptr };
-        const T* dv_input { nullptr };
-        const T* da_input { nullptr };
-        const T* external_force_tangents { nullptr };
-        T* dtau_output { nullptr };
-        T* ddq_output { nullptr };
-        int tangent_group_count { 1 };
-        int tangent_group_index { 0 };
-        typename Workspace<T, Width>::JvpStorage* jvp_storage { nullptr };
-        value_type* tangent_u_override { nullptr };
+        const T* dq_input{nullptr};
+        const T* dv_input{nullptr};
+        const T* da_input{nullptr};
+        const T* external_force_tangents{nullptr};
+        T* dtau_output{nullptr};
+        T* ddq_output{nullptr};
+        int tangent_group_count{1};
+        int tangent_group_index{0};
+        typename Workspace<T, Width>::JvpStorage* jvp_storage{nullptr};
+        value_type* tangent_u_override{nullptr};
 
         // VJP (rnea_vjp/aba_vjp) scratch and cotangent inputs; only set by those
         // algorithms. tau_bar_input/acceleration_bar_input are batch-layout like
         // tau_input/a_input; q_bar_output/v_bar_output/a_bar_output are batch-layout
         // like tau_output and must be zero-initialized by the caller (every stage
         // accumulates onto them with +=).
-        const T* tau_bar_input { nullptr };
-        const T* acceleration_bar_input { nullptr };
-        T* q_bar_output { nullptr };
-        T* v_bar_output { nullptr };
-        T* a_bar_output { nullptr };
-        typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
+        const T* tau_bar_input{nullptr};
+        const T* acceleration_bar_input{nullptr};
+        T* q_bar_output{nullptr};
+        T* v_bar_output{nullptr};
+        T* a_bar_output{nullptr};
+        typename Workspace<T, Width>::VjpStorage* vjp_storage{nullptr};
 
         // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents. The
         // force arrays hold the whole batch, robot-major, `array[robot * force_dimension +
         // entry]`. With a set, the external wrenches include its contacts'.
-        const ContactSetView<T>* contact_set { nullptr };
-        const T* contact_forces { nullptr };
-        const T* contact_force_tangents { nullptr };
-        T* contact_force_cotangents { nullptr };
+        const ContactSetView<T>* contact_set{nullptr};
+        const T* contact_forces{nullptr};
+        const T* contact_force_tangents{nullptr};
+        T* contact_force_cotangents{nullptr};
         // The constrained dynamics (core/constrained_aba.hpp): the solve's step buffer, in the
         // coordinate arrays' layout, and the contacts' reference placements, in the force arrays'.
-        T* constraint_step_data { nullptr };
-        T* constraint_base_data { nullptr };
+        T* constraint_step_data{nullptr};
+        T* constraint_base_data{nullptr};
         // The mu of the current factors, shared by the pack.
-        T constraint_mu { };
-        const T* constraint_references { nullptr };
+        T constraint_mu{};
+        const T* constraint_references{nullptr};
 
         ARTICULUS_FORCEINLINE int scratch() const { return WorkerScratch ? slot : packed_robot; }
 
@@ -265,7 +264,7 @@ namespace articulus::simd::detail
             SpatialForce<value_type>* begin
                 = &storage->subtree_force[0] + static_cast<std::size_t>(slot) * subtree_total();
             for (int index = 0; index < subtree_total(); ++index) {
-                begin[index] = SpatialForce<value_type> { };
+                begin[index] = SpatialForce<value_type>{};
             }
         }
 
@@ -294,7 +293,7 @@ namespace articulus::simd::detail
             const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
             value_type* block = &storage->minv[0] + static_cast<std::size_t>(slot) * count;
             for (std::size_t index = 0; index < count; ++index) {
-                block[index] = value_type { };
+                block[index] = value_type{};
             }
         }
 
@@ -491,7 +490,7 @@ namespace articulus::simd::detail
             const int nv = model.nv();
             for (int entry = 0; entry < nv * nv; ++entry) {
                 store_lanes<T, Width>(
-                    value_type { }, M, static_cast<std::size_t>(entry) * batch_size + base, lanes);
+                    value_type{}, M, static_cast<std::size_t>(entry) * batch_size + base, lanes);
             }
         }
 
@@ -510,7 +509,7 @@ namespace articulus::simd::detail
             const int vi = model.v_index()[body];
             return (vi >= 0 && tau_input != nullptr)
                 ? load_pack_coordinate<T, Width>(tau_input, vi + column)
-                : value_type { };
+                : value_type{};
         }
 
         // See core/joint_dynamics.hpp.
@@ -554,13 +553,13 @@ namespace articulus::simd::detail
             const int vi = model.v_index()[body] + column;
             return v_input != nullptr && workspace.has_passive_joint_torque()
                 ? workspace.passive_joint_slope(vi, packed_robot, joint_velocity_coordinate(vi))
-                : value_type { };
+                : value_type{};
         }
 
         value_type joint_dynamics_torque(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            value_type result { };
+            value_type result{};
             if (a_input != nullptr && workspace.has_armature()) {
                 result += workspace.armature(vi, packed_robot)
                     * load_pack_coordinate<T, Width>(a_input, vi);
@@ -575,7 +574,7 @@ namespace articulus::simd::detail
         value_type joint_dynamics_torque_tangent(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            value_type result { };
+            value_type result{};
             if (da_input != nullptr && workspace.has_armature()) {
                 result += workspace.armature(vi, packed_robot)
                     * load_pack_coordinate<T, Width>(da_input, vi);
@@ -631,12 +630,12 @@ namespace articulus::simd::detail
             const int dimension = joint_dimension(body);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
-                    set_articulated_D_factor(body, row, column, value_type { });
+                    set_articulated_D_factor(body, row, column, value_type{});
                 }
-                set_articulated_U(body, row, SpatialForce<value_type> { });
-                set_articulated_u(body, row, value_type { });
+                set_articulated_U(body, row, SpatialForce<value_type>{});
+                set_articulated_u(body, row, value_type{});
             }
-            set_articulated_D_inverse_scalar(body, value_type { });
+            set_articulated_D_inverse_scalar(body, value_type{});
         }
 
         // The tolerance is a per-body, subtree-scaled scalar computed by
@@ -671,15 +670,14 @@ namespace articulus::simd::detail
                 aba_failed);
 #else
             (void)body;
-            articulus::detail::cholesky_factor(
-                matrix, dimension, factor, [](value_type value) { return math::sqrt(value); },
-                [](value_type) { return true; });
+            articulus::detail::algorithm_core::unchecked_factor_joint_matrix(
+                matrix, dimension, factor);
 #endif
             return true;
         }
 
         // Never reached: the checks above never stop the pass.
-        void handle_aba_failure(int) const { }
+        void handle_aba_failure(int) const {}
 
         // Overwrite every generalized acceleration of each failed lane with NaN,
         // so a robot's output is either fully valid or entirely NaN. Only
@@ -721,7 +719,7 @@ namespace articulus::simd::detail
                 }
             }
             const int vi = model.v_index()[body];
-            Pack<T, Width> coordinates[6] { };
+            Pack<T, Width> coordinates[6]{};
             if (vi >= 0) {
                 for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
                     coordinates[column] = load_pack_coordinate<T, Width>(input, vi + column);
@@ -747,7 +745,7 @@ namespace articulus::simd::detail
         SpatialForce<value_type> external_force(int body)
         {
             SpatialForce<value_type> result = external_forces == nullptr
-                ? SpatialForce<value_type> { }
+                ? SpatialForce<value_type>{}
                 : load_external_force<T, Width>(external_forces, body, model.num_bodies(),
                       workspace.batch_size(), packed_robot * Width);
             if (contact_set != nullptr) {
@@ -811,7 +809,7 @@ namespace articulus::simd::detail
         {
             for (int i = 0; i < model.nv(); ++i) {
                 store_pack_coordinate<T, Width>(
-                    b != nullptr ? load_pack_coordinate<T, Width>(b, i) : value_type { },
+                    b != nullptr ? load_pack_coordinate<T, Width>(b, i) : value_type{},
                     constraint_step_data, i);
             }
             dtau_output = constraint_step_data;
@@ -871,7 +869,7 @@ namespace articulus::simd::detail
         {
             for (int i = 0; i < model.nv(); ++i) {
                 const value_type base
-                    = x != nullptr ? load_pack_coordinate<T, Width>(x, i) : value_type { };
+                    = x != nullptr ? load_pack_coordinate<T, Width>(x, i) : value_type{};
                 store_pack_coordinate<T, Width>(
                     base - load_pack_coordinate<T, Width>(rhs, i), rhs, i);
             }
@@ -1038,7 +1036,7 @@ namespace articulus::simd::detail
 
         // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
         // values per robot: array[robot * frame_blocks * entries + index * entries + entry].
-        int frame_blocks { 0 };
+        int frame_blocks{0};
 
         std::size_t frame_array_index(int index, int entries, int entry, int robot) const
         {
@@ -1051,8 +1049,9 @@ namespace articulus::simd::detail
             if constexpr (FrameTiled) {
                 return value_type::load(
                     array + (static_cast<std::size_t>(index) * entries + entry) * Width);
-            } else {
-                std::array<T, Width> values { };
+            }
+            else {
+                std::array<T, Width> values{};
                 const int base = packed_robot * Width;
                 for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
                     values[static_cast<std::size_t>(lane)]
@@ -1064,24 +1063,14 @@ namespace articulus::simd::detail
 
         int jacobian_coordinate(int body, int column) const
         {
-            if constexpr (HasMimic) {
-                const int source = model.mimic_source()[body];
-                if (source >= 0) {
-                    return model.v_index()[source];
-                }
-            }
-            return model.v_index()[body] + column;
+            return articulus::detail::algorithm_core::jacobian_coordinate_of<HasMimic>(
+                model.mimic_source().data(), model.v_index().data(), body, column);
         }
 
         value_type jacobian_weight(int body) const
         {
-            if constexpr (HasMimic) {
-                if (model.mimic_source()[body] >= 0) {
-                    return value_type(model.mimic_multiplier()[body]);
-                }
-            }
-            (void)body;
-            return value_type(T(1));
+            return articulus::detail::algorithm_core::jacobian_weight_of<HasMimic, value_type>(
+                model.mimic_source().data(), model.mimic_multiplier().data(), body);
         }
 
         void add_frame_motion(T* array, int index, const motion_type& motion) const
@@ -1097,8 +1086,8 @@ namespace articulus::simd::detail
 
         Vec3<value_type> load_frame_vector(const T* array, int index) const
         {
-            return { load_frame_entry(array, index, 3, 0), load_frame_entry(array, index, 3, 1),
-                load_frame_entry(array, index, 3, 2) };
+            return {load_frame_entry(array, index, 3, 0), load_frame_entry(array, index, 3, 1),
+                load_frame_entry(array, index, 3, 2)};
         }
 
         void add_frame_vector(T* array, int index, const Vec3<value_type>& value) const
@@ -1125,8 +1114,9 @@ namespace articulus::simd::detail
         {
             if constexpr (FrameTiled) {
                 value.store(array + (static_cast<std::size_t>(index) * entries + entry) * Width);
-            } else {
-                std::array<T, Width> values { };
+            }
+            else {
+                std::array<T, Width> values{};
                 value.store(values.data());
                 const int base = packed_robot * Width;
                 for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
@@ -1144,10 +1134,10 @@ namespace articulus::simd::detail
 
         SpatialForce<value_type> load_frame_force(const T* array, int index) const
         {
-            return { { load_frame_entry(array, index, 6, 0), load_frame_entry(array, index, 6, 1),
-                         load_frame_entry(array, index, 6, 2) },
-                { load_frame_entry(array, index, 6, 3), load_frame_entry(array, index, 6, 4),
-                    load_frame_entry(array, index, 6, 5) } };
+            return {{load_frame_entry(array, index, 6, 0), load_frame_entry(array, index, 6, 1),
+                        load_frame_entry(array, index, 6, 2)},
+                {load_frame_entry(array, index, 6, 3), load_frame_entry(array, index, 6, 4),
+                    load_frame_entry(array, index, 6, 5)}};
         }
 
         void store_frame_motion(T* array, int index, const motion_type& motion) const
@@ -1160,7 +1150,8 @@ namespace articulus::simd::detail
             store_frame_entry(array, index, 6, 5, motion.linear.z);
         }
 
-        template <class Pose> void store_frame_pose(T* array, int index, const Pose& pose) const
+        template <class Pose>
+        void store_frame_pose(T* array, int index, const Pose& pose) const
         {
             const auto& rotation = pose.rotation.matrix();
             for (int entry = 0; entry < 9; ++entry) {
@@ -1214,25 +1205,25 @@ namespace articulus::simd::detail
         // tangent, weighted by the same multiplier as the primal).
         motion_type joint_motion_tangent(int body) const
         {
-            return dq_input != nullptr ? joint_motion(body, dq_input) : motion_type { };
+            return dq_input != nullptr ? joint_motion(body, dq_input) : motion_type{};
         }
 
         motion_type joint_velocity_tangent(int body) const
         {
-            return dv_input != nullptr ? joint_motion(body, dv_input) : motion_type { };
+            return dv_input != nullptr ? joint_motion(body, dv_input) : motion_type{};
         }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:
         // da = 0 there by construction).
         motion_type joint_acceleration_tangent(int body) const
         {
-            return da_input != nullptr ? joint_motion(body, da_input) : motion_type { };
+            return da_input != nullptr ? joint_motion(body, da_input) : motion_type{};
         }
 
         SpatialForce<value_type> external_force_tangent(int body)
         {
             SpatialForce<value_type> result = external_force_tangents == nullptr
-                ? SpatialForce<value_type> { }
+                ? SpatialForce<value_type>{}
                 : load_external_force_group<T, Width>(external_force_tangents, body,
                       model.num_bodies(), workspace.batch_size(), packed_robot * Width,
                       tangent_group_count, tangent_group_index);

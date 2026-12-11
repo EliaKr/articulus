@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/dynamics_context_helpers.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/batch/batch.hpp>
@@ -10,8 +11,7 @@
 #include <limits>
 #include <type_traits>
 
-namespace articulus::cuda::detail
-{
+namespace articulus::cuda::detail {
 
     // HasMimic == false compiles the mimic branches away for kernels that never see a mimic model.
     // PrecomputedInertia reads the model's own inertias and 6x6 matrices, for the kernel that is
@@ -30,8 +30,7 @@ namespace articulus::cuda::detail
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
         bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false,
         bool CompactBlockScratch = false, bool HasMultiDof = true>
-    struct DynamicsContext
-    {
+    struct DynamicsContext {
         static constexpr bool has_mimic = HasMimic;
         static constexpr bool has_multi_dof = HasMultiDof;
         static constexpr bool compact_block_scratch = CompactBlockScratch;
@@ -51,57 +50,57 @@ namespace articulus::cuda::detail
         T* acceleration_output;
         // Derivative outputs (see Batch::dtau_dq_device and friends); each robot's nv x nv
         // matrix row-major and contiguous.
-        T* dtau_dq_output { nullptr };
-        T* dtau_dv_output { nullptr };
-        T* mass_matrix_output { nullptr };
+        T* dtau_dq_output{nullptr};
+        T* dtau_dv_output{nullptr};
+        T* mass_matrix_output{nullptr};
 
         // JVP (rnea_jvp/mass_matvec/aba_jvp/inverse_mass_matvec) tangent inputs and
         // scratch; only set by those kernels. dq_input/dv_input/da_input and
         // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
         // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
-        const T* dq_input { nullptr };
-        const T* dv_input { nullptr };
-        const T* da_input { nullptr };
-        const T* external_force_tangents { nullptr };
-        T* dtau_output { nullptr };
-        T* ddq_output { nullptr };
+        const T* dq_input{nullptr};
+        const T* dv_input{nullptr};
+        const T* da_input{nullptr};
+        const T* external_force_tangents{nullptr};
+        T* dtau_output{nullptr};
+        T* ddq_output{nullptr};
 
         // VJP (rnea_vjp/aba_vjp) cotangent inputs and scratch; only set by those
         // kernels. tau_bar_input/acceleration_bar_input are batch-layout like
         // tau_input/a_input; q_bar_output/v_bar_output/a_bar_output are batch-layout
         // like tau_output and must be zero-initialized by the caller (every stage
         // accumulates onto them with +=).
-        const T* tau_bar_input { nullptr };
-        const T* acceleration_bar_input { nullptr };
-        T* q_bar_output { nullptr };
-        T* v_bar_output { nullptr };
-        T* a_bar_output { nullptr };
+        const T* tau_bar_input{nullptr};
+        const T* acceleration_bar_input{nullptr};
+        T* q_bar_output{nullptr};
+        T* v_bar_output{nullptr};
+        T* a_bar_output{nullptr};
 
         // Contacts (core/contacts.hpp), set by attach_contacts for the kernels that take them:
         // the set, and its forces, tangents and cotangents (environment * force_dimension +
         // entry). With a set, the external wrenches include its contacts'.
-        const ContactSetView<T>* contact_set { nullptr };
-        const T* contact_forces { nullptr };
-        const T* contact_force_tangents { nullptr };
-        T* contact_force_cotangents { nullptr };
+        const ContactSetView<T>* contact_set{nullptr};
+        const T* contact_forces{nullptr};
+        const T* contact_force_tangents{nullptr};
+        T* contact_force_cotangents{nullptr};
         // The constrained dynamics (core/constrained_aba.hpp), set by attach_constraints: the
         // solve's step and base, robot-major like dtau_output; the mu of the current factors;
         // the references, (environment * contacts + contact) * 7 + entry.
-        T* constraint_step_data { nullptr };
-        T* constraint_base_data { nullptr };
-        T constraint_mu { };
-        const T* constraint_references { nullptr };
+        T* constraint_step_data{nullptr};
+        T* constraint_base_data{nullptr};
+        T constraint_mu{};
+        const T* constraint_references{nullptr};
 
         // Optional multi-tangent group redirection: when primal_group > 1, primal_Xup is read at
         // primal_env() = environment / primal_group, and any input matching
         // primal_v/primal_x/primal_f is indexed at primal_env() instead of environment (avoiding
         // repeat_rows and Xup copies).
-        SpatialTransform<T>* primal_Xup { nullptr };
-        int primal_batch_size { 0 };
-        int primal_group { 1 };
-        const T* primal_v { nullptr };
-        const T* primal_x { nullptr };
-        const T* primal_f { nullptr };
+        SpatialTransform<T>* primal_Xup{nullptr};
+        int primal_batch_size{0};
+        int primal_group{1};
+        const T* primal_v{nullptr};
+        const T* primal_x{nullptr};
+        const T* primal_f{nullptr};
 
         __device__ int primal_env() const
         {
@@ -119,7 +118,7 @@ namespace articulus::cuda::detail
 
         // This robot's per-body scratch: the workspace's arrays, or a block's shared memory.
         using Scratch = std::conditional_t<WorkspaceScratch, NoScratchArrays<T>, ScratchArrays<T>>;
-        Scratch scratch { Scratch::of(workspace, environment) };
+        Scratch scratch{Scratch::of(workspace, environment)};
 
         // Entry i of a workspace array (WorkspaceScratch).
         __device__ std::size_t workspace_entry(std::size_t entry) const
@@ -142,7 +141,8 @@ namespace articulus::cuda::detail
             }
             if constexpr (WorkspaceScratch) {
                 return workspace.Xup[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.Xup[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -151,7 +151,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (WorkspaceScratch) {
                 return workspace.v[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.v[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -160,7 +161,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (WorkspaceScratch) {
                 return workspace.a[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.a[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -169,7 +171,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (WorkspaceScratch) {
                 return workspace.c[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.c[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -178,7 +181,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (WorkspaceScratch) {
                 return workspace.f[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.f[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -187,7 +191,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (PrecomputedInertia) {
                 return model.inertia[body];
-            } else {
+            }
+            else {
                 return model.compact_inertia[model.inertia_index(body, environment)].expand();
             }
         }
@@ -196,7 +201,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (PrecomputedInertia) {
                 return model.inertia_matrix[body];
-            } else {
+            }
+            else {
                 return SpatialMatrix6<T>::from_inertia(inertia(body));
             }
         }
@@ -206,11 +212,13 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return (
                     workspace.articulated_inertia[workspace_entry(static_cast<std::size_t>(body))]);
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 return scratch
                     .articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
                     .to_matrix();
-            } else {
+            }
+            else {
                 return (scratch.articulated_inertia[scratch.index(static_cast<std::size_t>(body))]);
             }
         }
@@ -220,7 +228,8 @@ namespace articulus::cuda::detail
             if constexpr (CompactBlockScratch) {
                 scratch.articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
                     = SymmetricMatrix6<T>::from_matrix(value);
-            } else {
+            }
+            else {
                 articulated_inertia(body) = value;
             }
         }
@@ -230,7 +239,8 @@ namespace articulus::cuda::detail
             if constexpr (CompactBlockScratch) {
                 scratch.articulated_inertia_sym()[scratch.index(static_cast<std::size_t>(body))]
                     .add_matrix(delta);
-            } else {
+            }
+            else {
                 articulated_inertia(body) += delta;
             }
         }
@@ -251,7 +261,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (WorkspaceScratch) {
                 return workspace.articulated_bias[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch.articulated_bias[scratch.index(static_cast<std::size_t>(body))];
             }
         }
@@ -266,10 +277,12 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace
                     .articulated_U[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 return scratch.articulated_U[scratch.index(
                     static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))];
-            } else {
+            }
+            else {
                 return scratch
                     .articulated_U[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
             }
@@ -285,10 +298,12 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace
                     .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)];
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 return scratch.articulated_u[scratch.index(
                     static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))];
-            } else {
+            }
+            else {
                 return scratch
                     .articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)];
             }
@@ -300,10 +315,12 @@ namespace articulus::cuda::detail
                 workspace
                     .articulated_u[workspace_entry(static_cast<std::size_t>(body) * 6 + column)]
                     = value;
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 scratch.articulated_u[scratch.index(
                     static_cast<std::size_t>(__ldg(&model.v_index[body]) + column))] = value;
-            } else {
+            }
+            else {
                 scratch.articulated_u[scratch.index(static_cast<std::size_t>(body) * 6 + column)]
                     = value;
             }
@@ -314,11 +331,13 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace.articulated_D_factor[workspace_entry(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)];
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 return scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(__ldg(&model.multi_dof_d_factor_offset[body]))
                     + row * 6 + column)];
-            } else {
+            }
+            else {
                 return scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)];
             }
@@ -329,11 +348,13 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 workspace.articulated_D_factor[workspace_entry(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
-            } else if constexpr (CompactBlockScratch) {
+            }
+            else if constexpr (CompactBlockScratch) {
                 scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(__ldg(&model.multi_dof_d_factor_offset[body]))
                     + row * 6 + column)] = value;
-            } else {
+            }
+            else {
                 scratch.articulated_D_factor[scratch.index(
                     static_cast<std::size_t>(body) * 36 + row * 6 + column)] = value;
             }
@@ -344,7 +365,8 @@ namespace articulus::cuda::detail
             if constexpr (WorkspaceScratch) {
                 return workspace
                     .articulated_D_inverse_scalar[workspace_entry(static_cast<std::size_t>(body))];
-            } else {
+            }
+            else {
                 return scratch
                     .articulated_D_inverse_scalar[scratch.index(static_cast<std::size_t>(body))];
             }
@@ -356,7 +378,8 @@ namespace articulus::cuda::detail
                 workspace
                     .articulated_D_inverse_scalar[workspace_entry(static_cast<std::size_t>(body))]
                     = value;
-            } else {
+            }
+            else {
                 scratch.articulated_D_inverse_scalar[scratch.index(static_cast<std::size_t>(body))]
                     = value;
             }
@@ -371,7 +394,8 @@ namespace articulus::cuda::detail
         __device__ int parent_dimension(int body) const { return model.parent_dimension[body]; }
 
         // --- Minv / analytical-derivative scratch ---
-        template <class U> __device__ U& element(U* base, std::size_t index) const
+        template <class U>
+        __device__ U& element(U* base, std::size_t index) const
         {
             return base[index * workspace.batch_size + environment];
         }
@@ -391,11 +415,13 @@ namespace articulus::cuda::detail
 
         // Entry `index` of this robot's nv x nv matrix (row-major): robot-major, or
         // coordinate-major staging with CoordinateMajorMatrices.
-        template <class U> __device__ U& matrix_element(U* base, std::size_t index) const
+        template <class U>
+        __device__ U& matrix_element(U* base, std::size_t index) const
         {
             if constexpr (CoordinateMajorMatrices) {
                 return element(base, index);
-            } else {
+            }
+            else {
                 return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
             }
         }
@@ -449,7 +475,7 @@ namespace articulus::cuda::detail
         {
             const int total = model.subtree_column_offset[model.njoints];
             for (int index = 0; index < total; ++index) {
-                element(workspace.subtree_force, index) = SpatialForce<T> { };
+                element(workspace.subtree_force, index) = SpatialForce<T>{};
             }
         }
 
@@ -477,7 +503,7 @@ namespace articulus::cuda::detail
             return matrix_element(Minv, static_cast<std::size_t>(row) * model.nv + column);
         }
 
-        __device__ void minv_finish(T*) const { }
+        __device__ void minv_finish(T*) const {}
 
         __device__ SpatialMotion<T>& world_v(int body) { return element(workspace.world_v, body); }
         __device__ SpatialMotion<T>& world_a(int body) { return element(workspace.world_a, body); }
@@ -593,7 +619,7 @@ namespace articulus::cuda::detail
                 }
             }
             for (int row = 0; row < dimension; ++row) {
-                set_articulated_U(body, row, SpatialForce<T> { });
+                set_articulated_U(body, row, SpatialForce<T>{});
                 set_articulated_u(body, row, T(0));
             }
             set_articulated_D_inverse_scalar(body, T(0));
@@ -618,26 +644,11 @@ namespace articulus::cuda::detail
         {
 #if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
             (void)body;
-            return articulus::detail::cholesky_factor(
-                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
-                [](T) { return true; });
+            return articulus::detail::algorithm_core::unchecked_factor_joint_matrix(
+                matrix, dimension, factor);
 #else
-            T scale = T(0);
-            for (int row = 0; row < dimension; ++row) {
-                for (int column = 0; column < dimension; ++column) {
-                    const T magnitude = matrix[row * 6 + column] < T(0) ? -matrix[row * 6 + column]
-                                                                        : matrix[row * 6 + column];
-                    if (magnitude > scale) {
-                        scale = magnitude;
-                    }
-                }
-            }
-            const T relative = math::constants<T>::epsilon * scale * T(128);
-            const T subtree = model.joint_inertia_tolerance[model.inertia_index(body, environment)];
-            const T tolerance = relative > subtree ? relative : subtree;
-            return articulus::detail::cholesky_factor(
-                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
-                [tolerance](T value) { return value > tolerance; });
+            return articulus::detail::algorithm_core::checked_factor_joint_matrix(matrix, dimension,
+                factor, model.joint_inertia_tolerance[model.inertia_index(body, environment)]);
 #endif
         }
 
@@ -654,7 +665,7 @@ namespace articulus::cuda::detail
             }
         }
 
-        __device__ void finish_aba() const { }
+        __device__ void finish_aba() const {}
 
         __device__ SpatialMotion<T> joint_subspace(int body, int column) const
         {
@@ -668,24 +679,10 @@ namespace articulus::cuda::detail
 
         __device__ SpatialMotion<T> joint_motion(int body, const T* input) const
         {
-            SpatialMotion<T> result;
             const std::size_t base = static_cast<std::size_t>(env_for_input(input))
                 * static_cast<std::size_t>(model.nv);
-            if constexpr (HasMimic) {
-                if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
-                    return model.joint_subspaces[body * 6]
-                        * (model.mimic_multiplier[body]
-                            * input[base + model.v_index[model.mimic_source[body]]]);
-                }
-            }
-            const int vi = model.v_index[body];
-            if (vi >= 0) {
-                const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
-                for (int column = 0; column < model.joint_nv[body]; ++column) {
-                    result += subspaces[column] * input[base + vi + column];
-                }
-            }
-            return result;
+            return articulus::detail::algorithm_core::joint_motion_of<HasMimic>(model, body, input,
+                [base](const T* array, int index) { return array[base + index]; });
         }
 
         __device__ SpatialMotion<T> joint_velocity(int body) const
@@ -859,12 +856,12 @@ namespace articulus::cuda::detail
         __device__ SpatialForce<T> body_external_force(int body) const
         {
             if (external_forces == nullptr) {
-                return SpatialForce<T> { };
+                return SpatialForce<T>{};
             }
             const T* f = external_forces
                 + robot_entry(static_cast<std::size_t>(body) * 6,
                     static_cast<std::size_t>(model.njoints) * 6);
-            return { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
+            return {{f[0], f[1], f[2]}, {f[3], f[4], f[5]}};
         }
 
         // Mimic hooks (see core/rnea.hpp project_mimic_torques).
@@ -931,12 +928,7 @@ namespace articulus::cuda::detail
         // positive then gives a NaN factor rather than a half-factored block.
         __device__ bool cluster_positive(T value) const
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            return value > T(0);
-#else
-            (void)value;
-            return true;
-#endif
+            return articulus::detail::algorithm_core::cluster_pivot_positive(value);
         }
 
         __device__ T cluster_sqrt(T value) const { return math::sqrt(value); }
@@ -982,24 +974,17 @@ namespace articulus::cuda::detail
 
         __device__ T joint_dynamics_torque(int body, int column) const
         {
-            const int vi = model.v_index[body] + column;
-            return (a_input != nullptr
-                           ? model.joint_armature(vi, environment) * coordinate_value(a_input, vi)
-                           : T(0))
-                + (v_input != nullptr
-                        ? model.joint_passive_torque(vi, environment, coordinate_value(v_input, vi))
-                        : T(0));
+            return articulus::detail::algorithm_core::joint_dynamics_torque_of(model, body, column,
+                environment, v_input, a_input,
+                [this](const T* array, int index) { return coordinate_value(array, index); });
         }
 
         __device__ T joint_dynamics_torque_tangent(int body, int column) const
         {
-            const int vi = model.v_index[body] + column;
-            return (da_input != nullptr
-                           ? model.joint_armature(vi, environment) * coordinate_value(da_input, vi)
-                           : T(0))
-                + (dv_input != nullptr
-                        ? joint_passive_slope(body, column) * coordinate_value(dv_input, vi)
-                        : T(0));
+            return articulus::detail::algorithm_core::joint_dynamics_torque_tangent_of(model, body,
+                column, environment, dv_input, da_input,
+                dv_input != nullptr ? joint_passive_slope(body, column) : T(0),
+                [this](const T* array, int index) { return coordinate_value(array, index); });
         }
 
         __device__ void add_torque(int body, int column, T value)
@@ -1026,7 +1011,7 @@ namespace articulus::cuda::detail
 
         // Frame arrays of frame_kinematics, robot-major with frame_blocks blocks of `entries`
         // values per robot: array[environment * frame_blocks * entries + index * entries + entry].
-        int frame_blocks { 0 };
+        int frame_blocks{0};
 
         __device__ std::size_t frame_array_index(int index, int entries, int entry) const
         {
@@ -1036,23 +1021,14 @@ namespace articulus::cuda::detail
 
         __device__ int jacobian_coordinate(int body, int column) const
         {
-            if constexpr (HasMimic) {
-                if (model.mimic_source[body] >= 0) {
-                    return model.v_index[model.mimic_source[body]];
-                }
-            }
-            return model.v_index[body] + column;
+            return articulus::detail::algorithm_core::jacobian_coordinate_of<HasMimic>(
+                model.mimic_source, model.v_index, body, column);
         }
 
         __device__ T jacobian_weight(int body) const
         {
-            if constexpr (HasMimic) {
-                if (model.mimic_source[body] >= 0) {
-                    return model.mimic_multiplier[body];
-                }
-            }
-            (void)body;
-            return T(1);
+            return articulus::detail::algorithm_core::jacobian_weight_of<HasMimic, T>(
+                model.mimic_source, model.mimic_multiplier, body);
         }
 
         __device__ void add_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
@@ -1074,8 +1050,8 @@ namespace articulus::cuda::detail
 
         __device__ Vec3<T> load_frame_vector(const T* array, int index) const
         {
-            return { array[frame_array_index(index, 3, 0)], array[frame_array_index(index, 3, 1)],
-                array[frame_array_index(index, 3, 2)] };
+            return {array[frame_array_index(index, 3, 0)], array[frame_array_index(index, 3, 1)],
+                array[frame_array_index(index, 3, 2)]};
         }
 
         __device__ T load_vector_entry(const T* array, int entry) const
@@ -1111,8 +1087,8 @@ namespace articulus::cuda::detail
                                              * static_cast<std::size_t>(frame_blocks)
                                          + static_cast<std::size_t>(index))
                 * 6;
-            return { { array[base + 0], array[base + 1], array[base + 2] },
-                { array[base + 3], array[base + 4], array[base + 5] } };
+            return {{array[base + 0], array[base + 1], array[base + 2]},
+                {array[base + 3], array[base + 4], array[base + 5]}};
         }
 
         __device__ void store_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
@@ -1174,19 +1150,19 @@ namespace articulus::cuda::detail
         // tangent inputs (see the scalar context).
         __device__ SpatialMotion<T> joint_motion_tangent(int body) const
         {
-            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T> { };
+            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T>{};
         }
 
         __device__ SpatialMotion<T> joint_velocity_tangent(int body) const
         {
-            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T> { };
+            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T>{};
         }
 
         // nullptr reads as a zero tangent (aba_jvp()/inverse_mass_matvec() use this:
         // da = 0 there by construction).
         __device__ SpatialMotion<T> joint_acceleration_tangent(int body) const
         {
-            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T> { };
+            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T>{};
         }
 
         __device__ SpatialForce<T> external_force_tangent(int body)
@@ -1200,12 +1176,12 @@ namespace articulus::cuda::detail
         __device__ SpatialForce<T> body_external_force_tangent(int body) const
         {
             if (external_force_tangents == nullptr) {
-                return SpatialForce<T> { };
+                return SpatialForce<T>{};
             }
             const T* f = external_force_tangents
                 + robot_entry(static_cast<std::size_t>(body) * 6,
                     static_cast<std::size_t>(model.njoints) * 6);
-            return { { f[0], f[1], f[2] }, { f[3], f[4], f[5] } };
+            return {{f[0], f[1], f[2]}, {f[3], f[4], f[5]}};
         }
 
         __device__ void store_torque_tangent(int body, int column, T value)
@@ -1377,7 +1353,8 @@ namespace articulus::cuda::detail
     }
 
     // Points a kernel's context at the batch's contacts, when it has a set.
-    template <class Context> __device__ void attach_contacts(Context& context)
+    template <class Context>
+    __device__ void attach_contacts(Context& context)
     {
         if (!context.workspace.has_contacts) {
             return;
