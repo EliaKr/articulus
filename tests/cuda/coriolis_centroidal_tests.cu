@@ -16,8 +16,7 @@
 using namespace articulus_test;
 using namespace articulus_test::product_parity;
 
-namespace
-{
+namespace {
 
     namespace cu = articulus::cuda;
 
@@ -240,7 +239,8 @@ namespace
         expect_results_match(expected, device_results(device, batch, model, in), label);
     }
 
-    template <class T> void test_shared(const articulus::Model<T>& model, int size)
+    template <class T>
+    void test_shared(const articulus::Model<T>& model, int size)
     {
         const Inputs<T> in(model, size, 91);
         cu::DeviceModel<T> device(model);
@@ -248,7 +248,8 @@ namespace
         compare(model, device, batch, std::vector<articulus::Model<T>>(size, model), in, "shared");
     }
 
-    template <class T> void test_per_robot(const articulus::Model<T>& model, int size)
+    template <class T>
+    void test_per_robot(const articulus::Model<T>& model, int size)
     {
         const auto parameters = per_robot::make_parameters(model, size);
         const Inputs<T> in(model, size, 92);
@@ -273,7 +274,8 @@ namespace
     }
 
     // The batch's external forces, as for RNEA.
-    template <class T> void test_external_forces(const articulus::Model<T>& model, int size)
+    template <class T>
+    void test_external_forces(const articulus::Model<T>& model, int size)
     {
         const Inputs<T> in(model, size, 94);
         cu::DeviceModel<T> device(model);
@@ -303,40 +305,159 @@ namespace
         }
     }
 
-    template <class T> void add_cases(TestCases& cases, const std::string& suffix)
+    template <class T>
+    void test_energy_jvp(const articulus::Model<T>& model, int size)
     {
-        cases.push_back({ "external_forces" + suffix, [] {
+        const Inputs<T> in(model, size, 95);
+        const int nv = model.nv();
+        const int nq = model.nq();
+        constexpr int count = 3;
+        cu::DeviceModel<T> device(model);
+        cu::Batch<T> batch(device, size);
+        articulus::BatchState<T> state(model, size);
+        state.q = in.q;
+        state.v = in.v;
+        batch.upload_state(state);
+        batch.upload_dq(in.dq);
+        batch.upload_dv(in.dv);
+
+        T* d_e = batch.scratch_device(0, static_cast<std::size_t>(size));
+        T* d_de = batch.scratch_device(1, static_cast<std::size_t>(size));
+        cu::potential_energy_jvp(device, batch, d_e, d_de);
+        cu::detail::check(cudaDeviceSynchronize(), "potential_energy_jvp");
+        std::vector<T> v_out(static_cast<std::size_t>(size));
+        std::vector<T> dv_out(static_cast<std::size_t>(size));
+        cu::detail::check(
+            cudaMemcpy(v_out.data(), d_e, v_out.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy V");
+        cu::detail::check(
+            cudaMemcpy(dv_out.data(), d_de, dv_out.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy dV");
+
+        cu::kinetic_energy_jvp(device, batch, d_e, d_de);
+        cu::detail::check(cudaDeviceSynchronize(), "kinetic_energy_jvp");
+        std::vector<T> t_out(static_cast<std::size_t>(size));
+        std::vector<T> dt_out(static_cast<std::size_t>(size));
+        cu::detail::check(
+            cudaMemcpy(t_out.data(), d_e, t_out.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy T");
+        cu::detail::check(
+            cudaMemcpy(dt_out.data(), d_de, dt_out.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy dT");
+
+        // Multi-tangent TangentGroup<T> test
+        const std::size_t group_nv = static_cast<std::size_t>(size) * count * nv;
+        std::vector<T> dq_grp(group_nv), dv_grp(group_nv);
+        for (int r = 0; r < size; ++r) {
+            for (int j = 0; j < count; ++j) {
+                for (int k = 0; k < nv; ++k) {
+                    const T scale = T(j + 1) * T(0.5);
+                    dq_grp[(static_cast<std::size_t>(r) * count + j) * nv + k]
+                        = scale * in.dq[static_cast<std::size_t>(r) * nv + k];
+                    dv_grp[(static_cast<std::size_t>(r) * count + j) * nv + k]
+                        = scale * in.dv[static_cast<std::size_t>(r) * nv + k];
+                }
+            }
+        }
+        T* d_dq_grp = batch.scratch_device(2, group_nv);
+        T* d_dv_grp = batch.scratch_device(3, group_nv);
+        T* d_de_grp = batch.scratch_device(4, static_cast<std::size_t>(size) * count);
+        cu::detail::check(
+            cudaMemcpy(d_dq_grp, dq_grp.data(), group_nv * sizeof(T), cudaMemcpyHostToDevice),
+            "upload dq_grp");
+        cu::detail::check(
+            cudaMemcpy(d_dv_grp, dv_grp.data(), group_nv * sizeof(T), cudaMemcpyHostToDevice),
+            "upload dv_grp");
+        articulus::TangentGroup<T> tg(count);
+        tg.dq = d_dq_grp;
+        tg.dv = d_dv_grp;
+
+        cu::potential_energy_jvp(device, batch, tg, d_e, d_de_grp);
+        cu::detail::check(cudaDeviceSynchronize(), "potential_energy_jvp group");
+        std::vector<T> dv_grp_out(static_cast<std::size_t>(size) * count);
+        cu::detail::check(cudaMemcpy(dv_grp_out.data(), d_de_grp, dv_grp_out.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+            "copy dV group");
+
+        cu::kinetic_energy_jvp(device, batch, tg, d_e, d_de_grp);
+        cu::detail::check(cudaDeviceSynchronize(), "kinetic_energy_jvp group");
+        std::vector<T> dt_grp_out(static_cast<std::size_t>(size) * count);
+        cu::detail::check(cudaMemcpy(dt_grp_out.data(), d_de_grp, dt_grp_out.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+            "copy dT group");
+
+        articulus::Workspace<T> ws(model);
+        std::vector<T> q_bar(nv), v_bar(nv);
+        for (int r = 0; r < size; ++r) {
+            const T* qr = in.q.data() + static_cast<std::size_t>(r) * nq;
+            const T* vr = in.v.data() + static_cast<std::size_t>(r) * nv;
+            const T* dqr = in.dq.data() + static_cast<std::size_t>(r) * nv;
+            const T* dvr = in.dv.data() + static_cast<std::size_t>(r) * nv;
+            const T v_ref = articulus::potential_energy(model, ws, qr, q_bar.data());
+            T dv_ref = T(0);
+            for (int k = 0; k < nv; ++k) {
+                dv_ref += q_bar[k] * dqr[k];
+            }
+            expect_near(v_out[r], v_ref, tolerance_of<T>(), "potential_energy_jvp V");
+            expect_near(dv_out[r], dv_ref, tolerance_of<T>(), "potential_energy_jvp dV");
+
+            const T t_ref = articulus::kinetic_energy(model, ws, qr, vr, q_bar.data(), v_bar.data());
+            T dt_ref = T(0);
+            for (int k = 0; k < nv; ++k) {
+                dt_ref += q_bar[k] * dqr[k] + v_bar[k] * dvr[k];
+            }
+            expect_near(t_out[r], t_ref, tolerance_of<T>(), "kinetic_energy_jvp T");
+            expect_near(dt_out[r], dt_ref, tolerance_of<T>(), "kinetic_energy_jvp dT");
+
+            for (int j = 0; j < count; ++j) {
+                const T scale = T(j + 1) * T(0.5);
+                expect_near(dv_grp_out[static_cast<std::size_t>(r) * count + j], scale * dv_ref,
+                    tolerance_of<T>(), "potential_energy_jvp group dV");
+                expect_near(dt_grp_out[static_cast<std::size_t>(r) * count + j], scale * dt_ref,
+                    tolerance_of<T>(), "kinetic_energy_jvp group dT");
+            }
+        }
+    }
+
+    template <class T>
+    void add_cases(TestCases& cases, const std::string& suffix)
+    {
+        cases.push_back({"external_forces" + suffix, [] {
                              test_external_forces<T>(
                                  models::branching_tree<double>().template cast<T>(), 5);
-                         } });
-        cases.push_back({ "branching" + suffix,
-            [] { test_shared<T>(models::branching_tree<double>().template cast<T>(), 7); } });
+                         }});
+        cases.push_back({"branching" + suffix,
+            [] { test_shared<T>(models::branching_tree<double>().template cast<T>(), 7); }});
         cases.push_back(
-            { "massive_root" + suffix, [] {
+            {"massive_root" + suffix, [] {
                  test_shared<T>(
                      models::with_massive_root(models::branching_tree<double>()).template cast<T>(),
                      5);
-             } });
-        cases.push_back({ "floating" + suffix,
-            [] { test_shared<T>(models::floating_hinge<double>().template cast<T>(), 33); } });
-        cases.push_back({ "mimic" + suffix, [] {
+             }});
+        cases.push_back({"floating" + suffix,
+            [] { test_shared<T>(models::floating_hinge<double>().template cast<T>(), 33); }});
+        cases.push_back({"mimic" + suffix, [] {
                              test_shared<T>(
                                  cuda_mimic::make_mimic_model<double>(false).template cast<T>(), 7);
-                         } });
-        cases.push_back({ "mimic_floating" + suffix, [] {
+                         }});
+        cases.push_back({"mimic_floating" + suffix, [] {
                              test_shared<T>(
                                  cuda_mimic::make_mimic_model<double>(true).template cast<T>(), 5);
-                         } });
-        cases.push_back({ "per_robot" + suffix,
-            [] { test_per_robot<T>(models::branching_tree<double>().template cast<T>(), 7); } });
-        cases.push_back({ "per_robot_mimic" + suffix, [] {
+                         }});
+        cases.push_back({"per_robot" + suffix,
+            [] { test_per_robot<T>(models::branching_tree<double>().template cast<T>(), 7); }});
+        cases.push_back({"per_robot_mimic" + suffix, [] {
                              test_per_robot<T>(
                                  cuda_mimic::make_mimic_model<double>(false).template cast<T>(), 5);
-                         } });
-        cases.push_back({ "per_robot_joint_dynamics" + suffix, [] {
+                         }});
+        cases.push_back({"per_robot_joint_dynamics" + suffix, [] {
                              test_per_robot_joint_dynamics<T>(
                                  models::floating_hinge<double>().template cast<T>(), 7);
-                         } });
+                         }});
+        cases.push_back({"energy_jvp" + suffix, [] {
+                             test_energy_jvp<T>(
+                                 models::floating_hinge<double>().template cast<T>(), 9);
+                         }});
     }
 
 } // namespace

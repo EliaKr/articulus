@@ -6555,6 +6555,33 @@ namespace articulus_py {
                 "q_bar the gradient times the (batch, 1) energy_bar (ones when None). "
                 "Given a DeviceModel and the tensors q (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
+            const auto potential_energy_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, cuda_stream);
+                nb::object energy = outputs.tensor(0, 1);
+                nb::object denergy = outputs.tensor(1, 1);
+                cu::potential_energy_jvp(b.model.device, b.batch, cuda_tensor_data<T>(energy),
+                    cuda_tensor_data<T>(denergy), cuda_stream);
+                return nb::make_tuple(energy, denergy);
+            };
+            m.def("potential_energy_jvp_cuda", potential_energy_jvp_impl, "batch"_a, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(V, dV) of the uploaded q along dq, each a CUDA (batch, 1) tensor.");
+            m.def(
+                "potential_energy_jvp_cuda",
+                [=](DM& model, nb::handle q, nb::handle dq, std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        {{cu::BatchArray::q, q}, {cu::BatchArray::dq, dq}}, {}, out, stream);
+                    return potential_energy_jvp_impl(b, stream, call.out());
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(V, dV) of potential energy along dq, each a CUDA (batch, 1) tensor. "
+                "Given a DeviceModel and the tensors q, dq (read in place), with no copy in or "
+                "out; computed in a batch the DeviceModel keeps per batch size.");
             const auto kinetic_energy_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
@@ -6626,6 +6653,36 @@ namespace articulus_py {
                 "None). "
                 "Given a DeviceModel and the tensors q, v (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
+            const auto kinetic_energy_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
+                const cudaStream_t cuda_stream = to_stream(stream);
+                const DeviceGuard device_guard(b.model.device_id);
+                const auto lock = b.lock_call();
+                const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id, cuda_stream);
+                nb::object energy = outputs.tensor(0, 1);
+                nb::object denergy = outputs.tensor(1, 1);
+                cu::kinetic_energy_jvp(b.model.device, b.batch, cuda_tensor_data<T>(energy),
+                    cuda_tensor_data<T>(denergy), cuda_stream);
+                return nb::make_tuple(energy, denergy);
+            };
+            m.def("kinetic_energy_jvp_cuda", kinetic_energy_jvp_impl, "batch"_a, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(T, dT) of the uploaded q and v along (dq, dv), each a CUDA (batch, 1) tensor.");
+            m.def(
+                "kinetic_energy_jvp_cuda",
+                [=](DM& model, nb::handle q, nb::handle v, nb::handle dq, nb::handle dv,
+                    std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        {{cu::BatchArray::q, q}, {cu::BatchArray::v, v}, {cu::BatchArray::dq, dq},
+                            {cu::BatchArray::dv, dv}},
+                        {}, out, stream);
+                    return kinetic_energy_jvp_impl(b, stream, call.out());
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(T, dT) of kinetic energy along (dq, dv), each a CUDA (batch, 1) tensor. "
+                "Given a DeviceModel and the tensors q, v, dq, dv (read in place), with no copy "
+                "in or out; computed in a batch the DeviceModel keeps per batch size.");
             m.def(
                 "coriolis_matrix_jvp_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -7453,28 +7510,62 @@ namespace articulus_py {
                 },
                 "batch"_a, "kept"_a, "entries"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
+            const auto mass_matvec_jvp_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
+                return run_given<T>(
+                    b, {}, {cu::BatchArray::tau, cu::BatchArray::rnea_jvp_dtau},
+                    [](auto& device, auto& batch, cudaStream_t s) {
+                        cu::detail::mass_matvec_jvp(device, batch, s);
+                    },
+                    stream, out);
+            };
+            m.def("_mass_matvec_jvp_cuda", mass_matvec_jvp_impl, "batch"_a, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none());
+            m.def("mass_matvec_jvp_cuda", mass_matvec_jvp_impl, "batch"_a, nb::kw_only(),
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(y, dy) of M(q) x (x in a slot, dx in da slot) along uploaded (dq, da).");
             m.def(
-                "_mass_matvec_jvp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
-                    return run_given<T>(
-                        b, {}, {cu::BatchArray::tau, cu::BatchArray::rnea_jvp_dtau},
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::detail::mass_matvec_jvp(device, batch, s);
-                        },
-                        stream, out);
+                "mass_matvec_jvp_cuda",
+                [=](DM& model, nb::handle q, nb::handle x, nb::handle dq, nb::handle dx,
+                    std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        {{cu::BatchArray::q, q}, {cu::BatchArray::a, x}, {cu::BatchArray::dq, dq},
+                            {cu::BatchArray::da, dx}},
+                        {{0, cu::BatchArray::tau}, {1, cu::BatchArray::rnea_jvp_dtau}}, out,
+                        stream);
+                    return mass_matvec_jvp_impl(b, stream, call.out());
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none());
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(y, dy) of M(q) x along (dq, dx), each a CUDA (batch, nv) tensor.");
+            const auto inverse_mass_matvec_jvp_impl
+                = [](B& b, std::uintptr_t stream, nb::handle out) {
+                      return run_given<T>(
+                          b, {}, {cu::BatchArray::a, cu::BatchArray::aba_jvp_da},
+                          [](auto& device, auto& batch, cudaStream_t s) {
+                              cu::detail::inverse_mass_matvec_jvp(device, batch, s);
+                          },
+                          stream, out);
+                  };
+            m.def("_inverse_mass_matvec_jvp_cuda", inverse_mass_matvec_jvp_impl, "batch"_a,
+                nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none());
+            m.def("inverse_mass_matvec_jvp_cuda", inverse_mass_matvec_jvp_impl, "batch"_a,
+                nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(z, dz) of M(q)^-1 x (x in tau slot, dx in dtau slot) along uploaded (dq, dtau).");
             m.def(
-                "_inverse_mass_matvec_jvp_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
-                    return run_given<T>(
-                        b, {}, {cu::BatchArray::a, cu::BatchArray::aba_jvp_da},
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::detail::inverse_mass_matvec_jvp(device, batch, s);
-                        },
-                        stream, out);
+                "inverse_mass_matvec_jvp_cuda",
+                [=](DM& model, nb::handle q, nb::handle x, nb::handle dq, nb::handle dx,
+                    std::uintptr_t stream, nb::handle out) {
+                    PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
+                    const ScratchCall<T> call(b,
+                        {{cu::BatchArray::q, q}, {cu::BatchArray::tau, x},
+                            {cu::BatchArray::dq, dq}, {cu::BatchArray::dtau, dx}},
+                        {{0, cu::BatchArray::a}, {1, cu::BatchArray::aba_jvp_da}}, out, stream);
+                    return inverse_mass_matvec_jvp_impl(b, stream, call.out());
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none());
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(z, dz) of M(q)^-1 x along (dq, dx), each a CUDA (batch, nv) tensor.");
             m.def(
                 "_mass_matvec_jvp_group_cuda",
                 [=](B& b, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dx, CudaOut2<T> dy,
@@ -9036,23 +9127,17 @@ namespace articulus_py {
                 "potential_energy_jvp",
                 [=](B& b, const In2<T>& dq, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    require(dq.shape(0) == b.robots() && dq.shape(1) == b.nv(),
-                        "dq must be (batch, nv)");
-                    T* energy = b.batch.scratch_device(0, b.robots());
+                    T* dq_dev = upload_required_bar(b, 0, dq, b.nv(), "dq must be (batch, nv)");
+                    T* energy = b.batch.scratch_device(1, b.robots());
+                    T* denergy = b.batch.scratch_device(2, b.robots());
+                    articulus::TangentGroup<T> tangents(1);
+                    tangents.dq = dq_dev;
                     launch(b, release, [&] {
-                        cu::potential_energy(b.model.device, b.batch, energy, true, nullptr);
+                        cu::potential_energy_jvp(
+                            b.model.device, b.batch, tangents, energy, denergy, nullptr);
                     });
                     Owned<T> e_host = download_device(b, energy, b.robots(), release);
-                    Owned<T> q_bar = download_device(
-                        b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
-                    Owned<T> de_host(b.robots());
-                    for (std::size_t r = 0; r < b.robots(); ++r) {
-                        T acc = T(0);
-                        for (std::size_t j = 0; j < b.nv(); ++j) {
-                            acc += q_bar.data()[r * b.nv() + j] * dq.data()[r * b.nv() + j];
-                        }
-                        de_host.data()[r] = acc;
-                    }
+                    Owned<T> de_host = download_device(b, denergy, b.robots(), release);
                     return nb::make_tuple(rows_by_batch(e_host, 1, b.robots()),
                         rows_by_batch(de_host, 1, b.robots()));
                 },
@@ -9062,29 +9147,19 @@ namespace articulus_py {
                 "kinetic_energy_jvp",
                 [=](B& b, const In2<T>& dq, const In2<T>& dv, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    require(dq.shape(0) == b.robots() && dq.shape(1) == b.nv(),
-                        "dq must be (batch, nv)");
-                    require(dv.shape(0) == b.robots() && dv.shape(1) == b.nv(),
-                        "dv must be (batch, nv)");
-                    T* energy = b.batch.scratch_device(0, b.robots());
+                    T* dq_dev = upload_required_bar(b, 0, dq, b.nv(), "dq must be (batch, nv)");
+                    T* dv_dev = upload_required_bar(b, 1, dv, b.nv(), "dv must be (batch, nv)");
+                    T* energy = b.batch.scratch_device(2, b.robots());
+                    T* denergy = b.batch.scratch_device(3, b.robots());
+                    articulus::TangentGroup<T> tangents(1);
+                    tangents.dq = dq_dev;
+                    tangents.dv = dv_dev;
                     launch(b, release, [&] {
-                        cu::kinetic_energy(b.model.device, b.batch, energy, true, nullptr);
+                        cu::kinetic_energy_jvp(
+                            b.model.device, b.batch, tangents, energy, denergy, nullptr);
                     });
                     Owned<T> e_host = download_device(b, energy, b.robots(), release);
-                    Owned<T> q_bar = download_device(
-                        b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
-                    Owned<T> v_bar = download_device(
-                        b, b.batch.rnea_vjp_v_bar_device(), b.nv() * b.robots(), release);
-                    Owned<T> de_host(b.robots());
-                    for (std::size_t r = 0; r < b.robots(); ++r) {
-                        T acc = T(0);
-                        for (std::size_t j = 0; j < b.nv(); ++j) {
-                            const std::size_t idx = r * b.nv() + j;
-                            acc += q_bar.data()[idx] * dq.data()[idx]
-                                + v_bar.data()[idx] * dv.data()[idx];
-                        }
-                        de_host.data()[r] = acc;
-                    }
+                    Owned<T> de_host = download_device(b, denergy, b.robots(), release);
                     return nb::make_tuple(rows_by_batch(e_host, 1, b.robots()),
                         rows_by_batch(de_host, 1, b.robots()));
                 },
