@@ -210,14 +210,15 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
-        if (outputs.friction != nullptr && batch.model_view().friction_velocity == nullptr) {
+#else
+        (void)model;
+#endif
+        if (outputs.friction != nullptr && batch.model_view().nv > 0
+            && batch.model_view().friction_velocity == nullptr) {
             throw std::invalid_argument(
                 "CUDA joint_torque_regressor: friction Jacobian requires friction velocity scale "
                 "on model or batch");
         }
-#else
-        (void)model;
-#endif
         const bool empty_outputs = outputs.inertial_params == nullptr
             && outputs.placements == nullptr && outputs.gravity == nullptr
             && outputs.armature == nullptr && outputs.damping == nullptr
@@ -309,14 +310,15 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
-        if (d_tau_d_friction != nullptr && batch.model_view().friction_velocity == nullptr) {
+#else
+        (void)model;
+#endif
+        if (d_tau_d_friction != nullptr && batch.model_view().nv > 0
+            && batch.model_view().friction_velocity == nullptr) {
             throw std::invalid_argument(
                 "CUDA rnea_joint_dynamics_jacobian: friction Jacobian requires friction velocity "
                 "scale on model or batch");
         }
-#else
-        (void)model;
-#endif
         if (batch.batch_size() == 0
             || (d_tau_d_armature == nullptr && d_tau_d_damping == nullptr
                 && d_tau_d_friction == nullptr)) {

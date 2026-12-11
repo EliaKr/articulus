@@ -68,13 +68,13 @@ namespace articulus
             if (d_friction != nullptr) {
                 require_buffer(v, static_cast<std::size_t>(nv), "v input");
                 require_buffer(d_friction, static_cast<std::size_t>(nv), "d_tau_d_friction output");
-                if (nv > 0 && model.friction_velocity == nullptr) {
-                    throw std::invalid_argument(
-                        "rnea_joint_dynamics_jacobian: friction Jacobian requires "
-                        "friction_velocity > 0 on the model");
-                }
             }
 #endif
+            if (d_friction != nullptr && nv > 0 && model.friction_velocity == nullptr) {
+                throw std::invalid_argument(
+                    "rnea_joint_dynamics_jacobian: friction Jacobian requires "
+                    "friction_velocity > 0 on the model");
+            }
             for (int k = 0; k < nv; ++k) {
                 if (d_armature != nullptr) {
                     d_armature[k] = a[k];

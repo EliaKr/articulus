@@ -406,6 +406,16 @@ def every_op(model, contacts, applied, xi, joints, v, x, f6, forces, applied_for
                 external_forces=wrenches)[1],
         *at.constrained_step(model, contacts, q, v, x, 0.01, external_forces=wrenches,
                              applied=applied, applied_forces=applied_forces)[1:],
+        at.aba(model, q, v, x, contacts=contacts, contact_forces=forces, external_forces=wrenches,
+               gravity=f6[:, :3]),
+        at.rnea(model, q, v, x, contacts=contacts, contact_forces=forces, gravity=f6[:, :3]),
+        *at.constrained_aba(model, contacts, q, v, x, external_forces=wrenches, gravity=f6[:, :3]),
+        *at.impulse_dynamics(model, contacts, q, v, gravity=f6[:, :3]),
+        at.step(model, q, v, x, 0.01, contacts=contacts, contact_forces=forces,
+                external_forces=wrenches, gravity=f6[:, :3])[1],
+        *at.constrained_step(model, contacts, q, v, x, 0.01, external_forces=wrenches,
+                             applied=applied, applied_forces=applied_forces,
+                             gravity=f6[:, :3])[1:],
         *configuration_outputs(model, q, v, x),
     ]
 
@@ -438,6 +448,13 @@ def recorded_natives(device):
                   + [wrench_leaf(model, device, 24, batch=3)])
         outputs = every_op(model, contacts, applied, *inputs)
         sum((output * (k + 1)).sum() for k, output in enumerate(outputs)).backward()
+        model_fric = model.with_friction(
+            np.full(model.nv, 0.1, dtype=np.float64), np.full(model.nv, 0.05, dtype=np.float64))
+        q_reg = floating_q(model_fric, inputs[0].detach(), inputs[1].detach())
+        at.joint_torque_regressor(model_fric, q_reg, inputs[2].detach(), inputs[3].detach(),
+                                  placements=True, gravity=True, joint_dynamics=True)
+        at.rnea_gravity_jacobian(model_fric, q_reg)
+        at.rnea_joint_dynamics_jacobian(model_fric, inputs[2].detach(), inputs[3].detach())
         # On the CPU the backward of aba starts from its forward's factorization; the backward
         # that runs ABA again (aba_vjp) is the one without it.
         keep = at._KEEP_FORWARD_STATE

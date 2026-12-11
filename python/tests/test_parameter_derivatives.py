@@ -609,3 +609,665 @@ def test_simd_and_cuda_parity_with_scalar(floating, mimic):
             cu.aba_jvp_group_cuda(batch, K, dq_gt, dv_gt, dtau_gt, da_out_t, param_tangents=pt_g_t)
             np.testing.assert_allclose(dtau_out_t.cpu().numpy(), dtau_g_s, atol=1e-11)
             np.testing.assert_allclose(da_out_t.cpu().numpy(), da_g_s, atol=1e-10)
+
+
+# ==============================================================================
+# PyTorch (articulus.torch) differentiable parameters, regressors, compile,
+# CUDA graphs, tangent_group, and Log-Cholesky SysID / co-design
+# ==============================================================================
+
+needs_torch = pytest.mark.skipif(not HAS_TORCH, reason="needs PyTorch")
+
+
+def _torch_devices():
+    devs = ["cpu"]
+    if HAS_CUDA_TORCH:
+        devs.append("cuda")
+    return devs
+
+
+def _random_state(rng, model, B: int):
+    q = np.stack([arti.random_configuration(model, seed=int(rng.integers(1, 100000)))
+                  for _ in range(B)], axis=0)
+    v = rng.uniform(-0.8, 0.8, size=(B, model.nv))
+    a = rng.uniform(-0.8, 0.8, size=(B, model.nv))
+    tau = rng.uniform(-0.8, 0.8, size=(B, model.nv))
+    return q, v, a, tau
+
+
+def _nominal_tensors(model, B: int, device: str, dtype):
+    """Nominal per-robot parameter tensors for a model on `device`."""
+    nb, nv = model.num_bodies, model.nv
+    mass = np.array([model.inertia(b).mass for b in range(nb)], dtype=np.float64)
+    com = np.array([model.inertia(b).com for b in range(nb)], dtype=np.float64)
+    ic6 = np.zeros((nb, 6), dtype=np.float64)
+    ic33 = np.zeros((nb, 3, 3), dtype=np.float64)
+    pi = np.zeros((nb, 10), dtype=np.float64)
+    for b in range(nb):
+        I = model.inertia(b)
+        Ic = np.asarray(I.inertia_com, dtype=np.float64)
+        ic33[b] = Ic
+        ic6[b] = [Ic[0, 0], Ic[0, 1], Ic[0, 2], Ic[1, 1], Ic[1, 2], Ic[2, 2]]
+        m = float(I.mass)
+        c = np.asarray(I.com, dtype=np.float64)
+        C = _skew(c)
+        Io = Ic - m * (C @ C)
+        pi[b] = [m, m * c[0], m * c[1], m * c[2],
+                 Io[0, 0], Io[0, 1], Io[1, 1], Io[0, 2], Io[1, 2], Io[2, 2]]
+    pose7 = np.array([_se3_from_4x4(np.asarray(model.placement(b))) for b in range(nb)],
+                     dtype=np.float64)
+    trans = pose7[:, 4:7].copy()
+
+    def mk(arr):
+        t = torch.tensor(arr, dtype=dtype, device=device)
+        return t.unsqueeze(0).expand(B, *arr.shape).clone()
+
+    return {
+        "mass": mk(mass),
+        "com": mk(com),
+        "ic6": mk(ic6),
+        "ic33": mk(ic33),
+        "pi": mk(pi),
+        "pose7": mk(pose7),
+        "trans": mk(trans),
+        "gravity": mk(np.asarray(model.gravity, dtype=np.float64)),
+        "armature": mk(np.asarray(model.armature, dtype=np.float64)),
+        "damping": mk(np.asarray(model.damping, dtype=np.float64)),
+        "friction": mk(np.asarray(model.friction, dtype=np.float64)),
+        "fvel": mk(np.asarray(model.friction_velocity, dtype=np.float64)),
+    }
+
+
+def _make_torch_q(at, model, q_np: np.ndarray, device: str, dtype):
+    """Wrap numpy q (B, nq) as a differentiable tensor (fixed) or Configuration (floating)."""
+    if model.nq == model.nv:
+        return torch.tensor(q_np, dtype=dtype, device=device, requires_grad=True)
+    # Floating base: build via Configuration.from_blocks with SE3.exp perturbation
+    B = q_np.shape[0]
+    base_val = torch.tensor(q_np[:, :7], dtype=dtype, device=device)
+    xi = torch.zeros((B, 6), dtype=dtype, device=device, requires_grad=True)
+    joints = torch.tensor(q_np[:, 7:], dtype=dtype, device=device, requires_grad=True)
+    return base_val, xi, joints
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+@pytest.mark.parametrize("op", [
+    "rnea", "aba", "constrained_aba", "constrained_aba_recursive",
+    "impulse_dynamics", "step", "constrained_step",
+])
+def test_torch_gradcheck_all_ops(device, op):
+    """torch.autograd.gradcheck (both backward and forward_ad) across all 6 operators,
+    physical & standard inertias, 6D SE3 & 3D translation placements, gravity, joint dynamics,
+    batched & shared parameters, external forces, contact forces, and applied contacts."""
+    import articulus.torch as at
+
+    rng = np.random.default_rng(700 + abs(hash(op)) % 100)
+    model, contacts = _build_model(floating=False, mimic=False)
+    # Also build a second contact set for constrained_step applied=
+    applied_contacts = arti.ContactSet(
+        model, [("mid", arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL)])
+    nb, nv = model.num_bodies, model.nv
+    B = 2
+    dt = 0.015
+    q_np, v_np, a_np, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, device, torch.float64)
+
+    q = torch.tensor(q_np, dtype=torch.float64, device=device, requires_grad=True)
+    v = torch.tensor(v_np, dtype=torch.float64, device=device, requires_grad=True)
+    x = torch.tensor(a_np if op == "rnea" else tau_np, dtype=torch.float64, device=device,
+                     requires_grad=True)
+    ext = torch.tensor(rng.uniform(-0.4, 0.4, size=(B, nb, 6)), dtype=torch.float64,
+                       device=device, requires_grad=True)
+    fc = torch.tensor(rng.uniform(-0.4, 0.4, size=(B, contacts.force_dimension)),
+                      dtype=torch.float64, device=device, requires_grad=True)
+    fa = torch.tensor(rng.uniform(-0.4, 0.4, size=(B, applied_contacts.force_dimension)),
+                      dtype=torch.float64, device=device, requires_grad=True)
+
+    # Physical inertias (batched, skip massless universe body 0 by fixing row 0)
+    m_act = nom["mass"][:, 1:].clone().detach().requires_grad_(True)
+    c_act = nom["com"][:, 1:].clone().detach().requires_grad_(True)
+    ic6_act = nom["ic6"][:, 1:].clone().detach().requires_grad_(True)
+    xi_p = torch.tensor(rng.uniform(-0.08, 0.08, size=(B, nb, 6)), dtype=torch.float64,
+                        device=device, requires_grad=True)
+    # Shared-across-batch unbatched gravity + batched joint dynamics
+    grav_shared = nom["gravity"][0].clone().detach().requires_grad_(True)
+    arm = nom["armature"].clone().detach().requires_grad_(True)
+    damp = nom["damping"].clone().detach().requires_grad_(True)
+    fric = nom["friction"].clone().detach().requires_grad_(True)
+    fvel = nom["fvel"].clone().detach()
+
+    rec_settings = arti.ConstraintSettings(
+        solver=arti.ConstraintSolver.RECURSIVE, mu=1e-2, Kp=2.0, Kd=1.0, max_iterations=200)
+    dir_settings = arti.ConstraintSettings(solver=arti.ConstraintSolver.DIRECT, Kp=2.0, Kd=1.0)
+
+    def _assemble_phys(m_a, c_a, ic_a, xi):
+        m_full = torch.cat([nom["mass"][:, :1], m_a], dim=1)
+        c_full = torch.cat([nom["com"][:, :1], c_a], dim=1)
+        ic_full = torch.cat([nom["ic6"][:, :1], ic_a], dim=1)
+        place = at.SE3.from_value(nom["pose7"]) @ at.SE3.exp(xi)
+        return m_full, c_full, ic_full, place
+
+    if op == "rnea":
+        def fn(q_, v_, a_, ext_, fc_, m_a, c_a, ic_a, xi, g, ar, da, fr):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            return at.rnea(model, q_, v_, a_, external_forces=ext_, contacts=contacts,
+                           contact_forces=fc_, mass=mf, com=cf, inertia_com=icf,
+                           placements=pl, gravity=g, armature=ar, damping=da,
+                           friction=fr, friction_velocity=fvel)
+        inputs = (q, v, x, ext, fc, m_act, c_act, ic6_act, xi_p, grav_shared, arm, damp, fric)
+    elif op == "aba":
+        def fn(q_, v_, tau_, ext_, fc_, m_a, c_a, ic_a, xi, g, ar, da, fr):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            return at.aba(model, q_, v_, tau_, external_forces=ext_, contacts=contacts,
+                          contact_forces=fc_, mass=mf, com=cf, inertia_com=icf,
+                          placements=pl, gravity=g, armature=ar, damping=da,
+                          friction=fr, friction_velocity=fvel)
+        inputs = (q, v, x, ext, fc, m_act, c_act, ic6_act, xi_p, grav_shared, arm, damp, fric)
+    elif op in ("constrained_aba", "constrained_aba_recursive"):
+        settings = rec_settings if op.endswith("recursive") else dir_settings
+        def fn(q_, v_, tau_, ext_, m_a, c_a, ic_a, xi, g, ar, da, fr):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            a_o, lam_o = at.constrained_aba(
+                model, contacts, q_, v_, tau_, settings=settings, external_forces=ext_,
+                mass=mf, com=cf, inertia_com=icf, placements=pl, gravity=g,
+                armature=ar, damping=da, friction=fr, friction_velocity=fvel)
+            return a_o, lam_o
+        inputs = (q, v, x, ext, m_act, c_act, ic6_act, xi_p, grav_shared, arm, damp, fric)
+    elif op == "impulse_dynamics":
+        def fn(q_, v_, m_a, c_a, ic_a, xi, ar):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            dv_o, imp_o = at.impulse_dynamics(
+                model, contacts, q_, v_, restitution=0.25, settings=dir_settings,
+                mass=mf, com=cf, inertia_com=icf, placements=pl, armature=ar)
+            return dv_o, imp_o
+        inputs = (q, v, m_act, c_act, ic6_act, xi_p, arm)
+    elif op == "step":
+        def fn(q_, v_, tau_, ext_, fc_, m_a, c_a, ic_a, xi, g, ar, da, fr):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            qn, vn = at.step(model, q_, v_, tau_, dt, external_forces=ext_, contacts=contacts,
+                             contact_forces=fc_, mass=mf, com=cf, inertia_com=icf,
+                             placements=pl, gravity=g, armature=ar, damping=da,
+                             friction=fr, friction_velocity=fvel)
+            return qn, vn
+        inputs = (q, v, x, ext, fc, m_act, c_act, ic6_act, xi_p, grav_shared, arm, damp, fric)
+    else:  # constrained_step
+        def fn(q_, v_, tau_, ext_, fa_, m_a, c_a, ic_a, xi, g, ar, da, fr):
+            mf, cf, icf, pl = _assemble_phys(m_a, c_a, ic_a, xi)
+            qn, vn, lam = at.constrained_step(
+                model, contacts, q_, v_, tau_, dt, settings=dir_settings,
+                external_forces=ext_, applied=applied_contacts, applied_forces=fa_,
+                mass=mf, com=cf, inertia_com=icf, placements=pl, gravity=g,
+                armature=ar, damping=da, friction=fr, friction_velocity=fvel)
+            return qn, vn, lam
+        inputs = (q, v, x, ext, fa, m_act, c_act, ic6_act, xi_p, grav_shared, arm, damp, fric)
+
+    eps_fd = 1e-5 if op == "constrained_aba_recursive" else 1e-6
+    assert torch.autograd.gradcheck(
+        fn, inputs, eps=eps_fd, atol=1e-5, rtol=1e-4,
+        check_forward_ad=True, check_backward_ad=True, check_undefined_grad=False)
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+@pytest.mark.parametrize("floating,mimic", [(False, True), (True, False), (True, True)])
+def test_torch_gradcheck_standard_pi_3d_offsets_floating_mimic(device, floating, mimic):
+    """gradcheck (reverse + forward_ad) with standard barycentric `inertial_params` (10/body),
+    3D translation-only `placements`, symmetric 3x3 `inertia_com`, shared unbatched params,
+    and floating-base / mimic / redundant-contact models."""
+    import articulus.torch as at
+
+    rng = np.random.default_rng(810 + int(floating) * 10 + int(mimic))
+    model, contacts = _build_model(floating=floating, mimic=mimic)
+    nb, nv = model.num_bodies, model.nv
+    B = 2
+    q_np, v_np, a_np, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, device, torch.float64)
+
+    v = torch.tensor(v_np, dtype=torch.float64, device=device, requires_grad=True)
+    tau = torch.tensor(tau_np, dtype=torch.float64, device=device, requires_grad=True)
+    # Standard barycentric inertial_params (shared unbatched shape (nb, 10) for bodies 1..nb-1)
+    pi_act = nom["pi"][0, 1:].clone().detach().requires_grad_(True)
+    # 3D translation-only link offsets (batched (B, nb, 3))
+    trans = nom["trans"].clone().detach().requires_grad_(True)
+    grav = nom["gravity"].clone().detach().requires_grad_(True)
+    arm_shared = nom["armature"][0].clone().detach().requires_grad_(True)
+
+    # Redundant contacts (duplicate a point contact so Delassus is rank-deficient)
+    red_contacts = arti.ContactSet(model, [
+        ("tip", arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL),
+        ("tip", arti.ContactKind.POINT, arti.ReferenceFrame.LOCAL),
+    ])
+    red_settings = arti.ConstraintSettings(
+        solver=arti.ConstraintSolver.DIRECT, mu=1e-2, Kp=1.5, Kd=0.5, max_iterations=200)
+
+    if floating:
+        base_val, xi_q, joints = _make_torch_q(at, model, q_np, device, torch.float64)
+        def fn_std(xi_, j_, v_, tau_, pi_a, tr_, g_, ar_):
+            q_cfg = at.Configuration.from_blocks(
+                model, at.SE3.from_value(base_val) @ at.SE3.exp(xi_), j_)
+            pi_full = torch.cat([nom["pi"][0, :1], pi_a], dim=0)
+            a_o = at.aba(model, q_cfg, v_, tau_, inertial_params=pi_full,
+                         placements=tr_, gravity=g_, armature=ar_)
+            a_c, lam_c = at.constrained_aba(
+                model, red_contacts, q_cfg, v_, tau_, settings=red_settings,
+                inertial_params=pi_full, placements=tr_, gravity=g_, armature=ar_)
+            return a_o, a_c, lam_c
+        inputs_std = (xi_q, joints, v, tau, pi_act, trans, grav, arm_shared)
+    else:
+        q = torch.tensor(q_np, dtype=torch.float64, device=device, requires_grad=True)
+        def fn_std(q_, v_, tau_, pi_a, tr_, g_, ar_):
+            pi_full = torch.cat([nom["pi"][0, :1], pi_a], dim=0)
+            a_o = at.aba(model, q_, v_, tau_, inertial_params=pi_full,
+                         placements=tr_, gravity=g_, armature=ar_)
+            a_c, lam_c = at.constrained_aba(
+                model, red_contacts, q_, v_, tau_, settings=red_settings,
+                inertial_params=pi_full, placements=tr_, gravity=g_, armature=ar_)
+            return a_o, a_c, lam_c
+        inputs_std = (q, v, tau, pi_act, trans, grav, arm_shared)
+
+    assert torch.autograd.gradcheck(
+        fn_std, inputs_std, eps=1e-5, atol=1e-5, rtol=1e-4,
+        check_forward_ad=True, check_backward_ad=True, check_undefined_grad=False)
+
+    # Also test symmetric 3x3 inertia_com input form (batched (B, nb, 3, 3))
+    ic33_base = nom["ic33"][:, 1:].clone().detach()
+    ic33_delta = torch.zeros_like(ic33_base, requires_grad=True)
+    q_fixed = (at.Configuration.from_blocks(model, at.SE3.from_value(base_val), joints.detach())
+               if floating else torch.tensor(q_np, dtype=torch.float64, device=device))
+
+    def fn_ic33(d_ic):
+        sym = 0.5 * (d_ic + d_ic.transpose(-1, -2))
+        ic33_full = torch.cat([nom["ic33"][:, :1], ic33_base + sym], dim=1)
+        return at.rnea(model, q_fixed, v.detach(), tau.detach(), inertia_com=ic33_full)
+
+    assert torch.autograd.gradcheck(
+        fn_ic33, (ic33_delta,), eps=1e-6, atol=1e-5, rtol=1e-4,
+        check_forward_ad=True, check_backward_ad=True, check_undefined_grad=False)
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+def test_torch_tangent_group_params(device):
+    """Multi-tangent `tangent_group=3` in `articulus.torch` matches single-tangent forward_ad
+    across all 6 operators with differentiable parameters."""
+    import articulus.torch as at
+    import torch.autograd.forward_ad as fwAD
+
+    rng = np.random.default_rng(901)
+    model, contacts = _build_model(floating=False, mimic=False)
+    nb, nv = model.num_bodies, model.nv
+    B, K = 2, 3
+    dt = 0.01
+    q_np, v_np, a_np, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, device, torch.float64)
+
+    q_p = torch.tensor(q_np, dtype=torch.float64, device=device)
+    v_p = torch.tensor(v_np, dtype=torch.float64, device=device)
+    a_p = torch.tensor(a_np, dtype=torch.float64, device=device)
+    tau_p = torch.tensor(tau_np, dtype=torch.float64, device=device)
+
+    dq = torch.tensor(rng.uniform(-0.3, 0.3, size=(B, K, nv)), dtype=torch.float64, device=device)
+    dv = torch.tensor(rng.uniform(-0.3, 0.3, size=(B, K, nv)), dtype=torch.float64, device=device)
+    da = torch.tensor(rng.uniform(-0.3, 0.3, size=(B, K, nv)), dtype=torch.float64, device=device)
+    dtau = torch.tensor(rng.uniform(-0.3, 0.3, size=(B, K, nv)), dtype=torch.float64, device=device)
+    dpi = torch.tensor(rng.uniform(-0.2, 0.2, size=(B, K, nb, 10)), dtype=torch.float64,
+                       device=device)
+    dpi[:, :, 0, :] = 0.0
+    dtr = torch.tensor(rng.uniform(-0.1, 0.1, size=(B, K, nb, 3)), dtype=torch.float64,
+                       device=device)
+    dgrav = torch.tensor(rng.uniform(-0.2, 0.2, size=(B, K, 3)), dtype=torch.float64, device=device)
+    darm = torch.tensor(rng.uniform(-0.1, 0.1, size=(B, K, nv)), dtype=torch.float64, device=device)
+    ddamp = torch.tensor(rng.uniform(-0.1, 0.1, size=(B, K, nv)), dtype=torch.float64,
+                         device=device)
+    dfric = torch.tensor(rng.uniform(-0.1, 0.1, size=(B, K, nv)), dtype=torch.float64,
+                         device=device)
+    fvel_g = nom["fvel"].repeat_interleave(K, dim=0)
+
+    def rep(t):
+        return t.repeat_interleave(K, dim=0)
+
+    def flat(t):
+        return t.reshape(B * K, *t.shape[2:])
+
+    with fwAD.dual_level():
+        qg = fwAD.make_dual(rep(q_p), flat(dq))
+        vg = fwAD.make_dual(rep(v_p), flat(dv))
+        ag = fwAD.make_dual(rep(a_p), flat(da))
+        taug = fwAD.make_dual(rep(tau_p), flat(dtau))
+        pig = fwAD.make_dual(rep(nom["pi"]), flat(dpi))
+        trg = fwAD.make_dual(rep(nom["trans"]), flat(dtr))
+        gg = fwAD.make_dual(rep(nom["gravity"]), flat(dgrav))
+        armg = fwAD.make_dual(rep(nom["armature"]), flat(darm))
+        dampg = fwAD.make_dual(rep(nom["damping"]), flat(ddamp))
+        fricg = fwAD.make_dual(rep(nom["friction"]), flat(dfric))
+
+        kw_g = dict(inertial_params=pig, placements=trg, gravity=gg, armature=armg,
+                    damping=dampg, friction=fricg, friction_velocity=fvel_g, tangent_group=K)
+        rnea_g = at.rnea(model, qg, vg, ag, **kw_g)
+        aba_g = at.aba(model, qg, vg, taug, **kw_g)
+        caba_g = at.constrained_aba(model, contacts, qg, vg, taug, **kw_g)
+        imp_g = at.impulse_dynamics(model, contacts, qg, vg, restitution=0.2,
+                                    inertial_params=pig, placements=trg, armature=armg,
+                                    tangent_group=K)
+        step_g = at.step(model, qg, vg, taug, dt, **kw_g)
+        cstep_g = at.constrained_step(model, contacts, qg, vg, taug, dt, **kw_g)
+
+        for k in range(K):
+            q1 = fwAD.make_dual(q_p, dq[:, k])
+            v1 = fwAD.make_dual(v_p, dv[:, k])
+            a1 = fwAD.make_dual(a_p, da[:, k])
+            tau1 = fwAD.make_dual(tau_p, dtau[:, k])
+            pi1 = fwAD.make_dual(nom["pi"], dpi[:, k])
+            tr1 = fwAD.make_dual(nom["trans"], dtr[:, k])
+            g1 = fwAD.make_dual(nom["gravity"], dgrav[:, k])
+            arm1 = fwAD.make_dual(nom["armature"], darm[:, k])
+            damp1 = fwAD.make_dual(nom["damping"], ddamp[:, k])
+            fric1 = fwAD.make_dual(nom["friction"], dfric[:, k])
+            kw_1 = dict(inertial_params=pi1, placements=tr1, gravity=g1, armature=arm1,
+                        damping=damp1, friction=fric1, friction_velocity=nom["fvel"])
+
+            r1 = at.rnea(model, q1, v1, a1, **kw_1)
+            a1_o = at.aba(model, q1, v1, tau1, **kw_1)
+            ca1 = at.constrained_aba(model, contacts, q1, v1, tau1, **kw_1)
+            im1 = at.impulse_dynamics(model, contacts, q1, v1, restitution=0.2,
+                                      inertial_params=pi1, placements=tr1, armature=arm1)
+            st1 = at.step(model, q1, v1, tau1, dt, **kw_1)
+            cs1 = at.constrained_step(model, contacts, q1, v1, tau1, dt, **kw_1)
+
+            sl = slice(k, B * K, K)
+            for got, ref in [
+                (rnea_g, r1), (aba_g, a1_o),
+                (caba_g[0], ca1[0]), (caba_g[1], ca1[1]),
+                (imp_g[0], im1[0]), (imp_g[1], im1[1]),
+                (step_g[0], st1[0]), (step_g[1], st1[1]),
+                (cstep_g[0], cs1[0]), (cstep_g[1], cs1[1]), (cstep_g[2], cs1[2]),
+            ]:
+                p_g, t_g = fwAD.unpack_dual(got)
+                p_1, t_1 = fwAD.unpack_dual(ref)
+                torch.testing.assert_close(p_g[sl], p_1, atol=1e-11, rtol=1e-11)
+                torch.testing.assert_close(t_g[sl], t_1, atol=1e-10, rtol=1e-10)
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+@pytest.mark.parametrize("floating,mimic", [(False, False), (True, True)])
+def test_torch_dense_regressors_and_compile(device, floating, mimic):
+    """articulus.torch dense regressors match articulus.batch and work with torch.compile."""
+    import articulus.torch as at
+
+    rng = np.random.default_rng(950 + int(floating))
+    model, _ = _build_model(floating=floating, mimic=mimic)
+    B = 3
+    q_np, v_np, a_np, _ = _random_state(rng, model, B)
+    w_np = rng.uniform(-0.3, 0.3, size=(B, model.num_bodies, 6))
+
+    ws = arti.batch.BatchWorkspace(model, B)
+    ref_reg = arti.batch.joint_torque_regressor(
+        ws, q_np, v_np, a_np, placements=True, gravity=True, joint_dynamics=True,
+        external_forces=w_np)
+    ref_g = arti.batch.rnea_gravity_jacobian(ws, q_np)
+    ref_a, ref_d, ref_f = arti.batch.rnea_joint_dynamics_jacobian(ws, v_np, a_np)
+
+    if floating:
+        base_val = torch.tensor(q_np[:, :7], dtype=torch.float64, device=device)
+        joints = torch.tensor(q_np[:, 7:], dtype=torch.float64, device=device)
+        q_t = at.Configuration.from_blocks(model, at.SE3.from_value(base_val), joints)
+    else:
+        q_t = torch.tensor(q_np, dtype=torch.float64, device=device)
+    v_t = torch.tensor(v_np, dtype=torch.float64, device=device)
+    a_t = torch.tensor(a_np, dtype=torch.float64, device=device)
+    w_t = torch.tensor(w_np, dtype=torch.float64, device=device)
+
+    Y_only = at.joint_torque_regressor(model, q_t, v_t, a_t, external_forces=w_t)
+    np.testing.assert_allclose(Y_only.cpu().numpy(), ref_reg["inertial_params"], atol=1e-11)
+
+    got_reg = at.joint_torque_regressor(
+        model, q_t, v_t, a_t, placements=True, gravity=True, joint_dynamics=True,
+        external_forces=w_t)
+    for k, ref_arr in ref_reg.items():
+        np.testing.assert_allclose(got_reg[k].cpu().numpy(), ref_arr, atol=1e-11)
+
+    got_g = at.rnea_gravity_jacobian(model, q_t)
+    np.testing.assert_allclose(got_g.cpu().numpy(), ref_g, atol=1e-11)
+
+    ga, gd, gf = at.rnea_joint_dynamics_jacobian(model, v_t, a_t)
+    np.testing.assert_allclose(ga.cpu().numpy(), ref_a, atol=1e-12)
+    np.testing.assert_allclose(gd.cpu().numpy(), ref_d, atol=1e-12)
+    np.testing.assert_allclose(gf.cpu().numpy(), ref_f, atol=1e-12)
+
+    compile_backend = "inductor" if device == "cpu" else "aot_eager"
+
+    if floating:
+        @torch.compile(fullgraph=True, backend=compile_backend)
+        def compiled_reg(b_, j_, v_, a_):
+            q_ = at.Configuration.from_blocks(model, at.SE3.from_value(b_), j_)
+            d = at.joint_torque_regressor(model, q_, v_, a_, placements=True, gravity=True,
+                                          joint_dynamics=True)
+            g = at.rnea_gravity_jacobian(model, q_)
+            ja, jd, jf = at.rnea_joint_dynamics_jacobian(model, v_, a_)
+            return d["inertial_params"], d["placements"], g, ja, jd, jf
+
+        out_c = compiled_reg(base_val, joints, v_t, a_t)
+    else:
+        @torch.compile(fullgraph=True, backend=compile_backend)
+        def compiled_reg(q_, v_, a_):
+            d = at.joint_torque_regressor(model, q_, v_, a_, placements=True, gravity=True,
+                                          joint_dynamics=True)
+            g = at.rnea_gravity_jacobian(model, q_)
+            ja, jd, jf = at.rnea_joint_dynamics_jacobian(model, v_, a_)
+            return d["inertial_params"], d["placements"], g, ja, jd, jf
+
+        out_c = compiled_reg(q_t, v_t, a_t)
+    ref_reg_now = arti.batch.joint_torque_regressor(
+        ws, q_np, v_np, a_np, placements=True, gravity=True, joint_dynamics=True)
+    np.testing.assert_allclose(out_c[0].cpu().numpy(), ref_reg_now["inertial_params"], atol=1e-11)
+    np.testing.assert_allclose(out_c[1].cpu().numpy(), ref_reg_now["placements"], atol=1e-11)
+    np.testing.assert_allclose(out_c[2].cpu().numpy(), ref_g, atol=1e-11)
+    np.testing.assert_allclose(out_c[3].cpu().numpy(), ref_a, atol=1e-12)
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+def test_torch_compile_param_derivatives(device):
+    """torch.compile(fullgraph=True) forward + backward with differentiable parameters matches
+    eager across rnea, aba, constrained_aba, step, and constrained_step."""
+    import articulus.torch as at
+
+    rng = np.random.default_rng(1005)
+    model, contacts = _build_model(floating=False, mimic=False)
+    B = 2
+    dt = 0.01
+    q_np, v_np, a_np, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, device, torch.float64)
+
+    def make_inputs():
+        return (
+            torch.tensor(q_np, dtype=torch.float64, device=device, requires_grad=True),
+            torch.tensor(v_np, dtype=torch.float64, device=device, requires_grad=True),
+            torch.tensor(tau_np, dtype=torch.float64, device=device, requires_grad=True),
+            nom["mass"].clone().detach().requires_grad_(True),
+            nom["com"].clone().detach().requires_grad_(True),
+            nom["ic6"].clone().detach().requires_grad_(True),
+            nom["trans"].clone().detach().requires_grad_(True),
+            nom["gravity"].clone().detach().requires_grad_(True),
+            nom["armature"].clone().detach().requires_grad_(True),
+            nom["damping"].clone().detach().requires_grad_(True),
+            nom["friction"].clone().detach().requires_grad_(True),
+        )
+
+    fvel = nom["fvel"]
+
+    def pipeline(q, v, tau, mass, com, ic6, trans, grav, arm, damp, fric):
+        kw = dict(mass=mass, com=com, inertia_com=ic6, placements=trans, gravity=grav,
+                  armature=arm, damping=damp, friction=fric, friction_velocity=fvel)
+        a_aba = at.aba(model, q, v, tau, **kw)
+        tau_r = at.rnea(model, q, v, a_aba, **kw)
+        a_c, lam_c = at.constrained_aba(model, contacts, q, v, tau, **kw)
+        qn, vn = at.step(model, q, v, tau, dt, **kw)
+        qnc, vnc, lamc = at.constrained_step(model, contacts, q, v, tau, dt, **kw)
+        return (tau_r.square().sum() + a_c.square().sum() + lam_c.square().sum()
+                + qn.square().sum() + vn.square().sum()
+                + qnc.square().sum() + vnc.square().sum() + lamc.square().sum())
+
+    compile_backend = "inductor" if device == "cpu" else "aot_eager"
+    compiled = torch.compile(pipeline, fullgraph=True, backend=compile_backend)
+
+    inp_eager = make_inputs()
+    loss_eager = pipeline(*inp_eager)
+    loss_eager.backward()
+
+    inp_comp = make_inputs()
+    loss_comp = compiled(*inp_comp)
+    loss_comp.backward()
+
+    torch.testing.assert_close(loss_comp, loss_eager, atol=1e-11, rtol=1e-11)
+    for g_c, g_e in zip((t.grad for t in inp_comp), (t.grad for t in inp_eager)):
+        torch.testing.assert_close(g_c, g_e, atol=1e-10, rtol=1e-10)
+
+
+@needs_cuda_torch
+def test_torch_cuda_graph_param_derivatives():
+    """CUDA-graph capture + replay (forward + backward) with differentiable parameters matches
+    eager when parameter tensors are updated in place between replays."""
+    import articulus.torch as at
+
+    rng = np.random.default_rng(1102)
+    model, contacts = _build_model(floating=False, mimic=False)
+    B = 4
+    dt = 0.01
+    q_np, v_np, _, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, "cuda", torch.float64)
+
+    q = torch.tensor(q_np, dtype=torch.float64, device="cuda", requires_grad=True)
+    v = torch.tensor(v_np, dtype=torch.float64, device="cuda", requires_grad=True)
+    tau = torch.tensor(tau_np, dtype=torch.float64, device="cuda", requires_grad=True)
+    pi = nom["pi"].clone().detach().requires_grad_(True)
+    trans = nom["trans"].clone().detach().requires_grad_(True)
+    grav = nom["gravity"].clone().detach().requires_grad_(True)
+    arm = nom["armature"].clone().detach().requires_grad_(True)
+    damp = nom["damping"].clone().detach().requires_grad_(True)
+    fric = nom["friction"].clone().detach().requires_grad_(True)
+    fvel = nom["fvel"]
+
+    def step_and_loss(q_, v_, tau_, pi_, trans_, grav_, arm_, damp_, fric_):
+        kw = dict(inertial_params=pi_, placements=trans_, gravity=grav_,
+                  armature=arm_, damping=damp_, friction=fric_, friction_velocity=fvel)
+        a_o = at.aba(model, q_, v_, tau_, **kw)
+        qn, vn, lam = at.constrained_step(model, contacts, q_, v_, tau_, dt, **kw)
+        return a_o.square().sum() + qn.square().sum() + vn.square().sum() + lam.square().sum()
+
+    def step_and_grad(q_, v_, tau_, pi_, trans_, grav_, arm_, damp_, fric_):
+        loss = step_and_loss(q_, v_, tau_, pi_, trans_, grav_, arm_, damp_, fric_)
+        grads = torch.autograd.grad(
+            loss, (q_, v_, tau_, pi_, trans_, grav_, arm_, damp_, fric_))
+        return loss, grads
+
+    g = at.cuda_graph(step_and_grad, q, v, tau, pi, trans, grav, arm, damp, fric)
+
+    # Mutate parameter inputs and compare graph replay against fresh eager call
+    pi_new = (nom["pi"] * 1.15).detach().requires_grad_(True)
+    tr_new = (nom["trans"] + 0.03).detach().requires_grad_(True)
+    grav_new = (nom["gravity"] + torch.tensor([0.2, -0.1, 0.3], dtype=torch.float64,
+                                              device="cuda")).detach().requires_grad_(True)
+    arm_new = (nom["armature"] + 0.05).detach().requires_grad_(True)
+    damp_new = (nom["damping"] + 0.02).detach().requires_grad_(True)
+    fric_new = (nom["friction"] + 0.01).detach().requires_grad_(True)
+
+    loss_g, grads_g = g(q.detach(), v.detach(), tau.detach(),
+                        pi_new.detach(), tr_new.detach(), grav_new.detach(),
+                        arm_new.detach(), damp_new.detach(), fric_new.detach())
+
+    q_e = q.detach().clone().requires_grad_(True)
+    v_e = v.detach().clone().requires_grad_(True)
+    tau_e = tau.detach().clone().requires_grad_(True)
+    loss_e = step_and_loss(q_e, v_e, tau_e, pi_new, tr_new, grav_new, arm_new, damp_new, fric_new)
+    loss_e.backward()
+
+    torch.testing.assert_close(loss_g, loss_e, atol=1e-11, rtol=1e-11)
+    for got_g, ref_t in zip(grads_g, (q_e, v_e, tau_e, pi_new, tr_new, grav_new,
+                                      arm_new, damp_new, fric_new)):
+        torch.testing.assert_close(got_g, ref_t.grad, atol=1e-10, rtol=1e-10)
+
+
+@needs_torch
+@pytest.mark.parametrize("device", _torch_devices())
+def test_torch_log_cholesky_sysid_and_codesign(device):
+    """Physically-consistent Log-Cholesky SPD pseudo-inertia (S++^4) SysID + 3D link-offset
+    co-design smoke test using `articulus.torch.rnea` and `articulus.torch.aba`."""
+    import articulus.torch as at
+
+    def log_cholesky_to_pseudo_and_pi(theta: torch.Tensor):
+        """Map unconstrained theta (..., 10) -> SPD 4x4 pseudo-inertia J = L L^T and standard
+        barycentric parameters pi (..., 10) = [m, hx, hy, hz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]."""
+        d0, d1, d2, d3 = torch.exp(theta[..., 0]), torch.exp(theta[..., 1]), \
+            torch.exp(theta[..., 2]), torch.exp(theta[..., 3])
+        l10, l20, l21, l30, l31, l32 = (theta[..., i] for i in range(4, 10))
+        z = torch.zeros_like(d0)
+        row0 = torch.stack([d0, z, z, z], dim=-1)
+        row1 = torch.stack([l10, d1, z, z], dim=-1)
+        row2 = torch.stack([l20, l21, d2, z], dim=-1)
+        row3 = torch.stack([l30, l31, l32, d3], dim=-1)
+        L = torch.stack([row0, row1, row2, row3], dim=-2)
+        J = L @ L.transpose(-1, -2)
+        # Pseudo-inertia J = [[Sigma, h], [h^T, m]] where I_o = tr(Sigma) I - Sigma
+        Sigma = J[..., :3, :3]
+        h = J[..., :3, 3]
+        m = J[..., 3, 3]
+        s_xx, s_yy, s_zz = Sigma[..., 0, 0], Sigma[..., 1, 1], Sigma[..., 2, 2]
+        s_xy, s_xz, s_yz = Sigma[..., 0, 1], Sigma[..., 0, 2], Sigma[..., 1, 2]
+        Ixx = s_yy + s_zz
+        Iyy = s_xx + s_zz
+        Izz = s_xx + s_yy
+        Ixy, Ixz, Iyz = -s_xy, -s_xz, -s_yz
+        pi = torch.stack([m, h[..., 0], h[..., 1], h[..., 2],
+                          Ixx, Ixy, Iyy, Ixz, Iyz, Izz], dim=-1)
+        return J, pi
+
+    rng = np.random.default_rng(1203)
+    model, _ = _build_model(floating=False, mimic=False)
+    nb = model.num_bodies
+    B = 16
+    q_np, v_np, a_np, tau_np = _random_state(rng, model, B)
+    nom = _nominal_tensors(model, B, device, torch.float64)
+
+    q = torch.tensor(q_np, dtype=torch.float64, device=device)
+    v = torch.tensor(v_np, dtype=torch.float64, device=device)
+    a = torch.tensor(a_np, dtype=torch.float64, device=device)
+    tau_in = torch.tensor(tau_np, dtype=torch.float64, device=device)
+
+    # Generate ground-truth targets from a known SPD pseudo-inertia + shifted link lengths
+    theta_true = torch.tensor(rng.uniform(-0.3, 0.3, size=(nb - 1, 10)),
+                              dtype=torch.float64, device=device)
+    _, pi_true_act = log_cholesky_to_pseudo_and_pi(theta_true)
+    pi_true = torch.cat([nom["pi"][0, :1], pi_true_act], dim=0)
+    trans_true = nom["trans"][0] + torch.tensor(rng.uniform(-0.08, 0.08, size=(nb, 3)),
+                                                dtype=torch.float64, device=device)
+    with torch.no_grad():
+        tau_target = at.rnea(model, q, v, a, inertial_params=pi_true, placements=trans_true)
+        acc_target = at.aba(model, q, v, tau_in, inertial_params=pi_true, placements=trans_true)
+
+    # Initialize far from ground truth and optimize with Adam
+    theta = (theta_true + torch.tensor(rng.uniform(-0.4, 0.4, size=(nb - 1, 10)),
+                                       dtype=torch.float64, device=device)).detach().requires_grad_(True)
+    trans = (nom["trans"][0].clone()).detach().requires_grad_(True)
+    opt = torch.optim.Adam([theta, trans], lr=0.05)
+
+    losses = []
+    for _ in range(80):
+        opt.zero_grad()
+        J, pi_act = log_cholesky_to_pseudo_and_pi(theta)
+        pi_full = torch.cat([nom["pi"][0, :1], pi_act], dim=0)
+        tau_pred = at.rnea(model, q, v, a, inertial_params=pi_full, placements=trans)
+        acc_pred = at.aba(model, q, v, tau_in, inertial_params=pi_full, placements=trans)
+        loss = (tau_pred - tau_target).square().mean() + (acc_pred - acc_target).square().mean()
+        loss.backward()
+        opt.step()
+        losses.append(float(loss.item()))
+
+    assert losses[-1] < losses[0] / 10.0, f"SysID/co-design failed to converge: {losses[0]} -> {losses[-1]}"
+    with torch.no_grad():
+        J_final, _ = log_cholesky_to_pseudo_and_pi(theta)
+        eigvals = torch.linalg.eigvalsh(J_final)
+        assert float(eigvals.min().item()) > 0.0, "Final pseudo-inertia must remain strictly SPD"
+

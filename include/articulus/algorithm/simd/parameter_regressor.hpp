@@ -49,13 +49,13 @@ namespace articulus::simd
             if (d_friction != nullptr) {
                 articulus::detail::require_buffer(v, n, "v input");
                 articulus::detail::require_buffer(d_friction, n, "d_tau_d_friction output");
-                if (nv > 0 && !workspace.has_friction_velocity()) {
-                    throw std::invalid_argument(
-                        "simd::rnea_joint_dynamics_jacobian: friction Jacobian requires "
-                        "friction_velocity > 0 on the model or workspace");
-                }
             }
 #endif
+            if (d_friction != nullptr && nv > 0 && !workspace.has_friction_velocity()) {
+                throw std::invalid_argument(
+                    "simd::rnea_joint_dynamics_jacobian: friction Jacobian requires "
+                    "friction_velocity > 0 on the model or workspace");
+            }
             if (d_armature == nullptr && d_damping == nullptr && d_friction == nullptr) {
                 return;
             }
