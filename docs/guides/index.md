@@ -7,7 +7,7 @@ side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md
 
 | Guide | |
 |---|---|
-| [Models and URDF](models.md) | loading URDF files, floating bases, the bundled robots, building models in code |
+| [Models, URDF, and MJCF](models.md) | loading URDF and MJCF files, floating bases, the bundled robots, building models in code |
 | [One robot on the CPU](cpu.md) | the scalar API: kinematics, Jacobians and their time derivatives, the center of mass, dynamics |
 | [SIMD batches](simd.md) | many robots on the CPU: batches, threads, memory, zero-copy views |
 | [CUDA batches](cuda.md) | many robots on a GPU: device models, uploads and downloads, launch configuration |

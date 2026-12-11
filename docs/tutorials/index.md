@@ -9,7 +9,7 @@ pick a language tab and your choice persists across pages.
 
 | | Tutorial | You will learn |
 |---|---|---|
-| 1 | [Models and URDF](01-models.md) | load a robot, read its bodies, frames and coordinates, build a model by hand |
+| 1 | [Models, URDF, and MJCF](01-models.md) | load robots from URDF and MJCF, read bodies, frames and coordinates, build a model by hand |
 | 2 | [Configurations and velocities](02-configurations.md) | why `q` and `v` have different sizes, and how to move on a robot's configuration space |
 | 3 | [Kinematics, frames and Jacobians](03-kinematics.md) | poses, velocities, accelerations, Jacobians, the center of mass, and reusing a workspace |
 | 4 | [Dynamics](04-dynamics.md) | RNEA, ABA, the mass matrix, external forces, and a first simulation loop |

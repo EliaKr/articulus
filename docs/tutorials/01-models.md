@@ -1,4 +1,4 @@
-# 1. Models and URDF
+# 1. Models, URDF, and MJCF
 
 A `Model` holds everything about a robot that does not change while it moves: its bodies and the tree
 they form, the joints between them, their inertias, the frames attached to them, and gravity. Every
@@ -25,6 +25,28 @@ Full runnable programs (run from the repository root):
 URDF files of mobile robots usually describe only the legs and the body; the six degrees of freedom of
 the body in the world are the simulator's business. `free_floating_base` adds them as one SE(3) joint
 between the world and the root link. A robot bolted to the ground (an arm) leaves it off.
+
+## Load an MJCF (MuJoCo XML)
+
+Articulus loads MuJoCo XML (`.xml` / `<mujoco>`) models into the exact same `Model` type, supporting
+`<include>`, `<default>` / `childclass` inheritance, `<site>` frames, `<actuator>` effort limits,
+`inertiafromgeom`, and `<freejoint/>`:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/01_models.py:load_mjcf"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/01_models.cpp:load_mjcf"
+    ```
+
+Unlike URDF, mobile robots in MJCF usually declare their own `<freejoint/>` in `<worldbody>`, so
+`load_mjcf("assets/mjcf/go2/go2.xml")` already produces a floating-base model (`nq = 19`, `nv = 18`)
+without needing `free_floating_base=True`.
 
 ## What is in a model
 
@@ -97,4 +119,4 @@ Models do not have to come from a file. A double pendulum swinging about the y a
 ## Next
 
 - [Tutorial 2](02-configurations.md): configurations and velocities.
-- [Models and URDF](../guides/models.md) in the guides: every loader option, mimic joints, the joint types.
+- [Models, URDF, and MJCF](../guides/models.md) in the guides: every loader option, mimic joints, the joint types.

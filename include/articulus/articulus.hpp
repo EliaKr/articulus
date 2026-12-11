@@ -37,6 +37,7 @@
 #include <articulus/algorithm/tangent_group.hpp>
 #include <articulus/algorithm/workspace.hpp>
 #include <articulus/batch/batch.hpp>
+#include <articulus/io/mjcf.hpp>
 #include <articulus/io/urdf.hpp>
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/manifold/se2.hpp>

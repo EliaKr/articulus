@@ -1,4 +1,4 @@
-# Models and URDF
+# Models, URDF, and MJCF
 
 A `Model` is a robot's kinematic tree: bodies, joints, inertias, frames and gravity. It is read-only once
 in use. [Tutorial 1](../tutorials/01-models.md) is a gentler start.

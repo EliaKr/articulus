@@ -1,12 +1,22 @@
-# Tutorial 1: models and URDF loading. Run from the repository root.
+# Tutorial 1: models, URDF, and MJCF loading. Run from the repository root.
 # --8<-- [start:load]
 import numpy as np
 import articulus as arti
 
-# Go2's URDF has no floating joint (the simulator adds one): ask for an SE(3) base.
+# 1. Load a quadruped from URDF: Go2's URDF has no floating joint, so ask for an SE(3) base.
 model = arti.load_urdf("assets/urdf/go2/go2.urdf", free_floating_base=True)
 print(model)  # <articulus.Model bodies=14 nq=19 nv=18 frames=60>
 # --8<-- [end:load]
+
+# --8<-- [start:load_mjcf]
+# 2. Load a 6-DoF arm from MuJoCo XML (MJCF): UR5e is fixed-base and defines <site> frames
+#    and <actuator> effort limits directly in the XML.
+arm = arti.load_mjcf("assets/mjcf/ur5e/ur5e.xml")
+print(arm)  # <articulus.Model bodies=7 nq=6 nv=6 frames=2>
+print("UR5e mass:", arti.total_mass(arm), "kg")
+print("UR5e frames:", arm.frame_names)
+print("UR5e effort limits:", arm.effort_limits)
+# --8<-- [end:load_mjcf]
 
 # --8<-- [start:inspect]
 print("configuration size nq =", model.nq)   # 7 (base: quaternion + position) + 12 joints
@@ -24,6 +34,7 @@ for body, name in enumerate(model.body_names):
 links = [name for name in model.frame_names if "::" not in name]
 print("frames:", links)
 foot = model.frame_index("FL_foot")
+ee = arm.frame_index("attachment_site")
 # --8<-- [end:frames]
 
 # --8<-- [start:build]

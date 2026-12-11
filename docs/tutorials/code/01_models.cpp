@@ -1,4 +1,4 @@
-// Tutorial 1: models and URDF loading. Run from the repository root.
+// Tutorial 1: models, URDF, and MJCF loading. Run from the repository root.
 // --8<-- [start:load]
 #include <articulus/articulus.hpp>
 
@@ -7,12 +7,25 @@
 
 int main()
 {
-    // Go2's URDF has no floating joint (the simulator adds one): ask for an SE(3) base.
+    // 1. Load a quadruped from URDF: Go2's URDF has no floating joint, so ask for an SE(3) base.
     articulus::urdf::UrdfOptions options;
     options.free_floating_base = true;
     const articulus::Model<double> model
         = articulus::urdf::load_file("assets/urdf/go2/go2.urdf", options);
     // --8<-- [end:load]
+
+    // --8<-- [start:load_mjcf]
+    // 2. Load a 6-DoF arm from MuJoCo XML (MJCF): UR5e is fixed-base and defines <site> frames
+    //    and <actuator> effort limits directly in the XML.
+    const articulus::Model<double> arm = articulus::mjcf::load_file("assets/mjcf/ur5e/ur5e.xml");
+    std::printf("UR5e: bodies = %d, nq = %d, nv = %d, mass = %.3f kg\n", arm.num_bodies(), arm.nq(),
+        arm.nv(), articulus::total_mass(arm));
+    std::printf("UR5e effort limits:");
+    for (double eff : arm.effort_limits()) {
+        std::printf(" %.1f", eff);
+    }
+    std::printf("\n");
+    // --8<-- [end:load_mjcf]
 
     // --8<-- [start:inspect]
     std::printf("configuration size nq = %d\n", model.nq()); // 7 (base) + 12 joints
@@ -39,7 +52,8 @@ int main()
     }
     std::printf("\n");
     const int foot = model.frame_index("FL_foot");
-    std::printf("FL_foot is frame %d\n", foot);
+    const int ee = arm.frame_index("attachment_site");
+    std::printf("FL_foot is frame %d; UR5e attachment_site is frame %d\n", foot, ee);
     // --8<-- [end:frames]
 
     // --8<-- [start:build]
