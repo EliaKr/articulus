@@ -4,6 +4,9 @@
 
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/parameter_regressor.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
@@ -104,6 +107,76 @@ int main()
         tutorial::allclose(dq3, { dtau_dq.begin() + 3 * nv * nv, dtau_dq.begin() + 4 * nv * nv }));
     workspace.clear_parameter_overrides();
     // --8<-- [end:derivatives]
+
+    // --8<-- [start:param_diff]
+    // Differentiate with respect to model parameters (matrix-free JVP & VJP)
+    std::vector<double> zero_v(robots * nv, 0.0), a_out(robots * nv), da(robots * nv);
+    std::vector<double> dm(robots * nb, 0.0), d_eta(robots * nb * 6), dg(robots * 3),
+        dd(robots * nv);
+    for (int r = 0; r < robots; ++r) {
+        for (int b = 1; b < nb; ++b) {
+            dm[r * nb + b] = normal(rng);
+        }
+        for (int i = 0; i < nb * 6; ++i) {
+            d_eta[r * nb * 6 + i] = normal(rng);
+        }
+        for (int i = 0; i < 3; ++i) {
+            dg[r * 3 + i] = normal(rng);
+        }
+        for (int i = 0; i < nv; ++i) {
+            dd[r * nv + i] = normal(rng);
+        }
+    }
+    articulus::ParameterTangents<double> pt { };
+    pt.mass = dm.data();
+    pt.placements = d_eta.data();
+    pt.gravity = dg.data();
+    pt.damping = dd.data();
+    articulus::simd::aba_jvp(model, workspace, state.q.data(), state.v.data(), state.tau.data(),
+        zero_v.data(), zero_v.data(), zero_v.data(), pt, a_out.data(), da.data());
+
+    std::vector<double> a_bar(robots * nv), q_bar(robots * nv), v_bar(robots * nv),
+        tau_bar(robots * nv);
+    for (double& x : a_bar) {
+        x = normal(rng);
+    }
+    std::vector<double> m_bar(robots * nb), eta_bar(robots * nb * 6), g_bar(robots * 3),
+        d_bar(robots * nv);
+    articulus::ParameterCotangents<double> pc { };
+    pc.mass = m_bar.data();
+    pc.placements = eta_bar.data();
+    pc.gravity = g_bar.data();
+    pc.damping = d_bar.data();
+    articulus::simd::aba_vjp(model, workspace, state.q.data(), state.v.data(), state.tau.data(),
+        a_bar.data(), a_out.data(), tau_bar.data(), q_bar.data(), v_bar.data(), pc);
+
+    double lhs = 0.0, rhs = 0.0;
+    for (std::size_t i = 0; i < a_bar.size(); ++i) {
+        lhs += a_bar[i] * da[i];
+    }
+    for (std::size_t i = 0; i < dm.size(); ++i) {
+        rhs += m_bar[i] * dm[i];
+    }
+    for (std::size_t i = 0; i < d_eta.size(); ++i) {
+        rhs += eta_bar[i] * d_eta[i];
+    }
+    for (std::size_t i = 0; i < dg.size(); ++i) {
+        rhs += g_bar[i] * dg[i];
+    }
+    for (std::size_t i = 0; i < dd.size(); ++i) {
+        rhs += d_bar[i] * dd[i];
+    }
+    tutorial::check("parameter JVP/VJP adjoint", std::abs(lhs - rhs) < 1e-9);
+
+    // Dense RNEA inertial torque regressor Y (robots x nv x 10*nb) + gravity Jacobian (robots x nv
+    // x 3)
+    std::vector<double> Y(robots * nv * nb * 10), Jg(robots * nv * 3);
+    articulus::ParameterRegressorOutputs<double> reg_out { };
+    reg_out.inertial_params = Y.data();
+    reg_out.gravity = Jg.data();
+    articulus::simd::joint_torque_regressor(
+        model, workspace, state.q.data(), state.v.data(), state.a.data(), reg_out);
+    // --8<-- [end:param_diff]
     (void)moon;
     (void)geared;
     return tutorial::exit_code();

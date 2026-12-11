@@ -6,12 +6,13 @@ physical parameters. A batch can give **each robot its own** values, without bui
 | Parameter | Shape per robot | Upload |
 |---|---|---|
 | inertias: mass, center of mass, rotational inertia | one per body | `upload_inertias` |
+| body placements (`parent_to_child_at_zero`) | one `SE3` or 3D offset per body | `upload_placements`, `upload_translations` |
 | gravity | a 3-vector | `upload_gravity` |
 | armature (rotor inertia) | `nv` values | `upload_armature` |
 | viscous damping | `nv` values | `upload_damping` |
 | Coulomb friction, and its velocity scale | `nv` values each | `upload_friction` |
 
-Link placements, joint axes and the topology are the same for every robot.
+Joint axes and the tree topology are the same for every robot.
 
 Full runnable programs (run from the repository root):
 [`12_parameters.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.py) ·
@@ -115,6 +116,34 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
     --8<-- "docs/tutorials/code/12_parameters.cpp:derivatives"
     ```
 
+## Differentiating with respect to parameters
+
+Beyond evaluating state derivatives at per-robot parameters, all six dynamics operators (`rnea`, `aba`,
+`constrained_aba`, `impulse_dynamics`, `step`, `constrained_step`) compute **analytical JVPs and VJPs
+with respect to the parameters themselves** — physical inertias (`mass`, `com`, `inertia_com`) or
+standard barycentric `inertial_params` (`10` per body), body placements (`placements` as 6D
+right-trivialized twists or `translations` as 3D link offsets), `gravity`, `armature`, `damping`, and
+`friction` — with zero overhead when omitted. For linear-in-parameters system identification,
+`joint_torque_regressor`, `rnea_gravity_jacobian`, and `rnea_joint_dynamics_jacobian` assemble the dense
+RNEA parameter Jacobians directly:
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/12_parameters.py:param_diff"
+    ```
+
+=== "C++"
+
+    ```cpp
+    --8<-- "docs/tutorials/code/12_parameters.cpp:param_diff"
+    ```
+
+- **Multi-tangent JVP:** `param_tangents=` also works with `tangent_group=k` (sharing one primal pass
+  and factorization across $k$ state-and-parameter perturbation directions).
+- **CUDA:** the exact same `param_tangents=` / `param_grads=` kwargs and `*_cuda` zero-copy regressor
+  bindings are available on `articulus.cuda`.
+
 ## Avoiding copies
 
 A parameter upload is not just a copy: from the host, it checks the values and computes derived ones before
@@ -157,6 +186,16 @@ others, and pass it with `workspace=`. CUDA tensors take the device path, with n
 
 ```python
 --8<-- "docs/tutorials/code/12_parameters.py:torch"
+```
+
+To **differentiate through the parameters in PyTorch**, pass them directly as keyword arguments (`mass`,
+`com`, `inertia_com` or `inertial_params`, `placements` as `at.SE3` or 3D link offsets, `gravity`,
+`armature`, `damping`, `friction`) to `at.aba`, `at.rnea`, `at.constrained_aba`, `at.impulse_dynamics`,
+`at.step`, or `at.constrained_step`. Unbatched tensors (e.g. `(nb,)` or `(3,)`) are broadcast across the
+batch and their gradients are automatically summed across all robots in `backward()`:
+
+```python
+--8<-- "docs/tutorials/code/12_parameters.py:torch_diff"
 ```
 
 ## Next

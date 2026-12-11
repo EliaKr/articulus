@@ -58,13 +58,41 @@ print(np.allclose(batch.aba(ws, Q, V, TAU)[3], arti.aba(model, Q[3], V[3], TAU[3
 # --8<-- [end:reset]
 
 # --8<-- [start:derivatives]
-# The derivatives use each robot's values too
+# The state derivatives use each robot's values too
 ws.upload_gravity(gravity)
 A_in = rng.standard_normal((robots, nv))
 dtau_dq, dtau_dv = batch.rnea_derivatives(ws, Q, V, A_in)
 print(np.allclose(dtau_dq[3], arti.rnea_derivatives(model.with_gravity(gravity[3]), Q[3], V[3], A_in[3])[0]))  # True
 ws.clear_parameter_overrides()
 # --8<-- [end:derivatives]
+
+# --8<-- [start:param_diff]
+# Differentiate with respect to model parameters (matrix-free JVP & VJP)
+dq = np.zeros((robots, nv))
+dv = np.zeros((robots, nv))
+dtau = np.zeros((robots, nv))
+pt = {
+    "mass": rng.standard_normal((robots, nb)),
+    "placements": rng.standard_normal((robots, nb, 6)),   # 6D right-trivialized twist per body
+    "gravity": rng.standard_normal((robots, 3)),
+    "damping": rng.standard_normal((robots, nv)),
+}
+pt["mass"][:, 0] = 0.0   # body 0 is the massless universe root
+_, da = batch.aba_jvp(ws, Q, V, TAU, dq, dv, dtau, param_tangents=pt)
+
+a_bar = rng.standard_normal((robots, nv))
+_, _, _, _, p_bars = batch.aba_vjp(
+    ws, Q, V, TAU, a_bar, param_grads=["mass", "placements", "gravity", "damping"])
+# Adjoint check: <a_bar, da> == sum_k <p_bars[k], pt[k]>
+lhs = float(np.sum(a_bar * da))
+rhs = sum(float(np.sum(p_bars[k] * pt[k])) for k in pt)
+print(np.isclose(lhs, rhs))                               # True
+
+# Dense RNEA inertial torque regressor Y (robots, nv, 10*nb) + optional parameter Jacobians
+reg = batch.joint_torque_regressor(ws, Q, V, A_in, placements=True, gravity=True, damping=True)
+Jg = batch.rnea_gravity_jacobian(ws, Q)                   # lightweight O(nb) standalone (robots, nv, 3)
+print(np.allclose(reg["gravity"], Jg))                    # True
+# --8<-- [end:param_diff]
 
 # --8<-- [start:cuda]
 cu = arti.cuda
@@ -116,3 +144,21 @@ if torch is not None:
     a3 = arti.aba(arm.with_gravity(gravity[3]), q[3].cpu().numpy(), np.zeros(arm.nv), np.zeros(arm.nv))
     print(np.allclose(a[3].detach().cpu().numpy(), a3))           # True
 # --8<-- [end:torch]
+
+# --8<-- [start:torch_diff]
+if torch is not None:
+    # Differentiable model parameters directly on PyTorch ops (shared across the batch or per robot)
+    nb_arm = arm.num_bodies
+    mass_t = torch.tensor([arm.inertia(b).mass for b in range(nb_arm)], **f64, requires_grad=True)
+    offsets_t = torch.tensor(
+        np.array([np.asarray(arm.placement(b))[:3, 3] for b in range(nb_arm)]),
+        **f64, requires_grad=True)                                 # (nb, 3) 3D link offsets
+    grav_t = torch.tensor([0.0, 0.0, -9.81], **f64, requires_grad=True)
+    damp_t = torch.full((arm.nv,), 0.1, **f64, requires_grad=True)
+
+    a_p = at.aba(arm, q, v, tau.detach(),
+                 mass=mass_t, placements=offsets_t, gravity=grav_t, damping=damp_t)
+    a_p.square().sum().backward()                                  # grads auto-summed across batch
+    Y_t = at.joint_torque_regressor(arm, q, v, a_p.detach())       # (robots, nv, 10 * nb)
+    print(mass_t.grad.shape, offsets_t.grad.shape, grav_t.grad.shape, tuple(Y_t.shape))
+# --8<-- [end:torch_diff]
