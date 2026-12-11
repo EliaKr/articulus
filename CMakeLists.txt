@@ -416,6 +416,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/frame_kinematics.cu
         src/cuda/manifold.cu
         src/cuda/nonlinear_effects.cu
+        src/cuda/parameter_regressor.cu
         src/cuda/rnea.cu
         src/cuda/vjp.cu
     )

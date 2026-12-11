@@ -53,6 +53,7 @@
 #include <articulus/algorithm/cuda/nonlinear_effects.hpp>
 #include <articulus/algorithm/cuda/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/cuda/nonlinear_effects_vjp.hpp>
+#include <articulus/algorithm/cuda/parameter_regressor.hpp>
 #include <articulus/algorithm/cuda/rnea.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>

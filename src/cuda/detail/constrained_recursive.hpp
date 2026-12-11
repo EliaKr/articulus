@@ -84,6 +84,9 @@ namespace articulus::cuda::detail
                     || Kind == constraint_dynamics_jvp_kept) {
                     context.dq_input = arguments.dq;
                     context.dv_input = arguments.dv;
+                    if (!arguments.param_tangents.empty()) {
+                        context.param_tangents = &arguments.param_tangents;
+                    }
                     core::constrained_aba_tangent(context, root, settings, arguments.a,
                         arguments.lambda, arguments.dtau, constraint_vector_of(workspace, nv, 0),
                         constraint_vector_of(workspace, nv, 1),
@@ -114,8 +117,7 @@ namespace articulus::cuda::detail
                     T* u_local = nullptr;
                     T* eta_local = nullptr;
                     bool has_eta = false;
-                    const T* delta_for_redundant
-                        = use_warm_delta ? delta_vals : arguments.lambda;
+                    const T* delta_for_redundant = use_warm_delta ? delta_vals : arguments.lambda;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
@@ -131,6 +133,10 @@ namespace articulus::cuda::detail
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = constraint_vector_of(workspace, nv, 1);
+                    if (!arguments.param_cotangents.empty()) {
+                        context.param_cotangents = &arguments.param_cotangents;
+                        context.fill_parameter_cotangents_for_env(T(0));
+                    }
                     core::ConstraintStatus<T> cotangent_status { };
                     T tol_scale = T(0);
                     if (!arguments.project && cotangent != nullptr) {
@@ -243,6 +249,11 @@ namespace articulus::cuda::detail
                             : T(0);
                     }
                     context.dq_input = arguments.dq;
+                    if (!arguments.param_tangents.empty()) {
+                        context.param_tangents = &arguments.param_tangents;
+                    }
+                    context.parameter_gravity_active = false;
+                    context.parameter_passive_active = false;
                     core::impulse_dynamics_tangent(context, settings, jump, arguments.lambda, w, dw,
                         constraint_vector_of(workspace, nv, 0),
                         constraint_vector_of(workspace, nv, 1),
@@ -278,8 +289,7 @@ namespace articulus::cuda::detail
                     T* u_local = nullptr;
                     T* eta_local = nullptr;
                     bool has_eta = false;
-                    const T* delta_for_redundant
-                        = use_warm_delta ? delta_vals : arguments.lambda;
+                    const T* delta_for_redundant = use_warm_delta ? delta_vals : arguments.lambda;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
@@ -296,6 +306,12 @@ namespace articulus::cuda::detail
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = through;
+                    if (!arguments.param_cotangents.empty()) {
+                        context.param_cotangents = &arguments.param_cotangents;
+                        context.fill_parameter_cotangents_for_env(T(0));
+                    }
+                    context.parameter_gravity_active = false;
+                    context.parameter_passive_active = false;
                     core::ConstraintStatus<T> cotangent_status { };
                     T tol_scale = T(0);
                     if (!arguments.project && cotangent != nullptr) {

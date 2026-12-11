@@ -8,6 +8,7 @@
 // clang-format on
 
 #include <articulus/algorithm/cuda/contacts.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 
 namespace articulus::cuda
 {
@@ -23,6 +24,11 @@ namespace articulus::cuda
     void contact_jacobian_transpose_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch,
         const T* y_bar, T* y, cudaStream_t stream = nullptr);
 
+    template <class T>
+    void contact_jacobian_transpose_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const T* y_bar, T* y, ParameterCotangents<T> param_cotangents,
+        cudaStream_t stream = nullptr);
+
     // clang-format off
     /**
      * @brief The contact accelerations, and the cotangents of @f$\bar r^{\mathsf T} r@f$ for the device array `r_bar`
@@ -37,6 +43,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     extern template void contact_jacobian_transpose_matvec_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
+    extern template void contact_jacobian_transpose_matvec_vjp<float>(const DeviceModel<float>&,
+        Batch<float>&, const float*, float*, ParameterCotangents<float>, cudaStream_t);
+    extern template void contact_jacobian_transpose_matvec_vjp<double>(const DeviceModel<double>&,
+        Batch<double>&, const double*, double*, ParameterCotangents<double>, cudaStream_t);
     extern template void contact_acceleration_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     extern template void contact_acceleration_vjp<double>(

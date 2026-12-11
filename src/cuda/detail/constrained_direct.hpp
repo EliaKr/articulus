@@ -91,12 +91,17 @@ namespace articulus::cuda::detail
                 }
                 context.q_bar_output = arguments.q_bar;
                 context.v_bar_output = arguments.v_bar;
+                if (!arguments.param_cotangents.empty()) {
+                    context.param_cotangents = &arguments.param_cotangents;
+                }
                 if constexpr (!impulse) {
                     context.a_bar_output = constraint_vector_of(workspace, nv, 1);
                     core::constrained_aba_pullback(context, root, settings, arguments.a,
                         arguments.lambda, constraint_vector_of(workspace, nv, 0), w2,
                         constraint_values_of(workspace, m, 0), arguments.tau_bar);
                 } else {
+                    context.parameter_gravity_active = false;
+                    context.parameter_passive_active = false;
                     // arguments.a holds the forward's jump (from direct_layout.a(kept)).
                     T* jump = arguments.a;
                     T* w1 = constraint_vector_of(workspace, nv, 5);
@@ -156,6 +161,9 @@ namespace articulus::cuda::detail
                 core::forward_velocities(context);
                 context.dq_input = arguments.dq;
                 context.dv_input = arguments.dv;
+                if (!arguments.param_tangents.empty()) {
+                    context.param_tangents = &arguments.param_tangents;
+                }
                 T* rhs = constraint_vector_of(workspace, nv, 1);
                 core::constrained_aba_tangent_rhs(context, root, settings, arguments.a,
                     arguments.lambda, arguments.dtau, constraint_vector_of(workspace, nv, 0), rhs,
@@ -212,6 +220,11 @@ namespace articulus::cuda::detail
                 context.v_input = zero;
                 context.dv_input = zero;
                 context.dq_input = arguments.dq;
+                if (!arguments.param_tangents.empty()) {
+                    context.param_tangents = &arguments.param_tangents;
+                }
+                context.parameter_gravity_active = false;
+                context.parameter_passive_active = false;
                 T* rhs = constraint_vector_of(workspace, nv, 1);
                 core::impulse_dynamics_tangent_rhs(context, jump, arguments.lambda, w, dw,
                     constraint_vector_of(workspace, nv, 0), rhs,
@@ -292,6 +305,9 @@ namespace articulus::cuda::detail
             if constexpr (Kind == constraint_dynamics_jvp) {
                 context.dq_input = arguments.dq;
                 context.dv_input = arguments.dv;
+                if (!arguments.param_tangents.empty()) {
+                    context.param_tangents = &arguments.param_tangents;
+                }
                 T* rhs = constraint_vector_of(workspace, nv, 1);
                 core::constrained_aba_tangent_rhs(context, root, settings, arguments.a,
                     arguments.lambda, arguments.dtau, constraint_vector_of(workspace, nv, 0), rhs,
@@ -340,6 +356,9 @@ namespace articulus::cuda::detail
                 }
                 context.q_bar_output = arguments.q_bar;
                 context.v_bar_output = arguments.v_bar;
+                if (!arguments.param_cotangents.empty()) {
+                    context.param_cotangents = &arguments.param_cotangents;
+                }
                 if constexpr (!impulse) {
                     constraint_scatter(arguments.tau_bar, N, B, env, x, false);
                     context.a_bar_output = constraint_vector_of(workspace, nv, 1);
@@ -347,6 +366,8 @@ namespace articulus::cuda::detail
                         arguments.lambda, constraint_vector_of(workspace, nv, 0), w2,
                         constraint_values_of(workspace, m, 0), arguments.tau_bar);
                 } else {
+                    context.parameter_gravity_active = false;
+                    context.parameter_passive_active = false;
                     if constexpr (is_solution_vjp) {
                         // arguments.a is v_plus (read-only): derive jump = v_plus - v in scratch.
                         jump = workspace.constraint_step;
@@ -397,13 +418,19 @@ namespace articulus::cuda::detail
                 for (int i = 0; i < nv; ++i) {
                     context.coordinate(w, i) = context.coordinate(jump, i)
                         + scale * context.coordinate(const_cast<T*>(v), i);
-                    context.coordinate(dw, i)
-                        = scale * context.coordinate(const_cast<T*>(arguments.dv), i);
+                    context.coordinate(dw, i) = arguments.dv != nullptr
+                        ? scale * context.coordinate(const_cast<T*>(arguments.dv), i)
+                        : T(0);
                     context.coordinate(zero, i) = T(0);
                 }
                 context.v_input = zero;
                 context.dv_input = zero;
                 context.dq_input = arguments.dq;
+                if (!arguments.param_tangents.empty()) {
+                    context.param_tangents = &arguments.param_tangents;
+                }
+                context.parameter_gravity_active = false;
+                context.parameter_passive_active = false;
                 T* rhs = constraint_vector_of(workspace, nv, 1);
                 core::impulse_dynamics_tangent_rhs(context, jump, arguments.lambda, w, dw,
                     constraint_vector_of(workspace, nv, 0), rhs,
@@ -422,8 +449,10 @@ namespace articulus::cuda::detail
                     constraint_gather(t_vals, K, B, env, b2);
                     dense::direct_combine_range_and_nullspace(direct, y, b2, 1);
                 }
-                for (std::size_t i = 0; i < N; ++i) {
-                    x[i] += arguments.dv[static_cast<std::size_t>(env) * N + i];
+                if (arguments.dv != nullptr) {
+                    for (std::size_t i = 0; i < N; ++i) {
+                        x[i] += arguments.dv[static_cast<std::size_t>(env) * N + i];
+                    }
                 }
                 constraint_scatter(arguments.da, N, B, env, x, false);
                 constraint_scatter(arguments.dlambda, K, B, env, y, false);

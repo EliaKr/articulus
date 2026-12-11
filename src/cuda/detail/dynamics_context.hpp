@@ -3,8 +3,10 @@
 #include <articulus/algorithm/detail/core/dynamics_context_helpers.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/batch/batch.hpp>
 
+#include "launch.hpp"
 #include "scratch_arrays.hpp"
 
 #include <cstddef>
@@ -104,6 +106,12 @@ namespace articulus::cuda::detail
         const T* primal_x { nullptr };
         const T* primal_f { nullptr };
 
+        // Optional model parameter tangents/cotangents (null when unused -> zero overhead).
+        const ParameterTangents<T>* param_tangents { nullptr };
+        const ParameterCotangents<T>* param_cotangents { nullptr };
+        bool parameter_gravity_active { true };
+        bool parameter_passive_active { true };
+
         __device__ int primal_env() const
         {
             return primal_group > 1 ? environment / primal_group : environment;
@@ -133,6 +141,20 @@ namespace articulus::cuda::detail
         __device__ int velocity_dimension() const { return model.nv; }
         __device__ int parent(int body) const { return model.parent[body]; }
         __device__ int frame_parent(int frame) const { return model.frames[frame].parent_body; }
+
+        __device__ const SpatialTransform<T>& xup(int body) const
+        {
+            if (primal_Xup != nullptr) {
+                return primal_Xup[static_cast<std::size_t>(body)
+                        * static_cast<std::size_t>(primal_batch_size)
+                    + static_cast<std::size_t>(primal_env())];
+            }
+            if constexpr (WorkspaceScratch) {
+                return workspace.Xup[workspace_entry(static_cast<std::size_t>(body))];
+            } else {
+                return scratch.Xup[scratch.index(static_cast<std::size_t>(body))];
+            }
+        }
 
         __device__ SpatialTransform<T>& xup(int body)
         {
@@ -1259,6 +1281,9 @@ namespace articulus::cuda::detail
         __device__ void accumulate_coordinate_cotangent(
             T* output, int body, int column, T value) const
         {
+            if (output == nullptr) {
+                return;
+            }
             if constexpr (HasMimic) {
                 if (model.mimic_source[body] >= 0) {
                     output[coordinate_entry(model.v_index[model.mimic_source[body]])]
@@ -1289,18 +1314,27 @@ namespace articulus::cuda::detail
         // ordinary (non-mimic) body/column, so a direct index is safe here.
         __device__ void negate_q_bar(int body, int column)
         {
+            if (q_bar_output == nullptr) {
+                return;
+            }
             const std::size_t index = coordinate_entry(model.v_index[body] + column);
             q_bar_output[index] = -q_bar_output[index];
         }
 
         __device__ void negate_v_bar(int body, int column)
         {
+            if (v_bar_output == nullptr) {
+                return;
+            }
             const std::size_t index = coordinate_entry(model.v_index[body] + column);
             v_bar_output[index] = -v_bar_output[index];
         }
 
         __device__ void negate_a_bar(int body, int column)
         {
+            if (a_bar_output == nullptr) {
+                return;
+            }
             const std::size_t index = coordinate_entry(model.v_index[body] + column);
             a_bar_output[index] = -a_bar_output[index];
         }
@@ -1315,7 +1349,418 @@ namespace articulus::cuda::detail
             force_cotangent(body) += model.joint_subspaces[body * 6]
                 * (model.mimic_multiplier[body] * tau_bar(model.mimic_source[body], 0));
         }
+
+        // --- Parameter regressor & differentiation hooks ---
+
+        __device__ T body_mass(int body) const
+        {
+            if constexpr (PrecomputedInertia) {
+                return model.inertia[body].mass;
+            } else {
+                return model.compact_inertia[model.inertia_index(body, environment)].mass;
+            }
+        }
+
+        __device__ Vec3<T> body_first_moment(int body) const
+        {
+            if constexpr (PrecomputedInertia) {
+                return model.inertia[body].center * model.inertia[body].mass;
+            } else {
+                const auto& I = model.compact_inertia[model.inertia_index(body, environment)];
+                return I.center * I.mass;
+            }
+        }
+
+        __device__ SpatialTransform<T> body_xtree(int body) const
+        {
+            return model.xtree_of(body, environment);
+        }
+
+        __device__ bool has_parameter_tangents() const
+        {
+            return param_tangents != nullptr && !param_tangents->empty();
+        }
+
+        __device__ void set_parameter_gravity_and_passive(bool gravity_active, bool passive_active)
+        {
+            parameter_gravity_active = gravity_active;
+            parameter_passive_active = passive_active;
+        }
+
+        __device__ bool has_placement_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_placement();
+        }
+
+        __device__ bool has_inertia_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_inertia();
+        }
+
+        __device__ bool has_gravity_tangent() const
+        {
+            return parameter_gravity_active && param_tangents != nullptr
+                && param_tangents->gravity != nullptr;
+        }
+
+        __device__ bool has_parameter_joint_dynamics_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_joint_dynamics();
+        }
+
+        __device__ SpatialMotion<T> placement_motion_tangent(int body) const
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            const bool has_eta = param_tangents->placements != nullptr;
+            const bool has_p0 = param_tangents->translations != nullptr;
+            SpatialMotion<T> delta_eta { };
+            if (has_eta) {
+                const T* p = param_tangents->placements + (e * nb + body) * 6;
+                delta_eta = { { p[0], p[1], p[2] }, { p[3], p[4], p[5] } };
+            }
+            Vec3<T> delta_p0 { };
+            if (has_p0) {
+                const T* t = param_tangents->translations + (e * nb + body) * 3;
+                delta_p0 = { t[0], t[1], t[2] };
+            }
+            return placement_twist_to_body(
+                xup(body), body_xtree(body), delta_eta, delta_p0, has_eta, has_p0);
+        }
+
+        __device__ SpatialMotion<T> root_acceleration_tangent_value() const
+        {
+            const T* g = param_tangents->gravity + static_cast<std::size_t>(environment) * 3;
+            return { Vec3<T> { }, { -g[0], -g[1], -g[2] } };
+        }
+
+        __device__ SpatialForce<T> inertia_tangent_force(
+            int body, const SpatialMotion<T>& velocity, const SpatialMotion<T>& acceleration) const
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            T d_pi[10];
+            if (param_tangents->inertial_params != nullptr) {
+                const T* p = param_tangents->inertial_params + (e * nb + body) * 10;
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[k] = p[k];
+                }
+            } else {
+                const T mass = body_mass(body);
+                const Vec3<T> center = [&]() {
+                    if constexpr (PrecomputedInertia) {
+                        return model.inertia[body].center;
+                    } else {
+                        return model.compact_inertia[model.inertia_index(body, environment)].center;
+                    }
+                }();
+                const T dm
+                    = param_tangents->mass != nullptr ? param_tangents->mass[e * nb + body] : T(0);
+                Vec3<T> dc { };
+                if (param_tangents->com != nullptr) {
+                    const T* c = param_tangents->com + (e * nb + body) * 3;
+                    dc = { c[0], c[1], c[2] };
+                }
+                T dI[6] { };
+                if (param_tangents->inertia_com != nullptr) {
+                    const T* ic = param_tangents->inertia_com + (e * nb + body) * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dI[k] = ic[k];
+                    }
+                }
+                physical_to_standard_tangent(mass, center, dm, dc, dI, d_pi);
+            }
+            return body_regressor_mul(velocity, acceleration, d_pi);
+        }
+
+        __device__ void add_parameter_joint_dynamics_tangents()
+        {
+            const int nv = model.nv;
+            const bool do_armature = param_tangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_tangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active && param_tangents->friction != nullptr
+                && v_input != nullptr && model.friction_velocity != nullptr;
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            const std::size_t nv_sz = static_cast<std::size_t>(nv);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            const std::size_t v_env = static_cast<std::size_t>(env_for_input(v_input));
+            const std::size_t a_env = static_cast<std::size_t>(env_for_input(a_input));
+            const int param_robot = model.parameter_robot(environment);
+            for (int k = 0; k < nv; ++k) {
+                T delta = T(0);
+                if (do_armature) {
+                    delta += param_tangents->armature[e * nv_sz + k] * a_input[a_env * nv_sz + k];
+                }
+                if (do_damping) {
+                    delta += param_tangents->damping[e * nv_sz + k] * v_input[v_env * nv_sz + k];
+                }
+                if (do_friction) {
+                    const T vel = v_input[v_env * nv_sz + k];
+                    const T scale = model.friction_velocity[static_cast<std::size_t>(param_robot)
+                            * model.friction_stride
+                        + k];
+                    delta += param_tangents->friction[e * nv_sz + k] * vel
+                        / math::sqrt(vel * vel + scale * scale);
+                }
+                dtau_output[e * nv_sz + k] += delta;
+            }
+        }
+
+        __device__ bool has_parameter_cotangents() const
+        {
+            return param_cotangents != nullptr && !param_cotangents->empty();
+        }
+
+        __device__ bool has_placement_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_placement();
+        }
+
+        __device__ bool has_inertia_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_inertia();
+        }
+
+        __device__ bool has_gravity_cotangent() const
+        {
+            return parameter_gravity_active && param_cotangents != nullptr
+                && param_cotangents->gravity != nullptr;
+        }
+
+        __device__ bool has_parameter_joint_dynamics_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_joint_dynamics();
+        }
+
+        __device__ void accumulate_inertia_cotangent(int body, const SpatialMotion<T>& velocity,
+            const SpatialMotion<T>& acceleration, const SpatialMotion<T>& force_bar)
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            T pi_bar[10];
+            body_regressor_transpose_mul(velocity, acceleration, force_bar, pi_bar);
+            if (param_cotangents->inertial_params != nullptr) {
+                T* dst = param_cotangents->inertial_params + (e * nb + body) * 10;
+                for (int k = 0; k < 10; ++k) {
+                    dst[k] += pi_bar[k];
+                }
+            }
+            if (param_cotangents->has_physical_inertia()) {
+                const T mass = body_mass(body);
+                const Vec3<T> center = [&]() {
+                    if constexpr (PrecomputedInertia) {
+                        return model.inertia[body].center;
+                    } else {
+                        return model.compact_inertia[model.inertia_index(body, environment)].center;
+                    }
+                }();
+                T m_bar { };
+                Vec3<T> c_bar { };
+                T ic_bar[6] { };
+                standard_to_physical_cotangent(mass, center, pi_bar, m_bar, c_bar, ic_bar);
+                if (param_cotangents->mass != nullptr) {
+                    param_cotangents->mass[e * nb + body] += m_bar;
+                }
+                if (param_cotangents->com != nullptr) {
+                    T* dst = param_cotangents->com + (e * nb + body) * 3;
+                    dst[0] += c_bar.x;
+                    dst[1] += c_bar.y;
+                    dst[2] += c_bar.z;
+                }
+                if (param_cotangents->inertia_com != nullptr) {
+                    T* dst = param_cotangents->inertia_com + (e * nb + body) * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dst[k] += ic_bar[k];
+                    }
+                }
+            }
+        }
+
+        __device__ void accumulate_placement_cotangent(int body, const SpatialForce<T>& xi_bar)
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            SpatialForce<T> eta_bar { };
+            Vec3<T> p0_bar { };
+            const bool want_eta = param_cotangents->placements != nullptr;
+            const bool want_p0 = param_cotangents->translations != nullptr;
+            body_wrench_to_placement_cotangent(xup(body), body_xtree(body), xi_bar,
+                want_eta ? &eta_bar : nullptr, want_p0 ? &p0_bar : nullptr);
+            if (want_eta) {
+                T* dst = param_cotangents->placements + (e * nb + body) * 6;
+                dst[0] += eta_bar.torque.x;
+                dst[1] += eta_bar.torque.y;
+                dst[2] += eta_bar.torque.z;
+                dst[3] += eta_bar.force.x;
+                dst[4] += eta_bar.force.y;
+                dst[5] += eta_bar.force.z;
+            }
+            if (want_p0) {
+                T* dst = param_cotangents->translations + (e * nb + body) * 3;
+                dst[0] += p0_bar.x;
+                dst[1] += p0_bar.y;
+                dst[2] += p0_bar.z;
+            }
+        }
+
+        __device__ void accumulate_gravity_cotangent(int body, const SpatialForce<T>& accel_bar)
+        {
+            const SpatialForce<T> parent_bar = xup(body).apply_force_to_parent(accel_bar);
+            T* dst = param_cotangents->gravity + static_cast<std::size_t>(environment) * 3;
+            dst[0] -= parent_bar.force.x;
+            dst[1] -= parent_bar.force.y;
+            dst[2] -= parent_bar.force.z;
+        }
+
+        __device__ void accumulate_parameter_joint_dynamics_cotangents()
+        {
+            const int nv = model.nv;
+            const bool do_armature = param_cotangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_cotangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active
+                && param_cotangents->friction != nullptr && v_input != nullptr
+                && model.friction_velocity != nullptr;
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            const std::size_t nv_sz = static_cast<std::size_t>(nv);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            const std::size_t v_env = static_cast<std::size_t>(env_for_input(v_input));
+            const std::size_t a_env = static_cast<std::size_t>(env_for_input(a_input));
+            const int param_robot = model.parameter_robot(environment);
+            for (int k = 0; k < nv; ++k) {
+                const T tb = tau_bar_input[e * nv_sz + k];
+                if (do_armature) {
+                    param_cotangents->armature[e * nv_sz + k] += a_input[a_env * nv_sz + k] * tb;
+                }
+                if (do_damping) {
+                    param_cotangents->damping[e * nv_sz + k] += v_input[v_env * nv_sz + k] * tb;
+                }
+                if (do_friction) {
+                    const T vel = v_input[v_env * nv_sz + k];
+                    const T scale = model.friction_velocity[static_cast<std::size_t>(param_robot)
+                            * model.friction_stride
+                        + k];
+                    param_cotangents->friction[e * nv_sz + k]
+                        += (vel / math::sqrt(vel * vel + scale * scale)) * tb;
+                }
+            }
+        }
+
+        __device__ void negate_all_parameter_cotangents()
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            const auto neg = [e](T* ptr, std::size_t stride) {
+                if (ptr == nullptr) {
+                    return;
+                }
+                T* row = ptr + e * stride;
+                for (std::size_t i = 0; i < stride; ++i) {
+                    row[i] = -row[i];
+                }
+            };
+            neg(param_cotangents->mass, nb);
+            neg(param_cotangents->com, nb * 3);
+            neg(param_cotangents->inertia_com, nb * 6);
+            neg(param_cotangents->inertial_params, nb * 10);
+            neg(param_cotangents->placements, nb * 6);
+            neg(param_cotangents->translations, nb * 3);
+            neg(param_cotangents->gravity, 3);
+            neg(param_cotangents->armature, nv);
+            neg(param_cotangents->damping, nv);
+            neg(param_cotangents->friction, nv);
+        }
+
+        __device__ void fill_parameter_cotangents_for_env(T value)
+        {
+            if (param_cotangents == nullptr) {
+                return;
+            }
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t e = static_cast<std::size_t>(environment);
+            const auto fill = [e, value](T* ptr, std::size_t stride) {
+                if (ptr == nullptr) {
+                    return;
+                }
+                T* row = ptr + e * stride;
+                for (std::size_t i = 0; i < stride; ++i) {
+                    row[i] = value;
+                }
+            };
+            fill(param_cotangents->mass, nb);
+            fill(param_cotangents->com, nb * 3);
+            fill(param_cotangents->inertia_com, nb * 6);
+            fill(param_cotangents->inertial_params, nb * 10);
+            fill(param_cotangents->placements, nb * 6);
+            fill(param_cotangents->translations, nb * 3);
+            fill(param_cotangents->gravity, 3);
+            fill(param_cotangents->armature, nv);
+            fill(param_cotangents->damping, nv);
+            fill(param_cotangents->friction, nv);
+        }
     };
+
+    template <class T>
+    inline void validate_cuda_parameter_tangents(const ModelView<T>& model,
+        const ParameterTangents<T>& tangents, bool require_friction_scale = true)
+    {
+        if (tangents.inertial_params != nullptr && tangents.has_physical_inertia()) {
+            throw std::invalid_argument(
+                "ParameterTangents: inertial_params is mutually exclusive with physical "
+                "(mass, com, inertia_com) tangent pointers");
+        }
+        if (require_friction_scale && tangents.friction != nullptr
+            && model.friction_velocity == nullptr) {
+            throw std::invalid_argument(
+                "ParameterTangents: friction tangent requires friction velocity scale on model or "
+                "batch");
+        }
+    }
+
+    template <class T>
+    inline void validate_cuda_parameter_cotangents(const ModelView<T>& model,
+        const ParameterCotangents<T>& cotangents, bool require_friction_scale = true)
+    {
+        if (require_friction_scale && cotangents.friction != nullptr
+            && model.friction_velocity == nullptr) {
+            throw std::invalid_argument(
+                "ParameterCotangents: friction cotangent requires friction velocity scale on model "
+                "or batch");
+        }
+    }
+
+    template <class T>
+    inline void zero_cuda_parameter_cotangents(const ParameterCotangents<T>& cotangents,
+        int batch_size, int nb, int nv, cudaStream_t stream)
+    {
+        if (batch_size <= 0 || cotangents.empty()) {
+            return;
+        }
+        const std::size_t B = static_cast<std::size_t>(batch_size);
+        const auto z = [&](T* ptr, std::size_t per_robot) {
+            if (ptr != nullptr && per_robot > 0) {
+                check(cudaMemsetAsync(ptr, 0, B * per_robot * sizeof(T), stream),
+                    "cudaMemsetAsync parameter cotangents");
+            }
+        };
+        z(cotangents.mass, static_cast<std::size_t>(nb));
+        z(cotangents.com, static_cast<std::size_t>(nb) * 3);
+        z(cotangents.inertia_com, static_cast<std::size_t>(nb) * 6);
+        z(cotangents.inertial_params, static_cast<std::size_t>(nb) * 10);
+        z(cotangents.placements, static_cast<std::size_t>(nb) * 6);
+        z(cotangents.translations, static_cast<std::size_t>(nb) * 3);
+        z(cotangents.gravity, 3);
+        z(cotangents.armature, static_cast<std::size_t>(nv));
+        z(cotangents.damping, static_cast<std::size_t>(nv));
+        z(cotangents.friction, static_cast<std::size_t>(nv));
+    }
 
     // Points a kernel's context at the constrained dynamics' scratch.
     template <class Context>

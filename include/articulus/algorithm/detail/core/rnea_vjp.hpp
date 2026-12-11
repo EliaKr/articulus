@@ -139,20 +139,26 @@ namespace articulus::detail::algorithm_core
         }
 
         const int parent = context.parent(body);
-        const auto transported
-            = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
-        const auto defect = cross_force(transported, acceleration_bar);
         if (parent >= 0) {
             context.acceleration_cotangent(parent)
                 += context.xup(body).apply_force_to_parent(acceleration_bar);
+            const auto transported = context.xup(body).apply_motion(context.acceleration(parent));
+            const auto defect = cross_force(transported, acceleration_bar);
             for (int column = 0; column < vjp_dimension; ++column) {
                 context.accumulate_q_bar(
                     body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
             }
+            accumulate_placement_cotangent_hook(context, body, -defect);
         } else {
             accumulate_gravity_cotangent_hook(context, body, acceleration_bar);
+            if (wants_placement_cotangents_hook(context)) {
+                const auto jv = context.joint_velocity(body);
+                const auto transported = context.acceleration(body)
+                    - context.joint_acceleration(body) - cross_motion(context.velocity(body), jv);
+                const auto defect = cross_force(transported, acceleration_bar);
+                accumulate_placement_cotangent_hook(context, body, -defect);
+            }
         }
-        accumulate_placement_cotangent_hook(context, body, -defect);
 
         const auto joint_velocity = context.joint_velocity(body);
         context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);

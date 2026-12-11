@@ -135,6 +135,17 @@ namespace articulus::cuda
 
     template <class T>
     void constrained_aba_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, const ParameterTangents<T>& param_tangents, T* a,
+        T* lambda, T* da, T* dlambda, const T* references, cudaStream_t stream)
+    {
+        TangentGroup<T> tangents { 1, batch.dq_data(), batch.dv_data(), batch.dtau_data() };
+        tangents.parameters = param_tangents;
+        constrained_aba_jvp(
+            model, batch, settings, tangents, a, lambda, da, dlambda, references, stream);
+    }
+
+    template <class T>
+    void constrained_aba_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         const ConstraintSettings<T>& settings, const TangentGroup<T>& tangents, T* a, T* lambda,
         T* da, T* dlambda, const T* references, cudaStream_t stream)
     {
@@ -143,6 +154,11 @@ namespace articulus::cuda
         if (tangents.count < 1) {
             throw std::invalid_argument("CUDA constrained_aba_jvp: the tangent count must be >= 1");
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!tangents.parameters.empty()) {
+            detail::validate_cuda_parameter_tangents(batch.model_view(), tangents.parameters);
+        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -153,6 +169,7 @@ namespace articulus::cuda
         arguments.dtau = tangents.dtau;
         arguments.da = da;
         arguments.dlambda = dlambda;
+        arguments.param_tangents = tangents.parameters;
         if (tangents.count == 1) {
             detail::ConstraintAccess<T>::prepare(batch, false);
             arguments.tau = batch.tau_data();
@@ -246,12 +263,30 @@ namespace articulus::cuda
         const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, T* a, T* lambda,
         T* q_bar, T* v_bar, T* tau_bar, const T* references, cudaStream_t stream)
     {
+        constrained_aba_vjp(model, batch, settings, a_bar, lambda_bar, a, lambda, q_bar, v_bar,
+            tau_bar, ParameterCotangents<T> { }, references, stream);
+    }
+
+    template <class T>
+    void constrained_aba_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, T* a, T* lambda,
+        T* q_bar, T* v_bar, T* tau_bar, ParameterCotangents<T> param_cotangents,
+        const T* references, cudaStream_t stream)
+    {
         detail::require_constrained_contacts(model, batch, "CUDA constrained_aba_vjp");
         detail::validate_constrained_settings(settings);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!param_cotangents.empty()) {
+            detail::validate_cuda_parameter_cotangents(batch.model_view(), param_cotangents);
+        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
         detail::ConstraintAccess<T>::prepare(batch, true);
+        const auto mv = batch.model_view();
+        detail::zero_cuda_parameter_cotangents(
+            param_cotangents, batch.batch_size(), mv.njoints, mv.nv, stream);
         detail::ConstraintArguments<T> arguments;
         arguments.settings = settings;
         arguments.tau = batch.tau_data();
@@ -264,6 +299,7 @@ namespace articulus::cuda
         arguments.tau_bar = tau_bar;
         arguments.references = references;
         arguments.external_forces = detail::ConstraintAccess<T>::external_forces(batch);
+        arguments.param_cotangents = param_cotangents;
         if (settings.solver == ConstraintSolver::Direct) {
             detail::attach_constraint_matrices(
                 arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
@@ -555,31 +591,21 @@ namespace articulus::cuda
         const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* dv_plus, T* dimpulse,
         cudaStream_t stream)
     {
-        detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics_jvp");
-        detail::validate_constrained_settings(settings);
-        if (batch.batch_size() == 0) {
-            return;
-        }
-        detail::ConstraintAccess<T>::prepare(batch, false);
-        detail::ConstraintArguments<T> arguments;
-        arguments.settings = settings;
-        arguments.restitution = restitution;
-        arguments.dq = batch.dq_data();
-        arguments.dv = batch.dv_data();
-        arguments.a = v_plus;
-        arguments.lambda = impulse;
-        arguments.da = dv_plus;
-        arguments.dlambda = dimpulse;
-        if (settings.solver == ConstraintSolver::Direct) {
-            detail::attach_constraint_matrices(
-                arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
-            detail::launch_constrained_direct<detail::constraint_impulses_jvp>(model, batch,
-                batch.v_data(), arguments, stream, "CUDA impulse_dynamics_jvp (direct)");
-        } else {
-            detail::launch_constrained_recursive<detail::constraint_impulses_jvp>(
-                model, batch, batch.v_data(), arguments, stream, "CUDA impulse_dynamics_jvp");
-        }
-        detail::ConstraintAccess<T>::invalidate(batch);
+        impulse_dynamics_jvp(model, batch, restitution, settings,
+            TangentGroup<T>(1).with_dq(batch.dq_data()).with_dv(batch.dv_data()), v_plus, impulse,
+            dv_plus, dimpulse, stream);
+    }
+
+    template <class T>
+    void impulse_dynamics_jvp(const DeviceModel<T>& model, Batch<T>& batch, T restitution,
+        const ConstraintSettings<T>& settings, const ParameterTangents<T>& param_tangents,
+        T* v_plus, T* impulse, T* dv_plus, T* dimpulse, cudaStream_t stream)
+    {
+        TangentGroup<T> tangents
+            = TangentGroup<T>(1).with_dq(batch.dq_data()).with_dv(batch.dv_data());
+        tangents.parameters = param_tangents;
+        impulse_dynamics_jvp(model, batch, restitution, settings, tangents, v_plus, impulse,
+            dv_plus, dimpulse, stream);
     }
 
     template <class T>
@@ -593,6 +619,12 @@ namespace articulus::cuda
             throw std::invalid_argument(
                 "CUDA impulse_dynamics_jvp: the tangent count must be >= 1");
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!tangents.parameters.empty()) {
+            detail::validate_cuda_parameter_tangents(
+                batch.model_view(), tangents.parameters, false);
+        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -603,6 +635,7 @@ namespace articulus::cuda
         arguments.dv = tangents.dv;
         arguments.da = dv_plus;
         arguments.dlambda = dimpulse;
+        arguments.param_tangents = tangents.parameters;
         if (tangents.count == 1) {
             detail::ConstraintAccess<T>::prepare(batch, false);
             arguments.a = v_plus;
@@ -672,12 +705,30 @@ namespace articulus::cuda
         const ConstraintSettings<T>& settings, const T* v_plus_bar, const T* impulse_bar, T* v_plus,
         T* impulse, T* q_bar, T* v_bar, cudaStream_t stream)
     {
+        impulse_dynamics_vjp(model, batch, restitution, settings, v_plus_bar, impulse_bar, v_plus,
+            impulse, q_bar, v_bar, ParameterCotangents<T> { }, stream);
+    }
+
+    template <class T>
+    void impulse_dynamics_vjp(const DeviceModel<T>& model, Batch<T>& batch, T restitution,
+        const ConstraintSettings<T>& settings, const T* v_plus_bar, const T* impulse_bar, T* v_plus,
+        T* impulse, T* q_bar, T* v_bar, ParameterCotangents<T> param_cotangents,
+        cudaStream_t stream)
+    {
         detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics_vjp");
         detail::validate_constrained_settings(settings);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!param_cotangents.empty()) {
+            detail::validate_cuda_parameter_cotangents(batch.model_view(), param_cotangents, false);
+        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
         detail::ConstraintAccess<T>::prepare(batch, true);
+        const auto mv = batch.model_view();
+        detail::zero_cuda_parameter_cotangents(
+            param_cotangents, batch.batch_size(), mv.njoints, mv.nv, stream);
         detail::ConstraintArguments<T> arguments;
         arguments.settings = settings;
         arguments.restitution = restitution;
@@ -687,6 +738,7 @@ namespace articulus::cuda
         arguments.lambda = impulse;
         arguments.q_bar = q_bar;
         arguments.v_bar = v_bar;
+        arguments.param_cotangents = param_cotangents;
         if (settings.solver == ConstraintSolver::Direct) {
             detail::attach_constraint_matrices(
                 arguments, detail::prepare_constraint_matrices(model, batch, stream, true));
@@ -728,19 +780,30 @@ namespace articulus::cuda
     template void constrained_aba_jvp<T>(const DeviceModel<T>&, Batch<T>&,                         \
         const ConstraintSettings<T>&, T*, T*, T*, T*, const T*, cudaStream_t);                     \
     template void constrained_aba_jvp<T>(const DeviceModel<T>&, Batch<T>&,                         \
+        const ConstraintSettings<T>&, const ParameterTangents<T>&, T*, T*, T*, T*, const T*,       \
+        cudaStream_t);                                                                             \
+    template void constrained_aba_jvp<T>(const DeviceModel<T>&, Batch<T>&,                         \
         const ConstraintSettings<T>&, const TangentGroup<T>&, T*, T*, T*, T*, const T*,            \
         cudaStream_t);                                                                             \
     template void constrained_aba_vjp<T>(const DeviceModel<T>&, Batch<T>&,                         \
         const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, T*, const T*,            \
         cudaStream_t);                                                                             \
+    template void constrained_aba_vjp<T>(const DeviceModel<T>&, Batch<T>&,                         \
+        const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, T*,                      \
+        ParameterCotangents<T>, const T*, cudaStream_t);                                           \
     template void impulse_dynamics<T>(                                                             \
         const DeviceModel<T>&, Batch<T>&, T, const ConstraintSettings<T>&, T*, T*, cudaStream_t);  \
     template void impulse_dynamics_jvp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
         const ConstraintSettings<T>&, T*, T*, T*, T*, cudaStream_t);                               \
     template void impulse_dynamics_jvp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
+        const ConstraintSettings<T>&, const ParameterTangents<T>&, T*, T*, T*, T*, cudaStream_t);  \
+    template void impulse_dynamics_jvp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
         const ConstraintSettings<T>&, const TangentGroup<T>&, T*, T*, T*, T*, cudaStream_t);       \
     template void impulse_dynamics_vjp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
         const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, cudaStream_t);           \
+    template void impulse_dynamics_vjp<T>(const DeviceModel<T>&, Batch<T>&, T,                     \
+        const ConstraintSettings<T>&, const T*, const T*, T*, T*, T*, T*, ParameterCotangents<T>,  \
+        cudaStream_t);                                                                             \
     template void delassus<T>(const DeviceModel<T>&, Batch<T>&, T*, T, cudaStream_t);
 
     template void detail::repeat_rows<float>(const float*, float*, int, int, int, cudaStream_t);

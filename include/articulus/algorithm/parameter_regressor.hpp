@@ -100,7 +100,7 @@ namespace articulus
             const int* row_map { };
             const T* row_weight { };
 
-            void add_inertial(int tree_row, int col, T value)
+            ARTICULUS_HD void add_inertial(int tree_row, int col, T value)
             {
                 if constexpr (TreeLayout) {
                     inertial_params[static_cast<std::size_t>(row_map[tree_row]) * inertial_cols
@@ -111,7 +111,7 @@ namespace articulus
                 }
             }
 
-            void add_placement(int tree_row, int col, T value)
+            ARTICULUS_HD void add_placement(int tree_row, int col, T value)
             {
                 if constexpr (TreeLayout) {
                     placements[static_cast<std::size_t>(row_map[tree_row]) * placement_cols + col]
@@ -121,7 +121,7 @@ namespace articulus
                 }
             }
 
-            void add_gravity(int tree_row, const Vec3<T>& value)
+            ARTICULUS_HD void add_gravity(int tree_row, const Vec3<T>& value)
             {
                 const std::size_t row = TreeLayout ? static_cast<std::size_t>(row_map[tree_row])
                                                    : static_cast<std::size_t>(tree_row);

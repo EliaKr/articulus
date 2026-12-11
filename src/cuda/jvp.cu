@@ -313,6 +313,93 @@ namespace articulus::cuda
             }
         }
 
+        template <class T, bool HasMimic>
+        __global__ void rnea_jvp_param_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
+            const T* external_forces, const T* external_force_tangents,
+            ParameterTangents<T> param_tangents, T* tau, T* dtau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env,
+                external_forces, tau };
+            detail::attach_contacts(context);
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = da;
+            context.external_force_tangents = external_force_tangents;
+            context.dtau_output = dtau;
+            context.param_tangents = &param_tangents;
+            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model, env));
+        }
+
+        template <class T, bool HasMimic, bool HasMultiDof = true>
+        __global__ void aba_jvp_param_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+            const T* external_forces, const T* external_force_tangents,
+            ParameterTangents<T> param_tangents, T* a, T* da)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, HasMimic> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, HasMimic, false, false, false, false, HasMultiDof> context {
+                model, workspace, v, nullptr, env, external_forces, nullptr, tau, a
+            };
+            detail::attach_contacts(context);
+            articulus::detail::algorithm_core::forward_velocities(context);
+            articulus::detail::algorithm_core::initialize_aba(context);
+            bool ok = false;
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+                ok = articulus::detail::algorithm_core::backward_aba_clustered<true>(context);
+                if (!ok) {
+                    context.handle_aba_failure(0);
+                } else {
+                    articulus::detail::algorithm_core::forward_aba_clustered(
+                        context, root_acceleration(model, env));
+                }
+            } else {
+                ok = articulus::detail::algorithm_core::backward_aba(context);
+                if (!ok) {
+                    context.handle_aba_failure(0);
+                } else {
+                    articulus::detail::algorithm_core::forward_aba(
+                        context, root_acceleration(model, env));
+                }
+            }
+            context.finish_aba();
+
+            context.a_input = a;
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = nullptr;
+            context.external_force_tangents = external_force_tangents;
+            context.tau_output = da;
+            context.dtau_output = da;
+            context.ddq_output = da;
+            context.tau_input = dtau;
+            context.param_tangents = &param_tangents;
+            if constexpr (HasMimic) {
+                articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
+            } else {
+                articulus::detail::algorithm_core::aba_jvp_tangent(context);
+            }
+            if (!ok) {
+                context.poison(da);
+            }
+        }
+
     } // namespace
 
     template <class T>
@@ -336,6 +423,37 @@ namespace articulus::cuda
             articulus::cuda::detail::BatchAccess::external_forces_device(batch),
             articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
             batch.tau_data(), batch.rnea_jvp_dtau_device());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+    }
+
+    template <class T>
+    void rnea_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ParameterTangents<T>& param_tangents, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        detail::validate_cuda_parameter_tangents(batch.model_view(), param_tangents);
+#endif
+        if (param_tangents.empty()) {
+            rnea_jvp(model, batch, stream);
+            return;
+        }
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
+        const bool mimic = batch.model_view().nmimic > 0;
+        const auto kernel
+            = mimic ? rnea_jvp_param_kernel<T, true> : rnea_jvp_param_kernel<T, false>;
+        const int block = batch.launch_config().threads_per_block == LaunchConfig::automatic
+            ? 128
+            : batch.launch_config().threads_per_block;
+        detail::launch_kernel(batch.batch_size(), block, kernel, stream,
+            "RNEA-JVP parameter kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(),
+            batch.da_data(), articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+            articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+            param_tangents, batch.tau_data(), batch.rnea_jvp_dtau_device());
         articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
@@ -415,6 +533,43 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void aba_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ParameterTangents<T>& param_tangents, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        detail::validate_cuda_parameter_tangents(batch.model_view(), param_tangents);
+#endif
+        if (param_tangents.empty()) {
+            aba_jvp(model, batch, stream);
+            return;
+        }
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
+        const bool mimic = batch.model_view().nmimic > 0;
+        if (mimic) {
+            articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
+        }
+        const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
+        const auto kernel = mimic ? aba_jvp_param_kernel<T, true, true>
+                                  : (multi_dof ? aba_jvp_param_kernel<T, false, true>
+                                               : aba_jvp_param_kernel<T, false, false>);
+        const int block = batch.launch_config().threads_per_block == LaunchConfig::automatic
+            ? 128
+            : batch.launch_config().threads_per_block;
+        detail::launch_kernel(batch.batch_size(), block, kernel, stream,
+            "ABA-JVP parameter kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(),
+            batch.dtau_data(), articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+            articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+            param_tangents, batch.a_data(), batch.aba_jvp_da_device());
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+        articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+    }
+
+    template <class T>
     void inverse_mass_matvec(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -443,10 +598,18 @@ namespace articulus::cuda
 
     template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void rnea_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void rnea_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const ParameterTangents<float>&, cudaStream_t);
+    template void rnea_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, const ParameterTangents<double>&, cudaStream_t);
     template void mass_matvec<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void mass_matvec<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void aba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void aba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void aba_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, const ParameterTangents<float>&, cudaStream_t);
+    template void aba_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, const ParameterTangents<double>&, cudaStream_t);
     template void inverse_mass_matvec<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void inverse_mass_matvec<double>(

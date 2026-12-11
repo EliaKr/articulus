@@ -232,13 +232,14 @@ namespace articulus::cuda
         // ---- Tangent group kernels (B * count threads, reading kept[row / count])
         // --------------
 
-        template <class T, bool HasMimic, bool PrecomputedInertia, bool UseShared>
+        template <class T, bool HasMimic, bool PrecomputedInertia, bool UseShared,
+            bool HasParam = false>
         __global__ void rnea_jvp_from_state_group_kernel(ModelView<T> model,
             ContactSetView<T> contact_set, bool has_contacts,
             detail::RneaStateLayout<T> state_layout, const T* state_kept, int count,
             std::size_t total_rows, const T* v, const T* a, const T* contact_forces, const T* dq,
             const T* dv, const T* da, const T* d_ext, const T* d_contact, T* dtau,
-            T* global_scratch)
+            T* global_scratch, ParameterTangents<T> param_tangents = { })
         {
             extern __shared__ __align__(16) unsigned char shared_bytes[];
             const std::size_t row = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -264,6 +265,9 @@ namespace articulus::cuda
             context.external_force_tangents = d_ext;
             context.contact_force_tangents = d_contact;
             context.dtau_output = dtau;
+            if constexpr (HasParam) {
+                context.param_tangents = &param_tangents;
+            }
             if constexpr (UseShared) {
                 detail::TangentBlockScratch<T> layout { false, has_contacts, world_contacts };
                 context.scratch = layout.carve(shared_bytes, model);
@@ -275,13 +279,14 @@ namespace articulus::cuda
         }
 
         template <class T, bool HasMimic, bool PrecomputedInertia, bool UseShared,
-            bool HasMultiDof = true>
+            bool HasMultiDof = true, bool HasParam = false>
         __global__ void aba_jvp_from_kept_group_kernel(ModelView<T> model,
             ContactSetView<T> contact_set, bool has_contacts, MimicLayout<T> mimic_layout,
             detail::AbaFactorLayout<T> factor_layout, const T* factor_kept,
             detail::RneaStateLayout<T> state_layout, const T* state_kept, int count,
             std::size_t total_rows, const T* v, const T* contact_forces, const T* dq, const T* dv,
-            const T* dtau, const T* d_ext, const T* d_contact, T* da, T* global_scratch)
+            const T* dtau, const T* d_ext, const T* d_contact, T* da, T* global_scratch,
+            ParameterTangents<T> param_tangents = { })
         {
             extern __shared__ __align__(16) unsigned char shared_bytes[];
             const std::size_t row = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -312,6 +317,9 @@ namespace articulus::cuda
             context.contact_force_tangents = d_contact;
             context.dtau_output = da;
             context.ddq_output = da;
+            if constexpr (HasParam) {
+                context.param_tangents = &param_tangents;
+            }
             if constexpr (UseShared) {
                 detail::TangentBlockScratch<T> layout { true, has_contacts, world_contacts };
                 context.scratch = layout.carve(shared_bytes, model);
@@ -515,21 +523,23 @@ namespace articulus::cuda
         void launch_rnea_tangent_group(Batch<T>& batch, const detail::RneaStateLayout<T>& layout,
             const T* state_kept, int count, const T* v, const T* a, const T* contact_forces,
             const T* dq, const T* dv, const T* da, const T* d_ext, const T* d_contact, T* dtau,
-            cudaStream_t stream, const char* label)
+            cudaStream_t stream, const char* label,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             const std::size_t total_rows
                 = static_cast<std::size_t>(batch.batch_size()) * static_cast<std::size_t>(count);
             const bool mimic = batch.model_view().nmimic > 0;
             const bool shared = batch.model_view().inertia_stride == 0;
+            const bool has_params = param_tangents != nullptr && !param_tangents->empty();
             const ContactSetView<T> cset = batch.workspace_view().contact_set;
             const bool has_contacts = cset.count > 0;
             const bool world_contacts = has_contacts;
-            if (batch.launch_config().block_scratch) {
+            if (!has_params && batch.launch_config().block_scratch) {
                 const auto kernel = mimic
-                    ? (shared ? rnea_jvp_from_state_group_kernel<T, true, true, true>
-                              : rnea_jvp_from_state_group_kernel<T, true, false, true>)
-                    : (shared ? rnea_jvp_from_state_group_kernel<T, false, true, true>
-                              : rnea_jvp_from_state_group_kernel<T, false, false, true>);
+                    ? (shared ? rnea_jvp_from_state_group_kernel<T, true, true, true, false>
+                              : rnea_jvp_from_state_group_kernel<T, true, false, true, false>)
+                    : (shared ? rnea_jvp_from_state_group_kernel<T, false, true, true, false>
+                              : rnea_jvp_from_state_group_kernel<T, false, false, true, false>);
                 const detail::TangentBlockScratch<T> smem { false, has_contacts, world_contacts };
                 const int threads = detail::tangent_block_scratch_threads(
                     kernel, total_rows, smem, batch.model_view());
@@ -539,7 +549,7 @@ namespace articulus::cuda
                     const std::size_t bytes = smem.bytes_for_block(batch.model_view(), threads);
                     kernel<<<blocks, threads, bytes, stream>>>(batch.model_view(), cset,
                         has_contacts, layout, state_kept, count, total_rows, v, a, contact_forces,
-                        dq, dv, da, d_ext, d_contact, dtau, nullptr);
+                        dq, dv, da, d_ext, d_contact, dtau, nullptr, ParameterTangents<T> { });
                     detail::check(cudaGetLastError(), label);
                     return;
                 }
@@ -547,16 +557,25 @@ namespace articulus::cuda
             const std::size_t entries = detail::tangent_global_scratch_entries<T>(
                 batch.model_view(), total_rows, false, has_contacts, world_contacts, nullptr);
             T* global_scratch = batch.tangent_row_scratch(entries);
-            const auto kernel = mimic
-                ? (shared ? rnea_jvp_from_state_group_kernel<T, true, true, false>
-                          : rnea_jvp_from_state_group_kernel<T, true, false, false>)
-                : (shared ? rnea_jvp_from_state_group_kernel<T, false, true, false>
-                          : rnea_jvp_from_state_group_kernel<T, false, false, false>);
             constexpr int block = 128;
             const unsigned blocks = static_cast<unsigned>((total_rows + block - 1) / block);
-            kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts, layout,
-                state_kept, count, total_rows, v, a, contact_forces, dq, dv, da, d_ext, d_contact,
-                dtau, global_scratch);
+            if (has_params) {
+                const auto kernel = mimic
+                    ? rnea_jvp_from_state_group_kernel<T, true, false, false, true>
+                    : rnea_jvp_from_state_group_kernel<T, false, false, false, true>;
+                kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts, layout,
+                    state_kept, count, total_rows, v, a, contact_forces, dq, dv, da, d_ext,
+                    d_contact, dtau, global_scratch, *param_tangents);
+            } else {
+                const auto kernel = mimic
+                    ? (shared ? rnea_jvp_from_state_group_kernel<T, true, true, false, false>
+                              : rnea_jvp_from_state_group_kernel<T, true, false, false, false>)
+                    : (shared ? rnea_jvp_from_state_group_kernel<T, false, true, false, false>
+                              : rnea_jvp_from_state_group_kernel<T, false, false, false, false>);
+                kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts, layout,
+                    state_kept, count, total_rows, v, a, contact_forces, dq, dv, da, d_ext,
+                    d_contact, dtau, global_scratch, ParameterTangents<T> { });
+            }
             detail::check(cudaGetLastError(), label);
         }
 
@@ -565,24 +584,27 @@ namespace articulus::cuda
             const detail::AbaFactorLayout<T>& factor_layout, const T* factor_kept,
             const detail::RneaStateLayout<T>& state_layout, const T* state_kept, int count,
             const T* v, const T* contact_forces, const T* dq, const T* dv, const T* dtau,
-            const T* d_ext, const T* d_contact, T* da, cudaStream_t stream, const char* label)
+            const T* d_ext, const T* d_contact, T* da, cudaStream_t stream, const char* label,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             const std::size_t total_rows
                 = static_cast<std::size_t>(batch.batch_size()) * static_cast<std::size_t>(count);
             const bool mimic = batch.model_view().nmimic > 0;
             const bool shared = batch.model_view().inertia_stride == 0;
             const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
+            const bool has_params = param_tangents != nullptr && !param_tangents->empty();
             const ContactSetView<T> cset = batch.workspace_view().contact_set;
             const bool has_contacts = cset.count > 0;
             const bool world_contacts = has_contacts;
             const MimicLayout<T> mlayout = batch.workspace_view().mimic_layout;
 
-            if (!mimic && batch.launch_config().block_scratch) {
+            if (!has_params && !mimic && batch.launch_config().block_scratch) {
                 const auto kernel = multi_dof
-                    ? (shared ? aba_jvp_from_kept_group_kernel<T, false, true, true, true>
-                              : aba_jvp_from_kept_group_kernel<T, false, false, true, true>)
-                    : (shared ? aba_jvp_from_kept_group_kernel<T, false, true, true, false>
-                              : aba_jvp_from_kept_group_kernel<T, false, false, true, false>);
+                    ? (shared ? aba_jvp_from_kept_group_kernel<T, false, true, true, true, false>
+                              : aba_jvp_from_kept_group_kernel<T, false, false, true, true, false>)
+                    : (shared ? aba_jvp_from_kept_group_kernel<T, false, true, true, false, false>
+                              : aba_jvp_from_kept_group_kernel<T, false, false, true, false,
+                                    false>);
                 const detail::TangentBlockScratch<T> smem { true, has_contacts, world_contacts };
                 const int threads = detail::tangent_block_scratch_threads(
                     kernel, total_rows, smem, batch.model_view());
@@ -593,7 +615,7 @@ namespace articulus::cuda
                     kernel<<<blocks, threads, bytes, stream>>>(batch.model_view(), cset,
                         has_contacts, mlayout, factor_layout, factor_kept, state_layout, state_kept,
                         count, total_rows, v, contact_forces, dq, dv, dtau, d_ext, d_contact, da,
-                        nullptr);
+                        nullptr, ParameterTangents<T> { });
                     detail::check(cudaGetLastError(), label);
                     return;
                 }
@@ -602,19 +624,35 @@ namespace articulus::cuda
                 = detail::tangent_global_scratch_entries<T>(batch.model_view(), total_rows, true,
                     has_contacts, world_contacts, mimic ? &mlayout : nullptr);
             T* global_scratch = batch.tangent_row_scratch(entries);
-            const auto kernel = mimic
-                ? aba_jvp_from_kept_group_kernel<T, true, false, false, true>
-                : (multi_dof
-                          ? (shared ? aba_jvp_from_kept_group_kernel<T, false, true, false, true>
-                                    : aba_jvp_from_kept_group_kernel<T, false, false, false, true>)
-                          : (shared ? aba_jvp_from_kept_group_kernel<T, false, true, false, false>
-                                    : aba_jvp_from_kept_group_kernel<T, false, false, false,
-                                          false>));
             constexpr int block = 128;
             const unsigned blocks = static_cast<unsigned>((total_rows + block - 1) / block);
-            kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts, mlayout,
-                factor_layout, factor_kept, state_layout, state_kept, count, total_rows, v,
-                contact_forces, dq, dv, dtau, d_ext, d_contact, da, global_scratch);
+            if (has_params) {
+                const auto kernel = mimic
+                    ? aba_jvp_from_kept_group_kernel<T, true, false, false, true, true>
+                    : (multi_dof
+                              ? aba_jvp_from_kept_group_kernel<T, false, false, false, true, true>
+                              : aba_jvp_from_kept_group_kernel<T, false, false, false, false,
+                                    true>);
+                kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts,
+                    mlayout, factor_layout, factor_kept, state_layout, state_kept, count,
+                    total_rows, v, contact_forces, dq, dv, dtau, d_ext, d_contact, da,
+                    global_scratch, *param_tangents);
+            } else {
+                const auto kernel = mimic
+                    ? aba_jvp_from_kept_group_kernel<T, true, false, false, true, false>
+                    : (multi_dof ? (shared ? aba_jvp_from_kept_group_kernel<T, false, true, false,
+                                                 true, false>
+                                           : aba_jvp_from_kept_group_kernel<T, false, false, false,
+                                                 true, false>)
+                                 : (shared ? aba_jvp_from_kept_group_kernel<T, false, true, false,
+                                                 false, false>
+                                           : aba_jvp_from_kept_group_kernel<T, false, false, false,
+                                                 false, false>));
+                kernel<<<blocks, block, 0, stream>>>(batch.model_view(), cset, has_contacts,
+                    mlayout, factor_layout, factor_kept, state_layout, state_kept, count,
+                    total_rows, v, contact_forces, dq, dv, dtau, d_ext, d_contact, da,
+                    global_scratch, ParameterTangents<T> { });
+            }
             detail::check(cudaGetLastError(), label);
         }
 
@@ -630,6 +668,9 @@ namespace articulus::cuda
         articulus::detail::require_tangent_count(tangents.count, "CUDA rnea_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+        if (!tangents.parameters.empty()) {
+            detail::validate_cuda_parameter_tangents(batch.model_view(), tangents.parameters);
+        }
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -640,7 +681,8 @@ namespace articulus::cuda
         launch_rnea_tangent_group(batch, layout, state_kept, tangents.count, batch.v_data(),
             batch.a_data(), detail::TangentGroupAccess<T>::contact_forces(batch), tangents.dq,
             tangents.dv, tangents.da, tangents.d_external_forces, tangents.d_contact_forces, dtau,
-            stream, "CUDA rnea_jvp (tangent group)");
+            stream, "CUDA rnea_jvp (tangent group)",
+            !tangents.parameters.empty() ? &tangents.parameters : nullptr);
     }
 
     template <class T>
@@ -721,6 +763,9 @@ namespace articulus::cuda
         articulus::detail::require_tangent_count(tangents.count, "CUDA aba_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+        if (!tangents.parameters.empty()) {
+            detail::validate_cuda_parameter_tangents(batch.model_view(), tangents.parameters);
+        }
 #else
         (void)model;
 #endif
@@ -757,7 +802,8 @@ namespace articulus::cuda
         launch_aba_tangent_group(batch, factor_layout, factor_kept, state_layout, state_kept,
             tangents.count, batch.v_data(), detail::TangentGroupAccess<T>::contact_forces(batch),
             tangents.dq, tangents.dv, tangents.dtau, tangents.d_external_forces,
-            tangents.d_contact_forces, da, stream, "CUDA aba_jvp (tangent group)");
+            tangents.d_contact_forces, da, stream, "CUDA aba_jvp (tangent group)",
+            !tangents.parameters.empty() ? &tangents.parameters : nullptr);
     }
 
     namespace detail

@@ -79,6 +79,29 @@ namespace articulus
             model.view(), workspace, contacts, q, y_bar, y, q_bar);
     }
 
+    /** @overload @brief With optional placement parameter cotangents. */
+    template <class T>
+    void contact_jacobian_transpose_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const T* y_bar, T* y, T* q_bar,
+        ParameterCotangents<T>& param_cotangents)
+    {
+        detail::contact_jacobian_transpose_matvec_vjp_impl(
+            model, workspace, contacts, q, y_bar, y, q_bar, &param_cotangents, true);
+    }
+
+    /** @overload */
+    template <class T>
+    void contact_jacobian_transpose_matvec_vjp(const Model<T>& model, Workspace<T>& workspace,
+        const ContactForces<T>& contacts, const T* q, const T* y_bar, T* y, T* q_bar,
+        ParameterCotangents<T>& param_cotangents)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        contact_jacobian_transpose_matvec_vjp(
+            model.view(), workspace, contacts, q, y_bar, y, q_bar, param_cotangents);
+    }
+
     // clang-format off
     /**
      * @brief @f$r@f$ and the gradients @f$(\bar q,\bar v,\bar a)@f$ (overwritten) of @f$\bar r^{\mathsf T} r@f$.

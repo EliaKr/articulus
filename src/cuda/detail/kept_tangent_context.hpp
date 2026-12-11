@@ -14,6 +14,7 @@
 #include <articulus/algorithm/cuda/detail/aba_factors.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/batch/batch.hpp>
 
 #include "launch.hpp"
@@ -236,6 +237,11 @@ namespace articulus::cuda::detail
         // Mimic cluster RHS scratch (per tangent row, only when HasMimic && HasFactors).
         MimicLayout<T> mimic_layout { };
         T* mimic_rhs_base { nullptr };
+
+        // Optional model parameter tangents (null when unused -> zero overhead).
+        const ParameterTangents<T>* param_tangents { nullptr };
+        bool parameter_gravity_active { true };
+        bool parameter_passive_active { true };
 
         __device__ int body_count() const { return model.njoints; }
         __device__ int velocity_dimension() const { return model.nv; }
@@ -549,6 +555,153 @@ namespace articulus::cuda::detail
             const T nan = std::numeric_limits<T>::quiet_NaN();
             for (int dof = 0; dof < model.nv; ++dof) {
                 output[tangent_coord(dof)] = nan;
+            }
+        }
+
+        // --- Parameter tangent hooks ---
+
+        __device__ SpatialTransform<T> body_xtree(int body) const
+        {
+            return model.xtree_of(body, primal_env);
+        }
+
+        __device__ bool has_parameter_tangents() const
+        {
+            return param_tangents != nullptr && !param_tangents->empty();
+        }
+
+        __device__ void set_parameter_gravity_and_passive(bool gravity_active, bool passive_active)
+        {
+            parameter_gravity_active = gravity_active;
+            parameter_passive_active = passive_active;
+        }
+
+        __device__ bool has_placement_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_placement();
+        }
+
+        __device__ bool has_inertia_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_inertia();
+        }
+
+        __device__ bool has_gravity_tangent() const
+        {
+            return parameter_gravity_active && param_tangents != nullptr
+                && param_tangents->gravity != nullptr;
+        }
+
+        __device__ bool has_parameter_joint_dynamics_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_joint_dynamics();
+        }
+
+        __device__ SpatialMotion<T> placement_motion_tangent(int body) const
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(tangent_env);
+            const bool has_eta = param_tangents->placements != nullptr;
+            const bool has_p0 = param_tangents->translations != nullptr;
+            SpatialMotion<T> delta_eta { };
+            if (has_eta) {
+                const T* p = param_tangents->placements + (e * nb + body) * 6;
+                delta_eta = { { p[0], p[1], p[2] }, { p[3], p[4], p[5] } };
+            }
+            Vec3<T> delta_p0 { };
+            if (has_p0) {
+                const T* t = param_tangents->translations + (e * nb + body) * 3;
+                delta_p0 = { t[0], t[1], t[2] };
+            }
+            return placement_twist_to_body(
+                xup(body), body_xtree(body), delta_eta, delta_p0, has_eta, has_p0);
+        }
+
+        __device__ SpatialMotion<T> root_acceleration_tangent_value() const
+        {
+            const T* g = param_tangents->gravity + static_cast<std::size_t>(tangent_env) * 3;
+            return { Vec3<T> { }, { -g[0], -g[1], -g[2] } };
+        }
+
+        __device__ SpatialForce<T> inertia_tangent_force(
+            int body, const SpatialMotion<T>& velocity, const SpatialMotion<T>& acceleration) const
+        {
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t e = static_cast<std::size_t>(tangent_env);
+            T d_pi[10];
+            if (param_tangents->inertial_params != nullptr) {
+                const T* p = param_tangents->inertial_params + (e * nb + body) * 10;
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[k] = p[k];
+                }
+            } else {
+                const T mass = [&]() {
+                    if constexpr (PrecomputedInertia) {
+                        return model.inertia[body].mass;
+                    } else {
+                        return model.compact_inertia[model.inertia_index(body, primal_env)].mass;
+                    }
+                }();
+                const Vec3<T> center = [&]() {
+                    if constexpr (PrecomputedInertia) {
+                        return model.inertia[body].center;
+                    } else {
+                        return model.compact_inertia[model.inertia_index(body, primal_env)].center;
+                    }
+                }();
+                const T dm
+                    = param_tangents->mass != nullptr ? param_tangents->mass[e * nb + body] : T(0);
+                Vec3<T> dc { };
+                if (param_tangents->com != nullptr) {
+                    const T* c = param_tangents->com + (e * nb + body) * 3;
+                    dc = { c[0], c[1], c[2] };
+                }
+                T dI[6] { };
+                if (param_tangents->inertia_com != nullptr) {
+                    const T* ic = param_tangents->inertia_com + (e * nb + body) * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dI[k] = ic[k];
+                    }
+                }
+                physical_to_standard_tangent(mass, center, dm, dc, dI, d_pi);
+            }
+            return body_regressor_mul(velocity, acceleration, d_pi);
+        }
+
+        __device__ void add_parameter_joint_dynamics_tangents()
+        {
+            const int nv = model.nv;
+            const bool do_armature = param_tangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_tangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active && param_tangents->friction != nullptr
+                && v_input != nullptr && model.friction_velocity != nullptr;
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            const std::size_t nv_sz = static_cast<std::size_t>(nv);
+            const std::size_t p_env = static_cast<std::size_t>(primal_env);
+            const std::size_t t_env = static_cast<std::size_t>(tangent_env);
+            const int param_robot = model.parameter_robot(primal_env);
+            for (int k = 0; k < nv; ++k) {
+                T delta = T(0);
+                if (do_armature) {
+                    delta
+                        += param_tangents->armature[t_env * nv_sz + k] * a_input[p_env * nv_sz + k];
+                }
+                if (do_damping) {
+                    delta
+                        += param_tangents->damping[t_env * nv_sz + k] * v_input[p_env * nv_sz + k];
+                }
+                if (do_friction) {
+                    const T vel = v_input[p_env * nv_sz + k];
+                    const T scale = model.friction_velocity[static_cast<std::size_t>(param_robot)
+                            * model.friction_stride
+                        + k];
+                    delta += param_tangents->friction[t_env * nv_sz + k] * vel
+                        / math::sqrt(vel * vel + scale * scale);
+                }
+                dtau_output[t_env * nv_sz + k] += delta;
             }
         }
     };

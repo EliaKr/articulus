@@ -67,6 +67,8 @@ namespace articulus::cuda
             T* q_bar { };
             T* v_bar { };
             T* a_bar { };
+            ParameterTangents<T> param_tangents { };
+            ParameterCotangents<T> param_cotangents { };
         };
 
     } // namespace detail
@@ -96,10 +98,16 @@ namespace articulus::cuda
                 core::contact_jacobian_transpose_matvec(context, arguments.output);
             } else if constexpr (Operation == ContactOperation::transpose_matvec_jvp) {
                 context.dq_input = arguments.dq;
+                if (!arguments.param_tangents.empty()) {
+                    context.param_tangents = &arguments.param_tangents;
+                }
                 core::contact_jacobian_transpose_matvec_jvp(
                     context, arguments.output, arguments.tangent);
             } else if constexpr (Operation == ContactOperation::transpose_matvec_vjp) {
                 context.q_bar_output = arguments.q_bar;
+                if (!arguments.param_cotangents.empty()) {
+                    context.param_cotangents = &arguments.param_cotangents;
+                }
                 core::contact_jacobian_transpose_matvec_vjp(
                     context, arguments.bar, arguments.output);
             } else if constexpr (Operation == ContactOperation::acceleration) {
@@ -186,7 +194,8 @@ namespace articulus::cuda
         template <class T, bool HasMimic>
         __global__ void contact_transpose_tangent_group_kernel(ModelView<T> model,
             BatchWorkspaceView<T> primal_ws, BatchWorkspaceView<T> tangent_ws, int count,
-            const T* dq, const T* contact_forces, const T* contact_force_tangents, T* dy)
+            const T* dq, const T* contact_forces, const T* contact_force_tangents,
+            ParameterTangents<T> param_tangents, T* dy)
         {
             const int row = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (row >= tangent_ws.batch_size) {
@@ -210,6 +219,9 @@ namespace articulus::cuda
             context.contact_forces = contact_forces;
             context.contact_force_tangents = contact_force_tangents;
             context.dq_input = dq;
+            if (!param_tangents.empty()) {
+                context.param_tangents = &param_tangents;
+            }
             core::contact_jacobian_transpose_matvec_tangent(context, dy);
         }
 
@@ -308,12 +320,26 @@ namespace articulus::cuda
     void contact_jacobian_transpose_matvec_jvp(
         const DeviceModel<T>& model, Batch<T>& batch, T* y, T* dy, cudaStream_t stream)
     {
+        contact_jacobian_transpose_matvec_jvp(
+            model, batch, ParameterTangents<T> { }, y, dy, stream);
+    }
+
+    template <class T>
+    void contact_jacobian_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ParameterTangents<T>& param_tangents, T* y, T* dy, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!param_tangents.empty()) {
+            detail::validate_cuda_parameter_tangents(batch.model_view(), param_tangents, false);
+        }
+#endif
         zero(y, coordinates(batch), stream);
         zero(dy, coordinates(batch), stream);
         detail::ContactArguments<T> arguments;
         arguments.dq = batch.dq_data();
         arguments.output = y;
         arguments.tangent = dy;
+        arguments.param_tangents = param_tangents;
         run_contact<ContactOperation::transpose_matvec_jvp>(
             model, batch, arguments, stream, "CUDA contact_jacobian_transpose_matvec_jvp");
     }
@@ -371,9 +397,11 @@ namespace articulus::cuda
                                           : contact_transpose_tangent_group_kernel<T, false>;
         constexpr int block = 128;
         const unsigned blocks = static_cast<unsigned>((tangent.batch_size() + block - 1) / block);
+        const T* eff_cft = contact_force_tangents != nullptr ? contact_force_tangents
+                                                             : tangents.d_contact_forces;
         tangent_kernel<<<blocks, block, 0, stream>>>(tangent.model_view(), batch.workspace_view(),
             tangent.workspace_view(), count, tangents.dq, batch.workspace_view().contact_forces,
-            contact_force_tangents, dy);
+            eff_cft, tangents.parameters, dy);
         detail::check(
             cudaGetLastError(), "CUDA contact_jacobian_transpose_matvec_jvp tangent group launch");
         detail::ContactAccess<T>::invalidate(batch);
@@ -420,13 +448,30 @@ namespace articulus::cuda
     void contact_jacobian_transpose_matvec_vjp(
         const DeviceModel<T>& model, Batch<T>& batch, const T* y_bar, T* y, cudaStream_t stream)
     {
+        contact_jacobian_transpose_matvec_vjp(
+            model, batch, y_bar, y, ParameterCotangents<T> { }, stream);
+    }
+
+    template <class T>
+    void contact_jacobian_transpose_matvec_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const T* y_bar, T* y, ParameterCotangents<T> param_cotangents, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!param_cotangents.empty()) {
+            detail::validate_cuda_parameter_cotangents(batch.model_view(), param_cotangents, false);
+        }
+#endif
         zero(y, coordinates(batch), stream);
         T* q_bar = batch.rnea_vjp_q_bar_device();
         zero(q_bar, coordinates(batch), stream);
+        const auto mv = batch.model_view();
+        detail::zero_cuda_parameter_cotangents(
+            param_cotangents, batch.batch_size(), mv.njoints, mv.nv, stream);
         detail::ContactArguments<T> arguments;
         arguments.bar = y_bar;
         arguments.output = y;
         arguments.q_bar = q_bar;
+        arguments.param_cotangents = param_cotangents;
         run_contact<ContactOperation::transpose_matvec_vjp>(
             model, batch, arguments, stream, "CUDA contact_jacobian_transpose_matvec_vjp");
     }
@@ -466,6 +511,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void contact_jacobian_transpose_matvec_jvp<double>(
         const DeviceModel<double>&, Batch<double>&, double*, double*, cudaStream_t);
+    template void contact_jacobian_transpose_matvec_jvp<float>(const DeviceModel<float>&,
+        Batch<float>&, const ParameterTangents<float>&, float*, float*, cudaStream_t);
+    template void contact_jacobian_transpose_matvec_jvp<double>(const DeviceModel<double>&,
+        Batch<double>&, const ParameterTangents<double>&, double*, double*, cudaStream_t);
     template void contact_acceleration_jvp<float>(
         const DeviceModel<float>&, Batch<float>&, float*, float*, cudaStream_t);
     template void contact_acceleration_jvp<double>(
@@ -482,6 +531,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void contact_jacobian_transpose_matvec_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, const double*, double*, cudaStream_t);
+    template void contact_jacobian_transpose_matvec_vjp<float>(const DeviceModel<float>&,
+        Batch<float>&, const float*, float*, ParameterCotangents<float>, cudaStream_t);
+    template void contact_jacobian_transpose_matvec_vjp<double>(const DeviceModel<double>&,
+        Batch<double>&, const double*, double*, ParameterCotangents<double>, cudaStream_t);
     template void contact_acceleration_vjp<float>(
         const DeviceModel<float>&, Batch<float>&, const float*, float*, cudaStream_t);
     template void contact_acceleration_vjp<double>(

@@ -17,6 +17,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
@@ -45,7 +46,15 @@ namespace articulus::cuda
         aba_vjp(model, batch, nullptr);
     }
 
+    template <class T>
+    void aba_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        ParameterCotangents<T> param_cotangents, cudaStream_t stream = nullptr);
+
     extern template void aba_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void aba_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void aba_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, ParameterCotangents<float>, cudaStream_t);
+    extern template void aba_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, ParameterCotangents<double>, cudaStream_t);
 
 } // namespace articulus::cuda

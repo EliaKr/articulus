@@ -165,6 +165,8 @@ namespace articulus::cuda::detail
         int kept_group { 1 };
         AbaFactorLayout<T> layout { };
         articulus::detail::DirectFactorLayout<T> direct_layout { };
+        ParameterTangents<T> param_tangents { };
+        ParameterCotangents<T> param_cotangents { };
     };
 
     template <class T>
