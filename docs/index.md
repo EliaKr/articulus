@@ -158,8 +158,8 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 
     ---
 
-    Closed-form dense derivatives, JVPs and VJPs of kinematics, dynamics, contacts, constrained
-    dynamics and simulation steps, on every backend.
+    Closed-form dense derivatives, JVPs and VJPs of kinematics, dynamics, model and inertial
+    parameters, contacts, constrained dynamics and simulation steps, on every backend.
 
     [:octicons-arrow-right-24: Differentiation](differentiation/index.md)
 
@@ -185,8 +185,8 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 
     ---
 
-    URDF loading, floating bases, mimic joints in every algorithm (ABA included), contacts, armature,
-    damping and friction.
+    URDF and MuJoCo XML (MJCF) loading, floating bases, mimic joints in every algorithm (ABA
+    included), contacts, armature, damping and friction.
 
     [:octicons-arrow-right-24: Topic guides](guides/index.md)
 
