@@ -55,11 +55,12 @@ def run(arguments, timeout=120, suite="python"):
 def test_example_passes_its_own_checks(suite, case):
     result = run(case, suite=suite)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "all checks passed" in result.stdout or (
-        suite == "pytorch" and "PyTorch is not installed" in result.stdout
-    ) or (
-        suite == "pytorch" and "no CUDA build or device available" in result.stdout
-    )
+    if suite == "pytorch":
+        if "PyTorch is not installed" in result.stdout:
+            pytest.skip("PyTorch is not installed")
+        if "no CUDA build or device available" in result.stdout:
+            pytest.skip("no CUDA build or device available")
+    assert "all checks passed" in result.stdout, result.stdout + result.stderr
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
