@@ -12,7 +12,7 @@ $$
 
 where $m$ is the mass, $\boldsymbol{h} = m\boldsymbol{c}$ is the first moment of mass, and $\boldsymbol{I}_o = \boldsymbol{I}_C - m[\boldsymbol{c}]_\times^2$ is the rotational inertia about the body frame origin.
 
-A vector $\boldsymbol{\pi}$ represents a valid non-degenerate rigid body if and only if $m > 0$, the center-of-mass inertia $\boldsymbol{I}_C$ is symmetric positive definite, and its principal moments satisfy the triangle inequalities ($I_1 + I_2 > I_3$ and cyclic permutations). Equivalently, the $4 \times 4$ **pseudo-inertia matrix** (Wensing, Kim & Slotine, 2018) is strictly symmetric positive definite:
+A vector $\boldsymbol{\pi}$ represents a valid non-degenerate rigid body if and only if $m > 0$, the center-of-mass inertia $\boldsymbol{I}_C$ is symmetric positive definite, and its principal moments satisfy the triangle inequalities ($I_1 + I_2 > I_3$ and cyclic permutations). Equivalently, the $4 \times 4$ **pseudo-inertia matrix** ([Wensing, Kim & Slotine, 2018](#references)) is strictly symmetric positive definite:
 
 $$
 \boldsymbol{J}(\boldsymbol{\pi}) = \begin{bmatrix} \boldsymbol{\Sigma} & \boldsymbol{h} \\ \boldsymbol{h}^\top & m \end{bmatrix} \in \mathcal{S}_{++}^4,
@@ -26,7 +26,7 @@ Unconstrained least squares or gradient steps directly in $\boldsymbol{\pi}$ can
 
 ## The Log-Cholesky diffeomorphism
 
-Any $\boldsymbol{J} \in \mathcal{S}_{++}^4$ admits a unique lower-triangular Cholesky factor $\boldsymbol{L}$ with strictly positive diagonal entries ($\boldsymbol{J} = \boldsymbol{L}\boldsymbol{L}^\top$). Taking the logarithm of the four diagonal entries yields a smooth bijection $\mathbb{R}^{10} \leftrightarrow \mathcal{S}_{++}^4$ (Martinez, Griffin & Mastalli, 2024):
+Any $\boldsymbol{J} \in \mathcal{S}_{++}^4$ admits a unique lower-triangular Cholesky factor $\boldsymbol{L}$ with strictly positive diagonal entries ($\boldsymbol{J} = \boldsymbol{L}\boldsymbol{L}^\top$). Taking the logarithm of the four diagonal entries yields a smooth bijection $\mathbb{R}^{10} \leftrightarrow \mathcal{S}_{++}^4$ ([Martinez, Griffin & Mastalli, 2024](#references)):
 
 $$
 \boldsymbol{\theta} = \bigl[\,\log L_{00},\; \log L_{11},\; \log L_{22},\; \log L_{33},\; L_{10},\; L_{20},\; L_{21},\; L_{30},\; L_{31},\; L_{32}\,\bigr]^\top \in \mathbb{R}^{10},
@@ -108,3 +108,8 @@ Articulus provides the forward map, inverse map (rejecting non-SPD inputs), and 
 
 - **System identification:** combine `joint_torque_regressor` with `log_cholesky_to_inertial_params_jvp` for sub-millisecond Gauss–Newton / Levenberg–Marquardt, or plug `at.log_cholesky_to_inertial_params` directly into `at.rnea` in PyTorch. See [Example 08 — System identification](../examples/08_system_identification.md) for a side-by-side comparison against linear-in-parameters SysID.
 - **Differentiable simulation & co-design:** compose `log_cholesky_to_inertial_params` with `aba`, `constrained_aba`, or `step` parameter VJPs to optimize link mass distributions safely without non-SPD failures. See [Per-robot parameters](../guides/parameters.md).
+
+## References
+
+- P. M. Wensing, S. Kim, and J.-J. E. Slotine, *Linear Matrix Inequalities for Physically Consistent Inertial Parameter Identification: A Statistical Perspective on the Mass Distribution*, IEEE Robotics and Automation Letters (RA-L), 3(1):60–67, 2018. [doi:10.1109/LRA.2017.2729659](https://doi.org/10.1109/LRA.2017.2729659)
+- S. Martinez, R. Griffin, and C. Mastalli, *Multi-Contact Inertial Parameters Estimation and Localization in Legged Robots*, 2024. [arXiv:2403.17161](https://arxiv.org/abs/2403.17161)

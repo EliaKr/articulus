@@ -141,6 +141,11 @@ RNEA parameter Jacobians directly:
 
 - **Multi-tangent JVP:** `param_tangents=` also works with `tangent_group=k` (sharing one primal pass
   and factorization across $k$ state-and-parameter perturbation directions).
+- **Physically consistent inertias:** when optimizing full 10-DoF link inertias `inertial_params`,
+  parameterize them through `log_cholesky_to_inertial_params` (and `inertial_params_to_log_cholesky`,
+  available in C++, Python, and `articulus.torch`) so every unconstrained update stays strictly SPD.
+  See [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) and
+  [Example 08 — System identification](../examples/08_system_identification.md).
 - **CUDA:** the exact same `param_tangents=` / `param_grads=` kwargs and `*_cuda` zero-copy regressor
   bindings are available on `articulus.cuda`.
 
@@ -202,3 +207,4 @@ batch and their gradients are automatically summed across all robots in `backwar
 
 - [Tutorial 13](13-compile.md): compiling with `torch.compile`.
 - [Per-robot parameters](../guides/parameters.md) in the guides.
+- [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) in the core concepts.
