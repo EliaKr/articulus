@@ -914,7 +914,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/frame_kinematics_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
-            tests/simd/error_tests.cpp)
+            tests/simd/error_tests.cpp
+            tests/simd/umbrella_header_tests.cpp)
         set(_articulus_simd_test_libs articulus)
         set(_articulus_simd_test_defs)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")

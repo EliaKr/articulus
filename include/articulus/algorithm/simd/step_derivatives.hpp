@@ -63,7 +63,7 @@ namespace articulus::simd
             T* dq_next_dtau, T* dv_next_dq, T* dv_next_dv, T* dv_next_dtau)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            articulus::detail::validate_workspace(model, workspace);
+            validate_workspace(model, workspace);
             articulus::detail::require_finite(dt, "step_derivatives dt");
 #endif
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
@@ -101,7 +101,7 @@ namespace articulus::simd
             const T* external_forces)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            articulus::detail::validate_workspace(model, workspace);
+            validate_workspace(model, workspace);
             articulus::detail::require_finite(dt, "constrained_step_derivatives dt");
 #endif
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());

@@ -84,6 +84,10 @@ namespace articulus_test::simd_errors
 {
     TestCases cases();
 }
+namespace articulus_test::simd_umbrella_header
+{
+    TestCases cases();
+}
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
 namespace articulus_test::simd_assets
 {
@@ -117,6 +121,7 @@ int main(int argc, char** argv)
             { "batch", &articulus_test::simd_batch::cases },
             { "allocation", &articulus_test::simd_allocations::cases },
             { "error", &articulus_test::simd_errors::cases },
+            { "umbrella_header", &articulus_test::simd_umbrella_header::cases },
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
             { "asset", &articulus_test::simd_assets::cases },
 #endif
