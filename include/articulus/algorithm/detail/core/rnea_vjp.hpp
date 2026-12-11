@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/contacts_vjp.hpp>
 #include <articulus/algorithm/detail/core/joint_dynamics.hpp>
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -75,6 +76,7 @@ namespace articulus::detail::algorithm_core
                     context.accumulate_q_bar(body, column,
                         -motion_force_dot(context.joint_subspace(body, column), defect));
                 }
+                accumulate_placement_cotangent_hook(context, body, -defect);
             }
         }
     }
@@ -97,6 +99,7 @@ namespace articulus::detail::algorithm_core
     // Reverse of initialize_rnea_forces(): f_i = I_i.a_i + v_i x* (I_i.v_i) - f_ext_i.
     template <class Context> ARTICULUS_HD void reverse_initialize_rnea_forces(Context& context)
     {
+        const bool has_inertia_cotangent = has_inertia_cotangents_hook(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& force_bar = context.force_cotangent(body);
             contact_cotangent_hook(context, body, force_bar);
@@ -104,6 +107,10 @@ namespace articulus::detail::algorithm_core
             context.acceleration_cotangent(body) += inertia.mul(force_bar);
 
             const auto& velocity = context.velocity(body);
+            if (has_inertia_cotangent) {
+                accumulate_inertia_cotangent_hook(
+                    context, body, velocity, context.acceleration(body), force_bar);
+            }
             const auto momentum = inertia.momentum(velocity);
             auto contribution = cross_force(force_bar, momentum);
             contribution.torque = -contribution.torque;
@@ -124,7 +131,6 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_forward_acceleration_of_body(
         Context& context, int body)
     {
-        using T = typename Context::value_type;
         const auto acceleration_bar = context.acceleration_cotangent(body);
         const int vjp_dimension = context.vjp_dimension(body);
         for (int column = 0; column < vjp_dimension; ++column) {
@@ -133,18 +139,20 @@ namespace articulus::detail::algorithm_core
         }
 
         const int parent = context.parent(body);
-        const auto parent_acceleration
-            = parent >= 0 ? context.acceleration(parent) : SpatialMotion<T> { };
-        const auto transported = context.xup(body).apply_motion(parent_acceleration);
+        const auto transported
+            = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
+        const auto defect = cross_force(transported, acceleration_bar);
         if (parent >= 0) {
             context.acceleration_cotangent(parent)
                 += context.xup(body).apply_force_to_parent(acceleration_bar);
-            const auto defect = cross_force(transported, acceleration_bar);
             for (int column = 0; column < vjp_dimension; ++column) {
                 context.accumulate_q_bar(
                     body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
             }
+        } else {
+            accumulate_gravity_cotangent_hook(context, body, acceleration_bar);
         }
+        accumulate_placement_cotangent_hook(context, body, -defect);
 
         const auto joint_velocity = context.joint_velocity(body);
         context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);
@@ -185,6 +193,7 @@ namespace articulus::detail::algorithm_core
                 context.accumulate_q_bar(
                     body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
             }
+            accumulate_placement_cotangent_hook(context, body, -defect);
         }
     }
 

@@ -25,7 +25,7 @@ namespace articulus::detail::algorithm_core
             SpatialMotion<value_type> F_bar = input_motion(context, body, y_bar);
             if (parent >= 0) {
                 const auto pushed = context.xup(body).apply_motion(context.contact_motion(parent));
-                if (context.q_bar_output != nullptr) {
+                if (context.q_bar_output != nullptr || wants_placement_cotangents_hook(context)) {
                     add_transport_cotangent(
                         context, body, pushed, context.contact_wrench(body), context.q_bar_output);
                 }
@@ -97,7 +97,7 @@ namespace articulus::detail::algorithm_core
     {
         reverse_forward_accelerations(context);
         reverse_forward_velocities(context);
-        if (pose && context.q_bar_output != nullptr) {
+        if (pose && (context.q_bar_output != nullptr || wants_placement_cotangents_hook(context))) {
             reduce_contact_pose_cotangents(context);
         }
     }

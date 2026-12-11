@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 #include <articulus/config.hpp>
 
 // Pieces shared by the matrix-free Coriolis and centroidal products. Those recursions keep more
@@ -66,8 +67,11 @@ namespace articulus::detail::algorithm_core
         const SpatialForce<typename Context::value_type>& cotangent,
         typename Context::scalar_type* output)
     {
-        add_column_products(
-            context, body, force_negated(cross_force(transported, cotangent)), output);
+        const auto wrench = force_negated(cross_force(transported, cotangent));
+        if (output != nullptr) {
+            add_column_products(context, body, wrench, output);
+        }
+        accumulate_placement_cotangent_hook(context, body, wrench);
     }
 
     // The unit motion along entry `index`, angular first.

@@ -167,14 +167,15 @@ namespace articulus::detail::algorithm_core
         context.contact_forces = nullptr;
         // Transported gravity g_i = E_i g_p and its tangent dg_i = E_i dg_p - s_i.angular x g_i,
         // stored in tangent_force(body) = { dg_lin, g_lin } (free after rnea_jvp_tangent).
+        const auto root_tangent = root_acceleration_tangent(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
             const auto& X = context.xup(body);
             const Vec3<value_type> g_lin
                 = X.E * (parent >= 0 ? context.tangent_force(parent).force : root.linear);
             const Vec3<value_type> dg_lin
-                = (parent >= 0 ? X.E * context.tangent_force(parent).torque : Vec3<value_type> { })
-                - context.joint_motion_tangent(body).angular.cross(g_lin);
+                = X.E * (parent >= 0 ? context.tangent_force(parent).torque : root_tangent.linear)
+                - transport_motion_tangent(context, body).angular.cross(g_lin);
             context.tangent_force(body) = SpatialForce<value_type> { dg_lin, g_lin };
             context.tangent_acceleration(body).linear -= dg_lin;
         }
@@ -255,7 +256,7 @@ namespace articulus::detail::algorithm_core
                 : motion { };
             context.acceleration(body) = base + input_motion(context, body, u);
             context.tangent_acceleration(body)
-                = parent_du - cross_motion(context.joint_motion_tangent(body), base);
+                = parent_du - cross_motion(transport_motion_tangent(context, body), base);
         }
         for (int contact = 0; contact < set.count; ++contact) {
             const auto X = contact_placement(context, contact);
@@ -603,6 +604,7 @@ namespace articulus::detail::algorithm_core
         context.contact_force_tangents = nullptr;
         context.tau_output = tau;
         context.dtau_output = rhs;
+        set_parameter_gravity_and_passive_hook(context, false, false);
         rnea(context, still);
         rnea_jvp_tangent(context);
         context.constraint_subtract_from(rhs, nullptr);
@@ -610,6 +612,7 @@ namespace articulus::detail::algorithm_core
         context.a_input = w;
         context.da_input = dw;
         contact_acceleration_jvp(context, r, rhs_contacts);
+        set_parameter_gravity_and_passive_hook(context, true, true);
         negate_contact_values(context, rhs_contacts);
     }
 

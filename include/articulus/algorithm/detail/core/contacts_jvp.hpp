@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/contacts.hpp>
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 
 // The tangents of the contact wrenches (core/contacts.hpp). A force given in world coordinates is
 // fixed in the world, so as its body turns with the twist t_b = J_b dq of its own frame it changes
@@ -20,7 +21,7 @@ namespace articulus::detail::algorithm_core
             context.contact_motion(body)
                 = (parent >= 0 ? context.xup(body).apply_motion(context.contact_motion(parent))
                                : SpatialMotion<value_type> { })
-                + context.joint_motion_tangent(body);
+                + transport_motion_tangent(context, body);
         }
     }
 

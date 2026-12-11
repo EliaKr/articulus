@@ -47,7 +47,8 @@ namespace articulus
         void aba_vjp_mimic_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* tau, const T* a_bar,
             const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr,
+            ParameterCotangents<T>* param_cotangents = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
@@ -89,8 +90,16 @@ namespace articulus
                 context.dtau_output = tau_bar; // a_bar written here via store_torque_tangent.
                 context.ddq_output = tau_bar; // z = M^-1 . a_bar, then this call's own output.
                 vjp.zero();
-                std::fill(q_bar, q_bar + model.nv, T(0));
-                std::fill(v_bar, v_bar + model.nv, T(0));
+                if (q_bar != nullptr) {
+                    std::fill(q_bar, q_bar + model.nv, T(0));
+                }
+                if (v_bar != nullptr) {
+                    std::fill(v_bar, v_bar + model.nv, T(0));
+                }
+                if (param_cotangents != nullptr && !param_cotangents->empty()) {
+                    zero_parameter_cotangents(*param_cotangents, model.njoints, model.nv);
+                    context.param_cotangents = param_cotangents;
+                }
                 context.velocity_cotangent_data = vjp.velocity_cotangent_data();
                 context.acceleration_cotangent_data = vjp.acceleration_cotangent_data();
                 context.force_cotangent_data = vjp.force_cotangent_data();
@@ -105,8 +114,12 @@ namespace articulus
             } catch (...) {
                 std::fill(a, a + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(tau_bar, tau_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
-                std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
-                std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                if (q_bar != nullptr) {
+                    std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                }
+                if (v_bar != nullptr) {
+                    std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                }
                 throw;
             }
         }
@@ -115,11 +128,12 @@ namespace articulus
         void aba_vjp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* tau, const T* a_bar,
             const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr,
+            ParameterCotangents<T>* param_cotangents = nullptr)
         {
             if (model.nmimic > 0) {
                 aba_vjp_mimic_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces, a,
-                    tau_bar, q_bar, v_bar, contacts);
+                    tau_bar, q_bar, v_bar, contacts, param_cotangents);
                 return;
             }
 
@@ -152,8 +166,16 @@ namespace articulus
                 context.dtau_output = tau_bar;
                 context.ddq_output = tau_bar;
                 vjp.zero();
-                std::fill(q_bar, q_bar + model.nv, T(0));
-                std::fill(v_bar, v_bar + model.nv, T(0));
+                if (q_bar != nullptr) {
+                    std::fill(q_bar, q_bar + model.nv, T(0));
+                }
+                if (v_bar != nullptr) {
+                    std::fill(v_bar, v_bar + model.nv, T(0));
+                }
+                if (param_cotangents != nullptr && !param_cotangents->empty()) {
+                    zero_parameter_cotangents(*param_cotangents, model.njoints, model.nv);
+                    context.param_cotangents = param_cotangents;
+                }
                 context.velocity_cotangent_data = vjp.velocity_cotangent_data();
                 context.acceleration_cotangent_data = vjp.acceleration_cotangent_data();
                 context.force_cotangent_data = vjp.force_cotangent_data();
@@ -167,8 +189,12 @@ namespace articulus
             } catch (...) {
                 std::fill(a, a + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(tau_bar, tau_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
-                std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
-                std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                if (q_bar != nullptr) {
+                    std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                }
+                if (v_bar != nullptr) {
+                    std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
+                }
                 throw;
             }
         }
@@ -325,6 +351,51 @@ namespace articulus
 #endif
         aba_vjp(model.view(), workspace, vjp, q, v, tau, a_bar, external_forces, contacts, a,
             tau_bar, q_bar, v_bar);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief ABA VJP with model parameter cotangents (`q_bar`, `v_bar` may be null).
+     */
+    // clang-format on
+    template <class T>
+    void aba_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
+        const T* q, const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar,
+        ParameterCotangents<T>& param_cotangents, const SpatialForce<T>* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        detail::require_buffer(a_bar, static_cast<std::size_t>(model.nv), "a_bar input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+        detail::validate_parameter_cotangents(model, param_cotangents);
+#endif
+        detail::aba_vjp_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces, a,
+            tau_bar, q_bar, v_bar, contacts, &param_cotangents);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp, const T* q,
+        const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar,
+        ParameterCotangents<T>& param_cotangents, const SpatialForce<T>* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+#endif
+        aba_vjp(model.view(), workspace, vjp, q, v, tau, a_bar, a, tau_bar, q_bar, v_bar,
+            param_cotangents, external_forces, contacts);
     }
 
 } // namespace articulus

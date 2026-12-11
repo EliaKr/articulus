@@ -50,7 +50,8 @@ namespace articulus
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
             const T* dtau, const SpatialForce<T>* external_forces,
             const SpatialForce<T>* external_force_tangents, T* a, T* da,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
@@ -94,6 +95,9 @@ namespace articulus
                 context.tangent_acceleration_data = jvp.tangent_acceleration_data();
                 context.tangent_force_data = jvp.tangent_force_data();
                 context.external_force_tangents = external_force_tangents;
+                context.param_tangents = (param_tangents != nullptr && !param_tangents->empty())
+                    ? param_tangents
+                    : nullptr;
                 context.tau_output = da;
                 context.dtau_output = da;
                 context.ddq_output = da;
@@ -111,11 +115,12 @@ namespace articulus
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
             const T* dtau, const SpatialForce<T>* external_forces,
             const SpatialForce<T>* external_force_tangents, T* a, T* da,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             if (model.nmimic > 0) {
                 aba_jvp_mimic_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da, contacts);
+                    external_forces, external_force_tangents, a, da, contacts, param_tangents);
                 return;
             }
 
@@ -153,6 +158,9 @@ namespace articulus
                 context.tangent_acceleration_data = jvp.tangent_acceleration_data();
                 context.tangent_force_data = jvp.tangent_force_data();
                 context.external_force_tangents = external_force_tangents;
+                context.param_tangents = (param_tangents != nullptr && !param_tangents->empty())
+                    ? param_tangents
+                    : nullptr;
                 // All three below alias da, written in sequence within
                 // aba_jvp_tangent() and never read back across a later write:
                 // tau_output (primal RNEA force recompute, discarded) first,
@@ -246,6 +254,7 @@ namespace articulus
                 const T* contact_tangents = tangents.d_contact_forces != nullptr
                     ? tangents.d_contact_forces
                     : (contacts != nullptr ? contacts->tangents : nullptr);
+                const bool has_params = !tangents.parameters.empty();
                 for (int j = 0; j < tangents.count; ++j) {
                     const std::size_t offset = static_cast<std::size_t>(j) * nv;
                     context.dq_input = tangents.dq != nullptr ? tangents.dq + offset : nullptr;
@@ -257,6 +266,13 @@ namespace articulus
                     context.contact_force_tangents = contact_tangents != nullptr
                         ? contact_tangents + static_cast<std::size_t>(j) * fm
                         : nullptr;
+                    ParameterTangents<T> param_slice;
+                    if (has_params) {
+                        param_slice = tangents.parameters_at(j, model.njoints, model.nv);
+                        context.param_tangents = &param_slice;
+                    } else {
+                        context.param_tangents = nullptr;
+                    }
                     context.dtau_output = da + offset;
                     context.ddq_output = da + offset;
                     if constexpr (HasMimic) {
@@ -482,9 +498,58 @@ namespace articulus
         if (contacts != nullptr) {
             detail::validate_contacts(model, *contacts);
         }
+        detail::validate_parameter_tangents(model, tangents.parameters);
 #endif
         detail::aba_jvp_group_unchecked(
             model, workspace, jvp, q, v, tau, tangents, external_forces, a, da, contacts);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Single-tangent ABA JVP with model parameter tangents (`dq`, `dv`, `dtau` may be null).
+     */
+    // clang-format on
+    template <class T>
+    void aba_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const ParameterTangents<T>& param_tangents, T* a, T* da,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::require_buffer(da, static_cast<std::size_t>(model.nv), "da output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+        detail::validate_parameter_tangents(model, param_tangents);
+#endif
+        detail::aba_jvp_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
+            external_force_tangents, a, da, contacts, &param_tangents);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const ParameterTangents<T>& param_tangents, T* a, T* da,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
+        aba_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, param_tangents, a, da,
+            external_forces, external_force_tangents, contacts);
     }
 
     /** @overload */

@@ -1,0 +1,704 @@
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/articulus.hpp>
+
+#include <cmath>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::parameter_derivatives
+{
+
+    namespace
+    {
+
+        using namespace articulus;
+
+        template <class T> Mat3<T> diag3(T xx, T yy, T zz)
+        {
+            return Mat3<T> { xx, T(0), T(0), T(0), yy, T(0), T(0), T(0), zz };
+        }
+
+        template <class T> Model<T> make_mimic_floating_model(bool floating)
+        {
+            Model<T> model;
+            int base = 0;
+            if (floating) {
+                base = model.add_free_floating_base("base",
+                    SpatialInertia<T>::from_com(
+                        T(3.5), { T(0.02), T(-0.01), T(0.03) }, diag3(T(0.18), T(0.22), T(0.15))));
+            } else {
+                base = model.add_root("world");
+            }
+            const int j1 = model.add_body("link1", base,
+                JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                SE3<T> { SO3<T>::exp({ T(0.1), T(-0.2), T(0.15) }), { T(0.25), T(-0.1), T(0.2) } },
+                SpatialInertia<T>::from_com(T(1.8), { T(0.05), T(0.02), T(-0.03) },
+                    Mat3<T> { T(0.05), T(0.004), T(-0.003), T(0.004), T(0.06), T(0.002), T(-0.003),
+                        T(0.002), T(0.04) }));
+            const int j2
+                = model.add_body("link2", j1, JointModel<T>::revolute({ T(0), T(1), T(0) }),
+                    SE3<T> { SO3<T>::exp({ T(-0.12), T(0.08), T(0.05) }),
+                        { T(0.3), T(0.05), T(-0.04) } },
+                    SpatialInertia<T>::from_com(T(1.2), { T(0.03), T(-0.04), T(0.02) },
+                        Mat3<T> { T(0.03), T(-0.002), T(0.001), T(-0.002), T(0.035), T(-0.0015),
+                            T(0.001), T(-0.0015), T(0.028) }));
+            const int m1
+                = model.add_mimic_body("mimic1", j2, JointModel<T>::revolute({ T(1), T(0), T(0) }),
+                    SE3<T> {
+                        SO3<T>::exp({ T(0.05), T(0.1), T(-0.07) }), { T(0.2), T(-0.05), T(0.08) } },
+                    j1, T(-0.65), T(0.12),
+                    SpatialInertia<T>::from_com(
+                        T(0.9), { T(0.02), T(0.01), T(0.03) }, diag3(T(0.02), T(0.025), T(0.018))));
+            const int j3
+                = model.add_body("link3", base, JointModel<T>::prismatic({ T(0), T(0), T(1) }),
+                    SE3<T> { SO3<T>::exp({ T(0.03), T(-0.04), T(0.09) }),
+                        { T(-0.15), T(0.22), T(0.1) } },
+                    SpatialInertia<T>::from_com(
+                        T(1.4), { T(-0.02), T(0.04), T(0.01) }, diag3(T(0.04), T(0.03), T(0.045))));
+            model.add_mimic_body("mimic2", j3, JointModel<T>::revolute({ T(0), T(1), T(0) }),
+                SE3<T> { SO3<T>::identity(), { T(0.18), T(0.02), T(-0.06) } }, j2, T(1.3), T(-0.05),
+                SpatialInertia<T>::from_com(
+                    T(0.7), { T(0.01), T(-0.02), T(0.02) }, diag3(T(0.015), T(0.02), T(0.012))));
+            model.add_frame("tip1", m1,
+                SE3<T> {
+                    SO3<T>::exp({ T(0.2), T(-0.1), T(0.05) }), { T(0.1), T(0.02), T(-0.03) } });
+            model.add_frame(
+                "tip2", j3, SE3<T> { SO3<T>::identity(), { T(-0.05), T(0.08), T(0.04) } });
+            return model;
+        }
+
+        Model<double> with_joint_dyn(const Model<double>& base)
+        {
+            const int nv = base.nv();
+            std::vector<double> arm(static_cast<std::size_t>(nv));
+            std::vector<double> damp(static_cast<std::size_t>(nv));
+            std::vector<double> fric(static_cast<std::size_t>(nv));
+            std::vector<double> scale(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                arm[static_cast<std::size_t>(i)] = 0.05 + 0.02 * (i % 5);
+                damp[static_cast<std::size_t>(i)] = 0.08 + 0.03 * (i % 4);
+                fric[static_cast<std::size_t>(i)] = 0.06 + 0.02 * (i % 3);
+                scale[static_cast<std::size_t>(i)] = 0.15 + 0.04 * (i % 3);
+            }
+            return base.with_armature(arm).with_damping(damp).with_friction(fric, scale);
+        }
+
+        double dot_vec(const std::vector<double>& a, const std::vector<double>& b)
+        {
+            double s = 0.0;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                s += a[i] * b[i];
+            }
+            return s;
+        }
+
+        Model<double> perturb_model(
+            const Model<double>& base, const ParameterTangents<double>& pt, double eps)
+        {
+            const int nb = base.num_bodies();
+            const int nv = base.nv();
+            Model<double> m = base;
+            if (pt.has_inertia()) {
+                std::vector<SpatialInertia<double>> inertias = base.inertia();
+                for (int b = 0; b < nb; ++b) {
+                    if (pt.inertial_params != nullptr) {
+                        double pi[10];
+                        inertial_parameters_from_spatial(inertias[static_cast<std::size_t>(b)], pi);
+                        for (int k = 0; k < 10; ++k) {
+                            pi[k] += eps * pt.inertial_params[static_cast<std::size_t>(b) * 10 + k];
+                        }
+                        inertias[static_cast<std::size_t>(b)]
+                            = spatial_from_inertial_parameters(pi);
+                    } else {
+                        auto& I = inertias[static_cast<std::size_t>(b)];
+                        if (pt.mass != nullptr) {
+                            I.mass += eps * pt.mass[b];
+                        }
+                        if (pt.com != nullptr) {
+                            I.center.x += eps * pt.com[b * 3 + 0];
+                            I.center.y += eps * pt.com[b * 3 + 1];
+                            I.center.z += eps * pt.com[b * 3 + 2];
+                        }
+                        if (pt.inertia_com != nullptr) {
+                            const double* d = pt.inertia_com + b * 6;
+                            I.inertia_com.v[0] += eps * d[0];
+                            I.inertia_com.v[1] += eps * d[1];
+                            I.inertia_com.v[3] += eps * d[1];
+                            I.inertia_com.v[2] += eps * d[2];
+                            I.inertia_com.v[6] += eps * d[2];
+                            I.inertia_com.v[4] += eps * d[3];
+                            I.inertia_com.v[5] += eps * d[4];
+                            I.inertia_com.v[7] += eps * d[4];
+                            I.inertia_com.v[8] += eps * d[5];
+                        }
+                    }
+                }
+                m = m.with_inertias(inertias);
+            }
+            if (pt.has_placement()) {
+                std::vector<SE3<double>> poses = base.placements();
+                for (int b = 0; b < nb; ++b) {
+                    SE3<double> p = poses[static_cast<std::size_t>(b)];
+                    if (pt.placements != nullptr) {
+                        const double* e = pt.placements + b * 6;
+                        const Twist6<double> xi { { eps * e[0], eps * e[1], eps * e[2] },
+                            { eps * e[3], eps * e[4], eps * e[5] } };
+                        p = p * SE3<double>::exp(xi);
+                    }
+                    if (pt.translations != nullptr) {
+                        const double* t = pt.translations + b * 3;
+                        p.translation.x += eps * t[0];
+                        p.translation.y += eps * t[1];
+                        p.translation.z += eps * t[2];
+                    }
+                    poses[static_cast<std::size_t>(b)] = p;
+                }
+                m = m.with_placements(poses);
+            }
+            if (pt.gravity != nullptr) {
+                Vec3<double> g = base.gravity();
+                g.x += eps * pt.gravity[0];
+                g.y += eps * pt.gravity[1];
+                g.z += eps * pt.gravity[2];
+                m = m.with_gravity(g);
+            }
+            if (pt.armature != nullptr) {
+                std::vector<double> a = base.armature().empty()
+                    ? std::vector<double>(static_cast<std::size_t>(nv), 0.0)
+                    : base.armature();
+                for (int k = 0; k < nv; ++k) {
+                    a[static_cast<std::size_t>(k)] += eps * pt.armature[k];
+                }
+                m = m.with_armature(a);
+            }
+            if (pt.damping != nullptr) {
+                std::vector<double> d = base.damping().empty()
+                    ? std::vector<double>(static_cast<std::size_t>(nv), 0.0)
+                    : base.damping();
+                for (int k = 0; k < nv; ++k) {
+                    d[static_cast<std::size_t>(k)] += eps * pt.damping[k];
+                }
+                m = m.with_damping(d);
+            }
+            if (pt.friction != nullptr) {
+                std::vector<double> f = base.friction();
+                for (int k = 0; k < nv; ++k) {
+                    f[static_cast<std::size_t>(k)] += eps * pt.friction[k];
+                }
+                m = m.with_friction(f, base.friction_velocity());
+            }
+            return m;
+        }
+
+        void test_local_helpers()
+        {
+            std::mt19937 rng(42);
+            std::uniform_real_distribution<double> u(-1.0, 1.0);
+            const SpatialInertia<double> I
+                = SpatialInertia<double>::from_com(2.3, { 0.12, -0.07, 0.09 },
+                    Mat3<double> { 0.15, 0.02, -0.015, 0.02, 0.18, 0.01, -0.015, 0.01, 0.12 });
+            double pi[10];
+            inertial_parameters_from_spatial(I, pi);
+            const SpatialInertia<double> I2 = spatial_from_inertial_parameters(pi);
+            expect_near(I2.mass, I.mass, 1e-14, "pi roundtrip mass");
+            expect_vec_near(I2.center, I.center, 1e-14, "pi roundtrip com");
+            for (int k = 0; k < 9; ++k) {
+                expect_near(I2.inertia_com.v[k], I.inertia_com.v[k], 1e-14, "pi roundtrip I_C");
+            }
+
+            // Regressor mul matches I*a + v x* (I*v) and matches dense 6x10 Y matrix.
+            const SpatialMotion<double> v { { u(rng), u(rng), u(rng) },
+                { u(rng), u(rng), u(rng) } };
+            const SpatialMotion<double> a { { u(rng), u(rng), u(rng) },
+                { u(rng), u(rng), u(rng) } };
+            const SpatialForce<double> f_ref = I.mul(a) + cross_force(v, I.momentum(v));
+            const SpatialForce<double> f_reg = body_regressor_mul(v, a, pi);
+            expect_vec_near(f_reg.torque, f_ref.torque, 1e-14, "body_regressor_mul torque");
+            expect_vec_near(f_reg.force, f_ref.force, 1e-14, "body_regressor_mul force");
+
+            double Y[60];
+            body_regressor_matrix(v, a, Y);
+            double f_mat[6] { };
+            for (int r = 0; r < 6; ++r) {
+                for (int c = 0; c < 10; ++c) {
+                    f_mat[r] += Y[r * 10 + c] * pi[c];
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                expect_near(f_mat[k], f_ref.torque[k], 1e-14, "Y matrix torque");
+                expect_near(f_mat[3 + k], f_ref.force[k], 1e-14, "Y matrix force");
+            }
+
+            // Adjoint check: <f_bar, Y*d_pi> == <Y^T f_bar, d_pi>
+            const SpatialMotion<double> f_bar { { u(rng), u(rng), u(rng) },
+                { u(rng), u(rng), u(rng) } };
+            double d_pi[10], pi_bar[10];
+            for (int k = 0; k < 10; ++k) {
+                d_pi[k] = u(rng);
+            }
+            const SpatialForce<double> df = body_regressor_mul(v, a, d_pi);
+            body_regressor_transpose_mul(v, a, f_bar, pi_bar);
+            const double lhs = f_bar.angular.dot(df.torque) + f_bar.linear.dot(df.force);
+            double rhs = 0.0;
+            for (int k = 0; k < 10; ++k) {
+                rhs += pi_bar[k] * d_pi[k];
+            }
+            expect_near(lhs, rhs, 1e-14, "body_regressor adjoint");
+
+            // Physical <-> standard tangent/cotangent exact adjoint check.
+            const double dm = u(rng);
+            const Vec3<double> dc { u(rng), u(rng), u(rng) };
+            double dIc[6] { u(rng), u(rng), u(rng), u(rng), u(rng), u(rng) };
+            physical_to_standard_tangent(I.mass, I.center, dm, dc, dIc, d_pi);
+            double m_bar = 0.0;
+            Vec3<double> c_bar { };
+            double Ic_bar[6] { };
+            standard_to_physical_cotangent(I.mass, I.center, pi_bar, m_bar, c_bar, Ic_bar);
+            double lhs_p = 0.0;
+            for (int k = 0; k < 10; ++k) {
+                lhs_p += pi_bar[k] * d_pi[k];
+            }
+            double rhs_p = m_bar * dm + c_bar.dot(dc);
+            for (int k = 0; k < 6; ++k) {
+                rhs_p += Ic_bar[k] * dIc[k];
+            }
+            expect_near(lhs_p, rhs_p, 1e-14, "physical<->standard adjoint");
+        }
+
+        // Tests RNEA and ABA JVP & VJP w.r.t. every parameter group against central FD and
+        // machine-precision adjoint pairing, plus multi-tangent TangentGroup parity.
+        void test_rnea_and_aba_parameters(const Model<double>& base, bool with_contacts = false)
+        {
+            const Model<double> model = with_joint_dyn(base);
+            const int nb = model.num_bodies();
+            const int nq = model.nq();
+            const int nv = model.nv();
+            std::mt19937 rng(1234 + nb * 7);
+            std::uniform_real_distribution<double> u(-0.6, 0.6);
+
+            std::vector<double> q(static_cast<std::size_t>(nq));
+            random_configuration(model, rng, q.data());
+            std::vector<double> v(static_cast<std::size_t>(nv)), a(static_cast<std::size_t>(nv)),
+                tau_in(static_cast<std::size_t>(nv));
+            std::vector<double> dq(static_cast<std::size_t>(nv)), dv(static_cast<std::size_t>(nv)),
+                da(static_cast<std::size_t>(nv)), dtau_in(static_cast<std::size_t>(nv));
+            std::vector<double> tau_bar(static_cast<std::size_t>(nv)),
+                a_bar(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                v[static_cast<std::size_t>(i)] = u(rng);
+                a[static_cast<std::size_t>(i)] = u(rng);
+                tau_in[static_cast<std::size_t>(i)] = u(rng);
+                dq[static_cast<std::size_t>(i)] = u(rng);
+                dv[static_cast<std::size_t>(i)] = u(rng);
+                da[static_cast<std::size_t>(i)] = u(rng);
+                dtau_in[static_cast<std::size_t>(i)] = u(rng);
+                tau_bar[static_cast<std::size_t>(i)] = u(rng);
+                a_bar[static_cast<std::size_t>(i)] = u(rng);
+            }
+
+            std::vector<double> d_mass(static_cast<std::size_t>(nb)),
+                d_com(static_cast<std::size_t>(nb) * 3), d_ic(static_cast<std::size_t>(nb) * 6),
+                d_pi(static_cast<std::size_t>(nb) * 10), d_pl(static_cast<std::size_t>(nb) * 6),
+                d_tr(static_cast<std::size_t>(nb) * 3), d_grav(3),
+                d_arm(static_cast<std::size_t>(nv)), d_damp(static_cast<std::size_t>(nv)),
+                d_fric(static_cast<std::size_t>(nv));
+            for (int b = 0; b < nb; ++b) {
+                // Keep body 0 mass tangent 0 if body 0 is massless universe (mass >= 0 check).
+                const bool has_mass = model.inertia()[static_cast<std::size_t>(b)].mass > 0.0;
+                d_mass[static_cast<std::size_t>(b)] = has_mass ? 0.2 * u(rng) : 0.0;
+                for (int k = 0; k < 3; ++k) {
+                    d_com[static_cast<std::size_t>(b) * 3 + k] = has_mass ? 0.1 * u(rng) : 0.0;
+                    d_tr[static_cast<std::size_t>(b) * 3 + k] = 0.2 * u(rng);
+                }
+                for (int k = 0; k < 6; ++k) {
+                    d_ic[static_cast<std::size_t>(b) * 6 + k] = has_mass ? 0.05 * u(rng) : 0.0;
+                    d_pl[static_cast<std::size_t>(b) * 6 + k] = 0.2 * u(rng);
+                }
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[static_cast<std::size_t>(b) * 10 + k] = has_mass ? 0.05 * u(rng) : 0.0;
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                d_grav[static_cast<std::size_t>(k)] = u(rng);
+            }
+            for (int k = 0; k < nv; ++k) {
+                d_arm[static_cast<std::size_t>(k)] = 0.02 * u(rng);
+                d_damp[static_cast<std::size_t>(k)] = 0.05 * u(rng);
+                d_fric[static_cast<std::size_t>(k)] = 0.03 * u(rng);
+            }
+
+            // Optional world-frame contact forces to test turning under placement perturbations.
+            std::unique_ptr<ContactSet<double>> contact_set;
+            std::vector<double> c_forces, c_force_tangents, c_force_bar;
+            ContactForces<double> cf;
+            const ContactForces<double>* cf_ptr = nullptr;
+            if (with_contacts && model.num_frames() > 0) {
+                std::vector<Contact> specs;
+                for (int f = 0; f < model.num_frames(); ++f) {
+                    specs.push_back({ f, f % 2 == 0 ? ContactKind::Point : ContactKind::Wrench,
+                        f % 2 == 0 ? ReferenceFrame::LocalWorldAligned : ReferenceFrame::World });
+                }
+                contact_set = std::make_unique<ContactSet<double>>(model, specs);
+                const int m = contact_set->force_dimension();
+                c_forces.resize(static_cast<std::size_t>(m));
+                c_force_tangents.resize(static_cast<std::size_t>(m));
+                c_force_bar.resize(static_cast<std::size_t>(m));
+                for (int k = 0; k < m; ++k) {
+                    c_forces[static_cast<std::size_t>(k)] = u(rng);
+                    c_force_tangents[static_cast<std::size_t>(k)] = u(rng);
+                }
+                cf.set = contact_set.get();
+                cf.forces = c_forces.data();
+                cf.tangents = c_force_tangents.data();
+                cf.cotangents = c_force_bar.data();
+                cf_ptr = &cf;
+            }
+
+            // Test both physical inertia bundle and standard barycentric bundle.
+            for (int mode = 0; mode < 2; ++mode) {
+                ParameterTangents<double> pt;
+                if (mode == 0) {
+                    pt.mass = d_mass.data();
+                    pt.com = d_com.data();
+                    pt.inertia_com = d_ic.data();
+                    pt.placements = d_pl.data();
+                } else {
+                    pt.inertial_params = d_pi.data();
+                    pt.translations = d_tr.data();
+                }
+                pt.gravity = d_grav.data();
+                pt.armature = d_arm.data();
+                pt.damping = d_damp.data();
+                pt.friction = d_fric.data();
+
+                Workspace<double> ws(model);
+                JvpWorkspace<double> jvp_ws(model);
+                VjpWorkspace<double> vjp_ws(model);
+
+                // --- RNEA JVP vs Central FD ---
+                const SpatialForce<double>* no_ext = nullptr;
+                std::vector<double> tau_out(static_cast<std::size_t>(nv)),
+                    dtau(static_cast<std::size_t>(nv));
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                    da.data(), pt, tau_out.data(), dtau.data(), no_ext, no_ext, cf_ptr);
+
+                const double eps = 1e-6;
+                const Model<double> m_plus = perturb_model(model, pt, eps);
+                const Model<double> m_minus = perturb_model(model, pt, -eps);
+                std::vector<double> qp(static_cast<std::size_t>(nq)),
+                    qm(static_cast<std::size_t>(nq));
+                integrate(model, q.data(), dq.data(), eps, qp.data());
+                integrate(model, q.data(), dq.data(), -eps, qm.data());
+                std::vector<double> vp(nv), vm(nv), ap(nv), am(nv), taup(nv), taum(nv);
+                for (int k = 0; k < nv; ++k) {
+                    vp[k] = v[k] + eps * dv[k];
+                    vm[k] = v[k] - eps * dv[k];
+                    ap[k] = a[k] + eps * da[k];
+                    am[k] = a[k] - eps * da[k];
+                }
+                Workspace<double> wsp(m_plus), wsm(m_minus);
+                if (cf_ptr != nullptr) {
+                    std::vector<Contact> specs;
+                    for (int f = 0; f < model.num_frames(); ++f) {
+                        specs.push_back({ f, f % 2 == 0 ? ContactKind::Point : ContactKind::Wrench,
+                            f % 2 == 0 ? ReferenceFrame::LocalWorldAligned
+                                       : ReferenceFrame::World });
+                    }
+                    ContactSet<double> csp(m_plus, specs), csm(m_minus, specs);
+                    std::vector<double> fp(c_forces.size()), fm(c_forces.size());
+                    for (std::size_t k = 0; k < c_forces.size(); ++k) {
+                        fp[k] = c_forces[k] + eps * c_force_tangents[k];
+                        fm[k] = c_forces[k] - eps * c_force_tangents[k];
+                    }
+                    ContactForces<double> cfp { &csp, fp.data() };
+                    ContactForces<double> cfm { &csm, fm.data() };
+                    rnea(m_plus, wsp, qp.data(), vp.data(), ap.data(), no_ext, cfp, taup.data());
+                    rnea(m_minus, wsm, qm.data(), vm.data(), am.data(), no_ext, cfm, taum.data());
+                } else {
+                    rnea(m_plus, wsp, qp.data(), vp.data(), ap.data(), taup.data());
+                    rnea(m_minus, wsm, qm.data(), vm.data(), am.data(), taum.data());
+                }
+                for (int k = 0; k < nv; ++k) {
+                    const double fd = (taup[k] - taum[k]) / (2.0 * eps);
+                    expect_near(dtau[k], fd, 1e-6, "rnea_jvp param FD");
+                }
+
+                // --- RNEA VJP adjoint pairing (~1e-14) ---
+                std::vector<double> tau_vjp(nv), q_bar(nv), v_bar(nv), a_bar_out(nv);
+                std::vector<double> m_bar(nb), c_bar(nb * 3), ic_bar(nb * 6), pi_bar(nb * 10),
+                    pl_bar(nb * 6), tr_bar(nb * 3), g_bar(3), arm_bar(nv), damp_bar(nv),
+                    fric_bar(nv);
+                ParameterCotangents<double> pc;
+                pc.mass = m_bar.data();
+                pc.com = c_bar.data();
+                pc.inertia_com = ic_bar.data();
+                pc.inertial_params = pi_bar.data();
+                pc.placements = pl_bar.data();
+                pc.translations = tr_bar.data();
+                pc.gravity = g_bar.data();
+                pc.armature = arm_bar.data();
+                pc.damping = damp_bar.data();
+                pc.friction = fric_bar.data();
+                rnea_vjp(model, ws, vjp_ws, q.data(), v.data(), a.data(), tau_bar.data(),
+                    tau_vjp.data(), q_bar.data(), v_bar.data(), a_bar_out.data(), pc, no_ext,
+                    cf_ptr);
+                const double lhs_rnea = dot_vec(tau_bar, dtau);
+                double rhs_rnea = dot_vec(q_bar, dq) + dot_vec(v_bar, dv) + dot_vec(a_bar_out, da)
+                    + dot_vec(g_bar, d_grav) + dot_vec(arm_bar, d_arm) + dot_vec(damp_bar, d_damp)
+                    + dot_vec(fric_bar, d_fric);
+                if (mode == 0) {
+                    rhs_rnea += dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com)
+                        + dot_vec(ic_bar, d_ic) + dot_vec(pl_bar, d_pl);
+                } else {
+                    rhs_rnea += dot_vec(pi_bar, d_pi) + dot_vec(tr_bar, d_tr);
+                }
+                if (cf_ptr != nullptr) {
+                    rhs_rnea += dot_vec(c_force_bar, c_force_tangents);
+                }
+                expect_near(lhs_rnea, rhs_rnea, 1e-12, "rnea JVP/VJP param adjoint");
+
+                // --- ABA JVP vs Central FD ---
+                std::vector<double> a_out(nv), da_out(nv);
+                aba_jvp(model, ws, jvp_ws, q.data(), v.data(), tau_in.data(), dq.data(), dv.data(),
+                    dtau_in.data(), pt, a_out.data(), da_out.data(), no_ext, no_ext, cf_ptr);
+
+                std::vector<double> tau_p(nv), tau_m(nv), a_p(nv), a_m(nv);
+                for (int k = 0; k < nv; ++k) {
+                    tau_p[k] = tau_in[k] + eps * dtau_in[k];
+                    tau_m[k] = tau_in[k] - eps * dtau_in[k];
+                }
+                if (cf_ptr != nullptr) {
+                    std::vector<Contact> specs;
+                    for (int f = 0; f < model.num_frames(); ++f) {
+                        specs.push_back({ f, f % 2 == 0 ? ContactKind::Point : ContactKind::Wrench,
+                            f % 2 == 0 ? ReferenceFrame::LocalWorldAligned
+                                       : ReferenceFrame::World });
+                    }
+                    ContactSet<double> csp(m_plus, specs), csm(m_minus, specs);
+                    std::vector<double> fp(c_forces.size()), fm(c_forces.size());
+                    for (std::size_t k = 0; k < c_forces.size(); ++k) {
+                        fp[k] = c_forces[k] + eps * c_force_tangents[k];
+                        fm[k] = c_forces[k] - eps * c_force_tangents[k];
+                    }
+                    ContactForces<double> cfp { &csp, fp.data() };
+                    ContactForces<double> cfm { &csm, fm.data() };
+                    aba(m_plus, wsp, qp.data(), vp.data(), tau_p.data(), no_ext, cfp, a_p.data());
+                    aba(m_minus, wsm, qm.data(), vm.data(), tau_m.data(), no_ext, cfm, a_m.data());
+                } else {
+                    aba(m_plus, wsp, qp.data(), vp.data(), tau_p.data(), a_p.data());
+                    aba(m_minus, wsm, qm.data(), vm.data(), tau_m.data(), a_m.data());
+                }
+                for (int k = 0; k < nv; ++k) {
+                    const double fd = (a_p[k] - a_m[k]) / (2.0 * eps);
+                    expect_near(da_out[k], fd, 2e-5, "aba_jvp param FD");
+                }
+
+                // --- ABA VJP adjoint pairing (~1e-13) ---
+                std::vector<double> a_vjp(nv), tau_bar_out(nv);
+                aba_vjp(model, ws, vjp_ws, q.data(), v.data(), tau_in.data(), a_bar.data(),
+                    a_vjp.data(), tau_bar_out.data(), q_bar.data(), v_bar.data(), pc, no_ext,
+                    cf_ptr);
+                const double lhs_aba = dot_vec(a_bar, da_out);
+                double rhs_aba = dot_vec(tau_bar_out, dtau_in) + dot_vec(q_bar, dq)
+                    + dot_vec(v_bar, dv) + dot_vec(g_bar, d_grav) + dot_vec(arm_bar, d_arm)
+                    + dot_vec(damp_bar, d_damp) + dot_vec(fric_bar, d_fric);
+                if (mode == 0) {
+                    rhs_aba += dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com)
+                        + dot_vec(ic_bar, d_ic) + dot_vec(pl_bar, d_pl);
+                } else {
+                    rhs_aba += dot_vec(pi_bar, d_pi) + dot_vec(tr_bar, d_tr);
+                }
+                if (cf_ptr != nullptr) {
+                    rhs_aba += dot_vec(c_force_bar, c_force_tangents);
+                }
+                expect_near(lhs_aba, rhs_aba, 1e-11, "aba JVP/VJP param adjoint");
+
+                // Nullable state cotangents (parameter-only VJP) matches full VJP identically.
+                std::vector<double> m_bar2(nb), pl_bar2(nb * 6), g_bar2(3);
+                ParameterCotangents<double> pc_only;
+                pc_only.mass = m_bar2.data();
+                pc_only.placements = pl_bar2.data();
+                pc_only.gravity = g_bar2.data();
+                double* no_out = nullptr;
+                aba_vjp(model, ws, vjp_ws, q.data(), v.data(), tau_in.data(), a_bar.data(),
+                    a_vjp.data(), tau_bar_out.data(), no_out, no_out, pc_only, no_ext, cf_ptr);
+                for (int b = 0; b < nb; ++b) {
+                    expect_near(m_bar2[b], m_bar[b], 1e-14, "nullable q_bar/v_bar mass");
+                    for (int k = 0; k < 6; ++k) {
+                        expect_near(pl_bar2[b * 6 + k], pl_bar[b * 6 + k], 1e-14,
+                            "nullable q_bar/v_bar pl");
+                    }
+                }
+                for (int k = 0; k < 3; ++k) {
+                    expect_near(g_bar2[k], g_bar[k], 1e-14, "nullable q_bar/v_bar gravity");
+                }
+            }
+
+            // --- Multi-tangent TangentGroup parity ---
+            constexpr int K = 3;
+            std::vector<double> dq_g(K * nv), dv_g(K * nv), da_g(K * nv), dtau_g(K * nv);
+            std::vector<double> dm_g(K * nb), dc_g(K * nb * 3), dic_g(K * nb * 6),
+                dpl_g(K * nb * 6), dg_g(K * 3), darm_g(K * nv), ddamp_g(K * nv), dfric_g(K * nv);
+            for (int j = 0; j < K; ++j) {
+                for (int k = 0; k < nv; ++k) {
+                    dq_g[j * nv + k] = u(rng);
+                    dv_g[j * nv + k] = u(rng);
+                    da_g[j * nv + k] = u(rng);
+                    dtau_g[j * nv + k] = u(rng);
+                    darm_g[j * nv + k] = 0.02 * u(rng);
+                    ddamp_g[j * nv + k] = 0.04 * u(rng);
+                    dfric_g[j * nv + k] = 0.03 * u(rng);
+                }
+                for (int b = 0; b < nb; ++b) {
+                    dm_g[j * nb + b] = 0.1 * u(rng);
+                    for (int k = 0; k < 3; ++k)
+                        dc_g[(j * nb + b) * 3 + k] = 0.05 * u(rng);
+                    for (int k = 0; k < 6; ++k) {
+                        dic_g[(j * nb + b) * 6 + k] = 0.02 * u(rng);
+                        dpl_g[(j * nb + b) * 6 + k] = 0.1 * u(rng);
+                    }
+                }
+                for (int k = 0; k < 3; ++k)
+                    dg_g[j * 3 + k] = u(rng);
+            }
+            ParameterTangents<double> pt_g;
+            pt_g.mass = dm_g.data();
+            pt_g.com = dc_g.data();
+            pt_g.inertia_com = dic_g.data();
+            pt_g.placements = dpl_g.data();
+            pt_g.gravity = dg_g.data();
+            pt_g.armature = darm_g.data();
+            pt_g.damping = ddamp_g.data();
+            pt_g.friction = dfric_g.data();
+
+            Workspace<double> ws(model);
+            JvpWorkspace<double> jvp_ws(model);
+            std::vector<double> tau_g(nv), dtau_out_g(K * nv), a_g(nv), da_out_g(K * nv);
+            TangentGroup<double> rnea_tg(K);
+            rnea_tg.with_dq(dq_g.data())
+                .with_dv(dv_g.data())
+                .with_da(da_g.data())
+                .with_parameters(pt_g);
+            rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), rnea_tg, tau_g.data(),
+                dtau_out_g.data());
+
+            TangentGroup<double> aba_tg(K);
+            aba_tg.with_dq(dq_g.data())
+                .with_dv(dv_g.data())
+                .with_dtau(dtau_g.data())
+                .with_parameters(pt_g);
+            aba_jvp(model, ws, jvp_ws, q.data(), v.data(), tau_in.data(), aba_tg, a_g.data(),
+                da_out_g.data());
+
+            for (int j = 0; j < K; ++j) {
+                std::vector<double> tau_s(nv), dtau_s(nv), a_s(nv), da_s(nv);
+                const ParameterTangents<double> slice = pt_g.at(j, nb, nv);
+                rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), dq_g.data() + j * nv,
+                    dv_g.data() + j * nv, da_g.data() + j * nv, slice, tau_s.data(), dtau_s.data());
+                aba_jvp(model, ws, jvp_ws, q.data(), v.data(), tau_in.data(), dq_g.data() + j * nv,
+                    dv_g.data() + j * nv, dtau_g.data() + j * nv, slice, a_s.data(), da_s.data());
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(
+                        dtau_out_g[j * nv + k], dtau_s[k], 1e-13, "rnea TangentGroup param parity");
+                    expect_near(
+                        da_out_g[j * nv + k], da_s[k], 1e-13, "aba TangentGroup param parity");
+                }
+            }
+        }
+
+        void test_nominal_zero_armature_damping_and_validation()
+        {
+            const Model<double> model = models::branching_tree<double>();
+            const int nv = model.nv();
+            const int nb = model.num_bodies();
+            std::mt19937 rng(99);
+            std::vector<double> q(model.nq()), v(nv, 0.3), a(nv, -0.5), tau(nv), dtau(nv);
+            random_configuration(model, rng, q.data());
+            std::vector<double> d_arm(nv, 0.2), d_damp(nv, 0.4), d_fric(nv, 0.1), d_mass(nb, 0.1),
+                d_pi(nb * 10, 0.1);
+            Workspace<double> ws(model);
+            JvpWorkspace<double> jvp_ws(model);
+            VjpWorkspace<double> vjp_ws(model);
+
+            // Armature and damping derivatives work even when nominal model has no joint dynamics.
+            const double* no_in = nullptr;
+            double* no_out = nullptr;
+            ParameterTangents<double> pt;
+            pt.armature = d_arm.data();
+            pt.damping = d_damp.data();
+            rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in, pt,
+                tau.data(), dtau.data());
+            for (int k = 0; k < nv; ++k) {
+                expect_near(
+                    dtau[k], d_arm[k] * a[k] + d_damp[k] * v[k], 1e-14, "nominal-zero arm/damp");
+            }
+
+            // Validation errors: mutually exclusive inertial_params + mass; friction without scale.
+            ParameterTangents<double> bad_inertia;
+            bad_inertia.mass = d_mass.data();
+            bad_inertia.inertial_params = d_pi.data();
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in,
+                        bad_inertia, tau.data(), dtau.data());
+                },
+                "mutually exclusive inertia tangents");
+
+            ParameterTangents<double> bad_fric;
+            bad_fric.friction = d_fric.data();
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    rnea_jvp(model, ws, jvp_ws, q.data(), v.data(), a.data(), no_in, no_in, no_in,
+                        bad_fric, tau.data(), dtau.data());
+                },
+                "friction tangent without friction_velocity");
+
+            std::vector<double> fric_bar(nv);
+            ParameterCotangents<double> bad_fric_bar;
+            bad_fric_bar.friction = fric_bar.data();
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    rnea_vjp(model, ws, vjp_ws, q.data(), v.data(), a.data(), a.data(), tau.data(),
+                        no_out, no_out, no_out, bad_fric_bar);
+                },
+                "friction cotangent without friction_velocity");
+        }
+
+    } // namespace
+
+    TestCases cases()
+    {
+        return {
+            { "local_helpers", [] { test_local_helpers(); } },
+            { "rnea_aba_branching_tree",
+                [] { test_rnea_and_aba_parameters(models::branching_tree<double>(), false); } },
+            { "rnea_aba_floating_chain_contacts",
+                [] {
+                    test_rnea_and_aba_parameters(
+                        models::hinge_ball_free_chain_with_frames<double>(), true);
+                } },
+            { "rnea_aba_mimic_fixed",
+                [] {
+                    test_rnea_and_aba_parameters(make_mimic_floating_model<double>(false), true);
+                } },
+            { "rnea_aba_mimic_floating",
+                [] {
+                    test_rnea_and_aba_parameters(make_mimic_floating_model<double>(true), true);
+                } },
+            { "nominal_zero_and_validation",
+                [] { test_nominal_zero_armature_damping_and_validation(); } },
+        };
+    }
+
+} // namespace articulus_test::parameter_derivatives

@@ -28,7 +28,7 @@ namespace articulus::detail::algorithm_core
                 const auto& X = context.xup(body);
                 context.contact_wrench(parent) += X.apply_force_to_parent(F);
                 context.contact_tangent(parent) += X.apply_force_to_parent(
-                    dF + cross_force(context.joint_motion_tangent(body), F));
+                    dF + cross_force(transport_motion_tangent(context, body), F));
             }
         }
     }
@@ -62,7 +62,7 @@ namespace articulus::detail::algorithm_core
             if (parent >= 0) {
                 const auto& X = context.xup(body);
                 context.contact_tangent(parent) += X.apply_force_to_parent(
-                    dF + cross_force(context.joint_motion_tangent(body), F));
+                    dF + cross_force(transport_motion_tangent(context, body), F));
             }
         }
     }

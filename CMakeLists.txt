@@ -879,6 +879,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/mimic_tests.cpp
             tests/core/allocation_tests.cpp
             tests/core/error_tests.cpp
+            tests/core/parameter_derivatives_tests.cpp
         LINK_LIBRARIES articulus
         LABELS "cpu")
 

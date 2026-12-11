@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/contacts_jvp.hpp>
 #include <articulus/algorithm/detail/core/joint_dynamics.hpp>
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -59,7 +60,7 @@ namespace articulus::detail::algorithm_core
         const auto parent_tangent_velocity = parent >= 0
             ? context.tangent_velocity(parent)
             : SpatialMotion<typename Context::value_type> { };
-        const auto generator = context.joint_motion_tangent(body);
+        const auto generator = transport_motion_tangent(context, body);
         const auto base = context.velocity(body) - context.joint_velocity(body);
         context.tangent_velocity(body) = context.xup(body).apply_motion(parent_tangent_velocity)
             - cross_motion(generator, base) + context.joint_velocity_tangent(body);
@@ -77,10 +78,9 @@ namespace articulus::detail::algorithm_core
         Context& context, int body)
     {
         const int parent = context.parent(body);
-        const auto parent_tangent_acceleration = parent >= 0
-            ? context.tangent_acceleration(parent)
-            : SpatialMotion<typename Context::value_type> { };
-        const auto generator = context.joint_motion_tangent(body);
+        const auto parent_tangent_acceleration = parent >= 0 ? context.tangent_acceleration(parent)
+                                                             : root_acceleration_tangent(context);
+        const auto generator = transport_motion_tangent(context, body);
         const auto base
             = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
         const auto& joint_velocity = context.joint_velocity(body);
@@ -123,6 +123,7 @@ namespace articulus::detail::algorithm_core
     {
         contact_tangents_hook(context);
         const bool has_external_tangent = context_has_external_force_tangents(context);
+        const bool has_inertia_tangent = has_inertia_tangents_hook(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& velocity = context.velocity(body);
             const auto& dv = context.tangent_velocity(body);
@@ -131,6 +132,10 @@ namespace articulus::detail::algorithm_core
             const auto tangent_momentum = inertia.mul(dv);
             context.tangent_force(body) = inertia.mul(context.tangent_acceleration(body))
                 + cross_force(dv, momentum) + cross_force(velocity, tangent_momentum);
+
+            if (has_inertia_tangent) {
+                add_inertia_tangent_force_hook(context, body, velocity, context.acceleration(body));
+            }
 
             if (has_external_tangent) {
                 const auto external_tangent = context.external_force_tangent(body);
@@ -152,7 +157,7 @@ namespace articulus::detail::algorithm_core
 
             const int parent = context.parent(body);
             if (parent >= 0) {
-                const auto generator = context.joint_motion_tangent(body);
+                const auto generator = transport_motion_tangent(context, body);
                 context.tangent_force(parent) += context.xup(body).apply_force_to_parent(
                     context.tangent_force(body) + cross_force(generator, context.force(body)));
             }

@@ -4,16 +4,18 @@
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/algorithm/workspace.hpp>
 #include <articulus/model/contacts.hpp>
 
 #include <limits>
 #include <stdexcept>
 
-namespace articulus::detail {
+namespace articulus::detail
+{
 
-    template <class T, bool HasMimic = false>
-    struct DynamicsContext {
+    template <class T, bool HasMimic = false> struct DynamicsContext
+    {
         static constexpr bool has_mimic = HasMimic;
         static constexpr bool maps_pairs = HasMimic;
         using value_type = T;
@@ -28,46 +30,46 @@ namespace articulus::detail {
         SpatialMotion<T>* c_data;
         SpatialMotion<T>* frame_velocity_data;
         SpatialMotion<T>* frame_acceleration_data;
-        SpatialForce<T>* force_data{nullptr};
-        const SpatialForce<T>* external_forces{nullptr};
-        T* tau_output{nullptr};
-        const T* tau_input{nullptr};
-        T* acceleration_output{nullptr};
-        SpatialMatrix6<T>* articulated_inertia_data{nullptr};
-        SpatialForce<T>* articulated_U_data{nullptr};
-        SpatialForce<T>* articulated_bias_data{nullptr};
-        T* articulated_D_factor_data{nullptr};
-        T* articulated_D_inverse_scalar_data{nullptr};
-        T* articulated_u_data{nullptr};
-        SpatialForce<T>* crba_subtree_force_data{nullptr};
-        const int* crba_subtree_column_offset_data{nullptr};
-        const int* crba_subtree_columns_data{nullptr};
-        const int* crba_subtree_child_offset_data{nullptr};
-        SpatialInertia<T>* crba_composite_inertia_data{nullptr};
+        SpatialForce<T>* force_data { nullptr };
+        const SpatialForce<T>* external_forces { nullptr };
+        T* tau_output { nullptr };
+        const T* tau_input { nullptr };
+        T* acceleration_output { nullptr };
+        SpatialMatrix6<T>* articulated_inertia_data { nullptr };
+        SpatialForce<T>* articulated_U_data { nullptr };
+        SpatialForce<T>* articulated_bias_data { nullptr };
+        T* articulated_D_factor_data { nullptr };
+        T* articulated_D_inverse_scalar_data { nullptr };
+        T* articulated_u_data { nullptr };
+        SpatialForce<T>* crba_subtree_force_data { nullptr };
+        const int* crba_subtree_column_offset_data { nullptr };
+        const int* crba_subtree_columns_data { nullptr };
+        const int* crba_subtree_child_offset_data { nullptr };
+        SpatialInertia<T>* crba_composite_inertia_data { nullptr };
         // inverse_mass_matrix() pass-3 scratch: rows of nv, body `b` in row
         // inverse_mass_matrix_carry_slot_data[b] (see Workspace::inverse_mass_matrix_fcrb).
-        SpatialForce<T>* inverse_mass_matrix_fcrb_data{nullptr};
-        const int* inverse_mass_matrix_carry_slot_data{nullptr};
-        SpatialTransform<T>* minv_world_transform_data{nullptr};
-        SpatialMotion<T>* world_subspace_data{nullptr};
+        SpatialForce<T>* inverse_mass_matrix_fcrb_data { nullptr };
+        const int* inverse_mass_matrix_carry_slot_data { nullptr };
+        SpatialTransform<T>* minv_world_transform_data { nullptr };
+        SpatialMotion<T>* world_subspace_data { nullptr };
         // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
-        SpatialForce<T>* minv_world_u_data{nullptr};
-        SpatialForce<T>* minv_world_udinv_data{nullptr};
+        SpatialForce<T>* minv_world_u_data { nullptr };
+        SpatialForce<T>* minv_world_udinv_data { nullptr };
         // CRBA of a mimic model (see mimic_tree.hpp): the tree-layout pairs are
         // accumulated straight into the public matrix through this map.
-        const int* crba_map_data{nullptr};
-        const T* crba_weight_data{nullptr};
-        int crba_public_nv{0};
+        const int* crba_map_data { nullptr };
+        const T* crba_weight_data { nullptr };
+        int crba_public_nv { 0 };
         // Mimic-cluster ABA scratch (Workspace::mimic_aba); null otherwise.
-        SpatialForce<T>* mimic_ub_data{nullptr};
-        SpatialForce<T>* mimic_ustar_data{nullptr};
-        T* mimic_dacc_data{nullptr};
-        T* mimic_dstar_data{nullptr};
-        T* mimic_eacc_data{nullptr};
-        T* mimic_estar_data{nullptr};
-        T* mimic_value_data{nullptr};
-        T* mimic_tmp_data{nullptr};
-        const int* mimic_sq_offset_data{nullptr};
+        SpatialForce<T>* mimic_ub_data { nullptr };
+        SpatialForce<T>* mimic_ustar_data { nullptr };
+        T* mimic_dacc_data { nullptr };
+        T* mimic_dstar_data { nullptr };
+        T* mimic_eacc_data { nullptr };
+        T* mimic_estar_data { nullptr };
+        T* mimic_value_data { nullptr };
+        T* mimic_tmp_data { nullptr };
+        const int* mimic_sq_offset_data { nullptr };
         // Mimic clusters: the core algorithms (core/aba_mimic.hpp,
         // core/inverse_mass_matrix_mimic.hpp) reach the model's cluster tables and their
         // per-robot scratch through these accessors, which every backend provides.
@@ -97,62 +99,62 @@ namespace articulus::detail {
         ARTICULUS_HD T cluster_sqrt(T value) const { return math::sqrt(value); }
 
         // Mimic-cluster Minv scratch (Workspace::mimic_minv); null otherwise.
-        T* mimic_minv_e_data{nullptr};
-        T* mimic_minv_y_data{nullptr};
-        const int* mimic_minv_e_offset_data{nullptr};
-        const int* mimic_minv_start_data{nullptr};
+        T* mimic_minv_e_data { nullptr };
+        T* mimic_minv_y_data { nullptr };
+        const int* mimic_minv_e_offset_data { nullptr };
+        const int* mimic_minv_start_data { nullptr };
         // rnea_derivatives()'s ancestor-chain column lists (see
         // Workspace::ancestor_column_offset / ancestor_columns).
-        const int* ancestor_column_offset_data{nullptr};
-        const int* ancestor_columns_data{nullptr};
+        const int* ancestor_column_offset_data { nullptr };
+        const int* ancestor_columns_data { nullptr };
 
         // rnea_derivatives() scratch (DerivativeWorkspace). Dense njoints x nv
         // per array; see DerivativeWorkspace for why dense storage is used.
-        SpatialMotion<T>* world_v_data{nullptr};
-        SpatialMotion<T>* world_a_data{nullptr};
-        SpatialMatrix6<T>* inertia6_data{nullptr};
-        SpatialMatrix6<T>* coriolis6_data{nullptr};
-        SpatialMatrix6<T>* tangent_inertia6_data{nullptr};
-        SpatialMatrix6<T>* tangent_coriolis6_data{nullptr};
-        SpatialMotion<T>* coord_c0_data{nullptr};
-        SpatialMotion<T>* coord_dv_data{nullptr};
-        SpatialMotion<T>* coord_e_data{nullptr};
+        SpatialMotion<T>* world_v_data { nullptr };
+        SpatialMotion<T>* world_a_data { nullptr };
+        SpatialMatrix6<T>* inertia6_data { nullptr };
+        SpatialMatrix6<T>* coriolis6_data { nullptr };
+        SpatialMatrix6<T>* tangent_inertia6_data { nullptr };
+        SpatialMatrix6<T>* tangent_coriolis6_data { nullptr };
+        SpatialMotion<T>* coord_c0_data { nullptr };
+        SpatialMotion<T>* coord_dv_data { nullptr };
+        SpatialMotion<T>* coord_e_data { nullptr };
         // Row-major, model.nv columns: d(tau_row)/d(q_col or v_col), same
         // layout convention as the CRBA mass-matrix output.
-        T* dtau_dq_output{nullptr};
-        T* dtau_dv_output{nullptr};
-        T* mass_matrix_output{nullptr};
+        T* dtau_dq_output { nullptr };
+        T* dtau_dv_output { nullptr };
+        T* mass_matrix_output { nullptr };
 
         // rnea_jvp() scratch (JvpWorkspace): forward-mode (JVP) tangent inputs
         // and companions, one spatial quantity per body, set only by
         // rnea_jvp(). nv-length, same convention as v_input/a_input/tau_input.
-        const T* dq_input{nullptr};
-        const T* dv_input{nullptr};
-        const T* da_input{nullptr};
-        SpatialMotion<T>* tangent_velocity_data{nullptr};
-        SpatialMotion<T>* tangent_acceleration_data{nullptr};
-        SpatialForce<T>* tangent_force_data{nullptr};
-        const SpatialForce<T>* external_force_tangents{nullptr};
+        const T* dq_input { nullptr };
+        const T* dv_input { nullptr };
+        const T* da_input { nullptr };
+        SpatialMotion<T>* tangent_velocity_data { nullptr };
+        SpatialMotion<T>* tangent_acceleration_data { nullptr };
+        SpatialForce<T>* tangent_force_data { nullptr };
+        const SpatialForce<T>* external_force_tangents { nullptr };
         // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents, and
         // the per-body scratch. With a set, the external wrenches include its contacts'.
-        const ContactSetView<T>* contact_set{nullptr};
-        const T* contact_forces{nullptr};
-        const T* contact_force_tangents{nullptr};
-        T* contact_force_cotangents{nullptr};
-        SpatialForce<T>* contact_wrench_data{nullptr};
-        SpatialForce<T>* contact_tangent_data{nullptr};
-        SpatialMotion<T>* contact_motion_data{nullptr};
+        const ContactSetView<T>* contact_set { nullptr };
+        const T* contact_forces { nullptr };
+        const T* contact_force_tangents { nullptr };
+        T* contact_force_cotangents { nullptr };
+        SpatialForce<T>* contact_wrench_data { nullptr };
+        SpatialForce<T>* contact_tangent_data { nullptr };
+        SpatialMotion<T>* contact_motion_data { nullptr };
         // The constrained dynamics (core/constrained_aba.hpp): per contact its frame force and
         // offset, the solve's nv-length step buffer, and the contacts' reference placements.
-        SpatialForce<T>* constraint_force_data{nullptr};
-        SpatialForce<T>* constraint_base_force_data{nullptr};
-        SpatialMotion<T>* constraint_offset_data{nullptr};
+        SpatialForce<T>* constraint_force_data { nullptr };
+        SpatialForce<T>* constraint_base_force_data { nullptr };
+        SpatialMotion<T>* constraint_offset_data { nullptr };
         // The mu of the current factors.
-        T constraint_mu{};
-        T* constraint_step_data{nullptr};
-        T* constraint_base_data{nullptr};
-        const T* constraint_references{nullptr};
-        T* dtau_output{nullptr};
+        T constraint_mu { };
+        T* constraint_step_data { nullptr };
+        T* constraint_base_data { nullptr };
+        const T* constraint_references { nullptr };
+        T* dtau_output { nullptr };
 
         // rnea_vjp()/aba_vjp() scratch (VjpWorkspace): reverse-mode (VJP)
         // cotangent companions, one spatial quantity per body, set only by
@@ -163,18 +165,18 @@ namespace articulus::detail {
         // tau_bar_input is nv-length, same convention as tau_input; q_bar_
         // output/v_bar_output/a_bar_output are nv-length outputs the caller
         // must zero-initialize (every stage accumulates onto them with +=).
-        const T* tau_bar_input{nullptr};
+        const T* tau_bar_input { nullptr };
         // aba_vjp() only: the cotangent on aba()'s own output a (the
         // "a_bar" ABA takes as an argument, as opposed to q_bar_output/
         // v_bar_output/a_bar_output above, which are rnea_vjp()'s own
         // outputs reused internally by aba_vjp_reverse()).
-        const T* acceleration_bar_input{nullptr};
-        SpatialForce<T>* velocity_cotangent_data{nullptr};
-        SpatialForce<T>* acceleration_cotangent_data{nullptr};
-        SpatialMotion<T>* force_cotangent_data{nullptr};
-        T* q_bar_output{nullptr};
-        T* v_bar_output{nullptr};
-        T* a_bar_output{nullptr};
+        const T* acceleration_bar_input { nullptr };
+        SpatialForce<T>* velocity_cotangent_data { nullptr };
+        SpatialForce<T>* acceleration_cotangent_data { nullptr };
+        SpatialMotion<T>* force_cotangent_data { nullptr };
+        T* q_bar_output { nullptr };
+        T* v_bar_output { nullptr };
+        T* a_bar_output { nullptr };
 
         // aba_jvp() scratch: the matrix-free M(q)^{-1} r solve's own output
         // (the final JVP ddq), set only by aba_jvp(). Its inputs reuse other
@@ -185,9 +187,9 @@ namespace articulus::detail {
         // and the solve's own p_i / delta-a^sp reuse tangent_force /
         // tangent_acceleration (rnea_jvp's backward/forward passes are done
         // with them by then too). See detail/core/aba_jvp.hpp.
-        T* ddq_output{nullptr};
+        T* ddq_output { nullptr };
         // The batched backends' robot-major marker for frame arrays; never set here.
-        int frame_blocks{0};
+        int frame_blocks { 0 };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -298,7 +300,7 @@ namespace articulus::detail {
                 const int begin = crba_subtree_column_offset_data[body];
                 const int end = crba_subtree_column_offset_data[body + 1];
                 for (int column = begin; column < end; ++column) {
-                    crba_subtree_force_data[column] = SpatialForce<T>{};
+                    crba_subtree_force_data[column] = SpatialForce<T> { };
                 }
             }
         }
@@ -389,7 +391,7 @@ namespace articulus::detail {
             return Minv[row * model.nv + column];
         }
 
-        ARTICULUS_HD void minv_finish(T*) const {}
+        ARTICULUS_HD void minv_finish(T*) const { }
 
         // rnea_derivatives() scratch accessors. `k` is a global velocity
         // coordinate index (0..nv-1), independent of `body`'s own dimension.
@@ -454,8 +456,7 @@ namespace articulus::detail {
         {
             if constexpr (HasMimic) {
                 add_mapped(dtau_dq_output, row, k, value);
-            }
-            else {
+            } else {
                 dtau_dq_output[row * model.nv + k] = value;
             }
         }
@@ -464,8 +465,7 @@ namespace articulus::detail {
         {
             if constexpr (HasMimic) {
                 store_mass_matrix_pair(mass_matrix_output, row, k, value);
-            }
-            else {
+            } else {
                 mass_matrix_output[row * model.nv + k] = value;
                 if (k != row) {
                     mass_matrix_output[k * model.nv + row] = value;
@@ -482,8 +482,7 @@ namespace articulus::detail {
         {
             if constexpr (HasMimic) {
                 add_mapped(dtau_dq_output, row, k, value);
-            }
-            else {
+            } else {
                 dtau_dq_output[row * model.nv + k] += value;
             }
         }
@@ -492,8 +491,7 @@ namespace articulus::detail {
         {
             if constexpr (HasMimic) {
                 add_mapped(dtau_dv_output, row, k, value);
-            }
-            else {
+            } else {
                 dtau_dv_output[row * model.nv + k] = value;
             }
         }
@@ -551,7 +549,7 @@ namespace articulus::detail {
                 for (int column = 0; column < dimension; ++column) {
                     articulated_D_factor_data[body * 36 + row * 6 + column] = T(0);
                 }
-                articulated_U_data[body * 6 + row] = SpatialForce<T>{};
+                articulated_U_data[body * 6 + row] = SpatialForce<T> { };
                 articulated_u_data[body * 6 + row] = T(0);
             }
             articulated_D_inverse_scalar_data[body] = T(0);
@@ -624,7 +622,7 @@ namespace articulus::detail {
         }
 
         // Nothing to finish: this context stops at the first bad joint.
-        ARTICULUS_HD void finish_aba() const {}
+        ARTICULUS_HD void finish_aba() const { }
 
         ARTICULUS_HD SpatialMotion<T> joint_subspace(int body, int column) const
         {
@@ -655,7 +653,7 @@ namespace articulus::detail {
         ARTICULUS_HD SpatialForce<T> external_force(int body) const
         {
             SpatialForce<T> result
-                = external_forces != nullptr ? external_forces[body] : SpatialForce<T>{};
+                = external_forces != nullptr ? external_forces[body] : SpatialForce<T> { };
             if (contact_set != nullptr) {
                 result += contact_wrench_data[body];
             }
@@ -853,12 +851,12 @@ namespace articulus::detail {
         // source coordinate's own tangent input, exactly like the primal.
         ARTICULUS_HD SpatialMotion<T> joint_motion_tangent(int body) const
         {
-            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T>{};
+            return dq_input != nullptr ? joint_motion(body, dq_input) : SpatialMotion<T> { };
         }
 
         ARTICULUS_HD SpatialMotion<T> joint_velocity_tangent(int body) const
         {
-            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T>{};
+            return dv_input != nullptr ? joint_motion(body, dv_input) : SpatialMotion<T> { };
         }
 
         // nullptr reads as a zero tangent (aba_jvp() uses this: da = 0 there
@@ -866,14 +864,14 @@ namespace articulus::detail {
         // just to say so).
         ARTICULUS_HD SpatialMotion<T> joint_acceleration_tangent(int body) const
         {
-            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T>{};
+            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T> { };
         }
 
         ARTICULUS_HD SpatialForce<T> external_force_tangent(int body) const
         {
             SpatialForce<T> result = external_force_tangents != nullptr
                 ? external_force_tangents[body]
-                : SpatialForce<T>{};
+                : SpatialForce<T> { };
             if (contact_set != nullptr) {
                 result += contact_tangent_data[body];
             }
@@ -954,6 +952,9 @@ namespace articulus::detail {
         ARTICULUS_HD void accumulate_coordinate_cotangent(
             T* output, int body, int column, T value) const
         {
+            if (output == nullptr) {
+                return;
+            }
             if constexpr (HasMimic) {
                 if (is_mimic(model, body)) {
                     output[model.v_index[model.mimic_source[body]]]
@@ -984,20 +985,26 @@ namespace articulus::detail {
         // ordinary (non-mimic) body/column, so a direct index is safe here.
         ARTICULUS_HD void negate_q_bar(int body, int column)
         {
-            const int vi = model.v_index[body] + column;
-            q_bar_output[vi] = -q_bar_output[vi];
+            if (q_bar_output != nullptr) {
+                const int vi = model.v_index[body] + column;
+                q_bar_output[vi] = -q_bar_output[vi];
+            }
         }
 
         ARTICULUS_HD void negate_v_bar(int body, int column)
         {
-            const int vi = model.v_index[body] + column;
-            v_bar_output[vi] = -v_bar_output[vi];
+            if (v_bar_output != nullptr) {
+                const int vi = model.v_index[body] + column;
+                v_bar_output[vi] = -v_bar_output[vi];
+            }
         }
 
         ARTICULUS_HD void negate_a_bar(int body, int column)
         {
-            const int vi = model.v_index[body] + column;
-            a_bar_output[vi] = -a_bar_output[vi];
+            if (a_bar_output != nullptr) {
+                const int vi = model.v_index[body] + column;
+                a_bar_output[vi] = -a_bar_output[vi];
+            }
         }
 
         // Seeds a mimic body's own force_cotangent from its source's tau_bar
@@ -1073,7 +1080,7 @@ namespace articulus::detail {
         ARTICULUS_HD Vec3<T> load_frame_vector(const T* array, int index) const
         {
             const T* values = array + index * 3;
-            return {values[0], values[1], values[2]};
+            return { values[0], values[1], values[2] };
         }
 
         ARTICULUS_HD void store_vector(T* array, const Vec3<T>& value) const
@@ -1086,7 +1093,7 @@ namespace articulus::detail {
         ARTICULUS_HD SpatialForce<T> load_frame_force(const T* array, int index) const
         {
             const T* values = array + index * 6;
-            return {{values[0], values[1], values[2]}, {values[3], values[4], values[5]}};
+            return { { values[0], values[1], values[2] }, { values[3], values[4], values[5] } };
         }
 
         ARTICULUS_HD void store_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
@@ -1125,6 +1132,257 @@ namespace articulus::detail {
         ARTICULUS_HD SpatialMotion<T>& frame_acceleration(int frame)
         {
             return frame_acceleration_data[frame];
+        }
+
+        // Optional parameter differentiation bundles (null when unused -> zero overhead).
+        const ParameterTangents<T>* param_tangents { nullptr };
+        ParameterCotangents<T>* param_cotangents { nullptr };
+        bool parameter_gravity_active { true };
+        bool parameter_passive_active { true };
+
+        ARTICULUS_HD void set_parameter_gravity_and_passive(
+            bool gravity_active, bool passive_active)
+        {
+            parameter_gravity_active = gravity_active;
+            parameter_passive_active = passive_active;
+        }
+
+        ARTICULUS_HD bool has_parameter_tangents() const { return param_tangents != nullptr; }
+        ARTICULUS_HD bool has_parameter_cotangents() const { return param_cotangents != nullptr; }
+
+        ARTICULUS_HD bool has_inertia_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_inertia();
+        }
+
+        ARTICULUS_HD bool has_placement_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_placement();
+        }
+
+        ARTICULUS_HD bool has_gravity_tangent() const
+        {
+            return parameter_gravity_active && param_tangents != nullptr
+                && param_tangents->gravity != nullptr;
+        }
+
+        ARTICULUS_HD bool has_parameter_joint_dynamics_tangents() const
+        {
+            return param_tangents != nullptr && param_tangents->has_joint_dynamics();
+        }
+
+        ARTICULUS_HD SpatialMotion<T> root_acceleration_tangent_value() const
+        {
+            const T* dg = param_tangents->gravity;
+            return { Vec3<T> { }, Vec3<T> { -dg[0], -dg[1], -dg[2] } };
+        }
+
+        ARTICULUS_HD SpatialMotion<T> placement_motion_tangent(int body) const
+        {
+            const bool has_eta = param_tangents->placements != nullptr;
+            const bool has_p0 = param_tangents->translations != nullptr;
+            SpatialMotion<T> delta_eta { };
+            if (has_eta) {
+                const T* e = param_tangents->placements + static_cast<std::size_t>(body) * 6;
+                delta_eta = { { e[0], e[1], e[2] }, { e[3], e[4], e[5] } };
+            }
+            Vec3<T> delta_p0 { };
+            if (has_p0) {
+                const T* p = param_tangents->translations + static_cast<std::size_t>(body) * 3;
+                delta_p0 = { p[0], p[1], p[2] };
+            }
+            return placement_twist_to_body(
+                xup_data[body], model.Xtree[body], delta_eta, delta_p0, has_eta, has_p0);
+        }
+
+        ARTICULUS_HD SpatialForce<T> inertia_tangent_force(
+            int body, const SpatialMotion<T>& velocity, const SpatialMotion<T>& acceleration) const
+        {
+            T d_pi[10] { };
+            if (param_tangents->inertial_params != nullptr) {
+                const T* src
+                    = param_tangents->inertial_params + static_cast<std::size_t>(body) * 10;
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[k] = src[k];
+                }
+            } else {
+                const SpatialInertia<T>& I = model.inertia[body];
+                const T dm = param_tangents->mass != nullptr ? param_tangents->mass[body] : T(0);
+                Vec3<T> dc { };
+                if (param_tangents->com != nullptr) {
+                    const T* c = param_tangents->com + static_cast<std::size_t>(body) * 3;
+                    dc = { c[0], c[1], c[2] };
+                }
+                T dI[6] { };
+                if (param_tangents->inertia_com != nullptr) {
+                    const T* ic = param_tangents->inertia_com + static_cast<std::size_t>(body) * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dI[k] = ic[k];
+                    }
+                }
+                physical_to_standard_tangent(I.mass, I.center, dm, dc, dI, d_pi);
+            }
+            return body_regressor_mul(velocity, acceleration, d_pi);
+        }
+
+        ARTICULUS_HD void add_parameter_joint_dynamics_tangents()
+        {
+            const bool do_armature = param_tangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_tangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active && param_tangents->friction != nullptr
+                && v_input != nullptr && model.friction_velocity != nullptr;
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            for (int body = 0; body < model.njoints; ++body) {
+                const int dim = model.joint_nv[body];
+                const int vi = model.v_index[body];
+                for (int col = 0; col < dim; ++col) {
+                    const int k = vi + col;
+                    T delta = T(0);
+                    if (do_armature) {
+                        delta += param_tangents->armature[k] * a_input[k];
+                    }
+                    if (do_damping) {
+                        delta += param_tangents->damping[k] * v_input[k];
+                    }
+                    if (do_friction) {
+                        const T vel = v_input[k];
+                        const T scale = model.friction_velocity[k];
+                        delta += param_tangents->friction[k] * vel
+                            / math::sqrt(vel * vel + scale * scale);
+                    }
+                    dtau_output[k] += delta;
+                }
+            }
+        }
+
+        ARTICULUS_HD bool has_inertia_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_inertia();
+        }
+
+        ARTICULUS_HD bool has_placement_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_placement();
+        }
+
+        ARTICULUS_HD bool has_gravity_cotangent() const
+        {
+            return parameter_gravity_active && param_cotangents != nullptr
+                && param_cotangents->gravity != nullptr;
+        }
+
+        ARTICULUS_HD bool has_parameter_joint_dynamics_cotangents() const
+        {
+            return param_cotangents != nullptr && param_cotangents->has_joint_dynamics();
+        }
+
+        ARTICULUS_HD void accumulate_inertia_cotangent(int body, const SpatialMotion<T>& velocity,
+            const SpatialMotion<T>& acceleration, const SpatialMotion<T>& force_bar)
+        {
+            T pi_bar[10];
+            body_regressor_transpose_mul(velocity, acceleration, force_bar, pi_bar);
+            if (param_cotangents->inertial_params != nullptr) {
+                T* dst = param_cotangents->inertial_params + static_cast<std::size_t>(body) * 10;
+                for (int k = 0; k < 10; ++k) {
+                    dst[k] += pi_bar[k];
+                }
+            }
+            if (param_cotangents->has_physical_inertia()) {
+                const SpatialInertia<T>& I = model.inertia[body];
+                T m_bar { };
+                Vec3<T> c_bar { };
+                T ic_bar[6] { };
+                standard_to_physical_cotangent(I.mass, I.center, pi_bar, m_bar, c_bar, ic_bar);
+                if (param_cotangents->mass != nullptr) {
+                    param_cotangents->mass[body] += m_bar;
+                }
+                if (param_cotangents->com != nullptr) {
+                    T* dst = param_cotangents->com + static_cast<std::size_t>(body) * 3;
+                    dst[0] += c_bar.x;
+                    dst[1] += c_bar.y;
+                    dst[2] += c_bar.z;
+                }
+                if (param_cotangents->inertia_com != nullptr) {
+                    T* dst = param_cotangents->inertia_com + static_cast<std::size_t>(body) * 6;
+                    for (int k = 0; k < 6; ++k) {
+                        dst[k] += ic_bar[k];
+                    }
+                }
+            }
+        }
+
+        ARTICULUS_HD void accumulate_placement_cotangent(int body, const SpatialForce<T>& xi_bar)
+        {
+            SpatialForce<T> eta_bar { };
+            Vec3<T> p0_bar { };
+            body_wrench_to_placement_cotangent(xup_data[body], model.Xtree[body], xi_bar,
+                param_cotangents->placements != nullptr ? &eta_bar : nullptr,
+                param_cotangents->translations != nullptr ? &p0_bar : nullptr);
+            if (param_cotangents->placements != nullptr) {
+                T* dst = param_cotangents->placements + static_cast<std::size_t>(body) * 6;
+                dst[0] += eta_bar.torque.x;
+                dst[1] += eta_bar.torque.y;
+                dst[2] += eta_bar.torque.z;
+                dst[3] += eta_bar.force.x;
+                dst[4] += eta_bar.force.y;
+                dst[5] += eta_bar.force.z;
+            }
+            if (param_cotangents->translations != nullptr) {
+                T* dst = param_cotangents->translations + static_cast<std::size_t>(body) * 3;
+                dst[0] += p0_bar.x;
+                dst[1] += p0_bar.y;
+                dst[2] += p0_bar.z;
+            }
+        }
+
+        ARTICULUS_HD void accumulate_gravity_cotangent(
+            int body, const SpatialForce<T>& acceleration_bar)
+        {
+            const SpatialForce<T> root_bar = xup_data[body].apply_force_to_parent(acceleration_bar);
+            param_cotangents->gravity[0] -= root_bar.force.x;
+            param_cotangents->gravity[1] -= root_bar.force.y;
+            param_cotangents->gravity[2] -= root_bar.force.z;
+        }
+
+        ARTICULUS_HD void accumulate_parameter_joint_dynamics_cotangents()
+        {
+            const bool do_armature = param_cotangents->armature != nullptr && a_input != nullptr;
+            const bool do_damping = parameter_passive_active && param_cotangents->damping != nullptr
+                && v_input != nullptr;
+            const bool do_friction = parameter_passive_active
+                && param_cotangents->friction != nullptr && v_input != nullptr
+                && model.friction_velocity != nullptr;
+            if (!do_armature && !do_damping && !do_friction) {
+                return;
+            }
+            for (int body = 0; body < model.njoints; ++body) {
+                const int dim = model.joint_nv[body];
+                const int vi = model.v_index[body];
+                for (int col = 0; col < dim; ++col) {
+                    const int k = vi + col;
+                    const T tb = tau_bar_input[k];
+                    if (do_armature) {
+                        param_cotangents->armature[k] += a_input[k] * tb;
+                    }
+                    if (do_damping) {
+                        param_cotangents->damping[k] += v_input[k] * tb;
+                    }
+                    if (do_friction) {
+                        const T vel = v_input[k];
+                        const T scale = model.friction_velocity[k];
+                        param_cotangents->friction[k]
+                            += (vel / math::sqrt(vel * vel + scale * scale)) * tb;
+                    }
+                }
+            }
+        }
+
+        ARTICULUS_HD void negate_all_parameter_cotangents()
+        {
+            negate_parameter_cotangents(*param_cotangents, model.njoints, model.nv);
         }
     };
 

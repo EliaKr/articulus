@@ -39,16 +39,27 @@ namespace articulus
         void rnea_vjp_impl(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
             const T* v, const T* a, const T* tau_bar, const SpatialForce<T>* external_forces,
             T* tau, T* q_bar, T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr,
-            bool with_gravity = true)
+            bool with_gravity = true, ParameterCotangents<T>* param_cotangents = nullptr)
         {
             DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
                 external_forces, tau };
             vjp.zero();
-            std::fill(q_bar, q_bar + model.nv, T(0));
-            std::fill(v_bar, v_bar + model.nv, T(0));
-            std::fill(a_bar, a_bar + model.nv, T(0));
+            if (q_bar != nullptr) {
+                std::fill(q_bar, q_bar + model.nv, T(0));
+            }
+            if (v_bar != nullptr) {
+                std::fill(v_bar, v_bar + model.nv, T(0));
+            }
+            if (a_bar != nullptr) {
+                std::fill(a_bar, a_bar + model.nv, T(0));
+            }
+            if (param_cotangents != nullptr && !param_cotangents->empty()) {
+                zero_parameter_cotangents(*param_cotangents, model.njoints, model.nv);
+                context.param_cotangents = param_cotangents;
+                context.parameter_gravity_active = with_gravity;
+            }
             context.tau_bar_input = tau_bar;
             context.velocity_cotangent_data = vjp.velocity_cotangent_data();
             context.acceleration_cotangent_data = vjp.acceleration_cotangent_data();
@@ -67,16 +78,17 @@ namespace articulus
         void rnea_vjp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const T* tau_bar,
             const SpatialForce<T>* external_forces, T* tau, T* q_bar, T* v_bar, T* a_bar,
-            const ContactForces<T>* contacts = nullptr, bool with_gravity = true)
+            const ContactForces<T>* contacts = nullptr, bool with_gravity = true,
+            ParameterCotangents<T>* param_cotangents = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             if (model.nmimic > 0) {
                 rnea_vjp_impl<true>(model, workspace, vjp, v, a, tau_bar, external_forces, tau,
-                    q_bar, v_bar, a_bar, contacts, with_gravity);
+                    q_bar, v_bar, a_bar, contacts, with_gravity, param_cotangents);
             } else {
                 rnea_vjp_impl<false>(model, workspace, vjp, v, a, tau_bar, external_forces, tau,
-                    q_bar, v_bar, a_bar, contacts, with_gravity);
+                    q_bar, v_bar, a_bar, contacts, with_gravity, param_cotangents);
             }
         }
 
@@ -227,6 +239,50 @@ namespace articulus
 #endif
         rnea_vjp(model.view(), workspace, vjp, q, v, a, tau_bar, external_forces, contacts, tau,
             q_bar, v_bar, a_bar);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief RNEA VJP with model parameter cotangents (`q_bar`, `v_bar`, `a_bar` may be null).
+     */
+    // clang-format on
+    template <class T>
+    void rnea_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
+        const T* q, const T* v, const T* a, const T* tau_bar, T* tau, T* q_bar, T* v_bar, T* a_bar,
+        ParameterCotangents<T>& param_cotangents, const SpatialForce<T>* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+        detail::validate_parameter_cotangents(model, param_cotangents);
+#endif
+        detail::rnea_vjp_unchecked(model, workspace, vjp, q, v, a, tau_bar, external_forces, tau,
+            q_bar, v_bar, a_bar, contacts, true, &param_cotangents);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp, const T* q,
+        const T* v, const T* a, const T* tau_bar, T* tau, T* q_bar, T* v_bar, T* a_bar,
+        ParameterCotangents<T>& param_cotangents, const SpatialForce<T>* external_forces = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+#endif
+        rnea_vjp(model.view(), workspace, vjp, q, v, a, tau_bar, tau, q_bar, v_bar, a_bar,
+            param_cotangents, external_forces, contacts);
     }
 
 } // namespace articulus

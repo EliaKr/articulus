@@ -35,7 +35,8 @@ namespace articulus
         void rnea_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
             const T* v, const T* a, const T* dq, const T* dv, const T* da,
             const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
-            T* tau, T* dtau, const ContactForces<T>* contacts = nullptr)
+            T* tau, T* dtau, const ContactForces<T>* contacts = nullptr,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -49,6 +50,9 @@ namespace articulus
             context.tangent_force_data = jvp.tangent_force_data();
             context.external_force_tangents = external_force_tangents;
             context.dtau_output = dtau;
+            context.param_tangents = (param_tangents != nullptr && !param_tangents->empty())
+                ? param_tangents
+                : nullptr;
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
             algorithm_core::rnea_jvp(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
@@ -59,16 +63,17 @@ namespace articulus
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const T* dq, const T* dv,
             const T* da, const SpatialForce<T>* external_forces,
             const SpatialForce<T>* external_force_tangents, T* tau, T* dtau,
-            const ContactForces<T>* contacts = nullptr)
+            const ContactForces<T>* contacts = nullptr,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             if (model.nmimic > 0) {
                 rnea_jvp_impl<true>(model, workspace, jvp, v, a, dq, dv, da, external_forces,
-                    external_force_tangents, tau, dtau, contacts);
+                    external_force_tangents, tau, dtau, contacts, param_tangents);
             } else {
                 rnea_jvp_impl<false>(model, workspace, jvp, v, a, dq, dv, da, external_forces,
-                    external_force_tangents, tau, dtau, contacts);
+                    external_force_tangents, tau, dtau, contacts, param_tangents);
             }
         }
 
@@ -100,6 +105,7 @@ namespace articulus
             const T* contact_tangents = tangents.d_contact_forces != nullptr
                 ? tangents.d_contact_forces
                 : (contacts != nullptr ? contacts->tangents : nullptr);
+            const bool has_params = !tangents.parameters.empty();
             for (int j = 0; j < tangents.count; ++j) {
                 const std::size_t offset = static_cast<std::size_t>(j) * nv;
                 context.dq_input = tangents.dq != nullptr ? tangents.dq + offset : nullptr;
@@ -111,6 +117,13 @@ namespace articulus
                 context.contact_force_tangents = contact_tangents != nullptr
                     ? contact_tangents + static_cast<std::size_t>(j) * fm
                     : nullptr;
+                ParameterTangents<T> param_slice;
+                if (has_params) {
+                    param_slice = tangents.parameters_at(j, model.njoints, model.nv);
+                    context.param_tangents = &param_slice;
+                } else {
+                    context.param_tangents = nullptr;
+                }
                 context.dtau_output = dtau + offset;
                 algorithm_core::rnea_jvp_tangent(context);
             }
@@ -329,9 +342,58 @@ namespace articulus
         if (contacts != nullptr) {
             detail::validate_contacts(model, *contacts);
         }
+        detail::validate_parameter_tangents(model, tangents.parameters);
 #endif
         detail::rnea_jvp_group_unchecked(
             model, workspace, jvp, q, v, a, tangents, external_forces, tau, dtau, contacts);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Single-tangent RNEA JVP with model parameter tangents (`dq`, `dv`, `da` may be null).
+     */
+    // clang-format on
+    template <class T>
+    void rnea_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
+        const ParameterTangents<T>& param_tangents, T* tau, T* dtau,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
+        detail::require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau output");
+        if (contacts != nullptr) {
+            detail::validate_contacts(model, *contacts);
+        }
+        detail::validate_parameter_tangents(model, param_tangents);
+#endif
+        detail::rnea_jvp_unchecked(model, workspace, jvp, q, v, a, dq, dv, da, external_forces,
+            external_force_tangents, tau, dtau, contacts, &param_tangents);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* a, const T* dq, const T* dv, const T* da,
+        const ParameterTangents<T>& param_tangents, T* tau, T* dtau,
+        const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
+        rnea_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, param_tangents, tau, dtau,
+            external_forces, external_force_tangents, contacts);
     }
 
     /** @overload */

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/contacts.hpp>
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 
 // The cotangents of the contact forces (core/contacts.hpp). lambda_bar comes from the cotangent of
 // the body wrench, m_b = -force_cotangent(b) (f_i = ... - f_ext), through lambda_bar_f = X_f m_b
@@ -15,7 +16,10 @@ namespace articulus::detail::algorithm_core
     {
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const auto& w = context.contact_tangent(body);
-            add_column_products(context, body, w, context.q_bar_output);
+            if (context.q_bar_output != nullptr) {
+                add_column_products(context, body, w, context.q_bar_output);
+            }
+            accumulate_placement_cotangent_hook(context, body, w);
             const int parent = context.parent(body);
             if (parent >= 0) {
                 context.contact_tangent(parent) += context.xup(body).apply_force_to_parent(w);
@@ -30,7 +34,7 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         const auto& set = *context.contact_set;
         const bool turning = context.contact_forces != nullptr && set.has_world_coordinates()
-            && context.q_bar_output != nullptr;
+            && (context.q_bar_output != nullptr || wants_placement_cotangents_hook(context));
         if (set.has_world_coordinates()) {
             contact_world_transforms(context);
         }

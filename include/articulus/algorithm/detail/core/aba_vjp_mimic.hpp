@@ -52,6 +52,7 @@ namespace articulus::detail::algorithm_core
             }
         }
         negate_contact_cotangents(context);
+        negate_parameter_cotangents_hook(context);
     }
 
 } // namespace articulus::detail::algorithm_core

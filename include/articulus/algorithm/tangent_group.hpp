@@ -15,6 +15,8 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/parameter_derivatives.hpp>
+
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -36,6 +38,7 @@ namespace articulus
         T dalpha { T(0) };
         const T* d_external_forces { nullptr };
         const T* d_contact_forces { nullptr };
+        ParameterTangents<T> parameters { };
 
         TangentGroup() = default;
         explicit TangentGroup(int count_) : count(count_) { }
@@ -107,6 +110,17 @@ namespace articulus
         {
             d_contact_forces = value;
             return *this;
+        }
+
+        TangentGroup& with_parameters(const ParameterTangents<T>& value)
+        {
+            parameters = value;
+            return *this;
+        }
+
+        ParameterTangents<T> parameters_at(int tangent, int bodies, int nv) const
+        {
+            return parameters.at(tangent, bodies, nv);
         }
 
         const T* dq_at(int tangent, int stride) const

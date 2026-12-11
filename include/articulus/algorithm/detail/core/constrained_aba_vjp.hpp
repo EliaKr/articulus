@@ -138,8 +138,11 @@ namespace articulus::detail::algorithm_core
         context.contact_forces = nullptr;
 
         zero_vjp_arrays(context);
+        set_parameter_gravity_and_passive_hook(context, false, false);
         constraint_residual_vjp(context, settings, w2, r);
+        set_parameter_gravity_and_passive_hook(context, true, true);
         negate_coordinate_cotangents(context);
+        negate_parameter_cotangents_hook(context);
     }
 
     // The impulses' q_bar into q_bar_output (zero) and -J_c^T w2 into a_bar_output (zero), for w1
@@ -160,6 +163,7 @@ namespace articulus::detail::algorithm_core
         context.tau_bar_input = w1;
         auto* const a_bar = context.a_bar_output;
         context.a_bar_output = a_bar_scratch;
+        set_parameter_gravity_and_passive_hook(context, false, false);
         rnea(context, SpatialMotion<value_type> { });
         rnea_vjp_reverse(context);
         context.contact_forces = nullptr;
@@ -168,7 +172,9 @@ namespace articulus::detail::algorithm_core
         zero_vjp_arrays(context);
         context.a_input = w;
         contact_acceleration_vjp(context, w2, r);
+        set_parameter_gravity_and_passive_hook(context, true, true);
         negate_coordinate_cotangents(context);
+        negate_parameter_cotangents_hook(context);
         for (int body = 0; body < context.body_count(); ++body) {
             for (int column = 0; column < context.joint_dimension(body); ++column) {
                 context.negate_a_bar(body, column);
@@ -277,7 +283,7 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         using motion = SpatialMotion<value_type>;
         using force = SpatialForce<value_type>;
-        if (context.q_bar_output == nullptr) {
+        if (context.q_bar_output == nullptr && !wants_placement_cotangents_hook(context)) {
             return;
         }
         const auto& set = *context.contact_set;

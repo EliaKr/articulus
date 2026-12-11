@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/parameter_hooks.hpp>
 #include <articulus/config.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -31,6 +32,7 @@ namespace articulus::detail::algorithm_core
     // Also serves the mass-matrix product, where da is the direction and dv is absent.
     template <class Context> ARTICULUS_HD void add_joint_dynamics_torque_tangent(Context& context)
     {
+        add_parameter_joint_dynamics_tangent_hook(context);
         if (!context.has_joint_dynamics()) {
             return;
         }
@@ -46,6 +48,7 @@ namespace articulus::detail::algorithm_core
     // The adjoint of add_joint_dynamics_torque_tangent.
     template <class Context> ARTICULUS_HD void add_joint_dynamics_cotangents(Context& context)
     {
+        accumulate_parameter_joint_dynamics_cotangents_hook(context);
         if (!context.has_joint_dynamics()) {
             return;
         }
