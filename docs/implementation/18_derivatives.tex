@@ -212,22 +212,22 @@ overloads on CUDA) allocate lazily on first upload, recompute per-robot ABA pivo
 keep \code{parameter\_override\_bytes() == 0} when unused.
 
 \paragraph{Nullable pointer bundles and SFINAE zero-overhead hooks.}
-\code{include/articulus/algorithm/parameter\_derivatives.hpp} defines lightweight nullable-pointer bundles
+The header \code{algorithm/\allowbreak parameter\_derivatives.hpp} defines lightweight nullable-pointer bundles
 \code{ParameterTangents<T>} and \code{ParameterCotangents<T>} (physical \code{mass}, \code{com},
 \code{inertia\_com}; standard barycentric \code{inertial\_params}; 6D \code{placements} and 3D
 \code{translations}; \code{gravity}, \code{armature}, \code{damping}, \code{friction}), plus
 register-level physical$\leftrightarrow$barycentric conversion helpers and the $6\times 10$ body
-regressor. \code{include/articulus/algorithm/detail/core/parameter\_hooks.hpp} wraps every parameter
+regressor. \code{core/\allowbreak parameter\_hooks.hpp} wraps every parameter
 read/write in compile-time SFINAE guards so non-parameter contexts compile away every parameter branch
 completely. On CUDA, kernels are dispatched between a parameter-free instantiation and a
 parameter-enabled instantiation only when at least one parameter pointer is non-null, leaving
 state-only kernel register pressure unchanged.
 
 \paragraph{Dense RNEA regressors and bindings.}
-\code{include/articulus/algorithm/detail/core/parameter\_regressor.hpp} implements the shared
+The shared core \code{core/\allowbreak parameter\_regressor.hpp} implements the
 $O(N_b\bar{d})$ \code{joint\_torque\_regressor\_core} and $O(N_b)$ \code{rnea\_gravity\_jacobian\_pass},
-instantiated across scalar (\code{parameter\_regressor.hpp}), SIMD
-(\code{simd/parameter\_regressor.hpp}), and CUDA (\code{src/cuda/parameter\_regressor.cu}), with
+instantiated across scalar (\code{algorithm/\allowbreak parameter\_regressor.hpp}), SIMD
+(\code{simd/\allowbreak parameter\_regressor.hpp}), and CUDA (\code{src/\allowbreak cuda/\allowbreak parameter\_regressor.cu}), with
 mimic-row folding and dirty-buffer zeroing. Missing \code{friction\_velocity} when requesting the
 friction diagonal is rejected unconditionally across all three backends (including Release builds).
 In Python, \code{nanobind} exposes \code{param\_tangents=} and \code{param\_grads=} kwargs on all six
