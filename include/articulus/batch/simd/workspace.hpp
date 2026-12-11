@@ -8,7 +8,10 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/subtree_columns.hpp>
+#include <articulus/batch/simd/detail/aligned_allocator.hpp>
 #include <articulus/batch/simd/detail/cpu_topology.hpp>
+#include <articulus/batch/simd/detail/thread_pool.hpp>
+#include <articulus/batch/simd/detail/workspace_scratch.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -41,509 +44,7 @@
 #include <pthread.h>
 #endif
 
-namespace articulus::simd
-{
-
-    // clang-format off
-    /**
-     * @brief A team of threads owned by someone else, for a workspace to run its jobs on instead of
-     * starting its own, for example the OpenMP threads of a framework in the same process.
-     *
-     * `parallel` has the signature of OpenMP's `GOMP_parallel`: it runs `job(data)` once on each
-     * of up to `threads` threads, including the calling one, and returns when all have finished.
-     * It is always called with `flags == 0`.
-     */
-    // clang-format on
-    struct ExternalThreadTeam
-    {
-        using Parallel = void (*)(void (*job)(void*), void* data, unsigned threads, unsigned flags);
-
-        Parallel parallel { nullptr };
-        int threads { 0 };
-    };
-
-} // namespace articulus::simd
-
-namespace articulus::simd::detail
-{
-
-    template <class T, std::size_t Alignment> struct AlignedAllocator
-    {
-        using value_type = T;
-
-        template <class U> struct rebind
-        {
-            using other = AlignedAllocator<U, Alignment>;
-        };
-
-        AlignedAllocator() noexcept = default;
-
-        template <class U> AlignedAllocator(const AlignedAllocator<U, Alignment>&) noexcept { }
-
-        T* allocate(std::size_t count)
-        {
-            if (count > std::size_t(-1) / sizeof(T)) {
-                throw std::bad_alloc();
-            }
-            return static_cast<T*>(::operator new(count * sizeof(T), std::align_val_t(Alignment)));
-        }
-
-        void deallocate(T* pointer, std::size_t) noexcept
-        {
-            ::operator delete(pointer, std::align_val_t(Alignment));
-        }
-
-        template <class U> bool operator==(const AlignedAllocator<U, Alignment>&) const noexcept
-        {
-            return true;
-        }
-
-        template <class U> bool operator!=(const AlignedAllocator<U, Alignment>&) const noexcept
-        {
-            return false;
-        }
-    };
-
-    // Waits on a busy loop, at least one cycle and as cheaply for the sibling hyperthread as the
-    // CPU allows.
-    inline void spin_pause()
-    {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-        _mm_pause();
-#elif defined(__aarch64__) || defined(__arm__)
-        __asm__ __volatile__("yield");
-#endif
-    }
-
-    // Spins on `ready` for at most `spin_time`, then returns whether it became true.
-    template <class Ready> bool spin_until(Ready&& ready, std::chrono::nanoseconds spin_time)
-    {
-        if (spin_time <= std::chrono::nanoseconds::zero()) {
-            return ready();
-        }
-        const auto deadline = std::chrono::steady_clock::now() + spin_time;
-        for (;;) {
-            for (int i = 0; i < 64; ++i) {
-                if (ready()) {
-                    return true;
-                }
-                spin_pause();
-            }
-            if (std::chrono::steady_clock::now() >= deadline) {
-                return ready();
-            }
-        }
-    }
-
-    // How many times this process was forked, counted in the child: workers started under another
-    // count belong to a parent process, and their threads do not exist in this one.
-    inline std::atomic<unsigned>& fork_count_storage()
-    {
-        static std::atomic<unsigned> count { 0 };
-        return count;
-    }
-
-    inline unsigned fork_count()
-    {
-#if defined(__unix__) || defined(__APPLE__)
-        static const bool registered = [] {
-            return ::pthread_atfork(nullptr, nullptr, [] {
-                fork_count_storage().fetch_add(1, std::memory_order_relaxed);
-            }) == 0;
-        }();
-        static_cast<void>(registered);
-#endif
-        return fork_count_storage().load(std::memory_order_relaxed);
-    }
-
-    // A workspace owns one executor because all SIMD algorithms already share
-    // the same batch-shaped scratch storage. Jobs are independent packed robot
-    // groups; the body recursion remains inside one job.
-    //
-    // A call is a few microseconds of work at small batches and a Python loop calls one after
-    // another, so going through the kernel to start and finish each one would cost as much as
-    // the work. After a call the workers spin on the generation counter for `spin_time`, and the
-    // caller spins on the remaining-worker count for as long, before either sleeps on its
-    // condition variable; the mutex and the notifications are only taken when someone sleeps.
-    //
-    // fork() copies the pool but not its workers, and a lock a worker held stays held in the
-    // child. A pool used in a forked child (multiprocessing, a DataLoader's workers) starts workers
-    // of its own at its first parallel call, over fresh synchronization objects.
-    class ThreadPool
-    {
-    public:
-        // ARTICULUS_SPIN_US overrides the default, read once per process (0 never spins).
-        static std::chrono::nanoseconds spin_time()
-        {
-            static const std::chrono::nanoseconds time = [] {
-                const char* text = std::getenv("ARTICULUS_SPIN_US");
-                const long microseconds = text != nullptr ? std::strtol(text, nullptr, 10) : 20;
-                return std::chrono::microseconds(microseconds > 0 ? microseconds : 0);
-            }();
-            return time;
-        }
-
-        explicit ThreadPool(int thread_count, ExternalThreadTeam team = { }) :
-            thread_count_(thread_count), team_(team)
-        {
-            if (thread_count_ < 1) {
-                throw std::invalid_argument("SIMD thread pool needs at least one thread");
-            }
-            if (team_.parallel != nullptr) {
-                return;
-            }
-            start_workers();
-        }
-
-        ~ThreadPool()
-        {
-            if (fork_count_ == fork_count()) {
-                shutdown();
-            } else {
-                forget_parent_workers();
-            }
-        }
-
-        ThreadPool(const ThreadPool&) = delete;
-        ThreadPool& operator=(const ThreadPool&) = delete;
-
-        int thread_count() const { return thread_count_; }
-
-        // The job is referenced, not copied: parallel_for blocks until every
-        // worker has finished, so `function` outlives all calls through it and
-        // dispatching a job never allocates.
-        // `function` is called as function(job) or function(job, worker),
-        // where worker in [0, thread_count()) identifies the executing thread
-        // (no two concurrent jobs share a worker), so per-thread scratch can
-        // be indexed by it.
-        template <class Function> void parallel_for(int count, Function&& function)
-        {
-            parallel_for_impl<false>(count, std::forward<Function>(function));
-        }
-
-        // Dynamic 1-job work stealing for uneven per-job work (such as iterative constraint
-        // solves).
-        template <class Function> void parallel_for_dynamic(int count, Function&& function)
-        {
-            parallel_for_impl<true>(count, std::forward<Function>(function));
-        }
-
-        bool uses_external_team() const { return team_.parallel != nullptr; }
-
-    private:
-        template <bool Dynamic, class Function>
-        void parallel_for_impl(int count, Function&& function)
-        {
-            using Callable = std::remove_reference_t<Function>;
-            if (count <= 1 || thread_count_ <= 1) {
-                for (int job = 0; job < count; ++job) {
-                    call(function, job, 0);
-                }
-                return;
-            }
-            if (team_.parallel != nullptr) {
-                run_on_team(count, function);
-                return;
-            }
-            if (fork_count_ != fork_count()) {
-                restart_after_fork();
-            }
-
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (running_.exchange(true, std::memory_order_relaxed)) {
-                throw std::logic_error("SIMD workspace execution is already in progress");
-            }
-#endif
-            // Every worker joins every call (one with no job left returns at once), so a call
-            // starts only once all have left the previous one.
-            task_object_ = const_cast<void*>(static_cast<const void*>(std::addressof(function)));
-            task_call_ = [](void* object, int job, int worker) {
-                call(*static_cast<Callable*>(object), job, worker);
-            };
-            job_count_ = count;
-            if constexpr (Dynamic) {
-                static_per_worker_ = 0;
-                next_job_.store(0, std::memory_order_relaxed);
-            } else if (count <= 2 * thread_count_) {
-                static_per_worker_ = -1;
-            } else {
-                static_per_worker_ = (count * 3) / (4 * thread_count_);
-                next_job_.store(static_per_worker_ * thread_count_, std::memory_order_relaxed);
-            }
-            cancelled_.store(false, std::memory_order_relaxed);
-            failure_ = nullptr;
-            remaining_workers_.store(thread_count_ - 1, std::memory_order_relaxed);
-            generation_.fetch_add(1, std::memory_order_seq_cst);
-            if (sleeping_workers_.load(std::memory_order_seq_cst) > 0) {
-                // A sleeper saw the old generation under the mutex: taking it here means it is
-                // now waiting, so the notification reaches it.
-                {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                }
-                start_condition_.notify_all();
-            }
-
-            run_jobs(0);
-
-            if (!spin_until(
-                    [this] { return remaining_workers_.load(std::memory_order_acquire) == 0; },
-                    spin_time())) {
-                std::unique_lock<std::mutex> lock(mutex_);
-                caller_sleeping_.store(true, std::memory_order_seq_cst);
-                done_condition_.wait(lock,
-                    [this] { return remaining_workers_.load(std::memory_order_seq_cst) == 0; });
-                caller_sleeping_.store(false, std::memory_order_relaxed);
-            }
-            std::exception_ptr failure = failure_;
-            task_object_ = nullptr;
-            task_call_ = nullptr;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            running_.store(false, std::memory_order_relaxed);
-#endif
-            if (failure) {
-                std::rethrow_exception(failure);
-            }
-        }
-
-        void start_workers()
-        {
-            fork_count_ = fork_count();
-            try {
-                workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
-                for (int worker = 1; worker < thread_count_; ++worker) {
-                    workers_.emplace_back([this, worker] { worker_loop(worker); });
-                }
-            } catch (...) {
-                shutdown();
-                throw;
-            }
-        }
-
-        void restart_after_fork()
-        {
-            forget_parent_workers();
-            start_workers();
-        }
-
-        // In a forked child the parent's workers do not exist: their threads cannot be joined or
-        // destroyed (they are joinable), and the mutex or a condition variable may be held. The
-        // storage is reused without running those destructors, which nothing depends on.
-        void forget_parent_workers()
-        {
-            new (&workers_) std::vector<std::thread>();
-            new (&mutex_) std::mutex();
-            new (&start_condition_) std::condition_variable();
-            new (&done_condition_) std::condition_variable();
-            task_object_ = nullptr;
-            task_call_ = nullptr;
-            job_count_ = 0;
-            static_per_worker_ = 0;
-            failure_ = nullptr;
-            generation_.store(0, std::memory_order_relaxed);
-            next_job_.store(0, std::memory_order_relaxed);
-            cancelled_.store(false, std::memory_order_relaxed);
-            remaining_workers_.store(0, std::memory_order_relaxed);
-            sleeping_workers_.store(0, std::memory_order_relaxed);
-            caller_sleeping_.store(false, std::memory_order_relaxed);
-            stopping_.store(false, std::memory_order_relaxed);
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            running_.store(false, std::memory_order_relaxed);
-#endif
-        }
-
-        // The whole team is asked for even when fewer threads have work: OpenMP destroys the
-        // threads of a team that shrinks, and the framework's next parallel region would have to
-        // start them again. Threads beyond thread_count_ have no scratch, so they return at once.
-        template <class Callable> void run_on_team(int count, Callable& function)
-        {
-            struct Shared
-            {
-                Callable* function;
-                int job_count;
-                int worker_limit;
-                alignas(64) std::atomic<int> next_job { 0 };
-                alignas(64) std::atomic<int> next_worker { 0 };
-                alignas(64) std::atomic<bool> cancelled { false };
-                alignas(64) std::mutex mutex { };
-                std::exception_ptr failure { };
-            } shared { std::addressof(function), count, thread_count_ };
-
-            team_.parallel(
-                [](void* data) {
-                    Shared& state = *static_cast<Shared*>(data);
-                    const int worker = state.next_worker.fetch_add(1, std::memory_order_relaxed);
-                    if (worker >= state.worker_limit) {
-                        return;
-                    }
-                    // An exception must not leave the team's thread.
-                    while (!state.cancelled.load(std::memory_order_relaxed)) {
-                        const int job = state.next_job.fetch_add(1, std::memory_order_relaxed);
-                        if (job >= state.job_count) {
-                            return;
-                        }
-                        try {
-                            call(*state.function, job, worker);
-                        } catch (...) {
-                            std::lock_guard<std::mutex> lock(state.mutex);
-                            if (!state.failure) {
-                                state.failure = std::current_exception();
-                            }
-                            state.cancelled.store(true, std::memory_order_relaxed);
-                        }
-                    }
-                },
-                &shared, static_cast<unsigned>(team_.threads), 0);
-            if (shared.failure) {
-                std::rethrow_exception(shared.failure);
-            }
-        }
-
-        template <class Callable> static void call(Callable& function, int job, int worker)
-        {
-            if constexpr (std::is_invocable_v<Callable&, int, int>) {
-                function(job, worker);
-            } else {
-                (void)worker;
-                function(job);
-            }
-        }
-
-        void worker_loop(int worker)
-        {
-            std::uint64_t observed_generation = 0;
-            const auto started = [this, &observed_generation] {
-                return stopping_.load(std::memory_order_acquire)
-                    || generation_.load(std::memory_order_acquire) != observed_generation;
-            };
-            for (;;) {
-                if (!spin_until(started, spin_time())) {
-                    std::unique_lock<std::mutex> lock(mutex_);
-                    sleeping_workers_.fetch_add(1, std::memory_order_seq_cst);
-                    start_condition_.wait(lock, [this, &observed_generation] {
-                        return stopping_.load(std::memory_order_seq_cst)
-                            || generation_.load(std::memory_order_seq_cst) != observed_generation;
-                    });
-                    sleeping_workers_.fetch_sub(1, std::memory_order_relaxed);
-                }
-                if (stopping_.load(std::memory_order_acquire)) {
-                    return;
-                }
-                observed_generation = generation_.load(std::memory_order_acquire);
-
-                run_jobs(worker);
-                if (remaining_workers_.fetch_sub(1, std::memory_order_seq_cst) == 1
-                    && caller_sleeping_.load(std::memory_order_seq_cst)) {
-                    {
-                        std::lock_guard<std::mutex> lock(mutex_);
-                    }
-                    done_condition_.notify_one();
-                }
-            }
-        }
-
-        void run_jobs(int worker)
-        {
-            const auto run_one = [&](int job) {
-                try {
-                    task_call_(task_object_, job, worker);
-                    return true;
-                } catch (...) {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    if (!failure_) {
-                        failure_ = std::current_exception();
-                    }
-                    cancelled_.store(true, std::memory_order_relaxed);
-                    return false;
-                }
-            };
-
-            if (static_per_worker_ < 0) {
-                const int threads = thread_count_;
-                const int base = job_count_ / threads;
-                const int remainder = job_count_ % threads;
-                const int begin = worker * base + (worker < remainder ? worker : remainder);
-                const int end = begin + base + (worker < remainder ? 1 : 0);
-                for (int job = begin; job < end; ++job) {
-                    if (cancelled_.load(std::memory_order_relaxed) || !run_one(job)) {
-                        return;
-                    }
-                }
-                return;
-            }
-
-            if (static_per_worker_ > 0) {
-                const int begin = worker * static_per_worker_;
-                const int end = begin + static_per_worker_;
-                for (int job = begin; job < end; ++job) {
-                    if (cancelled_.load(std::memory_order_relaxed) || !run_one(job)) {
-                        return;
-                    }
-                }
-            }
-
-            for (;;) {
-                if (cancelled_.load(std::memory_order_relaxed)) {
-                    break;
-                }
-                const int job = next_job_.fetch_add(1, std::memory_order_relaxed);
-                if (job >= job_count_) {
-                    break;
-                }
-                if (!run_one(job)) {
-                    break;
-                }
-            }
-        }
-
-        void shutdown()
-        {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                stopping_.store(true, std::memory_order_seq_cst);
-            }
-            start_condition_.notify_all();
-            for (std::thread& worker : workers_) {
-                if (worker.joinable()) {
-                    worker.join();
-                }
-            }
-        }
-
-        int thread_count_ { 1 };
-        ExternalThreadTeam team_;
-        std::vector<std::thread> workers_;
-        // fork_count() when the workers started.
-        unsigned fork_count_ { 0 };
-        std::mutex mutex_;
-        std::condition_variable start_condition_;
-        std::condition_variable done_condition_;
-        std::exception_ptr failure_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        std::atomic<bool> running_ { false };
-#endif
-        // Read-mostly dispatch line: written by the caller before generation_ moves and read by
-        // every worker after it sees generation_ move, kept off the contended atomic lines below.
-        alignas(64) std::atomic<std::uint64_t> generation_ { 0 };
-        std::atomic<bool> stopping_ { false };
-        std::atomic<bool> cancelled_ { false };
-        // < 0: pure static partition; 0: pure dynamic stealing; > 0: static prefix + dynamic tail.
-        int static_per_worker_ { 0 };
-        int job_count_ { };
-        void* task_object_ { nullptr };
-        void (*task_call_)(void*, int, int) { nullptr };
-        // Contended dynamic-stealing counter, on its own cache line.
-        alignas(64) std::atomic<int> next_job_ { 0 };
-        // Completion counter spun on by the caller and decremented by each worker as it finishes.
-        alignas(64) std::atomic<int> remaining_workers_ { 0 };
-        // Sleep indicators, written only on the slow sleep/wake path.
-        alignas(64) std::atomic<int> sleeping_workers_ { 0 };
-        std::atomic<bool> caller_sleeping_ { false };
-    };
-
-} // namespace articulus::simd::detail
-
-namespace articulus::simd
-{
+namespace articulus::simd {
 
     // clang-format off
     /**
@@ -558,8 +59,8 @@ namespace articulus::simd
      * @tparam Width Number of lanes in one packed group.
      */
     // clang-format on
-    template <class T, int Width = native_width_v<T>> class Workspace
-    {
+    template <class T, int Width = native_width_v<T>>
+    class Workspace {
     public:
         static_assert(Width > 0, "SIMD workspace width must be positive");
 
@@ -567,57 +68,10 @@ namespace articulus::simd
         using packed_pose_type = SE3<pack_type>;
         using packed_transform_type = SpatialTransform<pack_type>;
 
-        // Scratch for Minv and the analytical derivatives, allocated on the
-        // first call that needs it (plain rnea/aba/crba never pay for it).
-        // Everything is indexed per worker thread (one slot each): jobs run
-        // one at a time per thread and always write scratch before reading it.
-        struct DerivativeStorage
-        {
-            // Subtree column lists (see articulus::detail::SubtreeColumns).
-            articulus::detail::SubtreeColumns subtree;
-            // sum over bodies of subtree column counts (one packed block each).
-            int subtree_total { };
-            std::vector<SpatialForce<pack_type>> subtree_force;
-            // Minv pass 3: subtree.carry_slots rows of nv per worker (a row per body that is
-            // live at once, see articulus::detail::SubtreeColumns::carry_slot).
-            std::vector<SpatialForce<pack_type>> minv_fcrb;
-            std::vector<SpatialForce<pack_type>> minv_u;
-            std::vector<SpatialForce<pack_type>> minv_udinv;
-            // Minv working matrix, nv x nv per packed robot (row-major).
-            std::vector<pack_type> minv;
-
-            // Derivative-only scratch (allocated by ensure_derivatives()).
-            std::vector<SpatialMotion<pack_type>> world_v;
-            std::vector<SpatialMotion<pack_type>> world_a;
-            std::vector<SpatialMatrix6<pack_type>> inertia6;
-            std::vector<SpatialMatrix6<pack_type>> coriolis6;
-            // The dense JVPs: the tangents of inertia6 and coriolis6.
-            std::vector<SpatialMatrix6<pack_type>> tangent_inertia6;
-            std::vector<SpatialMatrix6<pack_type>> tangent_coriolis6;
-            std::vector<SpatialMotion<pack_type>> coord_c0;
-            std::vector<SpatialMotion<pack_type>> coord_dv;
-            std::vector<SpatialMotion<pack_type>> coord_e;
-            // dtau/dq and dtau/dv, nv x nv per packed robot (row-major).
-            std::vector<pack_type> dtau_dq;
-            std::vector<pack_type> dtau_dv;
-            // Used when a caller does not want the primal acceleration.
-            std::vector<T> acceleration;
-            bool derivatives_ready { false };
-        };
-
-        // Scratch for the forward-mode (JVP) algorithms (rnea_jvp, mass_matvec, aba_jvp,
-        // inverse_mass_matvec), allocated on the first call that needs it (plain
-        // rnea/aba/crba/Minv never pay for it). One tangent companion per body, indexed
-        // per worker thread exactly like DerivativeStorage/MimicStorage above.
-        struct JvpStorage
-        {
-            std::vector<SpatialMotion<pack_type>> tangent_velocity;
-            std::vector<SpatialMotion<pack_type>> tangent_acceleration;
-            std::vector<SpatialForce<pack_type>> tangent_force;
-            std::vector<pack_type> tangent_u;
-            int workers { 0 };
-            bool ready { false };
-        };
+        using DerivativeStorage = detail::DerivativeStorage<T, Width>;
+        using JvpStorage = detail::JvpStorage<T, Width>;
+        using VjpStorage = detail::VjpStorage<T, Width>;
+        using StepStorage = detail::StepStorage<T>;
 
         // Not thread-safe: call before parallel_for.
         JvpStorage& jvp_storage(int min_workers = 0)
@@ -638,26 +92,6 @@ namespace articulus::simd
             return jvp_storage_;
         }
 
-        // Scratch for the reverse-mode (VJP) algorithms (rnea_vjp, aba_vjp), allocated
-        // on the first call that needs it. velocity_cotangent/acceleration_cotangent
-        // are force-typed (cotangents of SpatialMotion primal quantities);
-        // force_cotangent is motion-typed (cotangent of a SpatialForce primal
-        // quantity) -- see detail/core/rnea_vjp.hpp. aba_vjp()'s matrix-free mass
-        // solve reuses JvpStorage::tangent_force/tangent_acceleration (the same
-        // scratch role aba_jvp()'s identical solve already plays them), not a
-        // separate buffer here.
-        struct VjpStorage
-        {
-            std::vector<SpatialForce<pack_type>> velocity_cotangent;
-            std::vector<SpatialForce<pack_type>> acceleration_cotangent;
-            std::vector<SpatialMotion<pack_type>> force_cotangent;
-            // inverse_mass_matvec_vjp only, flat over the batch: the outputs of the nested
-            // mass_matvec_vjp that it does not return.
-            std::vector<T> mass_y;
-            std::vector<T> mass_x_bar;
-            bool ready { false };
-        };
-
         // Not thread-safe: call before parallel_for.
         VjpStorage& vjp_storage()
         {
@@ -676,21 +110,6 @@ namespace articulus::simd
             return vjp_storage_;
         }
 
-        // Scratch for the steps (simd::step, simd::constrained_step and their JVPs and VJPs),
-        // flat over the batch: the arrays passed between the algorithms a step composes.
-        // Allocated on the first step call; nothing is allocated after it.
-        struct StepStorage
-        {
-            std::vector<T> tau;
-            std::vector<T> dtau;
-            std::vector<T> a;
-            std::vector<T> da;
-            std::vector<T> a_bar;
-            std::vector<T> q_bar;
-            std::vector<T> v_bar;
-            bool ready { false };
-        };
-
         // Not thread-safe: call before parallel_for.
         StepStorage& step_storage()
         {
@@ -698,8 +117,8 @@ namespace articulus::simd
                 const std::size_t flat = static_cast<std::size_t>(model_->nv())
                     * static_cast<std::size_t>(batch_size());
                 for (auto* array :
-                    { &step_storage_.tau, &step_storage_.dtau, &step_storage_.a, &step_storage_.da,
-                        &step_storage_.a_bar, &step_storage_.q_bar, &step_storage_.v_bar }) {
+                    {&step_storage_.tau, &step_storage_.dtau, &step_storage_.a, &step_storage_.da,
+                        &step_storage_.a_bar, &step_storage_.q_bar, &step_storage_.v_bar}) {
                     array->resize(flat);
                 }
                 step_storage_.ready = true;
@@ -754,9 +173,9 @@ namespace articulus::simd
         // `threads == 1` keeps execution serial. `threads == 0` selects one
         // thread per physical core, capped by the number of packed robot groups
         // in this workspace.
-        Workspace(const Model<T>& model, int batch_size, int threads = 1) :
-            Workspace(model, batch_size, threads, ExternalThreadTeam { })
-        { }
+        Workspace(const Model<T>& model, int batch_size, int threads = 1) : Workspace(model, batch_size, threads, ExternalThreadTeam{})
+        {
+        }
 
         // clang-format off
         /**
@@ -764,72 +183,71 @@ namespace articulus::simd
          * @throws std::invalid_argument When `team` has no `parallel` or no threads.
          */
         // clang-format on
-        Workspace(const Model<T>& model, int batch_size, ExternalThreadTeam team) :
-            Workspace(model, batch_size, checked_team(team).threads, team)
-        { }
+        Workspace(const Model<T>& model, int batch_size, ExternalThreadTeam team) : Workspace(model, batch_size, checked_team(team).threads, team)
+        {
+        }
 
     private:
         // `shared_pool`: run on that pool (the mimic tree workspace on its parent's, which never
         // runs at the same time) instead of starting one.
         Workspace(const Model<T>& model, int batch_size, int threads, ExternalThreadTeam team,
-            detail::ThreadPool* shared_pool = nullptr) :
-            model_(&model),
-            batch_size_(batch_size),
-            packed_batch_size_(checked_packed_batch_size(batch_size)),
-            joint_dof_offset_(joint_offsets(model, 1)),
-            joint_matrix_offset_(joint_offsets(model, 2)),
-            scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
-            pack_block_stride_(pack_block_stride(model)),
-            pack_blocks_(pack_block_stride_ * scratch_slots_),
-            output_tiles_(output_tile_capacity(packed_batch_size_, scratch_slots_)),
-            Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-            Xtree_(static_cast<std::size_t>(model.num_bodies())),
-            Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
-            frame_transform_(static_cast<std::size_t>(model.num_frames())),
-            compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
-            joint_inertia_tolerance_(static_cast<std::size_t>(model.num_bodies())),
-            gravity_ { pack_type(model.gravity().x), pack_type(model.gravity().y),
+            detail::ThreadPool* shared_pool = nullptr) : model_(&model),
+                                                         batch_size_(batch_size),
+                                                         packed_batch_size_(checked_packed_batch_size(batch_size)),
+                                                         joint_dof_offset_(joint_offsets(model, 1)),
+                                                         joint_matrix_offset_(joint_offsets(model, 2)),
+                                                         scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
+                                                         pack_block_stride_(pack_block_stride(model)),
+                                                         pack_blocks_(pack_block_stride_ * scratch_slots_),
+                                                         output_tiles_(output_tile_capacity(packed_batch_size_, scratch_slots_)),
+                                                         Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+                                                         Xtree_(static_cast<std::size_t>(model.num_bodies())),
+                                                         Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
+                                                         frame_transform_(static_cast<std::size_t>(model.num_frames())),
+                                                         compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
+                                                         joint_inertia_tolerance_(static_cast<std::size_t>(model.num_bodies())),
+                                                         gravity_{pack_type(model.gravity().x), pack_type(model.gravity().y),
 
-                pack_type(model.gravity().z) },
+                                                             pack_type(model.gravity().z)},
 
-            joint_nv_(static_cast<std::size_t>(model.num_bodies())),
-            joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
-            v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-            frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-            joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
-            joint_jacobian_rate_(
-                static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
-            com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            com_subtree_moment_rate_(
-                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            f_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            contact_wrench_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            contact_tangent_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            contact_motion_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
-            articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-            articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            articulated_D_factor_(
-                static_cast<std::size_t>(joint_matrix_offset_.back()) * scratch_slots_),
-            articulated_D_inverse_scalar_(
-                static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-            articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-            own_thread_pool_(shared_pool != nullptr
-                    ? nullptr
-                    : std::make_unique<detail::ThreadPool>(
-                          checked_thread_count(threads, packed_batch_size_), team)),
-            thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get()),
-            requested_threads_(threads),
-            external_team_(team)
+                                                         joint_nv_(static_cast<std::size_t>(model.num_bodies())),
+                                                         joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
+                                                         v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+                                                         frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+                                                         joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+                                                         joint_jacobian_rate_(
+                                                             static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+                                                         com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         com_subtree_moment_rate_(
+                                                             static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+                                                         f_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         contact_wrench_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         contact_tangent_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         contact_motion_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
+                                                         articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
+                                                         articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         articulated_D_factor_(
+                                                             static_cast<std::size_t>(joint_matrix_offset_.back()) * scratch_slots_),
+                                                         articulated_D_inverse_scalar_(
+                                                             static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+                                                         articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
+                                                         own_thread_pool_(shared_pool != nullptr
+                                                                 ? nullptr
+                                                                 : std::make_unique<detail::ThreadPool>(
+                                                                       checked_thread_count(threads, packed_batch_size_), team)),
+                                                         thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get()),
+                                                         requested_threads_(threads),
+                                                         external_team_(team)
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
@@ -915,7 +333,8 @@ namespace articulus::simd
             }
         }
 
-        template <class Fn> void parallel_for_tangent_group(int tasks, Fn&& fn)
+        template <class Fn>
+        void parallel_for_tangent_group(int tasks, Fn&& fn)
         {
             const int workers = tangent_group_thread_count(tasks);
             if (workers <= thread_pool_->thread_count()) {
@@ -1031,7 +450,8 @@ namespace articulus::simd
             return output_tiles_.data();
         }
 
-        template <class Function> void parallel_for(int count, Function&& function) const
+        template <class Function>
+        void parallel_for(int count, Function&& function) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count < 0) {
@@ -1041,7 +461,8 @@ namespace articulus::simd
             thread_pool_->parallel_for(count, std::forward<Function>(function));
         }
 
-        template <class Function> void parallel_for_dynamic(int count, Function&& function) const
+        template <class Function>
+        void parallel_for_dynamic(int count, Function&& function) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count < 0) {
@@ -1139,7 +560,7 @@ namespace articulus::simd
         {
             const Vec3<pack_type>& gravity
                 = gravity_view_[static_cast<std::size_t>(packed_robot) * gravity_stride_];
-            return { { }, { -gravity.x, -gravity.y, -gravity.z } };
+            return {{}, {-gravity.x, -gravity.y, -gravity.z}};
         }
 
         // clang-format off
@@ -1626,9 +1047,9 @@ namespace articulus::simd
             if (count > constraint_stride_) {
                 constraint_stride_ = count;
                 const std::size_t size = static_cast<std::size_t>(count) * scratch_slots_;
-                constraint_force_.assign(size, SpatialForce<pack_type> { });
-                constraint_base_force_.assign(size, SpatialForce<pack_type> { });
-                constraint_offset_.assign(size, SpatialMotion<pack_type> { });
+                constraint_force_.assign(size, SpatialForce<pack_type>{});
+                constraint_base_force_.assign(size, SpatialForce<pack_type>{});
+                constraint_offset_.assign(size, SpatialMotion<pack_type>{});
             }
             const std::size_t values
                 = static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch_size_) * 3;
@@ -1748,8 +1169,8 @@ namespace articulus::simd
             packed.linear.z.store(vz);
             for (int lane = 0; lane < lanes; ++lane) {
                 store(lane,
-                    SpatialMotion<T> {
-                        { wx[lane], wy[lane], wz[lane] }, { vx[lane], vy[lane], vz[lane] } });
+                    SpatialMotion<T>{
+                        {wx[lane], wy[lane], wz[lane]}, {vx[lane], vy[lane], vz[lane]}});
             }
         }
 
@@ -1770,7 +1191,7 @@ namespace articulus::simd
                 for (int entry = 0; entry < 9; ++entry) {
                     m.v[entry] = r[entry][lane];
                 }
-                store(lane, SE3<T> { SO3<T>(m), { tx[lane], ty[lane], tz[lane] } });
+                store(lane, SE3<T>{SO3<T>(m), {tx[lane], ty[lane], tz[lane]}});
             }
         }
 
@@ -1780,33 +1201,8 @@ namespace articulus::simd
         // an internal workspace for the model's tree layout (every mimic joint an ordinary
         // coordinate) whose result is projected onto the independent coordinates.
 
-        // Scratch of the cluster ABA / Minv, one slot per worker thread.
-        struct MimicStorage
-        {
-            std::size_t K { }; // open-variable slots
-            std::size_t K2 { }; // their squares
-            std::size_t C { }; // clusters
-            std::size_t TMP { };
-            std::size_t E { }; // Minv right-hand sides
-            std::size_t Y { }; // clusters x nv
-            std::vector<SpatialForce<pack_type>> ub;
-            std::vector<SpatialForce<pack_type>> ustar;
-            std::vector<pack_type> dacc, dstar, eacc, estar, value, tmp, minv_e, minv_y;
-            std::vector<int> sq_offset, e_offset, start;
-            bool ready { false };
-        };
-
-        // Tree-layout state of a mimic model (batch layout, like q / v / a).
-        struct TreeState
-        {
-            std::vector<T> q, v, a, dense_a, dense_b, dense_c, reduced_a, reduced_b;
-            // The dense derivatives: three nt vectors and two 6 x nt arrays per robot.
-            std::vector<T> dense_vectors, dense_frames;
-            std::vector<std::int32_t> map;
-            std::vector<T> weight;
-            int nt { };
-            int ntq { };
-        };
+        using MimicStorage = detail::MimicStorage<T, Width>;
+        using TreeState = detail::TreeState<T>;
 
         bool has_mimic() const { return mimic_view_.nmimic > 0; }
         const ModelView<T>& mimic_view() const { return mimic_view_; }
@@ -1938,17 +1334,17 @@ namespace articulus::simd
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = pack_type(scalar_rotation.v[entry]);
             }
-            return { SO3<pack_type>(rotation),
-                { pack_type(pose.translation.x), pack_type(pose.translation.y),
-                    pack_type(pose.translation.z) } };
+            return {SO3<pack_type>(rotation),
+                {pack_type(pose.translation.x), pack_type(pose.translation.y),
+                    pack_type(pose.translation.z)}};
         }
 
         static SpatialMotion<pack_type> pack_motion(const SpatialMotion<T>& motion)
         {
-            return { { pack_type(motion.angular.x), pack_type(motion.angular.y),
-                         pack_type(motion.angular.z) },
-                { pack_type(motion.linear.x), pack_type(motion.linear.y),
-                    pack_type(motion.linear.z) } };
+            return {{pack_type(motion.angular.x), pack_type(motion.angular.y),
+                        pack_type(motion.angular.z)},
+                {pack_type(motion.linear.x), pack_type(motion.linear.y),
+                    pack_type(motion.linear.z)}};
         }
 
         static packed_transform_type pack_transform(const SpatialTransform<T>& transform)
@@ -1957,16 +1353,16 @@ namespace articulus::simd
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = pack_type(transform.E.v[entry]);
             }
-            return { rotation,
-                { pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z) } };
+            return {rotation,
+                {pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z)}};
         }
 
         static SpatialMotion<T> unpack_motion_impl(const SpatialMotion<pack_type>& packed, int lane)
         {
-            return { { packed.angular.x.lane(lane), packed.angular.y.lane(lane),
-                         packed.angular.z.lane(lane) },
-                { packed.linear.x.lane(lane), packed.linear.y.lane(lane),
-                    packed.linear.z.lane(lane) } };
+            return {{packed.angular.x.lane(lane), packed.angular.y.lane(lane),
+                        packed.angular.z.lane(lane)},
+                {packed.linear.x.lane(lane), packed.linear.y.lane(lane),
+                    packed.linear.z.lane(lane)}};
         }
 
         SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
@@ -2035,9 +1431,9 @@ namespace articulus::simd
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = packed_rotation.v[entry].lane(lane);
             }
-            return { SO3<T>(rotation),
-                { packed.translation.x.lane(lane), packed.translation.y.lane(lane),
-                    packed.translation.z.lane(lane) } };
+            return {SO3<T>(rotation),
+                {packed.translation.x.lane(lane), packed.translation.y.lane(lane),
+                    packed.translation.z.lane(lane)}};
         }
 
         void use_shared_parameters()
@@ -2266,24 +1662,24 @@ namespace articulus::simd
 
         static CompactInertia<pack_type> pack_compact_inertia(const CompactInertia<T>& inertia)
         {
-            return { pack_type(inertia.mass),
-                { pack_type(inertia.center.x), pack_type(inertia.center.y),
-                    pack_type(inertia.center.z) },
+            return {pack_type(inertia.mass),
+                {pack_type(inertia.center.x), pack_type(inertia.center.y),
+                    pack_type(inertia.center.z)},
                 pack_type(inertia.xx), pack_type(inertia.xy), pack_type(inertia.xz),
-                pack_type(inertia.yy), pack_type(inertia.yz), pack_type(inertia.zz) };
+                pack_type(inertia.yy), pack_type(inertia.yz), pack_type(inertia.zz)};
         }
 
-        const Model<T>* model_ { };
-        int batch_size_ { };
-        int packed_batch_size_ { };
+        const Model<T>* model_{};
+        int batch_size_{};
+        int packed_batch_size_{};
         // Prefix sums over bodies of nv and nv^2, with the total in the last
         // entry. ABA joint scratch is sized by these instead of the worst case
         // of six degrees of freedom per body.
         std::vector<int> joint_dof_offset_;
         std::vector<int> joint_matrix_offset_;
         // Worker threads, and so blocks of per-worker scratch. Declared before that scratch.
-        int scratch_slots_ { };
-        std::size_t pack_block_stride_ { };
+        int scratch_slots_{};
+        std::size_t pack_block_stride_{};
         std::vector<T, detail::AlignedAllocator<T, 64>> pack_blocks_;
         std::vector<T, detail::AlignedAllocator<T, 64>> output_tiles_;
         std::vector<packed_transform_type> Xup_;
@@ -2294,7 +1690,7 @@ namespace articulus::simd
         std::vector<packed_pose_type> frame_transform_;
         std::vector<CompactInertia<pack_type>> compact_inertia_;
         std::vector<pack_type> joint_inertia_tolerance_;
-        Vec3<pack_type> gravity_ { };
+        Vec3<pack_type> gravity_{};
         // The parameters the algorithms read: the arrays above with a stride of zero, the per-robot
         // uploads below, or, on a tree-layout workspace, the arrays of the workspace that owns it.
         std::vector<CompactInertia<pack_type>> robot_compact_inertia_;
@@ -2312,18 +1708,18 @@ namespace articulus::simd
         std::vector<pack_type> robot_damping_;
         std::vector<pack_type> robot_friction_;
         std::vector<pack_type> robot_friction_velocity_;
-        const pack_type* armature_view_ { };
-        const pack_type* damping_view_ { };
-        const pack_type* friction_view_ { };
-        const pack_type* friction_velocity_view_ { };
-        std::size_t armature_stride_ { };
-        std::size_t damping_stride_ { };
-        std::size_t friction_stride_ { };
-        const CompactInertia<pack_type>* compact_inertia_view_ { };
-        const pack_type* joint_inertia_tolerance_view_ { };
-        std::size_t inertia_stride_ { };
-        const Vec3<pack_type>* gravity_view_ { };
-        std::size_t gravity_stride_ { };
+        const pack_type* armature_view_{};
+        const pack_type* damping_view_{};
+        const pack_type* friction_view_{};
+        const pack_type* friction_velocity_view_{};
+        std::size_t armature_stride_{};
+        std::size_t damping_stride_{};
+        std::size_t friction_stride_{};
+        const CompactInertia<pack_type>* compact_inertia_view_{};
+        const pack_type* joint_inertia_tolerance_view_{};
+        std::size_t inertia_stride_{};
+        const Vec3<pack_type>* gravity_view_{};
+        std::size_t gravity_stride_{};
         std::vector<int> joint_nv_;
         std::vector<SpatialMotion<pack_type>> joint_subspace_;
         std::vector<SpatialMotion<pack_type>> v_;
@@ -2347,15 +1743,14 @@ namespace articulus::simd
         std::vector<SpatialForce<pack_type>> constraint_force_;
         std::vector<SpatialForce<pack_type>> constraint_base_force_;
         std::vector<SpatialMotion<pack_type>> constraint_offset_;
-        int constraint_stride_ { };
+        int constraint_stride_{};
         std::vector<T> constraint_values_;
         std::vector<T> constraint_dense_;
         std::vector<Pack<T, Width>> constraint_packs_;
-        struct alignas(64) ConstraintPackStatus
-        {
-            int iterations { };
-            T residual { };
-            T cotangent_residual { };
+        struct alignas(64) ConstraintPackStatus {
+            int iterations{};
+            T residual{};
+            T cotangent_residual{};
         };
         std::vector<ConstraintPackStatus, detail::AlignedAllocator<ConstraintPackStatus, 64>>
             constraint_status_;
@@ -2369,22 +1764,22 @@ namespace articulus::simd
         std::vector<pack_type> articulated_D_factor_;
         std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
-        bool body_poses_valid_ { false };
-        bool frame_poses_valid_ { false };
-        bool body_velocities_valid_ { false };
-        bool frame_velocities_valid_ { false };
-        bool body_accelerations_valid_ { false };
-        bool jacobians_valid_ { false };
-        bool jacobian_rates_valid_ { false };
-        bool frame_accelerations_valid_ { false };
+        bool body_poses_valid_{false};
+        bool frame_poses_valid_{false};
+        bool body_velocities_valid_{false};
+        bool frame_velocities_valid_{false};
+        bool body_accelerations_valid_{false};
+        bool jacobians_valid_{false};
+        bool jacobian_rates_valid_{false};
+        bool frame_accelerations_valid_{false};
         std::unique_ptr<detail::ThreadPool> own_thread_pool_;
-        detail::ThreadPool* thread_pool_ { };
-        int requested_threads_ { 0 };
-        ExternalThreadTeam external_team_ { };
+        detail::ThreadPool* thread_pool_{};
+        int requested_threads_{0};
+        ExternalThreadTeam external_team_{};
         std::unique_ptr<detail::ThreadPool> tangent_group_pool_;
 
         // Mimic-joint support (all empty for models without mimic joints).
-        ModelView<T> mimic_view_ { };
+        ModelView<T> mimic_view_{};
         MimicStorage mimic_storage_;
         std::unique_ptr<Model<T>> tree_model_;
         std::unique_ptr<Workspace> tree_workspace_;
