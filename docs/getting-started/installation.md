@@ -42,7 +42,7 @@ Like the C++ library, the Python bindings split checks into two tiers so the hot
 
 - **Always checked (every build, including PyPI wheels):** argument types and ranks (Python lists are
   rejected with `TypeError`; other dtypes and non-contiguous NumPy arrays are converted with a copy),
-  `out=` output buffers (exact shape, dtype, writability, and layout), model/URDF/workspace/batch setup,
+  `out=` output buffers (exact shape, dtype, writability, and layout), model/URDF/MJCF/workspace/batch setup,
   stale Python `Workspace` / `BatchWorkspace` objects after a model changes structure (`add_body`,
   `add_frame`, ...), host per-robot parameter uploads, CUDA tensor calls (`*_cuda` and `bind`),
   `articulus.torch` device/rank/last-dimension/`Configuration` checks, and the viewer (`articulus.viz`).
@@ -85,7 +85,7 @@ The package files are copied next to the extension at configure time, so re-run 
 ## C++
 
 The core (models, every algorithm, the SIMD backend) is header-only, with no dependency: add
-`include/` to your include path and compile with C++17 or newer. The URDF loader, the viewer and the CUDA backend
+`include/` to your include path and compile with C++17 or newer. The URDF/MJCF loaders, the viewer and the CUDA backend
 are compiled libraries; install a prebuilt Linux package or build and install them with CMake.
 
 ### Prebuilt Linux packages
@@ -94,9 +94,9 @@ Each [GitHub Release](https://github.com/upatras-lar/articulus/releases) attache
 for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA):
 
 - **CPU `.deb` (`libarticulus-dev`):** Ubuntu 22.04 and 24.04 (`amd64`). Ships the core headers, CMake
-  package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf` (TinyXML2 embedded), and
-  `articulus::viewer` (Three.js and TinyXML2 embedded) with no external dependencies beyond standard
-  C/C++ development headers.
+  package config, AVX2 SIMD math (with private SLEEF), `articulus::urdf` (URDF and MJCF parsers, TinyXML2
+  embedded), and `articulus::viewer` (Three.js and TinyXML2 embedded) with no external dependencies beyond
+  standard C/C++ development headers.
 - **CUDA add-on `.deb` (`libarticulus-cuda13-dev` / `libarticulus-cuda12-dev`):** Ubuntu 22.04 and
   24.04 (`amd64`). Installs alongside `libarticulus-dev` and adds the CUDA headers, `libarticulus_cuda.a`,
   and the `articulus::cuda` CMake component (native SASS for Ampere and Blackwell plus `compute_80` PTX
@@ -110,7 +110,7 @@ for Linux x86-64 (`-march=x86-64-v3`, requiring AVX2 and FMA):
 On Ubuntu 22.04 or 24.04:
 
 ```sh
-# CPU only (scalar, AVX2 SIMD, URDF, viewer):
+# CPU only (scalar, AVX2 SIMD, URDF/MJCF, viewer):
 sudo apt install ./libarticulus-dev_*-ubuntu24.04_amd64.deb
 
 # With CUDA 13 (or substitute cuda12):
@@ -147,7 +147,7 @@ For non-x86-64 / pre-AVX2 CPUs or pre-Ampere GPUs (compute capability < 8.0), bu
 
 
 `cmake --install` writes the headers, the static helper libraries of the backends that were built,
-and a relocatable CMake package. Fetch the dependencies so the SIMD math and the URDF loader are
+and a relocatable CMake package. Fetch the dependencies so the SIMD math and the URDF/MJCF loaders are
 included:
 
 ```sh
@@ -166,7 +166,7 @@ target_link_libraries(my_app PRIVATE articulus::articulus articulus::urdf)
 | Target | Component | Installed when | Contents |
 | --- | --- | --- | --- |
 | `articulus::articulus` | always | always | the headers; links the SIMD math helper when SLEEF was found |
-| `articulus::urdf` | `urdf` | the URDF loader is built | the URDF parser |
+| `articulus::urdf` | `urdf` | `ARTICULUS_BUILD_URDF=ON` | the URDF and MuJoCo XML (MJCF) parsers (also aliased as `articulus::mjcf` in-tree) |
 | `articulus::viewer` | `viewer` | `ARTICULUS_BUILD_VIEWER=ON` | the browser viewer, with its page and Three.js 0.160.0 (MIT) embedded in the library |
 | `articulus::cuda` | `cuda` | `ARTICULUS_BUILD_CUDA=ON` | the CUDA backend; the consumer also needs `enable_language(CUDA)` |
 
@@ -195,4 +195,4 @@ lists every option, the dependency modes and the CUDA settings.
 
 ## Next
 
-[Quickstart](quickstart.md): from a URDF to dynamics and gradients in five minutes.
+[Quickstart](quickstart.md): from a URDF or MJCF to dynamics and gradients in five minutes.
