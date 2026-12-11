@@ -166,4 +166,4 @@ mimic constraints.
 load them through the same loader — for example, `01_inverse_kinematics` runs on Panda, `03_contact_simulation`
 on Go2, and `09_multi_robot_viewer` displays multiple robots side by side in the viewer.
 
-**C++ API reference:** [`Model`, joints & contacts](../reference/cpp/articulus/model.md), [`articulus::urdf`](../reference/cpp/urdf.md).
+**C++ API reference:** [`Model`, joints & contacts](../reference/cpp/articulus/model.md), [`articulus::urdf`](../reference/cpp/urdf.md), [`articulus::mjcf`](../reference/cpp/mjcf.md).

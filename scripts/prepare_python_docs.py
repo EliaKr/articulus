@@ -207,9 +207,9 @@ _MODULE_META: list[tuple[str, str, str, str]] = [
     (
         "articulus",
         "articulus.md",
-        "`Model`, `Model32`, `Workspace`, `Joint`, `Inertia`, `ContactSet`, URDF loading, and every "
+        "`Model`, `Model32`, `Workspace`, `Joint`, `Inertia`, `ContactSet`, URDF/MJCF loading, and every "
         "single-robot kinematics, dynamics, contact, constrained-dynamics, and derivative function",
-        "[One robot on the CPU](../../guides/cpu.md), [Models and URDF](../../guides/models.md)",
+        "[One robot on the CPU](../../guides/cpu.md), [Models, URDF, and MJCF](../../guides/models.md)",
     ),
     (
         "articulus.batch",

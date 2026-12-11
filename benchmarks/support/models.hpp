@@ -104,7 +104,7 @@ namespace articulus::benchmarks
             if (is_urdf(spec)) {
                 if (named) {
                     throw std::runtime_error(
-                        "URDF benchmarks are unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+                        "URDF benchmarks are unavailable; configure with ARTICULUS_BUILD_IO=ON");
                 }
                 continue;
             }

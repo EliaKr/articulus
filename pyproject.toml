@@ -51,7 +51,9 @@ sdist.inclusion-mode = "explicit"
 sdist.include = ["/CMakeLists.txt", "/LICENSE", "/README.md", "/CHANGELOG.md", "/pyproject.toml",
                  "/include/", "/src/", "/cmake/", "/python/articulus/", "/python/src/",
                  "/python/tests/", "/python/CMakeLists.txt", "/python/README.md",
-                 "/assets/urdf/go2/go2.urdf", "/assets/urdf/g1/g1_23dof.urdf"]
+                 "/assets/urdf/go2/go2.urdf", "/assets/urdf/g1/g1_23dof.urdf",
+                 "/assets/mjcf/go2/go2.xml", "/assets/mjcf/panda/panda.xml",
+                 "/assets/mjcf/ur5e/ur5e.xml", "/assets/mjcf/humanoid/humanoid.xml"]
 sdist.exclude = ["__pycache__/", "*.pyc"]
 
 [tool.scikit-build.cmake.define]
@@ -59,7 +61,7 @@ ARTICULUS_BUILD_PYTHON = "ON"
 ARTICULUS_INSTALL = "OFF"       # the wheel holds the extension modules, not the C++ package
 ARTICULUS_BUILD_TESTS = "OFF"
 ARTICULUS_BUILD_SIMD_TESTS = "OFF"
-ARTICULUS_BUILD_URDF = "ON"
+ARTICULUS_BUILD_IO = "ON"
 ARTICULUS_BUILD_VIEWER = "ON"   # the optional browser viewer (articulus.viz)
 # Fetch TinyXML2 and SLEEF when they are not found; pass -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT
 # (and ARTICULUS_PREBUILT_PREFIX) to build offline against installed static libraries, and

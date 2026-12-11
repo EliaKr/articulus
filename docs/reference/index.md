@@ -27,6 +27,7 @@ routines).
 | SIMD batches | [`articulus::simd::Workspace`](cpp/simd/index.md#articulus.simd.Workspace), [`articulus::simd::Batch`](cpp/simd/index.md#articulus.simd.Batch), batched algorithms & `step` | `articulus/simd.hpp` | [SIMD batches](../guides/simd.md) |
 | CUDA batches | [`articulus::cuda::DeviceModel`](cpp/cuda/index.md#articulus.cuda.DeviceModel), [`articulus::cuda::Batch`](cpp/cuda/index.md#articulus.cuda.Batch), batched CUDA algorithms & `step` | `articulus/cuda.hpp` | [CUDA batches](../guides/cuda.md) |
 | URDF loader | [`articulus::urdf::load_file`](cpp/urdf.md#articulus.urdf.load_file), [`UrdfOptions`](cpp/urdf.md#articulus.urdf.UrdfOptions) | `articulus/io/urdf.hpp` | [Models, URDF, and MJCF](../guides/models.md) |
+| MJCF loader | [`articulus::mjcf::load_file`](cpp/mjcf.md#articulus.mjcf.load_file), [`MjcfOptions`](cpp/mjcf.md#articulus.mjcf.MjcfOptions) | `articulus/io/mjcf.hpp` | [Models, URDF, and MJCF](../guides/models.md) |
 | Browser viewer | [`articulus::viz::Viewer`](cpp/viz.md#articulus.viz.Viewer), [`ViewerScene`](cpp/viz.md#articulus.viz.ViewerScene) | `articulus/viz/viewer.hpp` | [Viewer](../guides/viewer.md) |
 
 ## Namespaces
@@ -40,6 +41,7 @@ All public code lives under `articulus::`:
 * [`articulus::cuda`](cpp/cuda/index.md): GPU device models, batched CUDA buffers, zero-copy device bindings,
   and batched CUDA algorithms
 * [`articulus::urdf`](cpp/urdf.md): URDF file and string loading (`UrdfOptions`, `load_file`, `parse`)
+* [`articulus::mjcf`](cpp/mjcf.md): MuJoCo XML (MJCF) file and string loading (`MjcfOptions`, `load_file`, `parse`)
 * [`articulus::viz`](cpp/viz.md): embedded browser viewer for single robots and multi-robot scenes
 
 ## Building against the C++ library

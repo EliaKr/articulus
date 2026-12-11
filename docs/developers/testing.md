@@ -39,7 +39,7 @@ The tests are split so core correctness never depends on an external reference:
 Run the dependency-free checks with:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_URDF=OFF
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_IO=OFF
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
