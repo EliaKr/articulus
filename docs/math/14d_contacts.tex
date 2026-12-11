@@ -24,7 +24,16 @@ A \emph{contact set} consists of $N_c$ contacts indexed by $c\in\{1,\dots,N_c\}$
   \item \textbf{Point contact ($d_c = 3$):} carries a pure 3D linear force $\boldsymbol{\lambda}_c = \boldsymbol{f}_c \in \mathbb{R}^3$ (zero moment at the contact point).
   \item \textbf{Wrench contact ($d_c = 6$):} carries a full 6D spatial wrench $\boldsymbol{\lambda}_c = (\boldsymbol{n}_c, \boldsymbol{f}_c) \in \mathbb{R}^6$, torque first.
 \end{itemize}
-Stacking all $N_c$ contacts in set order defines the total contact dimension $n_c := \sum_{c=1}^{N_c} d_c$, the stacked contact-force vector $\boldsymbol{\lambda} \in \mathbb{R}^{n_c}$ (the forces exerted \emph{by the environment on the robot}), the stacked contact Jacobian $\boldsymbol{J}_c(\boldsymbol{q}) \in \mathbb{R}^{n_c \times n_v}$, and the stacked contact acceleration residual $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) \in \mathbb{R}^{n_c}$.
+Stacking all $N_c$ contacts vertically in set order defines the total contact dimension $n_c := \sum_{c=1}^{N_c} d_c$ and the stacked contact quantities
+\begin{equation}
+  \boldsymbol{\lambda} = \begin{bmatrix}\boldsymbol{\lambda}_1 \\ \vdots \\ \boldsymbol{\lambda}_{N_c}\end{bmatrix} \in \mathbb{R}^{n_c},
+  \qquad
+  \boldsymbol{J}_c(\boldsymbol{q}) = \begin{bmatrix}\boldsymbol{J}_{1,\mathrm{block}} \\ \vdots \\ \boldsymbol{J}_{N_c,\mathrm{block}}\end{bmatrix} \in \mathbb{R}^{n_c \times n_v},
+  \qquad
+  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \begin{bmatrix}\boldsymbol{r}_1 \\ \vdots \\ \boldsymbol{r}_{N_c}\end{bmatrix} \in \mathbb{R}^{n_c},
+  \label{eq:contact-stacking}
+\end{equation}
+where $\boldsymbol{\lambda}$ collects the forces exerted \emph{by the environment on the robot}, $\boldsymbol{J}_c(\boldsymbol{q})$ is the stacked contact Jacobian, and $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ is the stacked contact acceleration residual. Throughout this part, a subscript $c\in\{1,\dots,N_c\}$ on a contact vector ($\boldsymbol{\lambda}_c, \boldsymbol{r}_c, \boldsymbol{\gamma}_c, \boldsymbol{\rho}_c \in \mathbb{R}^{d_c}$) denotes contact $c$'s individual block, while the unsubscripted symbol ($\boldsymbol{\lambda}, \boldsymbol{r}, \boldsymbol{\gamma}, \boldsymbol{\rho} \in \mathbb{R}^{n_c}$) denotes all $N_c$ contacts stacked vertically.
 
 Let ${}^{W}\!\boldsymbol{T}_f = ({}^{W}\!\boldsymbol{R}_f,\, \boldsymbol{p}_f)$ be the world pose of frame $f$, and write $\boldsymbol{R} := {}^{f}\!\boldsymbol{R}_W = ({}^{W}\!\boldsymbol{R}_f)\transpose$ for the world-to-frame rotation. Pad a point force to $(\boldsymbol{n}_c, \boldsymbol{f}_c) := (\boldsymbol{0}, \boldsymbol{\lambda}_c) \in \mathbb{R}^6$. Depending on the coordinate convention in which $\boldsymbol{\lambda}_c$ is specified, the contact's \emph{frame-local wrench} $\boldsymbol{\lambda}_f \in \mathbb{R}^6$ (expressed in $f$'s axes about $f$'s origin) is
 \begin{equation}
