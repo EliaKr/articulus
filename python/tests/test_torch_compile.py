@@ -554,3 +554,39 @@ def test_compiled_graphs_keep_the_objects_they_traced():
         gc.collect()
         at.aba(model, q[:robots], v[:robots], tau[:robots])   # a cache miss: drops unused objects
         torch.testing.assert_close(compiled(q, v, tau, arti.ContactSet(model, point)), expected)
+
+
+def test_clear_traced_objects_cache_reclaims_unused_without_breaking_active():
+    """`clear_traced_objects_cache()` drops unused traced models after dynamo reset while keeping
+    models held by active compiled functions valid."""
+    import gc
+
+    torch._dynamo.reset()
+    at.clear_traced_objects_cache()
+
+    # Compile with a temporary model, then discard both the compiled fn and the model.
+    temp_model = arm()
+    temp_id = id(temp_model)
+    q, v, tau = leaves("cpu", 7, (3, temp_model.nq), (3, temp_model.nv), (3, temp_model.nv))
+    compiled_temp = torch.compile(
+        lambda q, v, tau: at.aba(temp_model, q, v, tau), fullgraph=True, backend="inductor")
+    _ = compiled_temp(q, v, tau)
+    assert temp_id in at._TRACED_OBJECTS
+
+    del compiled_temp, temp_model
+    torch._dynamo.reset()
+    gc.collect()
+    cleared = at.clear_traced_objects_cache()
+    assert cleared > 0
+    assert temp_id not in at._TRACED_OBJECTS
+    assert temp_id not in at._OBJECTS
+
+    # An active compiled function whose model is still held remains valid after clearing.
+    active_model = arm()
+    q2, v2, tau2 = leaves("cpu", 8, (3, active_model.nq), (3, active_model.nv), (3, active_model.nv))
+    compiled_active = torch.compile(
+        lambda q, v, tau: at.aba(active_model, q, v, tau), fullgraph=True, backend="inductor")
+    expected = compiled_active(q2, v2, tau2)
+    at.clear_traced_objects_cache()
+    actual = compiled_active(q2, v2, tau2)
+    torch.testing.assert_close(actual, expected, atol=1e-10, rtol=1e-9)

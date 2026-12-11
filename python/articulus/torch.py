@@ -1,10 +1,10 @@
 """articulus.torch -- differentiable SE(3) poses for PyTorch.
 
-The `SE3`/`SO3`/`SE2` manifold types run on CPU and CUDA tensors, built on `articulus.manifold`'s
-and `articulus.cuda`'s batched primal operations and their analytic, matrix-free JVPs/VJPs (see
-`include/articulus/manifold/se3.hpp` and the "Derivation of the SE(3) exponential and its
-Jacobians" and "Differentiating geometric operations" sections of `docs/articulus_math.pdf`). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
-(see their own paragraph below and `docs/guides/pytorch.md`'s "Differentiable dynamics (PyTorch)").
+The `SE3`/`SO3`/`SE2` manifold types and differentiable dynamics operators (`aba`, `rnea`,
+`mass_matvec`, `inverse_mass_matvec`, kinematics, contacts, and simulation steps) run on both CPU
+and CUDA tensors, built on `articulus.manifold`'s, `articulus.batch`'s, and `articulus.cuda`'s
+batched primal operations and their analytic, matrix-free JVPs/VJPs (see
+`include/articulus/manifold/se3.hpp`, `docs/guides/pytorch.md`, and `docs/articulus_math.pdf`).
 
 The central design question for a pose-valued PyTorch layer is: a pose's persistent storage
 `(quaternion, translation) in R^7` and its intrinsic local perturbation `R^6` have different
@@ -98,7 +98,8 @@ __all__ = [
     "SE3", "log6", "SO3", "log3", "SE2", "se2_log",
     "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
     "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
-    "upload_friction", "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
+    "upload_friction", "clear_parameter_overrides", "clear_traced_objects_cache",
+    "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
     "frame_kinematics", "frame_jacobian", "body_jacobian", "center_of_mass", "center_of_mass_jacobian",
     "nonlinear_effects", "generalized_gravity", "potential_energy", "kinetic_energy",
     "coriolis_matrix", "coriolis_matvec", "coriolis_transpose_matvec",
@@ -323,6 +324,21 @@ def _handle(value: Any) -> int:
     if _compiling():
         _TRACED_OBJECTS[id(value)] = value
     return id(value)
+
+
+def clear_traced_objects_cache() -> int:
+    """Release strong references kept for `torch.compile`-traced handles and drop any cached
+    workspaces or objects no longer referenced by caller code or active compiled graphs.
+
+    Returns the number of traced entries cleared. Objects still referenced by user code or active
+    compiled functions remain live in `_OBJECTS`, so active compiled graphs continue to work.
+    Call `torch._dynamo.reset()` before `clear_traced_objects_cache()` when discarding compiled
+    functions to reclaim all associated models and workspaces.
+    """
+    count = len(_TRACED_OBJECTS)
+    _TRACED_OBJECTS.clear()
+    _release_unused_workspaces()
+    return count
 
 
 def _register_natives() -> None:
@@ -4130,6 +4146,18 @@ def upload_friction(workspace: Any, friction: Any, velocity_scale: Any, *, robot
     both `(batch, nv)`. `robots`, the devices and `backward`: see `upload_inertias`. For the same
     values on all robots, use `model.with_friction`, which has no per-robot cost."""
     _upload(workspace, "upload_friction", (friction, velocity_scale), robots)
+
+
+def clear_parameter_overrides(workspace: Any) -> None:
+    """Remove all per-robot parameter overrides previously uploaded to a `make_workspace`
+    workspace, restoring the model's defaults, and advance its parameter version counter so
+    mid-backward mutation checks stay consistent. Run `backward` first for any graph that used
+    this workspace."""
+    if not hasattr(workspace, "clear_parameter_overrides"):
+        raise TypeError(
+            "clear_parameter_overrides expects a workspace from make_workspace; "
+            f"got {type(workspace).__name__}")
+    workspace.clear_parameter_overrides()
 
 
 def aba(model: Any, q: Any, v: Any, tau: Any, *, external_forces: Any = None, contacts: Any = None,

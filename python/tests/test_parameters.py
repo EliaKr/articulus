@@ -701,3 +701,37 @@ def test_torch_uploads_keep_values_on_their_device():
         at.upload_gravity(workspace, gravity[:1], robots=torch.tensor([1], device="cuda"))
     at.upload_gravity(workspace, gravity)                      # host values: one explicit upload
     at.upload_gravity(workspace, gravity.cuda())               # CUDA values: on the device
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_clear_parameter_overrides(device):
+    """`clear_parameter_overrides` restores default model parameters, bumps `parameter_version`,
+    and triggers mid-backward mutation detection if called before `backward()`."""
+    count = 4
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    q, v, tau = tensors(model, count, device, seed=11)
+
+    baseline = at.aba(model, q, v, tau, workspace=workspace).detach().clone()
+
+    gravity = torch.full((count, 3), 2.5, dtype=torch.float64, device=device)
+    at.upload_gravity(workspace, gravity)
+    overridden = at.aba(model, q, v, tau, workspace=workspace).detach().clone()
+    assert not torch.allclose(overridden, baseline)
+
+    version_before = workspace.parameter_version
+    at.clear_parameter_overrides(workspace)
+    assert workspace.parameter_version != version_before
+
+    restored = at.aba(model, q, v, tau, workspace=workspace).detach().clone()
+    torch.testing.assert_close(restored, baseline, rtol=1e-10, atol=1e-10)
+
+    # Clearing overrides between forward and backward must be detected via parameter_version.
+    at.upload_gravity(workspace, gravity)
+    out = at.aba(model, q, v, tau, workspace=workspace)
+    at.clear_parameter_overrides(workspace)
+    with pytest.raises(RuntimeError, match="parameter"):
+        out.sum().backward()
+
+    with pytest.raises(TypeError, match="make_workspace"):
+        at.clear_parameter_overrides(object())
