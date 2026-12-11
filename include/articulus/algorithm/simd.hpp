@@ -73,3 +73,5 @@
 // Simulation steps
 #include <articulus/algorithm/simd/step.hpp>
 #include <articulus/algorithm/simd/step_derivatives.hpp>
+#include <articulus/algorithm/simd/step_jvp.hpp>
+#include <articulus/algorithm/simd/step_vjp.hpp>

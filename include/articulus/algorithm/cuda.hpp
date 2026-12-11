@@ -40,6 +40,7 @@
 #include <articulus/algorithm/cuda/energy_jvp.hpp>
 #include <articulus/algorithm/cuda/energy_vjp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
@@ -57,3 +58,6 @@
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>
 #include <articulus/algorithm/cuda/rnea_vjp.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
+#include <articulus/algorithm/cuda/step_derivatives.hpp>
+#include <articulus/algorithm/cuda/step_jvp.hpp>
+#include <articulus/algorithm/cuda/step_vjp.hpp>
