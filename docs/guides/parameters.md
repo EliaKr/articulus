@@ -238,8 +238,9 @@ $\mathcal{S}_{++}^4 \leftrightarrow \mathbb{R}^{10}$ across C++, Python, and PyT
     tau = at.rnea(model, q, v, a, inertial_params=pi)
     ```
 
-See [Example 08 — System identification](../examples/08_system_identification.md) for a side-by-side
-comparison of linear regressor SysID and Log-Cholesky SPD SysID.
+See [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) for the mathematical
+background and [Example 08 — System identification](../examples/08_system_identification.md) for a
+side-by-side comparison of linear regressor SysID and Log-Cholesky SPD SysID.
 
 ## In PyTorch
 

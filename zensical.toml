@@ -84,6 +84,7 @@ nav = [
       "concepts/backends.md",
       "concepts/mimic.md",
       "concepts/precision.md",
+      "concepts/log-cholesky.md",
     ] },
     { "Differentiation" = [
       "differentiation/index.md",
