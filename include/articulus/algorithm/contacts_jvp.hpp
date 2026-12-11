@@ -11,12 +11,42 @@
 
 #include <articulus/algorithm/contacts.hpp>
 #include <articulus/algorithm/detail/core/contact_kinematics_jvp.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/algorithm/tangent_group.hpp>
 
 #include <algorithm>
 
 namespace articulus
 {
+
+    namespace detail
+    {
+
+        template <class T>
+        void contact_jacobian_transpose_matvec_jvp_impl(const ModelView<T>& model,
+            Workspace<T>& workspace, const ContactForces<T>& contacts, const T* q, const T* dq,
+            const ParameterTangents<T>* param_tangents, T* y, T* dy)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            require_coordinate_arrays(model, y, dy);
+            if (dq != nullptr) {
+                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq");
+            }
+            if (param_tangents != nullptr) {
+                validate_parameter_tangents(model, *param_tangents, false);
+            }
+#endif
+            std::fill(y, y + model.nv, T(0));
+            std::fill(dy, dy + model.nv, T(0));
+            contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
+                static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
+                    context.dq_input = dq;
+                    context.param_tangents = param_tangents;
+                    algorithm_core::contact_jacobian_transpose_matvec_jvp(context, y, dy);
+                });
+        }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -28,13 +58,8 @@ namespace articulus
         const ContactForces<T>& contacts, const T* q, const T* dq, T* y, T* dy)
     {
         detail::require_coordinate_arrays(model, dq, y, dy);
-        std::fill(y, y + model.nv, T(0));
-        std::fill(dy, dy + model.nv, T(0));
-        detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
-            static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
-                context.dq_input = dq;
-                detail::algorithm_core::contact_jacobian_transpose_matvec_jvp(context, y, dy);
-            });
+        detail::contact_jacobian_transpose_matvec_jvp_impl(model, workspace, contacts, q, dq,
+            static_cast<const ParameterTangents<T>*>(nullptr), y, dy);
     }
 
     /** @overload */
@@ -95,11 +120,16 @@ namespace articulus
         detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
             static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
                 detail::algorithm_core::contact_jacobian_transpose_matvec_primal(context, y);
+                const bool has_params = !tangents.parameters.empty();
                 for (int j = 0; j < tangents.count; ++j) {
                     context.dq_input = tangents.dq_at(j, nv);
                     context.contact_force_tangents = contacts.tangents != nullptr
                         ? contacts.tangents + static_cast<std::size_t>(j) * m
                         : nullptr;
+                    const ParameterTangents<T> param_slice = has_params
+                        ? tangents.parameters_at(j, model.njoints, nv)
+                        : ParameterTangents<T> { };
+                    context.param_tangents = has_params ? &param_slice : nullptr;
                     detail::algorithm_core::contact_jacobian_transpose_matvec_tangent(
                         context, dy + static_cast<std::size_t>(j) * nv);
                 }

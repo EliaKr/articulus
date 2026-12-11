@@ -66,7 +66,8 @@ namespace articulus
         void step_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
             const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
-            const ContactForces<T>* contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
+            const ContactForces<T>* contacts, T* q_next, T* v_next, T* dq_next, T* dv_next,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             require_finite(dt, "step_jvp timestep");
@@ -77,13 +78,16 @@ namespace articulus
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             require_buffer(dq_next, static_cast<std::size_t>(model.nv), "dq_next output");
             require_buffer(dv_next, static_cast<std::size_t>(model.nv), "dv_next output");
+            if (param_tangents != nullptr) {
+                validate_parameter_tangents(model, *param_tangents, true);
+            }
 #endif
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             T* scratch = workspace.step_storage(nv * 2);
             T* a = scratch;
             T* da = scratch + nv;
             aba_jvp_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
-                external_force_tangents, a, da, contacts);
+                external_force_tangents, a, da, contacts, param_tangents);
             step_advance_jvp_scalar(
                 model, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
         }
@@ -124,7 +128,8 @@ namespace articulus
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
             const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
             T* dv_next, T* dlambda, const T* references, const ContactForces<T>* applied,
-            const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents)
+            const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
+            const ParameterTangents<T>* param_tangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             require_finite(dt, "constrained_step_jvp timestep");
@@ -135,6 +140,9 @@ namespace articulus
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             require_buffer(dq_next, static_cast<std::size_t>(model.nv), "dq_next output");
             require_buffer(dv_next, static_cast<std::size_t>(model.nv), "dv_next output");
+            if (param_tangents != nullptr) {
+                validate_parameter_tangents(model, *param_tangents, true);
+            }
 #endif
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             T* scratch = workspace.step_storage(nv * 4);
@@ -145,8 +153,8 @@ namespace articulus
             const T* tau_input = tau;
             const T* dtau_input = dtau;
             if (applied != nullptr) {
-                contact_jacobian_transpose_matvec_jvp(
-                    model, workspace, *applied, q, dq, tau_eff, dtau_eff);
+                contact_jacobian_transpose_matvec_jvp_impl(
+                    model, workspace, *applied, q, dq, param_tangents, tau_eff, dtau_eff);
                 for (std::size_t i = 0; i < nv; ++i) {
                     tau_eff[i] += tau[i];
                     if (dtau != nullptr) {
@@ -156,9 +164,9 @@ namespace articulus
                 tau_input = tau_eff;
                 dtau_input = dtau_eff;
             }
-            const ConstraintResult<T> result = constrained_aba_jvp(model, workspace, jvp, set, q, v,
-                tau_input, dq, dv, dtau_input, settings, a, lambda, da, dlambda, references,
-                external_forces, external_force_tangents);
+            const ConstraintResult<T> result = constrained_aba_jvp_impl(model, workspace, jvp, set,
+                q, v, tau_input, dq, dv, dtau_input, param_tangents, settings, a, lambda, da,
+                dlambda, references, external_forces, external_force_tangents);
             step_advance_jvp_scalar(
                 model, q, v, a, dq, dv, da, dt, q_next, v_next, dq_next, dv_next);
             return result;
@@ -293,6 +301,35 @@ namespace articulus
             external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
     }
 
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    template <class T>
+    void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const ParameterTangents<T>& param_tangents, T dt, T* q_next, T* v_next, T* dq_next,
+        T* dv_next, const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+        detail::step_jvp_impl(model, workspace, jvp, q, v, tau, dq, dv, dtau, dt, external_forces,
+            external_force_tangents, contacts, q_next, v_next, dq_next, dv_next, &param_tangents);
+    }
+
+    /** @overload */
+    template <class T>
+    void step_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const ParameterTangents<T>& param_tangents, T dt, T* q_next, T* v_next, T* dq_next,
+        T* dv_next, const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr,
+        const ContactForces<T>* contacts = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        step_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, param_tangents, dt, q_next,
+            v_next, dq_next, dv_next, external_forces, external_force_tangents, contacts);
+    }
+
     /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
     template <class T>
     void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
@@ -373,6 +410,39 @@ namespace articulus
         return constrained_step_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau, dt,
             settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
             external_forces, external_force_tangents);
+    }
+
+    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    template <class T>
+    ConstraintResult<T> constrained_step_jvp(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const T* dq, const T* dv, const T* dtau, const ParameterTangents<T>& param_tangents, T dt,
+        const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
+        T* dv_next, T* dlambda, const T* references = nullptr,
+        const ContactForces<T>* applied = nullptr, const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr)
+    {
+        return detail::constrained_step_jvp_impl(model, workspace, jvp, set, q, v, tau, dq, dv,
+            dtau, dt, settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references,
+            applied, external_forces, external_force_tangents, &param_tangents);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const T* dq, const T* dv, const T* dtau, const ParameterTangents<T>& param_tangents, T dt,
+        const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda, T* dq_next,
+        T* dv_next, T* dlambda, const T* references = nullptr,
+        const ContactForces<T>* applied = nullptr, const SpatialForce<T>* external_forces = nullptr,
+        const SpatialForce<T>* external_force_tangents = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        return constrained_step_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau,
+            param_tangents, dt, settings, q_next, v_next, lambda, dq_next, dv_next, dlambda,
+            references, applied, external_forces, external_force_tangents);
     }
 
     /** @overload @brief Multi-tangent `constrained_step_jvp` using a `TangentGroup<T>`. */

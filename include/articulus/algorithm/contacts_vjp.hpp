@@ -11,11 +11,46 @@
 
 #include <articulus/algorithm/contacts.hpp>
 #include <articulus/algorithm/detail/core/contact_kinematics_vjp.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 
 #include <algorithm>
 
 namespace articulus
 {
+
+    namespace detail
+    {
+
+        template <class T>
+        void contact_jacobian_transpose_matvec_vjp_impl(const ModelView<T>& model,
+            Workspace<T>& workspace, const ContactForces<T>& contacts, const T* q, const T* y_bar,
+            T* y, T* q_bar, ParameterCotangents<T>* param_cotangents, bool zero_parameters)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            require_coordinate_arrays(model, y_bar, y);
+            if (q_bar != nullptr) {
+                require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar");
+            }
+            if (param_cotangents != nullptr) {
+                validate_parameter_cotangents(model, *param_cotangents, false);
+            }
+#endif
+            std::fill(y, y + model.nv, T(0));
+            if (q_bar != nullptr) {
+                std::fill(q_bar, q_bar + model.nv, T(0));
+            }
+            if (param_cotangents != nullptr && zero_parameters) {
+                zero_parameter_cotangents(*param_cotangents, model.njoints, model.nv);
+            }
+            contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
+                static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
+                    context.q_bar_output = q_bar;
+                    context.param_cotangents = param_cotangents;
+                    algorithm_core::contact_jacobian_transpose_matvec_vjp(context, y_bar, y);
+                });
+        }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -28,13 +63,8 @@ namespace articulus
         const ContactForces<T>& contacts, const T* q, const T* y_bar, T* y, T* q_bar)
     {
         detail::require_coordinate_arrays(model, y_bar, y, q_bar);
-        std::fill(y, y + model.nv, T(0));
-        std::fill(q_bar, q_bar + model.nv, T(0));
-        detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
-            static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
-                context.q_bar_output = q_bar;
-                detail::algorithm_core::contact_jacobian_transpose_matvec_vjp(context, y_bar, y);
-            });
+        detail::contact_jacobian_transpose_matvec_vjp_impl(model, workspace, contacts, q, y_bar, y,
+            q_bar, static_cast<ParameterCotangents<T>*>(nullptr), true);
     }
 
     /** @overload */

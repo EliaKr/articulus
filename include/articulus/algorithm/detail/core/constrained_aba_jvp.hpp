@@ -469,13 +469,14 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         using scalar_type = typename Context::scalar_type;
         using motion = SpatialMotion<value_type>;
-        if (dlambda == nullptr || context.dq_input == nullptr
+        if (dlambda == nullptr
+            || (context.dq_input == nullptr && !has_placement_tangents_hook(context))
             || context.contact_set->force_dimension == 0) {
             return;
         }
         value_type dq_sq { };
         for (int body = 0; body < context.body_count(); ++body) {
-            dq_sq += motion_squared_norm(context.joint_motion_tangent(body));
+            dq_sq += motion_squared_norm(transport_motion_tangent(context, body));
         }
         if (context.constraint_converged(dq_sq, scalar_type(0))) {
             return;

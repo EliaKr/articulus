@@ -1,9 +1,13 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -675,6 +679,507 @@ namespace articulus_test::parameter_derivatives
                 "friction cotangent without friction_velocity");
         }
 
+        std::vector<double> make_contact_references(
+            const Model<double>& model, const ContactSet<double>& set, const double* q)
+        {
+            Workspace<double> ws(model);
+            std::vector<SE3<double>> frames(static_cast<std::size_t>(model.num_frames()));
+            forward_frame_kinematics(
+                model, ws, q, static_cast<SE3<double>*>(nullptr), frames.data());
+            const auto contacts = set.contacts();
+            std::vector<double> refs(contacts.size() * 7, 0.0);
+            for (std::size_t c = 0; c < contacts.size(); ++c) {
+                const int f = contacts[c].frame;
+                const SE3<double>& W = frames[static_cast<std::size_t>(f)];
+                const double s = 0.01 * static_cast<double>(f + 1);
+                const SE3<double> target { W.rotation * SO3<double>::exp({ 0.05 + s, -0.04, 0.03 }),
+                    W.translation + Vec3<double> { 0.03 + s, -0.02, 0.04 } };
+                const auto quat = target.rotation.quaternion();
+                refs[c * 7 + 0] = quat.w;
+                refs[c * 7 + 1] = quat.x;
+                refs[c * 7 + 2] = quat.y;
+                refs[c * 7 + 3] = quat.z;
+                refs[c * 7 + 4] = target.translation.x;
+                refs[c * 7 + 5] = target.translation.y;
+                refs[c * 7 + 6] = target.translation.z;
+            }
+            return refs;
+        }
+
+        void test_constrained_and_impulse_parameters(
+            const Model<double>& base_model, const std::vector<Contact>& specs, bool redundant)
+        {
+            const Model<double> model = with_joint_dyn(base_model);
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const int nb = model.num_bodies();
+            ContactSet<double> set(model, specs);
+            const int m = set.force_dimension();
+
+            std::mt19937 rng(redundant ? 4321 : 1234);
+            std::uniform_real_distribution<double> u(-0.6, 0.6);
+
+            std::vector<double> q(nq), v(nv), tau(nv), dq(nv), dv(nv), dtau(nv);
+            std::vector<double> a_bar(nv), lam_bar(m);
+            random_configuration(model, rng, q.data());
+            for (int k = 0; k < nv; ++k) {
+                v[k] = u(rng);
+                tau[k] = u(rng);
+                dq[k] = u(rng);
+                dv[k] = u(rng);
+                dtau[k] = u(rng);
+                a_bar[k] = u(rng);
+            }
+            for (int c = 0; c < m; ++c) {
+                lam_bar[c] = u(rng);
+            }
+            std::vector<double> refs = make_contact_references(model, set, q.data());
+
+            std::vector<double> d_mass(nb), d_com(nb * 3), d_ic(nb * 6), d_pi(nb * 10),
+                d_pl(nb * 6), d_tr(nb * 3), d_grav(3), d_arm(nv), d_damp(nv), d_fric(nv);
+            for (int b = 0; b < nb; ++b) {
+                const bool has_mass = model.inertia()[b].mass > 0.0;
+                d_mass[b] = has_mass ? 0.12 * u(rng) : 0.0;
+                for (int k = 0; k < 3; ++k) {
+                    d_com[b * 3 + k] = has_mass ? 0.04 * u(rng) : 0.0;
+                    d_tr[b * 3 + k] = 0.06 * u(rng);
+                }
+                for (int k = 0; k < 6; ++k) {
+                    d_ic[b * 6 + k] = has_mass ? 0.015 * u(rng) : 0.0;
+                    d_pl[b * 6 + k] = 0.08 * u(rng);
+                }
+                for (int k = 0; k < 10; ++k) {
+                    d_pi[b * 10 + k] = has_mass ? 0.04 * u(rng) : 0.0;
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                d_grav[k] = u(rng);
+            }
+            for (int k = 0; k < nv; ++k) {
+                d_arm[k] = 0.02 * u(rng);
+                d_damp[k] = 0.04 * u(rng);
+                d_fric[k] = 0.03 * u(rng);
+            }
+
+            const double eps = 1e-6;
+            const double restitution = 0.35;
+
+            for (ConstraintSolver solver :
+                { ConstraintSolver::Direct, ConstraintSolver::Recursive }) {
+                ConstraintSettings<double> settings;
+                settings.solver = solver;
+                settings.Kp = 4.0;
+                settings.Kd = 2.0;
+                settings.tolerance = 1e-11;
+                settings.max_iterations = 80;
+
+                for (int mode = 0; mode < 2; ++mode) {
+                    ParameterTangents<double> pt;
+                    if (mode == 0) {
+                        pt.mass = d_mass.data();
+                        pt.com = d_com.data();
+                        pt.inertia_com = d_ic.data();
+                        pt.placements = d_pl.data();
+                    } else {
+                        pt.inertial_params = d_pi.data();
+                        pt.translations = d_tr.data();
+                    }
+                    pt.gravity = d_grav.data();
+                    pt.armature = d_arm.data();
+                    pt.damping = d_damp.data();
+                    pt.friction = d_fric.data();
+
+                    Workspace<double> ws(model);
+                    JvpWorkspace<double> jvp_ws(model);
+                    VjpWorkspace<double> vjp_ws(model);
+
+                    // --- constrained_aba_jvp vs FD ---
+                    std::vector<double> a(nv), lam(m), da(nv), dlam(m);
+                    const auto res_jvp = constrained_aba_jvp(model, ws, jvp_ws, set, q.data(),
+                        v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), pt, settings,
+                        a.data(), lam.data(), da.data(), dlam.data(), refs.data());
+                    expect(res_jvp.converged, "constrained_aba_jvp converged");
+
+                    const Model<double> mp = perturb_model(model, pt, eps);
+                    const Model<double> mm = perturb_model(model, pt, -eps);
+                    std::vector<double> qp(nq), qm(nq), vp(nv), vm(nv), taup(nv), taum(nv);
+                    integrate(model, q.data(), dq.data(), eps, qp.data());
+                    integrate(model, q.data(), dq.data(), -eps, qm.data());
+                    for (int k = 0; k < nv; ++k) {
+                        vp[k] = v[k] + eps * dv[k];
+                        vm[k] = v[k] - eps * dv[k];
+                        taup[k] = tau[k] + eps * dtau[k];
+                        taum[k] = tau[k] - eps * dtau[k];
+                    }
+                    ContactSet<double> set_p(mp, specs), set_m(mm, specs);
+                    Workspace<double> wsp(mp), wsm(mm);
+                    std::vector<double> ap(nv), am(nv), lamp(m), lamm(m);
+                    constrained_aba(mp, wsp, set_p, qp.data(), vp.data(), taup.data(), settings,
+                        ap.data(), lamp.data(), refs.data());
+                    constrained_aba(mm, wsm, set_m, qm.data(), vm.data(), taum.data(), settings,
+                        am.data(), lamm.data(), refs.data());
+                    const double fd_tol = redundant ? 2e-4 : 1e-4;
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(
+                            da[k], (ap[k] - am[k]) / (2.0 * eps), fd_tol, "constrained_aba da FD");
+                    }
+                    for (int c = 0; c < m; ++c) {
+                        expect_near(dlam[c], (lamp[c] - lamm[c]) / (2.0 * eps), fd_tol,
+                            "constrained_aba dlambda FD");
+                    }
+
+                    // --- constrained_aba_vjp adjoint pairing ---
+                    std::vector<double> a_v(nv), lam_v(m), q_bar(nv), v_bar(nv), tau_bar(nv);
+                    std::vector<double> m_bar(nb), c_bar(nb * 3), ic_bar(nb * 6), pi_bar(nb * 10),
+                        pl_bar(nb * 6), tr_bar(nb * 3), g_bar(3), arm_bar(nv), damp_bar(nv),
+                        fric_bar(nv);
+                    ParameterCotangents<double> pc;
+                    pc.mass = m_bar.data();
+                    pc.com = c_bar.data();
+                    pc.inertia_com = ic_bar.data();
+                    pc.inertial_params = pi_bar.data();
+                    pc.placements = pl_bar.data();
+                    pc.translations = tr_bar.data();
+                    pc.gravity = g_bar.data();
+                    pc.armature = arm_bar.data();
+                    pc.damping = damp_bar.data();
+                    pc.friction = fric_bar.data();
+                    constrained_aba_vjp(model, ws, vjp_ws, set, q.data(), v.data(), tau.data(),
+                        a_bar.data(), lam_bar.data(), settings, a_v.data(), lam_v.data(),
+                        q_bar.data(), v_bar.data(), tau_bar.data(), pc, refs.data());
+                    const double lhs = dot_vec(a_bar, da) + dot_vec(lam_bar, dlam);
+                    double rhs = dot_vec(q_bar, dq) + dot_vec(v_bar, dv) + dot_vec(tau_bar, dtau)
+                        + dot_vec(g_bar, d_grav) + dot_vec(arm_bar, d_arm)
+                        + dot_vec(damp_bar, d_damp) + dot_vec(fric_bar, d_fric);
+                    if (mode == 0) {
+                        rhs += dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com)
+                            + dot_vec(ic_bar, d_ic) + dot_vec(pl_bar, d_pl);
+                    } else {
+                        rhs += dot_vec(pi_bar, d_pi) + dot_vec(tr_bar, d_tr);
+                    }
+                    expect_near(lhs, rhs, redundant ? 1e-8 : 1e-10, "constrained_aba adjoint");
+
+                    // --- impulse_dynamics_jvp vs FD ---
+                    std::vector<double> v_plus(nv), imp(m), dv_plus(nv), dimp(m);
+                    const auto res_imp = impulse_dynamics_jvp(model, ws, jvp_ws, set, q.data(),
+                        v.data(), restitution, dq.data(), dv.data(), pt, settings, v_plus.data(),
+                        imp.data(), dv_plus.data(), dimp.data());
+                    expect(res_imp.converged, "impulse_dynamics_jvp converged");
+
+                    std::vector<double> vpp(nv), vpm(nv), impp(m), impm(m);
+                    impulse_dynamics(mp, wsp, set_p, qp.data(), vp.data(), restitution, settings,
+                        vpp.data(), impp.data());
+                    impulse_dynamics(mm, wsm, set_m, qm.data(), vm.data(), restitution, settings,
+                        vpm.data(), impm.data());
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(dv_plus[k], (vpp[k] - vpm[k]) / (2.0 * eps), fd_tol,
+                            "impulse_dynamics dv_plus FD");
+                    }
+                    for (int c = 0; c < m; ++c) {
+                        expect_near(dimp[c], (impp[c] - impm[c]) / (2.0 * eps), fd_tol,
+                            "impulse_dynamics dimpulse FD");
+                    }
+
+                    // --- impulse_dynamics_vjp adjoint pairing ---
+                    // Fill gravity/damping/friction cotangents with garbage to verify they are
+                    // zeroed and stay zero (impulses don't depend on gravity/damping/friction).
+                    std::fill(g_bar.begin(), g_bar.end(), 123.0);
+                    std::fill(damp_bar.begin(), damp_bar.end(), 123.0);
+                    std::fill(fric_bar.begin(), fric_bar.end(), 123.0);
+                    impulse_dynamics_vjp(model, ws, vjp_ws, set, q.data(), v.data(), restitution,
+                        a_bar.data(), lam_bar.data(), settings, v_plus.data(), imp.data(),
+                        q_bar.data(), v_bar.data(), pc);
+                    for (double x : g_bar) {
+                        expect_near(x, 0.0, 1e-15, "impulse gravity_bar == 0");
+                    }
+                    for (double x : damp_bar) {
+                        expect_near(x, 0.0, 1e-15, "impulse damping_bar == 0");
+                    }
+                    for (double x : fric_bar) {
+                        expect_near(x, 0.0, 1e-15, "impulse friction_bar == 0");
+                    }
+                    const double lhs_imp = dot_vec(a_bar, dv_plus) + dot_vec(lam_bar, dimp);
+                    double rhs_imp
+                        = dot_vec(q_bar, dq) + dot_vec(v_bar, dv) + dot_vec(arm_bar, d_arm);
+                    if (mode == 0) {
+                        rhs_imp += dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com)
+                            + dot_vec(ic_bar, d_ic) + dot_vec(pl_bar, d_pl);
+                    } else {
+                        rhs_imp += dot_vec(pi_bar, d_pi) + dot_vec(tr_bar, d_tr);
+                    }
+                    expect_near(
+                        lhs_imp, rhs_imp, redundant ? 1e-8 : 1e-10, "impulse_dynamics adjoint");
+                }
+
+                // --- Multi-tangent TangentGroup parity for constrained_aba & impulse_dynamics ---
+                constexpr int K = 2;
+                std::vector<double> dq_g(K * nv), dv_g(K * nv), dtau_g(K * nv), dm_g(K * nb),
+                    dpl_g(K * nb * 6), dg_g(K * 3), darm_g(K * nv), ddamp_g(K * nv),
+                    dfric_g(K * nv);
+                for (double& x : dq_g)
+                    x = u(rng);
+                for (double& x : dv_g)
+                    x = u(rng);
+                for (double& x : dtau_g)
+                    x = u(rng);
+                for (double& x : dm_g)
+                    x = 0.08 * u(rng);
+                for (double& x : dpl_g)
+                    x = 0.08 * u(rng);
+                for (double& x : dg_g)
+                    x = u(rng);
+                for (double& x : darm_g)
+                    x = 0.02 * u(rng);
+                for (double& x : ddamp_g)
+                    x = 0.04 * u(rng);
+                for (double& x : dfric_g)
+                    x = 0.03 * u(rng);
+
+                ParameterTangents<double> pt_g;
+                pt_g.mass = dm_g.data();
+                pt_g.placements = dpl_g.data();
+                pt_g.gravity = dg_g.data();
+                pt_g.armature = darm_g.data();
+                pt_g.damping = ddamp_g.data();
+                pt_g.friction = dfric_g.data();
+
+                Workspace<double> ws(model);
+                JvpWorkspace<double> jvp_ws(model);
+                TangentGroup<double> tg(K);
+                tg.with_dq(dq_g.data())
+                    .with_dv(dv_g.data())
+                    .with_dtau(dtau_g.data())
+                    .with_parameters(pt_g);
+                std::vector<double> a_g(nv), lam_g(m), da_g(K * nv), dlam_g(K * m);
+                constrained_aba_jvp(model, ws, jvp_ws, set, q.data(), v.data(), tau.data(), tg,
+                    settings, a_g.data(), lam_g.data(), da_g.data(), dlam_g.data(), refs.data());
+                std::vector<double> vp_g(nv), imp_g(m), dvp_g(K * nv), dimp_g(K * m);
+                impulse_dynamics_jvp(model, ws, jvp_ws, set, q.data(), v.data(), restitution, tg,
+                    settings, vp_g.data(), imp_g.data(), dvp_g.data(), dimp_g.data());
+
+                for (int j = 0; j < K; ++j) {
+                    const ParameterTangents<double> slice = pt_g.at(j, nb, nv);
+                    std::vector<double> a_s(nv), lam_s(m), da_s(nv), dlam_s(m);
+                    constrained_aba_jvp(model, ws, jvp_ws, set, q.data(), v.data(), tau.data(),
+                        dq_g.data() + j * nv, dv_g.data() + j * nv, dtau_g.data() + j * nv, slice,
+                        settings, a_s.data(), lam_s.data(), da_s.data(), dlam_s.data(),
+                        refs.data());
+                    std::vector<double> vp_s(nv), imp_s(m), dvp_s(nv), dimp_s(m);
+                    impulse_dynamics_jvp(model, ws, jvp_ws, set, q.data(), v.data(), restitution,
+                        dq_g.data() + j * nv, dv_g.data() + j * nv, slice, settings, vp_s.data(),
+                        imp_s.data(), dvp_s.data(), dimp_s.data());
+                    for (int k = 0; k < nv; ++k) {
+                        expect_near(da_g[j * nv + k], da_s[k], 1e-10,
+                            "constrained_aba TangentGroup da parity");
+                        expect_near(dvp_g[j * nv + k], dvp_s[k], 1e-10,
+                            "impulse_dynamics TangentGroup dv_plus parity");
+                    }
+                    for (int c = 0; c < m; ++c) {
+                        expect_near(dlam_g[j * m + c], dlam_s[c], 1e-10,
+                            "constrained_aba TangentGroup dlam parity");
+                        expect_near(dimp_g[j * m + c], dimp_s[c], 1e-10,
+                            "impulse_dynamics TangentGroup dimp parity");
+                    }
+                }
+            }
+        }
+
+        void test_step_and_constrained_step_parameters(const Model<double>& base_model)
+        {
+            const Model<double> model = with_joint_dyn(base_model);
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const int nb = model.num_bodies();
+            std::vector<Contact> c_specs
+                = { { 0, ContactKind::Point, ReferenceFrame::LocalWorldAligned } };
+            ContactSet<double> c_set(model, c_specs);
+            const int mc = c_set.force_dimension();
+
+            std::vector<Contact> app_specs
+                = { { model.num_frames() - 1, ContactKind::Wrench, ReferenceFrame::World } };
+            ContactSet<double> app_set(model, app_specs);
+            const int ma = app_set.force_dimension();
+
+            std::mt19937 rng(7777);
+            std::uniform_real_distribution<double> u(-0.5, 0.5);
+            std::vector<double> q(nq), v(nv), tau(nv), dq(nv), dv(nv), dtau(nv);
+            std::vector<double> qn_bar(nv), vn_bar(nv), lam_bar(mc);
+            std::vector<double> app_f(ma), app_df(ma), app_fbar(ma);
+            random_configuration(model, rng, q.data());
+            for (int k = 0; k < nv; ++k) {
+                v[k] = u(rng);
+                tau[k] = u(rng);
+                dq[k] = u(rng);
+                dv[k] = u(rng);
+                dtau[k] = u(rng);
+                qn_bar[k] = u(rng);
+                vn_bar[k] = u(rng);
+            }
+            for (int c = 0; c < mc; ++c) {
+                lam_bar[c] = u(rng);
+            }
+            for (int c = 0; c < ma; ++c) {
+                app_f[c] = u(rng);
+                app_df[c] = u(rng);
+            }
+            std::vector<double> refs = make_contact_references(model, c_set, q.data());
+
+            std::vector<double> d_mass(nb), d_com(nb * 3), d_ic(nb * 6), d_pl(nb * 6), d_grav(3),
+                d_arm(nv), d_damp(nv), d_fric(nv);
+            for (int b = 0; b < nb; ++b) {
+                const bool has_mass = model.inertia()[b].mass > 0.0;
+                d_mass[b] = has_mass ? 0.1 * u(rng) : 0.0;
+                for (int k = 0; k < 3; ++k) {
+                    d_com[b * 3 + k] = has_mass ? 0.04 * u(rng) : 0.0;
+                }
+                for (int k = 0; k < 6; ++k) {
+                    d_ic[b * 6 + k] = has_mass ? 0.015 * u(rng) : 0.0;
+                    d_pl[b * 6 + k] = 0.08 * u(rng);
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                d_grav[k] = u(rng);
+            }
+            for (int k = 0; k < nv; ++k) {
+                d_arm[k] = 0.02 * u(rng);
+                d_damp[k] = 0.04 * u(rng);
+                d_fric[k] = 0.03 * u(rng);
+            }
+
+            ParameterTangents<double> pt;
+            pt.mass = d_mass.data();
+            pt.com = d_com.data();
+            pt.inertia_com = d_ic.data();
+            pt.placements = d_pl.data();
+            pt.gravity = d_grav.data();
+            pt.armature = d_arm.data();
+            pt.damping = d_damp.data();
+            pt.friction = d_fric.data();
+
+            const double dt = 0.025;
+            const double eps = 1e-6;
+            const Model<double> mp = perturb_model(model, pt, eps);
+            const Model<double> mm = perturb_model(model, pt, -eps);
+            std::vector<double> qp(nq), qm(nq), vp(nv), vm(nv), taup(nv), taum(nv);
+            integrate(model, q.data(), dq.data(), eps, qp.data());
+            integrate(model, q.data(), dq.data(), -eps, qm.data());
+            for (int k = 0; k < nv; ++k) {
+                vp[k] = v[k] + eps * dv[k];
+                vm[k] = v[k] - eps * dv[k];
+                taup[k] = tau[k] + eps * dtau[k];
+                taum[k] = tau[k] - eps * dtau[k];
+            }
+            Workspace<double> ws(model), wsp(mp), wsm(mm);
+            JvpWorkspace<double> jvp_ws(model);
+            VjpWorkspace<double> vjp_ws(model);
+
+            // --- step_jvp / step_vjp ---
+            std::vector<double> qn(nq), vn(nv), dqn(nv), dvn(nv);
+            step_jvp(model, ws, jvp_ws, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                dtau.data(), pt, dt, qn.data(), vn.data(), dqn.data(), dvn.data());
+            std::vector<double> qnp(nq), vnp(nv), qnm(nq), vnm(nv), dq_fd(nv);
+            step(mp, wsp, qp.data(), vp.data(), taup.data(), dt, qnp.data(), vnp.data());
+            step(mm, wsm, qm.data(), vm.data(), taum.data(), dt, qnm.data(), vnm.data());
+            difference(model, qnm.data(), qnp.data(), dq_fd.data());
+            for (int k = 0; k < nv; ++k) {
+                expect_near(dqn[k], dq_fd[k] / (2.0 * eps), 2e-5, "step_jvp dq_next FD");
+                expect_near(dvn[k], (vnp[k] - vnm[k]) / (2.0 * eps), 2e-5, "step_jvp dv_next FD");
+            }
+
+            std::vector<double> q_bar(nv), v_bar(nv), tau_bar(nv);
+            std::vector<double> m_bar(nb), c_bar(nb * 3), ic_bar(nb * 6), pl_bar(nb * 6), g_bar(3),
+                arm_bar(nv), damp_bar(nv), fric_bar(nv);
+            ParameterCotangents<double> pc;
+            pc.mass = m_bar.data();
+            pc.com = c_bar.data();
+            pc.inertia_com = ic_bar.data();
+            pc.placements = pl_bar.data();
+            pc.gravity = g_bar.data();
+            pc.armature = arm_bar.data();
+            pc.damping = damp_bar.data();
+            pc.friction = fric_bar.data();
+            step_vjp(model, ws, vjp_ws, q.data(), v.data(), tau.data(), dt, vn.data(),
+                qn_bar.data(), vn_bar.data(), q_bar.data(), v_bar.data(), tau_bar.data(), pc);
+            const double lhs_step = dot_vec(qn_bar, dqn) + dot_vec(vn_bar, dvn);
+            const double rhs_step = dot_vec(q_bar, dq) + dot_vec(v_bar, dv) + dot_vec(tau_bar, dtau)
+                + dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com) + dot_vec(ic_bar, d_ic)
+                + dot_vec(pl_bar, d_pl) + dot_vec(g_bar, d_grav) + dot_vec(arm_bar, d_arm)
+                + dot_vec(damp_bar, d_damp) + dot_vec(fric_bar, d_fric);
+            expect_near(lhs_step, rhs_step, 1e-11, "step JVP/VJP param adjoint");
+
+            // --- constrained_step_jvp / constrained_step_vjp (with applied contacts!) ---
+            ContactForces<double> applied { &app_set, app_f.data(), app_df.data(),
+                app_fbar.data() };
+            ContactSet<double> c_set_p(mp, c_specs), c_set_m(mm, c_specs);
+            ContactSet<double> app_set_p(mp, app_specs), app_set_m(mm, app_specs);
+            std::vector<double> app_fp(ma), app_fm(ma);
+            for (int c = 0; c < ma; ++c) {
+                app_fp[c] = app_f[c] + eps * app_df[c];
+                app_fm[c] = app_f[c] - eps * app_df[c];
+            }
+            ContactForces<double> applied_p { &app_set_p, app_fp.data() };
+            ContactForces<double> applied_m { &app_set_m, app_fm.data() };
+
+            for (ConstraintSolver solver :
+                { ConstraintSolver::Direct, ConstraintSolver::Recursive }) {
+                ConstraintSettings<double> settings;
+                settings.solver = solver;
+                settings.Kp = 3.0;
+                settings.Kd = 1.5;
+                settings.tolerance = 1e-11;
+
+                std::vector<double> lam(mc), dlam(mc);
+                constrained_step_jvp(model, ws, jvp_ws, c_set, q.data(), v.data(), tau.data(),
+                    dq.data(), dv.data(), dtau.data(), pt, dt, settings, qn.data(), vn.data(),
+                    lam.data(), dqn.data(), dvn.data(), dlam.data(), refs.data(), &applied);
+
+                std::vector<double> lamp(mc), lamm(mc);
+                constrained_step(mp, wsp, c_set_p, qp.data(), vp.data(), taup.data(), dt, settings,
+                    qnp.data(), vnp.data(), lamp.data(), refs.data(), &applied_p);
+                constrained_step(mm, wsm, c_set_m, qm.data(), vm.data(), taum.data(), dt, settings,
+                    qnm.data(), vnm.data(), lamm.data(), refs.data(), &applied_m);
+                difference(model, qnm.data(), qnp.data(), dq_fd.data());
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(
+                        dqn[k], dq_fd[k] / (2.0 * eps), 2e-5, "constrained_step_jvp dq_next FD");
+                    expect_near(dvn[k], (vnp[k] - vnm[k]) / (2.0 * eps), 2e-5,
+                        "constrained_step_jvp dv_next FD");
+                }
+                for (int c = 0; c < mc; ++c) {
+                    expect_near(dlam[c], (lamp[c] - lamm[c]) / (2.0 * eps), 2e-5,
+                        "constrained_step_jvp dlambda FD");
+                }
+
+                std::vector<double> lam_v(mc);
+                constrained_step_vjp(model, ws, vjp_ws, c_set, q.data(), v.data(), tau.data(), dt,
+                    vn.data(), qn_bar.data(), vn_bar.data(), lam_bar.data(), settings, lam_v.data(),
+                    q_bar.data(), v_bar.data(), tau_bar.data(), pc, refs.data(), &applied);
+                const double lhs_cs
+                    = dot_vec(qn_bar, dqn) + dot_vec(vn_bar, dvn) + dot_vec(lam_bar, dlam);
+                const double rhs_cs = dot_vec(q_bar, dq) + dot_vec(v_bar, dv)
+                    + dot_vec(tau_bar, dtau) + dot_vec(m_bar, d_mass) + dot_vec(c_bar, d_com)
+                    + dot_vec(ic_bar, d_ic) + dot_vec(pl_bar, d_pl) + dot_vec(g_bar, d_grav)
+                    + dot_vec(arm_bar, d_arm) + dot_vec(damp_bar, d_damp)
+                    + dot_vec(fric_bar, d_fric) + dot_vec(app_fbar, app_df);
+                expect_near(lhs_cs, rhs_cs, 1e-10, "constrained_step JVP/VJP param adjoint");
+
+                // TangentGroup parity for step & constrained_step (K=1 matching single-tangent).
+                TangentGroup<double> tg(1);
+                tg.with_dq(dq.data()).with_dv(dv.data()).with_dtau(dtau.data()).with_parameters(pt);
+                std::vector<double> qn_g(nq), vn_g(nv), lam_g(mc), dqn_g(nv), dvn_g(nv), dlam_g(mc);
+                constrained_step_jvp(model, ws, jvp_ws, c_set, q.data(), v.data(), tau.data(), tg,
+                    dt, settings, qn_g.data(), vn_g.data(), lam_g.data(), dqn_g.data(),
+                    dvn_g.data(), dlam_g.data(), refs.data(), &applied);
+                for (int k = 0; k < nv; ++k) {
+                    expect_near(dqn_g[k], dqn[k], 1e-11, "constrained_step TangentGroup dq_next");
+                    expect_near(dvn_g[k], dvn[k], 1e-11, "constrained_step TangentGroup dv_next");
+                }
+                for (int c = 0; c < mc; ++c) {
+                    expect_near(dlam_g[c], dlam[c], 1e-11, "constrained_step TangentGroup dlam");
+                }
+            }
+        }
+
     } // namespace
 
     TestCases cases()
@@ -695,6 +1200,37 @@ namespace articulus_test::parameter_derivatives
             { "rnea_aba_mimic_floating",
                 [] {
                     test_rnea_and_aba_parameters(make_mimic_floating_model<double>(true), true);
+                } },
+            { "constrained_impulse_floating_chain",
+                [] {
+                    const auto m = models::hinge_ball_free_chain_with_frames<double>();
+                    // Frame 0 ("tool") is on body 3 after revolute + spherical + free joints.
+                    test_constrained_and_impulse_parameters(
+                        m, { { 0, ContactKind::Wrench, ReferenceFrame::World } }, false);
+                } },
+            { "constrained_impulse_mimic_floating",
+                [] {
+                    const auto m = make_mimic_floating_model<double>(true);
+                    test_constrained_and_impulse_parameters(m,
+                        { { 0, ContactKind::Point, ReferenceFrame::World },
+                            { 1, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+                        false);
+                } },
+            { "constrained_impulse_redundant_contacts",
+                [] {
+                    const auto m = make_mimic_floating_model<double>(true);
+                    // Two co-located point contacts on tip1 (World + LocalWorldAligned) plus tip2:
+                    // compatible and rank-deficient (rank 6 < m = 9) with turning frames.
+                    test_constrained_and_impulse_parameters(m,
+                        { { 0, ContactKind::Point, ReferenceFrame::World },
+                            { 0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                            { 1, ContactKind::Point, ReferenceFrame::Local } },
+                        true);
+                } },
+            { "step_and_constrained_step_floating_mimic",
+                [] {
+                    test_step_and_constrained_step_parameters(
+                        make_mimic_floating_model<double>(true));
                 } },
             { "nominal_zero_and_validation",
                 [] { test_nominal_zero_armature_damping_and_validation(); } },

@@ -30,6 +30,7 @@
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/mimic.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>
+#include <articulus/algorithm/parameter_derivatives.hpp>
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/algorithm/step.hpp>
 #include <articulus/algorithm/tangent_group.hpp>

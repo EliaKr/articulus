@@ -37,6 +37,15 @@ namespace articulus::detail::algorithm_core
     {
     };
 
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool has_placement_tangents_hook(const Context& context)
+    {
+        if constexpr (context_has_param_tangents<Context>::value) {
+            return context.has_placement_tangents();
+        }
+        return false;
+    }
+
     // Total body-local transport twist: S_i * dq_i + placement_motion_tangent(body).
     template <class Context>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<typename Context::value_type>
