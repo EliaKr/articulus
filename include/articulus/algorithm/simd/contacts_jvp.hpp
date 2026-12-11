@@ -10,6 +10,7 @@
 
 #include <articulus/algorithm/detail/core/contact_kinematics_jvp.hpp>
 #include <articulus/algorithm/simd/contacts.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::simd
 {
@@ -154,6 +155,37 @@ namespace articulus::simd
     {
         detail::contact_acceleration_jvp(
             model, workspace, set, q, v, a, dq, dv, da, r, dr, tangent_group);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `contact_jacobian_transpose_matvec_jvp` using `TangentGroup<T>`. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void contact_jacobian_transpose_matvec_jvp(const Model<T>& model,
+        Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,
+        const TangentGroup<T>& tangents, T* y, T* dy)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "SIMD contact_jacobian_transpose_matvec_jvp");
+        ContactForces<T> effective_contacts = contacts;
+        if (effective_contacts.tangents == nullptr && tangents.d_contact_forces != nullptr) {
+            effective_contacts.tangents = tangents.d_contact_forces;
+        }
+        detail::contact_jacobian_transpose_matvec_jvp(
+            model, workspace, effective_contacts, q, tangents.dq, y, dy, tangents.count);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `contact_acceleration_jvp` using `TangentGroup<T>`. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void contact_acceleration_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const ContactSet<T>& set, const T* q, const T* v, const T* a,
+        const TangentGroup<T>& tangents, T* r, T* dr)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD contact_acceleration_jvp");
+        detail::contact_acceleration_jvp(model, workspace, set, q, v, a, tangents.dq, tangents.dv,
+            tangents.da, r, dr, tangents.count);
     }
 
 } // namespace articulus::simd

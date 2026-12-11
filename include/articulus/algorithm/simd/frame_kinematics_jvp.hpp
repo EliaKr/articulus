@@ -9,6 +9,7 @@
 
 #include <articulus/algorithm/detail/core/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::simd
 {
@@ -539,6 +540,64 @@ namespace articulus::simd
     {
         detail::bodies_jacobian_jvp_impl(model, workspace, q, dq, bodies, body_count, jacobian,
             jacobian_tangent, reference, tangent_group);
+    }
+
+    /** @brief Multi-tangent `frame_kinematics_jvp` using `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void frame_kinematics_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* a, const TangentGroup<T>& tangents, const int* frames, int frame_count,
+        T* pose_tangent, T* velocity_tangent, T* acceleration_tangent, T* pose = nullptr,
+        T* velocity = nullptr, T* acceleration = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD frame_kinematics_jvp");
+        detail::frame_kinematics_jvp_impl(model, workspace, q, v, a, tangents.dq, tangents.dv,
+            tangents.da, frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent,
+            pose, velocity, acceleration, reference, tangents.count);
+    }
+
+    /** @brief Multi-tangent single-frame `frame_jacobian_jvp` using `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const TangentGroup<T>& tangents, int frame, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD frame_jacobian_jvp");
+        detail::frame_jacobian_jvp_impl(model, workspace, q, tangents.dq, frame, jacobian,
+            jacobian_tangent, reference, tangents.count);
+    }
+
+    /** @brief Multi-tangent multi-frame `frame_jacobian_jvp` using `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const TangentGroup<T>& tangents, const int* frames, int frame_count, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD frame_jacobian_jvp");
+        detail::frames_jacobian_jvp_impl(model, workspace, q, tangents.dq, frames, frame_count,
+            jacobian, jacobian_tangent, reference, tangents.count);
+    }
+
+    /** @brief Multi-tangent single-body `body_jacobian_jvp` using `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const TangentGroup<T>& tangents, int body, T* jacobian, T* jacobian_tangent,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD body_jacobian_jvp");
+        detail::body_jacobian_jvp_impl(model, workspace, q, tangents.dq, body, jacobian,
+            jacobian_tangent, reference, tangents.count);
+    }
+
+    /** @brief Multi-tangent multi-body `body_jacobian_jvp` using `TangentGroup<T>`. */
+    template <class T, int Width = native_width_v<T>>
+    void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const TangentGroup<T>& tangents, const int* bodies, int body_count, T* jacobian,
+        T* jacobian_tangent, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD body_jacobian_jvp");
+        detail::bodies_jacobian_jvp_impl(model, workspace, q, tangents.dq, bodies, body_count,
+            jacobian, jacobian_tangent, reference, tangents.count);
     }
 
 

@@ -1,5 +1,9 @@
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/configuration_jvp.hpp>
+#include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
@@ -29,11 +33,11 @@
 #include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
-namespace articulus_test::simd_jvp
-{
+namespace articulus_test::simd_jvp {
     using articulus_test::set_batched_external_force;
 
-    template <class T, int Width> void test_jvp_match_scalar()
+    template <class T, int Width>
+    void test_jvp_match_scalar()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
         const int batch_size = Width + 1;
@@ -49,8 +53,7 @@ namespace articulus_test::simd_jvp
         articulus::Workspace<T> scalar_workspace(model);
         articulus::JvpWorkspace<T> scalar_jvp(model);
 
-        struct Expected
-        {
+        struct Expected {
             std::vector<T> tau, dtau, a, da, Mx, z;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
@@ -60,9 +63,9 @@ namespace articulus_test::simd_jvp
             std::vector<T> q_env(static_cast<std::size_t>(nq));
             articulus::neutral(model, q_env.data());
             const auto ball_rotation = articulus::Quaternion<T>::exp(
-                { T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
+                {T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale});
             const auto free_rotation = articulus::Quaternion<T>::exp(
-                { T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
+                {T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale});
             q_env[0] = T(0.1) * scale;
             q_env[1] = ball_rotation.w;
             q_env[2] = ball_rotation.x;
@@ -92,9 +95,9 @@ namespace articulus_test::simd_jvp
             std::vector<articulus::SpatialForce<T>> external_tangent_env(
                 static_cast<std::size_t>(bodies));
             external_env[static_cast<std::size_t>(bodies - 1)]
-                = { { T(0.3), T(-0.2), T(0.1) }, { T(1.0), T(0.5), T(-0.7) } };
+                = {{T(0.3), T(-0.2), T(0.1)}, {T(1.0), T(0.5), T(-0.7)}};
             external_tangent_env[static_cast<std::size_t>(bodies - 1)]
-                = { { T(-0.1), T(0.2), T(0.05) }, { T(0.2), T(-0.3), T(0.1) } };
+                = {{T(-0.1), T(0.2), T(0.05)}, {T(0.2), T(-0.3), T(0.1)}};
 
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
@@ -192,7 +195,8 @@ namespace articulus_test::simd_jvp
 
     // Mimic model: rnea_jvp and aba_jvp (with external-force tangents), mass_matvec and
     // inverse_mass_matvec.
-    template <class T, int Width> void test_mimic_jvp(int threads, bool floating = false)
+    template <class T, int Width>
+    void test_mimic_jvp(int threads, bool floating = false)
     {
         const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
         const int batch_size = Width + 1;
@@ -253,7 +257,8 @@ namespace articulus_test::simd_jvp
             inverse_mass_matvec_z, e_jvp, "SIMD mimic inverse_mass_matvec z");
     }
 
-    template <class T, int Width> void test_simd_tangent_group_dynamics(bool floating)
+    template <class T, int Width>
+    void test_simd_tangent_group_dynamics(bool floating)
     {
         const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
         const int B = 7;
@@ -303,7 +308,7 @@ namespace articulus_test::simd_jvp
         ws.upload_damping(damp);
         ws.upload_friction(fric, fvel);
 
-        for (int count : { 1, 3, 5 }) {
+        for (int count : {1, 3, 5}) {
             const std::size_t bk_nv = b_nv * static_cast<std::size_t>(count);
             std::vector<T> dq(bk_nv), dv(bk_nv), da(bk_nv), dtau(bk_nv), dx(bk_nv);
             std::vector<T> d_ext(static_cast<std::size_t>(B) * count * nb * 6);
@@ -477,7 +482,8 @@ namespace articulus_test::simd_jvp
         }
     }
 
-    template <class T, int Width> void test_simd_tangent_group_com_and_products()
+    template <class T, int Width>
+    void test_simd_tangent_group_com_and_products()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
         const int nq = model.nq();
@@ -485,7 +491,7 @@ namespace articulus_test::simd_jvp
         const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
 
         // Test B=1 (sub-width) and B=Width+1 (multi-pack with trailing partial pack).
-        for (int B : { 1, Width + 1 }) {
+        for (int B : {1, Width + 1}) {
             constexpr int count = 4;
             const std::size_t total = static_cast<std::size_t>(B) * count;
             std::vector<T> q(static_cast<std::size_t>(B) * nq);
@@ -565,50 +571,387 @@ namespace articulus_test::simd_jvp
         }
     }
 
+    template <class T, int Width>
+    void test_simd_tangent_group_standardized_headers()
+    {
+        auto model = models::branching_tree<T>();
+        if (model.num_frames() < 2) {
+            model.add_frame("tip_a", 1, articulus::SE3<T>::identity());
+            model.add_frame("tip_b", model.num_bodies() - 1, articulus::SE3<T>::identity());
+        }
+        const int nq = model.nq();
+        const int nv = model.nv();
+        constexpr int B = 5;
+        constexpr int count = 3;
+        const std::size_t total = static_cast<std::size_t>(B) * count;
+        const T tol = std::is_same_v<T, float> ? T(5e-3) : T(1e-10);
+
+        std::vector<T> q(static_cast<std::size_t>(B) * nq);
+        std::vector<T> q2(static_cast<std::size_t>(B) * nq);
+        std::vector<T> v(static_cast<std::size_t>(B) * nv);
+        std::vector<T> a(static_cast<std::size_t>(B) * nv);
+        std::vector<T> dq(total * nv);
+        std::vector<T> dq2(total * nv);
+        std::vector<T> dv(total * nv);
+        std::vector<T> da(total * nv);
+
+        for (int b = 0; b < B; ++b) {
+            articulus::neutral(model, q.data() + static_cast<std::size_t>(b) * nq);
+            articulus::neutral(model, q2.data() + static_cast<std::size_t>(b) * nq);
+            std::vector<T> step_v(static_cast<std::size_t>(nv));
+            for (int d = 0; d < nv; ++d) {
+                v[static_cast<std::size_t>(b) * nv + d] = T(0.11) * T((d * 5 + b * 3) % 9 - 4);
+                a[static_cast<std::size_t>(b) * nv + d] = T(0.13) * T((d * 3 + b * 7) % 11 - 5);
+                step_v[static_cast<std::size_t>(d)] = T(0.08) * T((d * 2 + b * 5) % 7 - 3);
+            }
+            articulus::integrate(model, q.data() + static_cast<std::size_t>(b) * nq, step_v.data(),
+                T(0.4), q.data() + static_cast<std::size_t>(b) * nq);
+            articulus::integrate(model, q.data() + static_cast<std::size_t>(b) * nq,
+                v.data() + static_cast<std::size_t>(b) * nv, T(0.25),
+                q2.data() + static_cast<std::size_t>(b) * nq);
+            for (int j = 0; j < count; ++j) {
+                for (int d = 0; d < nv; ++d) {
+                    const std::size_t idx = (static_cast<std::size_t>(b) * count + j) * nv + d;
+                    dq[idx] = T(0.17) * T((d * 7 + b * 2 + j * 5) % 11 - 5);
+                    dq2[idx] = T(0.19) * T((d * 5 + b * 3 + j * 4) % 11 - 5);
+                    dv[idx] = T(0.14) * T((d * 3 + b * 5 + j * 7) % 9 - 4);
+                    da[idx] = T(0.21) * T((d * 11 + b * 3 + j * 2) % 13 - 6);
+                }
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> simd_ws(model, B);
+        articulus::Workspace<T> scalar_ws(model);
+        articulus::JvpWorkspace<T> scalar_jvp(model);
+
+        // 1. center_of_mass_jvp & center_of_mass_jacobian_jvp
+        {
+            const auto tg
+                = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data()).with_da(
+                    da.data());
+            std::vector<T> com(B * 3), dcom(total * 3), vel(B * 3), dvel(total * 3), acc(B * 3),
+                dacc(total * 3);
+            articulus::simd::center_of_mass_jvp(model, simd_ws, q.data(), v.data(), a.data(), tg,
+                com.data(), dcom.data(), vel.data(), dvel.data(), acc.data(), dacc.data());
+
+            std::vector<T> jcom(static_cast<std::size_t>(B) * nv * 3, T(0));
+            std::vector<T> djcom(total * nv * 3, T(0));
+            articulus::simd::center_of_mass_jacobian_jvp(
+                model, simd_ws, q.data(), tg, jcom.data(), djcom.data());
+
+            for (int b = 0; b < B; ++b) {
+                const auto b_tg
+                    = articulus::TangentGroup<T>(count)
+                          .with_dq(dq.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dv(dv.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_da(da.data() + static_cast<std::size_t>(b) * count * nv);
+                articulus::Vec3<T> s_com, s_vel, s_acc;
+                std::vector<articulus::Vec3<T>> s_dcom(count), s_dvel(count), s_dacc(count);
+                articulus::center_of_mass_jvp(model, scalar_ws, scalar_jvp,
+                    q.data() + static_cast<std::size_t>(b) * nq,
+                    v.data() + static_cast<std::size_t>(b) * nv,
+                    a.data() + static_cast<std::size_t>(b) * nv, b_tg, s_com, s_vel, s_acc,
+                    s_dcom.data(), s_dvel.data(), s_dacc.data());
+                for (int c = 0; c < 3; ++c) {
+                    expect_near(com[b * 3 + c], s_com[c], tol, "TG CoM primal");
+                    expect_near(vel[b * 3 + c], s_vel[c], tol, "TG CoM vel");
+                    expect_near(acc[b * 3 + c], s_acc[c], tol, "TG CoM acc");
+                }
+                for (int j = 0; j < count; ++j) {
+                    for (int c = 0; c < 3; ++c) {
+                        const std::size_t idx = (static_cast<std::size_t>(b) * count + j) * 3 + c;
+                        expect_near(dcom[idx], s_dcom[j][c], tol, "TG CoM dcom");
+                        expect_near(dvel[idx], s_dvel[j][c], tol, "TG CoM dvel");
+                        expect_near(dacc[idx], s_dacc[j][c], tol, "TG CoM dacc");
+                    }
+                }
+
+                std::vector<T> s_jcom(static_cast<std::size_t>(nv) * 3, T(0));
+                std::vector<T> s_djcom(static_cast<std::size_t>(count) * nv * 3, T(0));
+                articulus::center_of_mass_jacobian_jvp(model, scalar_ws,
+                    q.data() + static_cast<std::size_t>(b) * nq, b_tg, s_jcom.data(),
+                    s_djcom.data());
+                for (int j = 0; j < count; ++j) {
+                    for (int k = 0; k < nv * 3; ++k) {
+                        expect_near(djcom[(static_cast<std::size_t>(b) * count + j) * nv * 3 + k],
+                            s_djcom[static_cast<std::size_t>(j) * nv * 3 + k], tol,
+                            "TG CoM Jacobian tangent");
+                    }
+                }
+            }
+        }
+
+        // 2. configuration_jvp: integrate_jvp, difference_jvp, interpolate_jvp
+        {
+            const T dt = T(0.15);
+            const T alpha = T(0.35);
+            const T dalpha = T(0.2);
+            const auto tg_int
+                = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data());
+            const auto tg_diff = articulus::TangentGroup<T>(count)
+                                     .with_dq_from(dq.data())
+                                     .with_dq_to(dq2.data())
+                                     .with_dalpha(dalpha);
+
+            std::vector<T> q_next(static_cast<std::size_t>(B) * nq), dq_next(total * nv);
+            std::vector<T> v_diff(static_cast<std::size_t>(B) * nv), dv_diff(total * nv);
+            std::vector<T> q_interp(static_cast<std::size_t>(B) * nq), dq_interp(total * nv);
+            articulus::simd::integrate_jvp(
+                model, simd_ws, q.data(), v.data(), dt, tg_int, q_next.data(), dq_next.data());
+            articulus::simd::difference_jvp(
+                model, simd_ws, q.data(), q2.data(), tg_diff, v_diff.data(), dv_diff.data());
+            articulus::simd::interpolate_jvp(model, simd_ws, q.data(), q2.data(), alpha, tg_diff,
+                q_interp.data(), dq_interp.data());
+
+            for (int b = 0; b < B; ++b) {
+                const auto b_tg_int
+                    = articulus::TangentGroup<T>(count)
+                          .with_dq(dq.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dv(dv.data() + static_cast<std::size_t>(b) * count * nv);
+                const auto b_tg_diff
+                    = articulus::TangentGroup<T>(count)
+                          .with_dq_from(dq.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dq_to(dq2.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dalpha(dalpha);
+                std::vector<T> sq(nq), sdq(static_cast<std::size_t>(count) * nv);
+                articulus::integrate_jvp(model, q.data() + static_cast<std::size_t>(b) * nq,
+                    v.data() + static_cast<std::size_t>(b) * nv, dt, b_tg_int, sq.data(),
+                    sdq.data());
+                for (int i = 0; i < count * nv; ++i) {
+                    expect_near(dq_next[static_cast<std::size_t>(b) * count * nv + i], sdq[i], tol,
+                        "TG integrate_jvp");
+                }
+
+                std::vector<T> sv(nv), sdv(static_cast<std::size_t>(count) * nv);
+                articulus::difference_jvp(model, q.data() + static_cast<std::size_t>(b) * nq,
+                    q2.data() + static_cast<std::size_t>(b) * nq, b_tg_diff, sv.data(), sdv.data());
+                for (int i = 0; i < count * nv; ++i) {
+                    expect_near(dv_diff[static_cast<std::size_t>(b) * count * nv + i], sdv[i], tol,
+                        "TG difference_jvp");
+                }
+
+                articulus::interpolate_jvp(model, q.data() + static_cast<std::size_t>(b) * nq,
+                    q2.data() + static_cast<std::size_t>(b) * nq, alpha, b_tg_diff, sq.data(),
+                    sdq.data());
+                for (int i = 0; i < count * nv; ++i) {
+                    expect_near(dq_interp[static_cast<std::size_t>(b) * count * nv + i], sdq[i],
+                        tol, "TG interpolate_jvp");
+                }
+            }
+        }
+
+        // 3. contacts_jvp: contact_jacobian_transpose_matvec_jvp & contact_acceleration_jvp
+        {
+            articulus::ContactSet<T> set(model,
+                {articulus::Contact{model.num_frames() - 1, articulus::ContactKind::Point,
+                    articulus::ReferenceFrame::LocalWorldAligned}});
+            const int m = set.force_dimension();
+            std::vector<T> lambda(static_cast<std::size_t>(B) * m);
+            std::vector<T> dlambda(total * m);
+            for (std::size_t i = 0; i < lambda.size(); ++i) {
+                lambda[i] = T(0.25) * T(static_cast<int>((i * 3) % 7) - 3);
+            }
+            for (std::size_t i = 0; i < dlambda.size(); ++i) {
+                dlambda[i] = T(0.18) * T(static_cast<int>((i * 5) % 9) - 4);
+            }
+            articulus::ContactForces<T> cf{&set, lambda.data(), nullptr};
+            const auto tg_c = articulus::TangentGroup<T>(count)
+                                  .with_dq(dq.data())
+                                  .with_dv(dv.data())
+                                  .with_da(da.data())
+                                  .with_contact_forces(dlambda.data());
+            std::vector<T> y(static_cast<std::size_t>(B) * nv), dy(total * nv);
+            articulus::simd::contact_jacobian_transpose_matvec_jvp(
+                model, simd_ws, cf, q.data(), tg_c, y.data(), dy.data());
+            std::vector<T> r(static_cast<std::size_t>(B) * m), dr(total * m);
+            articulus::simd::contact_acceleration_jvp(
+                model, simd_ws, set, q.data(), v.data(), a.data(), tg_c, r.data(), dr.data());
+
+            for (int b = 0; b < B; ++b) {
+                articulus::ContactForces<T> s_cf{&set,
+                    lambda.data() + static_cast<std::size_t>(b) * m,
+                    dlambda.data() + static_cast<std::size_t>(b) * count * m};
+                const auto b_tg
+                    = articulus::TangentGroup<T>(count)
+                          .with_dq(dq.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dv(dv.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_da(da.data() + static_cast<std::size_t>(b) * count * nv);
+                std::vector<T> sy(nv), sdy(static_cast<std::size_t>(count) * nv);
+                articulus::contact_jacobian_transpose_matvec_jvp(model, scalar_ws, s_cf,
+                    q.data() + static_cast<std::size_t>(b) * nq, b_tg, sy.data(), sdy.data());
+                for (int i = 0; i < count * nv; ++i) {
+                    expect_near(dy[static_cast<std::size_t>(b) * count * nv + i], sdy[i], tol,
+                        "TG contact_jacobian_transpose_matvec_jvp");
+                }
+                std::vector<T> sr(m), sdr(static_cast<std::size_t>(count) * m);
+                articulus::contact_acceleration_jvp(model, scalar_ws, scalar_jvp, set,
+                    q.data() + static_cast<std::size_t>(b) * nq,
+                    v.data() + static_cast<std::size_t>(b) * nv,
+                    a.data() + static_cast<std::size_t>(b) * nv, b_tg, sr.data(), sdr.data());
+                for (int i = 0; i < count * m; ++i) {
+                    expect_near(dr[static_cast<std::size_t>(b) * count * m + i], sdr[i], tol,
+                        "TG contact_acceleration_jvp");
+                }
+            }
+        }
+
+        // 4. frame_kinematics_jvp & frame/body_jacobian_jvp (single and multi)
+        {
+            const int frames[2] = {0, model.num_frames() - 1};
+            const int bodies[2] = {1, model.num_bodies() - 1};
+            const auto tg_f
+                = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data()).with_da(
+                    da.data());
+
+            std::vector<T> dp(total * 2 * 6), dv_f(total * 2 * 6), da_f(total * 2 * 6);
+            articulus::simd::frame_kinematics_jvp(model, simd_ws, q.data(), v.data(), a.data(),
+                tg_f, frames, 2, dp.data(), dv_f.data(), da_f.data());
+
+            std::vector<T> fj1(static_cast<std::size_t>(B) * nv * 6, T(0));
+            std::vector<T> dfj1(total * nv * 6, T(0));
+            articulus::simd::frame_jacobian_jvp(
+                model, simd_ws, q.data(), tg_f, frames[1], fj1.data(), dfj1.data());
+
+            std::vector<T> fj2(static_cast<std::size_t>(B) * 2 * nv * 6, T(0));
+            std::vector<T> dfj2(total * 2 * nv * 6, T(0));
+            articulus::simd::frame_jacobian_jvp(
+                model, simd_ws, q.data(), tg_f, frames, 2, fj2.data(), dfj2.data());
+
+            std::vector<T> bj1(static_cast<std::size_t>(B) * nv * 6, T(0));
+            std::vector<T> dbj1(total * nv * 6, T(0));
+            articulus::simd::body_jacobian_jvp(
+                model, simd_ws, q.data(), tg_f, bodies[1], bj1.data(), dbj1.data());
+
+            std::vector<T> bj2(static_cast<std::size_t>(B) * 2 * nv * 6, T(0));
+            std::vector<T> dbj2(total * 2 * nv * 6, T(0));
+            articulus::simd::body_jacobian_jvp(
+                model, simd_ws, q.data(), tg_f, bodies, 2, bj2.data(), dbj2.data());
+
+            for (int b = 0; b < B; ++b) {
+                const auto b_tg
+                    = articulus::TangentGroup<T>(count)
+                          .with_dq(dq.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_dv(dv.data() + static_cast<std::size_t>(b) * count * nv)
+                          .with_da(da.data() + static_cast<std::size_t>(b) * count * nv);
+                std::vector<T> s_dp(static_cast<std::size_t>(count) * 2 * 6);
+                std::vector<T> s_dv(static_cast<std::size_t>(count) * 2 * 6);
+                std::vector<T> s_da(static_cast<std::size_t>(count) * 2 * 6);
+                articulus::frame_kinematics_jvp(model, scalar_ws, scalar_jvp,
+                    q.data() + static_cast<std::size_t>(b) * nq,
+                    v.data() + static_cast<std::size_t>(b) * nv,
+                    a.data() + static_cast<std::size_t>(b) * nv, b_tg, frames, 2, s_dp.data(),
+                    s_dv.data(), s_da.data());
+                for (int i = 0; i < count * 2 * 6; ++i) {
+                    expect_near(dp[static_cast<std::size_t>(b) * count * 12 + i], s_dp[i], tol,
+                        "TG frame_kinematics_jvp dp");
+                    expect_near(dv_f[static_cast<std::size_t>(b) * count * 12 + i], s_dv[i], tol,
+                        "TG frame_kinematics_jvp dv");
+                    expect_near(da_f[static_cast<std::size_t>(b) * count * 12 + i], s_da[i], tol,
+                        "TG frame_kinematics_jvp da");
+                }
+
+                for (int j = 0; j < count; ++j) {
+                    const T* b_dq = dq.data() + (static_cast<std::size_t>(b) * count + j) * nv;
+                    std::vector<T> s_fj(static_cast<std::size_t>(nv) * 6, T(0));
+                    std::vector<T> s_dfj(static_cast<std::size_t>(nv) * 6, T(0));
+                    articulus::frame_jacobian_jvp(model, scalar_ws,
+                        q.data() + static_cast<std::size_t>(b) * nq, b_dq, frames[1], s_fj.data(),
+                        s_dfj.data());
+                    for (int i = 0; i < nv * 6; ++i) {
+                        expect_near(dfj1[(static_cast<std::size_t>(b) * count + j) * nv * 6 + i],
+                            s_dfj[i], tol, "TG frame_jacobian_jvp single");
+                    }
+
+                    std::vector<T> s_fj2(static_cast<std::size_t>(2) * nv * 6, T(0));
+                    std::vector<T> s_dfj2(static_cast<std::size_t>(2) * nv * 6, T(0));
+                    articulus::frame_jacobian_jvp(model, scalar_ws,
+                        q.data() + static_cast<std::size_t>(b) * nq, b_dq, frames, 2, s_fj2.data(),
+                        s_dfj2.data());
+                    for (int i = 0; i < 2 * nv * 6; ++i) {
+                        expect_near(
+                            dfj2[(static_cast<std::size_t>(b) * count + j) * 2 * nv * 6 + i],
+                            s_dfj2[i], tol, "TG frame_jacobian_jvp multi");
+                    }
+
+                    std::vector<T> s_bj(static_cast<std::size_t>(nv) * 6, T(0));
+                    std::vector<T> s_dbj(static_cast<std::size_t>(nv) * 6, T(0));
+                    articulus::body_jacobian_jvp(model, scalar_ws,
+                        q.data() + static_cast<std::size_t>(b) * nq, b_dq, bodies[1], s_bj.data(),
+                        s_dbj.data());
+                    for (int i = 0; i < nv * 6; ++i) {
+                        expect_near(dbj1[(static_cast<std::size_t>(b) * count + j) * nv * 6 + i],
+                            s_dbj[i], tol, "TG body_jacobian_jvp single");
+                    }
+
+                    std::vector<T> s_bj2(static_cast<std::size_t>(2) * nv * 6, T(0));
+                    std::vector<T> s_dbj2(static_cast<std::size_t>(2) * nv * 6, T(0));
+                    articulus::body_jacobian_jvp(model, scalar_ws,
+                        q.data() + static_cast<std::size_t>(b) * nq, b_dq, bodies, 2, s_bj2.data(),
+                        s_dbj2.data());
+                    for (int i = 0; i < 2 * nv * 6; ++i) {
+                        expect_near(
+                            dbj2[(static_cast<std::size_t>(b) * count + j) * 2 * nv * 6 + i],
+                            s_dbj2[i], tol, "TG body_jacobian_jvp multi");
+                    }
+                }
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
-            { "jvp_match_scalar<float, native>",
-                [] { test_jvp_match_scalar<float, articulus::simd::native_width_v<float>>(); } },
-            { "jvp_match_scalar<double, native>",
-                [] { test_jvp_match_scalar<double, articulus::simd::native_width_v<double>>(); } },
-            { "jvp_match_scalar<double, 1>", [] { test_jvp_match_scalar<double, 1>(); } },
-            { "mimic<float, native>(1)",
-                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1); } },
-            { "mimic<double, native>(1)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(1); } },
-            { "mimic<double, native>(2)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2); } },
-            { "mimic<double, 1>(1)", [] { test_mimic_jvp<double, 1>(1); } },
-            { "mimic<float, native>(1, true)",
-                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1, true); } },
-            { "mimic<double, native>(2, true)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2, true); } },
-            { "tangent_group<float, native>(fixed)",
+            {"jvp_match_scalar<float, native>",
+                [] { test_jvp_match_scalar<float, articulus::simd::native_width_v<float>>(); }},
+            {"jvp_match_scalar<double, native>",
+                [] { test_jvp_match_scalar<double, articulus::simd::native_width_v<double>>(); }},
+            {"jvp_match_scalar<double, 1>", [] { test_jvp_match_scalar<double, 1>(); }},
+            {"mimic<float, native>(1)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1); }},
+            {"mimic<double, native>(1)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(1); }},
+            {"mimic<double, native>(2)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2); }},
+            {"mimic<double, 1>(1)", [] { test_mimic_jvp<double, 1>(1); }},
+            {"mimic<float, native>(1, true)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1, true); }},
+            {"mimic<double, native>(2, true)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2, true); }},
+            {"tangent_group<float, native>(fixed)",
                 [] {
                     test_simd_tangent_group_dynamics<float, articulus::simd::native_width_v<float>>(
                         false);
-                } },
-            { "tangent_group<double, native>(fixed)",
+                }},
+            {"tangent_group<double, native>(fixed)",
                 [] {
                     test_simd_tangent_group_dynamics<double,
                         articulus::simd::native_width_v<double>>(false);
-                } },
-            { "tangent_group<double, native>(floating)",
+                }},
+            {"tangent_group<double, native>(floating)",
                 [] {
                     test_simd_tangent_group_dynamics<double,
                         articulus::simd::native_width_v<double>>(true);
-                } },
-            { "tangent_group_com_and_products<float, native>",
+                }},
+            {"tangent_group_com_and_products<float, native>",
                 [] {
                     test_simd_tangent_group_com_and_products<float,
                         articulus::simd::native_width_v<float>>();
-                } },
-            { "tangent_group_com_and_products<double, native>",
+                }},
+            {"tangent_group_com_and_products<double, native>",
                 [] {
                     test_simd_tangent_group_com_and_products<double,
                         articulus::simd::native_width_v<double>>();
-                } },
+                }},
+            {"tangent_group_standardized_headers<float, native>",
+                [] {
+                    test_simd_tangent_group_standardized_headers<float,
+                        articulus::simd::native_width_v<float>>();
+                }},
+            {"tangent_group_standardized_headers<double, native>",
+                [] {
+                    test_simd_tangent_group_standardized_headers<double,
+                        articulus::simd::native_width_v<double>>();
+                }},
         };
     }
 

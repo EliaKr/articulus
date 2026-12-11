@@ -9,6 +9,7 @@
 
 #include <articulus/algorithm/detail/core/center_of_mass.hpp>
 #include <articulus/algorithm/simd/center_of_mass.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::simd
 {
@@ -245,6 +246,19 @@ namespace articulus::simd
     }
 
     // clang-format off
+    /** @brief Multi-tangent `center_of_mass_jvp` using `TangentGroup<T>`. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void center_of_mass_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* a, const TangentGroup<T>& tangents, T* com, T* dcom, T* vel, T* dvel,
+        T* acc, T* dacc)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD center_of_mass_jvp");
+        center_of_mass_jvp(model, workspace, q, v, a, tangents.dq, tangents.dv, tangents.da, com,
+            dcom, vel, dvel, acc, dacc, tangents.count);
+    }
+
+    // clang-format off
     /** @brief See `articulus::center_of_mass_jacobian_jvp`: `array[(column * 3 + component) * batch + robot]`. */
     // clang-format on
     template <class T, int Width>
@@ -253,6 +267,19 @@ namespace articulus::simd
     {
         detail::center_of_mass_jacobian_jvp_impl(
             model, workspace, q, dq, jacobian, jacobian_tangent, tangent_group);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `center_of_mass_jacobian_jvp` using `TangentGroup<T>`. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void center_of_mass_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent)
+    {
+        articulus::detail::require_tangent_count(
+            tangents.count, "SIMD center_of_mass_jacobian_jvp");
+        detail::center_of_mass_jacobian_jvp_impl(
+            model, workspace, q, tangents.dq, jacobian, jacobian_tangent, tangents.count);
     }
 
 } // namespace articulus::simd

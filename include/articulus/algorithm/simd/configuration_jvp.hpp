@@ -21,6 +21,7 @@
 
 #include <articulus/algorithm/detail/core/configuration_derivatives.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
+#include <articulus/algorithm/tangent_group.hpp>
 
 namespace articulus::simd
 {
@@ -204,6 +205,42 @@ namespace articulus::simd
     {
         detail::interpolate_jvp_impl(
             model, workspace, q_from, q_to, alpha, dq_from, dq_to, dalpha, q, dq, tangent_group);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `integrate_jvp` for `tangents.count` directions per robot. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void integrate_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, T dt, const TangentGroup<T>& tangents, T* q_next, T* dq_next)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD integrate_jvp");
+        detail::integrate_jvp_impl(
+            model, workspace, q, v, dt, tangents.dq, tangents.dv, q_next, dq_next, tangents.count);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `difference_jvp` for `tangents.count` directions per robot. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void difference_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
+        const T* q_to, const TangentGroup<T>& tangents, T* v, T* dv)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD difference_jvp");
+        detail::difference_jvp_impl(model, workspace, q_from, q_to, tangents.dq_from,
+            tangents.dq_to, v, dv, tangents.count);
+    }
+
+    // clang-format off
+    /** @brief Multi-tangent `interpolate_jvp` for `tangents.count` directions per robot. */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void interpolate_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
+        const T* q_to, T alpha, const TangentGroup<T>& tangents, T* q, T* dq)
+    {
+        articulus::detail::require_tangent_count(tangents.count, "SIMD interpolate_jvp");
+        detail::interpolate_jvp_impl(model, workspace, q_from, q_to, alpha, tangents.dq_from,
+            tangents.dq_to, tangents.dalpha, q, dq, tangents.count);
     }
 
 } // namespace articulus::simd
