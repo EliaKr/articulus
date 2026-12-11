@@ -21,7 +21,7 @@ side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md
 | [Constrained dynamics](constrained-dynamics.md) | forward dynamics under contacts, impulses, the Delassus matrix, the solvers |
 | [Simulation steps](simulation.md) | semi-implicit Euler steps and their derivatives, on batches |
 | [Armature, damping and friction](joint-dynamics.md) | joint effects on the model or per robot |
-| [Per-robot parameters](parameters.md) | domain randomization: inertias, gravity and joint effects per robot |
+| [Per-robot parameters](parameters.md) | domain randomization & parameter differentiation: inertias, body placements, gravity, joint effects, Log-Cholesky |
 
 ## Python
 

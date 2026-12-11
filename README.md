@@ -44,19 +44,21 @@ public core is header-only with no mandatory dependencies.
   and all derivatives ([Mimic joints](https://lar.upatras.gr/articulus/concepts/mimic/)).
 - **Contacts & constrained dynamics.** Point and wrench contacts in RNEA/ABA, proximal and direct
   constrained ABA with Baumgarte stabilization, impulse dynamics, and the Delassus matrix.
-- **Analytical derivatives on every backend.** Dense Jacobians, forward-mode JVPs, and
-  reverse-mode VJPs for every algorithm above, matrix-free where possible.
-- **Domain randomization & ML.** Per-robot inertias, gravity, armature, damping, and friction on
-  SIMD and CUDA batches ([benchmarks](https://lar.upatras.gr/articulus/benchmarks/parameters/)); differentiable CPU/CUDA
-  PyTorch ops (`articulus.torch`) powered by the analytical VJPs; plus an embedded browser viewer
-  in C++ and Python.
+- **Analytical derivatives on every backend.** Dense Jacobians, forward-mode JVPs (single- and
+  multi-tangent), and reverse-mode VJPs for every algorithm above — including model, inertial, and
+  body-placement parameter derivatives, the $O(N_b\bar{d})$ dense `joint_torque_regressor`, and
+  native Log-Cholesky SPD inertias — matrix-free where possible.
+- **Domain randomization & ML.** Per-robot inertias, body placements, gravity, armature, damping,
+  and friction on SIMD and CUDA batches ([benchmarks](https://lar.upatras.gr/articulus/benchmarks/parameters/));
+  differentiable CPU/CUDA PyTorch ops (`articulus.torch`) powered by the analytical VJPs; URDF and
+  MuJoCo XML (MJCF) loading; plus an embedded browser viewer in C++ and Python.
 - **Derived and verified.** Ships with two full PDF guides
   ([Mathematics](https://lar.upatras.gr/articulus/articulus_math.pdf), [Implementation](https://lar.upatras.gr/articulus/articulus_implementation.pdf)),
   eleven guided examples, and a test suite checked against physics identities, finite
   differences, and Pinocchio ([Test layout](tests/README.md)).
 
-*Planned:* MJCF loading, closed kinematic loops, second-order derivatives, code generation, and
-NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras.gr/articulus/faq/#what-does-articulus-not-do-yet)).
+*Planned:* unilateral frictional contact, general closed kinematic loops, second-order derivatives,
+code generation, and NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras.gr/articulus/faq/#what-does-articulus-not-do-yet)).
 
 ## Quick start
 
@@ -128,7 +130,7 @@ For batched SIMD/CUDA loops, floating-base `Configuration`s, contacts, and train
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ | ⚠️ RNEA and CRBA; forward dynamics by CRBA and a dense solve, no ABA |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (PyTorch autodiff instead) | ✅ | ❌ (JAX autodiff instead) |
 | Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ | ❌ |
-| URDF loading | ✅ (optional) | ✅ (optional) | ✅ | ✅ (drives the per-robot codegen) | ✅ |
+| URDF & MJCF loading | ✅ (optional, both) | ✅ (optional, both) | ✅ (URDF) | ✅ (URDF, drives per-robot codegen) | ✅ (URDF) |
 
 \* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF (when not installed)
 is fetched, built, and statically embedded during the Articulus build itself: there is nothing to install separately

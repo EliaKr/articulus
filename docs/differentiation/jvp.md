@@ -63,7 +63,7 @@ inertias, and factorizations once per robot and reuses them across all $k$ tange
   semi-implicit Euler steps, Coriolis, centroidal, energies, kinematics, contacts, fused
   `center_of_mass`, Jacobians, dense matrices, configuration ops) and manifold ops (`SE3`, `SO3`,
   `SE2`) on scalar, SIMD, CUDA, and PyTorch backends.
-- **Per-robot parameters:** A workspace of size $B$ with per-robot inertias, gravity, armature,
+- **Per-robot parameters:** A workspace of size $B$ with per-robot inertias, body placements, gravity, armature,
   damping, or friction automatically shares robot $b$'s parameters across all $k$ tangent rows
   `b * k .. b * k + k - 1`.
 - **Small batches on CPU SIMD:** When `packed_batch_size` is smaller than the thread count, the

@@ -5,7 +5,7 @@ hide:
 
 # Per-robot parameters
 
-Each robot can have its own inertias, gravity, armature, damping and friction, uploaded after the
+Each robot can have its own inertias, body placements, gravity, armature, damping and friction, uploaded after the
 model is built. These numbers cover the batch sizes each backend targets: SIMD at 1,024–2,048 robots
 (eight workers pinned to cores 0–7) and CUDA at 4,096–8,192 robots. They compare the *shared* path
 (no uploads) against the *per-robot* path after uploading the model's own values, interleaving three

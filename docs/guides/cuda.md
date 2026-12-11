@@ -329,7 +329,7 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 
 ## Parameters and joint effects
 
-- **Per-robot inertias, gravity, armature, damping and friction** upload to the batch, from the host or
+- **Per-robot inertias, body placements, gravity, armature, damping and friction** upload to the batch, from the host or
   from device memory ([Per-robot parameters](parameters.md)).
 - **Armature, damping and friction for every robot** go on the model ([Armature, damping and
   friction](joint-dynamics.md)).

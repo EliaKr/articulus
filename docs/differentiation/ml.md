@@ -35,22 +35,29 @@ simulation steps.
 Both are fast, and they combine:
 
 - **Shared** values (one robot description for the whole batch) live on the model:
-  `model.with_gravity(...)`, `with_armature`, `with_damping`, `with_friction`, `with_inertia`. They
-  cost nothing per robot.
+  `model.with_gravity(...)`, `with_armature`, `with_damping`, `with_friction`, `with_inertia`,
+  `with_placement`. They cost nothing per robot.
 - **Per-robot** values (domain randomization) are uploaded to a workspace: masses, centers of mass and
-  inertias, gravity, armature, damping and friction, for every robot or for a subset being reset. On
-  CUDA the upload stays on the device and can be captured in a CUDA graph, so the parameters can be
-  redrawn on the GPU at every reset:
+  inertias, body placements (6D poses or 3D link offsets), gravity, armature, damping and friction, for
+  every robot or for a subset being reset. On CUDA the upload stays on the device and can be captured in
+  a CUDA graph, so the parameters can be redrawn on the GPU at every reset:
 
 ```python
 ws = at.make_workspace(model, batch_size, device="cuda")
 at.upload_inertias(ws, mass, com, inertia_com)       # (batch, bodies), (batch, bodies, 3), (batch, bodies, 3, 3)
+at.upload_placements(ws, link_offsets)               # (batch, bodies, 3) or (batch, bodies, 7) / SE3
 at.upload_gravity(ws, gravity)                       # (batch, 3)
 a = at.aba(model, q, v, tau, workspace=ws)
 ```
 
-The parameters are constants: gradients flow to the state and the controls, not to the parameters.
-[Per-robot parameters](../benchmarks/parameters.md) measures what they cost on each backend.
+Workspace-uploaded parameters are treated as constants (gradients flow to state and controls). To
+**differentiate through the parameters themselves** (for system identification or hardware co-design),
+pass them directly as keyword arguments (`mass`/`com`/`inertia_com` or `inertial_params`, `placements`,
+`gravity`, `armature`, `damping`, `friction`) to `at.rnea`, `at.aba`, `at.constrained_aba`,
+`at.impulse_dynamics`, `at.step`, or `at.constrained_step` — optionally parameterizing full 10-DoF
+inertias through `at.log_cholesky_to_inertial_params` ([Log-Cholesky](../concepts/log-cholesky.md),
+[Per-robot parameters](../guides/parameters.md#differentiating-with-respect-to-parameters)).
+[Per-robot parameters](../benchmarks/parameters.md) measures what uploads cost on each backend.
 
 ## Removing the overhead
 
