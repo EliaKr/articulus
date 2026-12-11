@@ -203,9 +203,9 @@ Parameter differentiation (Math.~Section~\ref{math:sec:parameter-derivatives}) f
 shared-core, zero-overhead-when-unused architecture as state derivatives.
 
 \paragraph{Per-robot body placements.}
-\code{ModelView<T>} carries nullable \code{robot\_xtree} and \code{robot\_joint\_inertia\_tolerances}
-pointers with integer strides \code{xtree\_stride} and \code{tolerance\_stride} (both $0$ when shared).
-Kinematics Pass~1 reads \code{context.parent\_to\_child\_at\_zero(body)} once per body; all downstream
+\code{ModelView<T>} pairs \code{Xtree} and \code{joint\_inertia\_tolerance}
+with integer strides \code{xtree\_stride} and \code{tolerance\_stride} (both $0$ when shared).
+Kinematics Pass~1 reads \code{xtree\_of(body, robot)} once per body; all downstream
 sweeps consume \code{xup()} from the workspace. On SIMD (\code{Workspace}) and CUDA (\code{Batch}),
 \code{upload\_placements} and \code{upload\_translations} (plus device-to-device \code{*\_device}
 overloads on CUDA) allocate lazily on first upload, recompute per-robot ABA pivot tolerances, and

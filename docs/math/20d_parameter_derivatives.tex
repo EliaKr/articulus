@@ -186,21 +186,21 @@ $F_k\,v_k / \sqrt{v_k^2 + s_k^2}$,
     substituting $\tilde{\boldsymbol{\xi}}_i$ in contact-kinematics JVP and accumulating $\bar{\boldsymbol{\xi}}_i$
     in contact-kinematics VJP captures every placement contribution identically across the Direct and Recursive
     solvers.
-  \item \textbf{Semi-implicit Euler steps (`step`, `constrained\_step`).} Integration is parameter-independent,
+  \item \textbf{Semi-implicit Euler steps.} Integration is parameter-independent,
     so parameter tangents and cotangents pass directly to the underlying ABA / constrained-ABA call (plus
     applied-contact placement derivatives via $\boldsymbol{J}_a\transpose\boldsymbol{f}_a$ JVP/VJP when
-    \code{applied} contacts are attached).
-  \item \textbf{Multi-tangent groups.} \code{TangentGroup} carries optional per-direction parameter tangents
-    for $d\in\{0,\dots,k{-}1\}$, amortizing a single primal pass and ABA/Delassus/mimic factorization across
-    all $k$ state-and-parameter perturbation directions.
+    applied contacts are attached).
+  \item \textbf{Multi-tangent groups.} Grouped forward-mode differentiation carries optional per-direction
+    parameter tangents for $d\in\{0,\dots,k{-}1\}$, amortizing a single primal pass and ABA/Delassus/mimic
+    factorization across all $k$ state-and-parameter perturbation directions.
 \end{itemize}
 
 \subsection{Dense RNEA torque regressor and parameter Jacobians}
 \label{sec:dense-regressor}
 
-For linear-in-parameters system identification, \code{joint\_torque\_regressor} computes the dense inertial
+For linear-in-parameters system identification, the dense joint-torque regressor computes the inertial
 regressor $\boldsymbol{Y}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}
-\in \R^{n_v \times 10N_b}$ (row-major, matching Pinocchio's \code{computeJointTorqueRegressor}) in $O(N_b\bar{d})$:
+\in \R^{n_v \times 10N_b}$ (row-major, matching Pinocchio's standard barycentric convention) in $O(N_b\bar{d})$:
 \begin{enumerate}[leftmargin=1.6em]
   \item \textbf{Pass 1 (root to leaves):} compute gravity-included local motions $(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i)$,
     world poses ${}^W\boldsymbol{T}_i$, world joint subspaces $\boldsymbol{\mathcal{S}}_k^W = \Ad{{}^W\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_k$,
@@ -210,7 +210,7 @@ regressor $\boldsymbol{Y}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \parti
     (all non-ancestor entries are zeroed). On mimic models, tree rows are folded onto independent leaders
     scaled by the mimic coupling $\boldsymbol{G}\transpose\tilde{\boldsymbol{Y}}$.
 \end{enumerate}
-In the same pass, nullable output pointers enable optional dense Jacobians with zero cost when omitted:
+In the same pass, optional output blocks emit additional dense Jacobians with zero cost when omitted:
 \begin{itemize}[leftmargin=1.6em]
   \item \textbf{Placement Jacobian} $\partial\boldsymbol{\tau}/\partial\boldsymbol{\eta}\in\R^{n_v\times 6N_b}$:
     reuses the world-frame composite-inertia RNEA derivative formulas with the six mount basis twists
@@ -218,9 +218,7 @@ In the same pass, nullable output pointers enable optional dense Jacobians with 
     ($m=0,\dots,5$).
   \item \textbf{Gravity Jacobian} $\partial\boldsymbol{\tau}/\partial\boldsymbol{g}\in\R^{n_v\times 3}$:
     $-(\boldsymbol{\mathcal{S}}_k^W)\transpose\boldsymbol{\mathcal{I}}_{b(k)}^c\twist{\boldsymbol{0}}{\boldsymbol{e}_m}$
-    for $m\in\{0,1,2\}$. A standalone $O(N_b)$ function \code{rnea\_gravity\_jacobian} evaluates this using only
-    subtree masses and first moments.
+    for $m\in\{0,1,2\}$, also available as a standalone $O(N_b)$ pass using only subtree masses and first moments.
   \item \textbf{Joint-dynamics diagonals} $\partial\boldsymbol{\tau}/\partial(A_k,D_k,F_k)\in\R^{n_v}$:
-    $(a_k,\,v_k,\,v_k/\sqrt{v_k^2+s_k^2})$, also available standalone in $O(n_v)$ via
-    \code{rnea\_joint\_dynamics\_jacobian}.
+    $(a_k,\,v_k,\,v_k/\sqrt{v_k^2+s_k^2})$, also available standalone in $O(n_v)$.
 \end{itemize}

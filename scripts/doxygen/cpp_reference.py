@@ -77,6 +77,7 @@ DYNAMICS_DERIV_STEMS = {
     "energy_jvp", "energy_vjp",
     "centroidal_derivatives", "centroidal_jvp", "centroidal_vjp",
     "mass_matvec_vjp", "inverse_mass_matvec_vjp",
+    "parameter_derivatives", "parameter_regressor",
 }
 
 CONTACTS_STEMS = {
@@ -241,6 +242,12 @@ PAGE_SPECS: list[tuple[str, str, str, str]] = [
         "URDF parser and loading options (`<articulus/io/urdf.hpp>`).",
     ),
     (
+        "mjcf",
+        "articulus::mjcf",
+        "articulus::mjcf",
+        "MuJoCo XML (MJCF) parser and loading options (`<articulus/io/mjcf.hpp>`).",
+    ),
+    (
         "viz",
         "articulus::viz",
         "articulus::viz",
@@ -377,6 +384,8 @@ def classify_page(namespace: str, file_path: str) -> str:
 
     if namespace == "articulus::urdf":
         return "urdf"
+    if namespace == "articulus::mjcf":
+        return "mjcf"
     if namespace == "articulus::viz":
         return "viz"
     if len(parts) >= 2 and parts[1] == "simd":
@@ -520,6 +529,7 @@ class Reference:
                 "simd": "articulus::simd",
                 "cuda": "articulus::cuda",
                 "urdf": "articulus::urdf",
+                "mjcf": "articulus::mjcf",
                 "viz": "articulus::viz",
             }[page.split("/")[0]]
             page_anchor = page.replace("/", ".")

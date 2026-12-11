@@ -189,6 +189,7 @@ nav = [
         { "Configuration operations" = "reference/cpp/cuda/configuration.md" },
       ] },
       { "articulus::urdf" = "reference/cpp/urdf.md" },
+      { "articulus::mjcf" = "reference/cpp/mjcf.md" },
       { "articulus::viz" = "reference/cpp/viz.md" },
     ] },
     { "Developers" = [
