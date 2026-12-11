@@ -26,7 +26,7 @@ The tests are split so core correctness never depends on an external reference:
   random states, group round-trips, finite-difference Jacobians, spatial duality,
   gravity gradients, mass-matrix identities, invalid model operations, and edge
   dimensions.
-* `articulus_urdf_tests` covers valid models plus malformed XML and invalid graph
+* `articulus_io_tests` covers valid URDF and MJCF models (including official MuJoCo Menagerie fixtures) plus malformed XML and invalid graph
   and attribute cases.
 * `articulus_asset_tests` loads the repository's A1, G1, Go2, Panda, and Talos
   URDF fixtures and checks neutral validity, merged/unmerged dimensions, FK,

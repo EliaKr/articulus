@@ -16,7 +16,7 @@ namespace articulus_test::mjcf
 // Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
 int main(int argc, char** argv)
 {
-    return articulus_test::run_tests("articulus URDF tests",
+    return articulus_test::run_tests("articulus I/O tests",
         {
             { "parser", &articulus_test::urdf_parser::cases },
             { "model", &articulus_test::urdf_model::cases },

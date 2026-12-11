@@ -1026,17 +1026,17 @@ if(ARTICULUS_BUILD_TESTS)
     endif()
 
     if(TARGET articulus_io)
-        articulus_configure_test(articulus_urdf_tests
+        articulus_configure_test(articulus_io_tests
             SOURCES
-                tests/urdf/main.cpp
-                tests/urdf/parser_tests.cpp
-                tests/urdf/model_tests.cpp
-                tests/urdf/mjcf_tests.cpp
+                tests/io/main.cpp
+                tests/io/parser_tests.cpp
+                tests/io/model_tests.cpp
+                tests/io/mjcf_tests.cpp
             LINK_LIBRARIES articulus::io
             COMPILE_DEFINITIONS
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
                 ARTICULUS_ASSET_MJCF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/mjcf"
-            LABELS "urdf")
+            LABELS "io")
 
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             articulus_configure_test(articulus_asset_tests

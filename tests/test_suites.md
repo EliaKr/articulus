@@ -120,7 +120,7 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `error` | Buffers, parameters and the download lifecycle; center-of-mass argument checks. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
 
-## URDF (`articulus_urdf_tests`, [`urdf/`](urdf))
+## I/O: URDF and MJCF (`articulus_io_tests`, [`io/`](io))
 
 | Family | What it checks |
 | --- | --- |
