@@ -53,6 +53,43 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache"
       }
+    },
+    {
+      "name": "dev-cuda",
+      "inherits": "dev-gcc",
+      "displayName": "Developer build (CUDA + GCC + Ninja)",
+      "description": "Local CUDA developer build with warnings as errors.",
+      "binaryDir": "${sourceDir}/build/dev-cuda",
+      "cacheVariables": {
+        "ARTICULUS_BUILD_CUDA": "ON",
+        "ARTICULUS_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
+      "name": "dev-asan",
+      "inherits": "dev-gcc",
+      "displayName": "Developer build (ASan + UBSan + Ninja)",
+      "description": "Debug build with AddressSanitizer and UndefinedBehaviorSanitizer matching CI.",
+      "binaryDir": "${sourceDir}/build/dev-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "dev-full",
+      "inherits": "dev-gcc",
+      "displayName": "Developer build (Full: viewer + benchmarks + examples)",
+      "description": "Full CPU developer build with viewer, examples, benchmarks, and warnings as errors.",
+      "binaryDir": "${sourceDir}/build/dev-full",
+      "cacheVariables": {
+        "ARTICULUS_WARNINGS_AS_ERRORS": "ON",
+        "ARTICULUS_BUILD_VIEWER": "ON",
+        "ARTICULUS_BUILD_EXAMPLES": "ON",
+        "ARTICULUS_BUILD_BENCHMARKS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -71,6 +108,78 @@
     {
       "name": "dev-gcc-ccache",
       "configurePreset": "dev-gcc-ccache"
+    },
+    {
+      "name": "dev-cuda",
+      "configurePreset": "dev-cuda"
+    },
+    {
+      "name": "dev-asan",
+      "configurePreset": "dev-asan"
+    },
+    {
+      "name": "dev-full",
+      "configurePreset": "dev-full"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "dev-clang",
+      "configurePreset": "dev-clang",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-clang-ccache",
+      "configurePreset": "dev-clang-ccache",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-gcc",
+      "configurePreset": "dev-gcc",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-gcc-ccache",
+      "configurePreset": "dev-gcc-ccache",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-cuda",
+      "configurePreset": "dev-cuda",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-asan",
+      "configurePreset": "dev-asan",
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1:strict_string_checks=1",
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+      },
+      "filter": {
+        "exclude": {
+          "label": "install"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-full",
+      "configurePreset": "dev-full",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

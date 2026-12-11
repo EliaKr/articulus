@@ -49,16 +49,20 @@ all assets to the GitHub Release.
 `CMakePresets.json` provides fast local configurations with Ninja and
 `compile_commands.json`:
 
-| Preset | Compiler | Compiler cache | Build directory |
+| Preset | Compiler | Highlights | Build directory |
 | --- | --- | --- | --- |
-| `dev-clang` | Clang | none | `build/dev-clang` |
-| `dev-clang-ccache` | Clang | ccache | `build/dev-clang-ccache` |
-| `dev-gcc` | GCC | none | `build/dev-gcc` |
-| `dev-gcc-ccache` | GCC | ccache | `build/dev-gcc-ccache` |
+| `dev-clang` | Clang | RelWithDebInfo, URDF, SLEEF | `build/dev-clang` |
+| `dev-clang-ccache` | Clang | `dev-clang` + `ccache` | `build/dev-clang-ccache` |
+| `dev-gcc` | GCC | RelWithDebInfo, URDF, SLEEF | `build/dev-gcc` |
+| `dev-gcc-ccache` | GCC | `dev-gcc` + `ccache` | `build/dev-gcc-ccache` |
+| `dev-cuda` | GCC + NVCC | `dev-gcc` + CUDA, `-Werror` | `build/dev-cuda` |
+| `dev-asan` | GCC | Debug + ASan/UBSan (matches CI sanitizers job) | `build/dev-asan` |
+| `dev-full` | GCC | `dev-gcc` + viewer, benchmarks, examples, `-Werror` | `build/dev-full` |
 
 ```sh
 cmake --preset dev-clang
 cmake --build --preset dev-clang
+ctest --preset dev-clang
 ```
 
 For GCC:
