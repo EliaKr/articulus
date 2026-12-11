@@ -679,6 +679,69 @@ namespace articulus_test::parameter_derivatives
                 "friction cotangent without friction_velocity");
         }
 
+        void test_log_cholesky_parameterization()
+        {
+            const double theta[10]
+                = { -1.2, -0.8, -0.5, 0.7, 0.15, -0.09, 0.11, 0.23, -0.17, 0.08 };
+            double pi[10] { };
+            log_cholesky_to_inertial_params(theta, pi);
+
+            // Round-trip via inertial_params_to_log_cholesky.
+            double theta_rt[10] { };
+            expect(inertial_params_to_log_cholesky(pi, theta_rt), "SPD pi should invert");
+            for (int i = 0; i < 10; ++i) {
+                expect_near(theta_rt[i], theta[i], 1e-13, "log_cholesky round-trip");
+            }
+
+            // Round-trip via SpatialInertia.
+            const SpatialInertia<double> inertia = log_cholesky_to_spatial(theta);
+            double theta_sp[10] { };
+            expect(spatial_to_log_cholesky(inertia, theta_sp), "SPD SpatialInertia should invert");
+            for (int i = 0; i < 10; ++i) {
+                expect_near(theta_sp[i], theta[i], 1e-13, "spatial_to_log_cholesky round-trip");
+            }
+
+            // Non-SPD rejection (negative mass and non-SPD inertia).
+            double bad_pi[10] = { -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0 };
+            expect(!inertial_params_to_log_cholesky(bad_pi, theta_rt),
+                "negative mass must fail SPD Cholesky");
+            double bad_triangle[10] = { 1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.1, 0.0, 0.0, 0.5 };
+            expect(!inertial_params_to_log_cholesky(bad_triangle, theta_rt),
+                "triangle-inequality violation must fail SPD Cholesky");
+
+            // JVP vs central finite differences.
+            const double d_theta[10]
+                = { 0.3, -0.2, 0.15, -0.4, 0.25, -0.1, 0.35, -0.05, 0.2, -0.3 };
+            double pi_jvp[10] { };
+            double d_pi[10] { };
+            log_cholesky_to_inertial_params_jvp(theta, d_theta, pi_jvp, d_pi);
+            const double eps = 1e-7;
+            double theta_p[10] { }, theta_m[10] { }, pi_p[10] { }, pi_m[10] { };
+            for (int i = 0; i < 10; ++i) {
+                expect_near(pi_jvp[i], pi[i], 1e-15, "jvp primal parity");
+                theta_p[i] = theta[i] + eps * d_theta[i];
+                theta_m[i] = theta[i] - eps * d_theta[i];
+            }
+            log_cholesky_to_inertial_params(theta_p, pi_p);
+            log_cholesky_to_inertial_params(theta_m, pi_m);
+            for (int i = 0; i < 10; ++i) {
+                const double fd = (pi_p[i] - pi_m[i]) / (2.0 * eps);
+                expect_near(d_pi[i], fd, 1e-8, "log_cholesky jvp vs fd");
+            }
+
+            // VJP adjoint identity: <pi_bar, d_pi> == <theta_bar, d_theta>.
+            const double pi_bar[10] = { 0.7, -0.3, 0.5, -0.2, 0.4, -0.6, 0.8, -0.1, 0.9, -0.5 };
+            double theta_bar[10] { };
+            log_cholesky_to_inertial_params_vjp(theta, pi_bar, theta_bar);
+            double lhs = 0.0;
+            double rhs = 0.0;
+            for (int i = 0; i < 10; ++i) {
+                lhs += pi_bar[i] * d_pi[i];
+                rhs += theta_bar[i] * d_theta[i];
+            }
+            expect_near(lhs, rhs, 1e-13, "log_cholesky vjp adjoint identity");
+        }
+
         std::vector<double> make_contact_references(
             const Model<double>& model, const ContactSet<double>& set, const double* q)
         {
@@ -1415,6 +1478,7 @@ namespace articulus_test::parameter_derivatives
                 [] { test_dense_regressors(make_mimic_floating_model<double>(true), true); } },
             { "nominal_zero_and_validation",
                 [] { test_nominal_zero_armature_damping_and_validation(); } },
+            { "log_cholesky_parameterization", [] { test_log_cholesky_parameterization(); } },
         };
     }
 

@@ -203,6 +203,44 @@ Zero-copy CUDA tensor overloads (`joint_torque_regressor_cuda`, `rnea_gravity_ja
 `rnea_joint_dynamics_jacobian_cuda`) are available on `articulus.cuda`, and batched PyTorch wrappers on
 `articulus.torch`.
 
+### Physically-consistent Log-Cholesky parameterization
+
+When optimizing full 10-DoF link inertias $\boldsymbol{\pi}_b \in \mathbb{R}^{10}$, unconstrained
+updates can violate positive mass, SPD rotational inertia, or the triangle inequalities. Articulus
+natively exposes the smooth Log-Cholesky pseudo-inertia diffeomorphism
+$\mathcal{S}_{++}^4 \leftrightarrow \mathbb{R}^{10}$ across C++, Python, and PyTorch:
+
+=== "Python"
+
+    ```python
+    pi_nom = arti.inertial_params_from_inertia(model.inertia(body))
+    theta = arti.inertial_params_to_log_cholesky(pi_nom)            # unconstrained R^10
+    pi = arti.log_cholesky_to_inertial_params(theta)                # strictly SPD J(pi) > 0
+    pi, d_pi = arti.log_cholesky_to_inertial_params_jvp(theta, d_theta)
+    theta_bar = arti.log_cholesky_to_inertial_params_vjp(theta, pi_bar)
+    ```
+
+=== "C++"
+
+    ```cpp
+    double theta[10], pi[10], d_pi[10], theta_bar[10];
+    bool ok = articulus::spatial_to_log_cholesky(model.inertia()[body], theta);
+    articulus::log_cholesky_to_inertial_params(theta, pi);
+    articulus::log_cholesky_to_inertial_params_jvp(theta, d_theta, pi, d_pi);
+    articulus::log_cholesky_to_inertial_params_vjp(theta, pi_bar, theta_bar);
+    ```
+
+=== "PyTorch"
+
+    ```python
+    theta = at.inertial_params_to_log_cholesky(pi_nom).detach().requires_grad_(True)
+    pi = at.log_cholesky_to_inertial_params(theta)   # CPU/CUDA, backward, forward_ad, torch.compile
+    tau = at.rnea(model, q, v, a, inertial_params=pi)
+    ```
+
+See [Example 08 — System identification](../examples/08_system_identification.md) for a side-by-side
+comparison of linear regressor SysID and Log-Cholesky SPD SysID.
+
 ## In PyTorch
 
 ```python

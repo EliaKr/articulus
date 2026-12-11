@@ -224,6 +224,254 @@ namespace articulus
         return SpatialInertia<T>::from_com(m, c, Mat3<T> { xx, xy, xz, xy, yy, yz, xz, yz, zz });
     }
 
+    // -------------------------------------------------------------------------
+    // Physically-consistent Log-Cholesky SPD pseudo-inertia parameterization
+    // (Rucker & Wensing 2022; Martinez, Griffin & Mastalli 2024).
+    //
+    // Unconstrained theta[10] = [log L00, log L11, log L22, log L33,
+    //                            L10, L20, L21, L30, L31, L32]
+    // maps bijectively onto 4x4 SPD pseudo-inertias J = L L^T in S++^4, where
+    //   J = [[Sigma, h], [h^T, m]],  I_o = tr(Sigma) I_3 - Sigma,
+    // and linearly onto standard barycentric parameters
+    //   pi[10] = [m, hx, hy, hz, Ixx^o, Ixy^o, Iyy^o, Ixz^o, Iyz^o, Izz^o].
+    // -------------------------------------------------------------------------
+
+    template <class T>
+    ARTICULUS_HD inline void log_cholesky_to_inertial_params(const T theta[10], T pi[10])
+    {
+        const T d0 = std::exp(theta[0]);
+        const T d1 = std::exp(theta[1]);
+        const T d2 = std::exp(theta[2]);
+        const T d3 = std::exp(theta[3]);
+        const T l10 = theta[4];
+        const T l20 = theta[5];
+        const T l21 = theta[6];
+        const T l30 = theta[7];
+        const T l31 = theta[8];
+        const T l32 = theta[9];
+
+        // J = L * L^T (symmetric 4x4)
+        const T j00 = d0 * d0;
+        const T j10 = l10 * d0;
+        const T j11 = l10 * l10 + d1 * d1;
+        const T j20 = l20 * d0;
+        const T j21 = l20 * l10 + l21 * d1;
+        const T j22 = l20 * l20 + l21 * l21 + d2 * d2;
+        const T j30 = l30 * d0;
+        const T j31 = l30 * l10 + l31 * d1;
+        const T j32 = l30 * l20 + l31 * l21 + l32 * d2;
+        const T j33 = l30 * l30 + l31 * l31 + l32 * l32 + d3 * d3;
+
+        pi[0] = j33; // m
+        pi[1] = j30; // hx
+        pi[2] = j31; // hy
+        pi[3] = j32; // hz
+        pi[4] = j11 + j22; // Ixx^o = Sigma_yy + Sigma_zz
+        pi[5] = -j10; // Ixy^o = -Sigma_xy
+        pi[6] = j00 + j22; // Iyy^o = Sigma_xx + Sigma_zz
+        pi[7] = -j20; // Ixz^o = -Sigma_xz
+        pi[8] = -j21; // Iyz^o = -Sigma_yz
+        pi[9] = j00 + j11; // Izz^o = Sigma_xx + Sigma_yy
+    }
+
+    // Inverse map pi[10] -> theta[10]. Returns false if the 4x4 pseudo-inertia J(pi) is not
+    // strictly positive definite.
+    template <class T>
+    ARTICULUS_HD inline bool inertial_params_to_log_cholesky(const T pi[10], T theta[10])
+    {
+        const T half = T(0.5);
+        const T j00 = half * (-pi[4] + pi[6] + pi[9]);
+        const T j11 = half * (pi[4] - pi[6] + pi[9]);
+        const T j22 = half * (pi[4] + pi[6] - pi[9]);
+        const T j10 = -pi[5];
+        const T j20 = -pi[7];
+        const T j21 = -pi[8];
+        const T j30 = pi[1];
+        const T j31 = pi[2];
+        const T j32 = pi[3];
+        const T j33 = pi[0];
+
+        if (!(j00 > T(0))) {
+            return false;
+        }
+        const T d0 = math::sqrt(j00);
+        const T l10 = j10 / d0;
+        const T s11 = j11 - l10 * l10;
+        if (!(s11 > T(0))) {
+            return false;
+        }
+        const T d1 = math::sqrt(s11);
+        const T l20 = j20 / d0;
+        const T l21 = (j21 - l20 * l10) / d1;
+        const T s22 = j22 - l20 * l20 - l21 * l21;
+        if (!(s22 > T(0))) {
+            return false;
+        }
+        const T d2 = math::sqrt(s22);
+        const T l30 = j30 / d0;
+        const T l31 = (j31 - l30 * l10) / d1;
+        const T l32 = (j32 - l30 * l20 - l31 * l21) / d2;
+        const T s33 = j33 - l30 * l30 - l31 * l31 - l32 * l32;
+        if (!(s33 > T(0))) {
+            return false;
+        }
+        const T d3 = math::sqrt(s33);
+
+        theta[0] = std::log(d0);
+        theta[1] = std::log(d1);
+        theta[2] = std::log(d2);
+        theta[3] = std::log(d3);
+        theta[4] = l10;
+        theta[5] = l20;
+        theta[6] = l21;
+        theta[7] = l30;
+        theta[8] = l31;
+        theta[9] = l32;
+        return true;
+    }
+
+    // Forward-mode JVP of log_cholesky_to_inertial_params: (theta, d_theta) -> (pi, d_pi).
+    template <class T>
+    ARTICULUS_HD inline void log_cholesky_to_inertial_params_jvp(
+        const T theta[10], const T d_theta[10], T pi[10], T d_pi[10])
+    {
+        const T d0 = std::exp(theta[0]);
+        const T d1 = std::exp(theta[1]);
+        const T d2 = std::exp(theta[2]);
+        const T d3 = std::exp(theta[3]);
+        const T l10 = theta[4];
+        const T l20 = theta[5];
+        const T l21 = theta[6];
+        const T l30 = theta[7];
+        const T l31 = theta[8];
+        const T l32 = theta[9];
+
+        const T dd0 = d0 * d_theta[0];
+        const T dd1 = d1 * d_theta[1];
+        const T dd2 = d2 * d_theta[2];
+        const T dd3 = d3 * d_theta[3];
+        const T dl10 = d_theta[4];
+        const T dl20 = d_theta[5];
+        const T dl21 = d_theta[6];
+        const T dl30 = d_theta[7];
+        const T dl31 = d_theta[8];
+        const T dl32 = d_theta[9];
+
+        const T j00 = d0 * d0;
+        const T j10 = l10 * d0;
+        const T j11 = l10 * l10 + d1 * d1;
+        const T j20 = l20 * d0;
+        const T j21 = l20 * l10 + l21 * d1;
+        const T j22 = l20 * l20 + l21 * l21 + d2 * d2;
+        const T j30 = l30 * d0;
+        const T j31 = l30 * l10 + l31 * d1;
+        const T j32 = l30 * l20 + l31 * l21 + l32 * d2;
+        const T j33 = l30 * l30 + l31 * l31 + l32 * l32 + d3 * d3;
+
+        pi[0] = j33;
+        pi[1] = j30;
+        pi[2] = j31;
+        pi[3] = j32;
+        pi[4] = j11 + j22;
+        pi[5] = -j10;
+        pi[6] = j00 + j22;
+        pi[7] = -j20;
+        pi[8] = -j21;
+        pi[9] = j00 + j11;
+
+        const T two = T(2);
+        const T dj00 = two * d0 * dd0;
+        const T dj10 = dl10 * d0 + l10 * dd0;
+        const T dj11 = two * (l10 * dl10 + d1 * dd1);
+        const T dj20 = dl20 * d0 + l20 * dd0;
+        const T dj21 = dl20 * l10 + l20 * dl10 + dl21 * d1 + l21 * dd1;
+        const T dj22 = two * (l20 * dl20 + l21 * dl21 + d2 * dd2);
+        const T dj30 = dl30 * d0 + l30 * dd0;
+        const T dj31 = dl30 * l10 + l30 * dl10 + dl31 * d1 + l31 * dd1;
+        const T dj32 = dl30 * l20 + l30 * dl20 + dl31 * l21 + l31 * dl21 + dl32 * d2 + l32 * dd2;
+        const T dj33 = two * (l30 * dl30 + l31 * dl31 + l32 * dl32 + d3 * dd3);
+
+        d_pi[0] = dj33;
+        d_pi[1] = dj30;
+        d_pi[2] = dj31;
+        d_pi[3] = dj32;
+        d_pi[4] = dj11 + dj22;
+        d_pi[5] = -dj10;
+        d_pi[6] = dj00 + dj22;
+        d_pi[7] = -dj20;
+        d_pi[8] = -dj21;
+        d_pi[9] = dj00 + dj11;
+    }
+
+    // Reverse-mode VJP of log_cholesky_to_inertial_params: (theta, pi_bar) -> theta_bar.
+    template <class T>
+    ARTICULUS_HD inline void log_cholesky_to_inertial_params_vjp(
+        const T theta[10], const T pi_bar[10], T theta_bar[10])
+    {
+        const T d0 = std::exp(theta[0]);
+        const T d1 = std::exp(theta[1]);
+        const T d2 = std::exp(theta[2]);
+        const T d3 = std::exp(theta[3]);
+        const T l10 = theta[4];
+        const T l20 = theta[5];
+        const T l21 = theta[6];
+        const T l30 = theta[7];
+        const T l31 = theta[8];
+        const T l32 = theta[9];
+
+        // Symmetric 2 * J_bar (factor 2 absorbed from L_bar = 2 * J_bar * L)
+        const T two = T(2);
+        const T b00 = two * (pi_bar[6] + pi_bar[9]);
+        const T b11 = two * (pi_bar[4] + pi_bar[9]);
+        const T b22 = two * (pi_bar[4] + pi_bar[6]);
+        const T b33 = two * pi_bar[0];
+        const T b10 = -pi_bar[5];
+        const T b20 = -pi_bar[7];
+        const T b21 = -pi_bar[8];
+        const T b30 = pi_bar[1];
+        const T b31 = pi_bar[2];
+        const T b32 = pi_bar[3];
+
+        // L_bar = (2 * J_bar) * L (only lower triangle needed)
+        const T L00_bar = b00 * d0 + b10 * l10 + b20 * l20 + b30 * l30;
+        const T L10_bar = b10 * d0 + b11 * l10 + b21 * l20 + b31 * l30;
+        const T L11_bar = b11 * d1 + b21 * l21 + b31 * l31;
+        const T L20_bar = b20 * d0 + b21 * l10 + b22 * l20 + b32 * l30;
+        const T L21_bar = b21 * d1 + b22 * l21 + b32 * l31;
+        const T L22_bar = b22 * d2 + b32 * l32;
+        const T L30_bar = b30 * d0 + b31 * l10 + b32 * l20 + b33 * l30;
+        const T L31_bar = b31 * d1 + b32 * l21 + b33 * l31;
+        const T L32_bar = b32 * d2 + b33 * l32;
+        const T L33_bar = b33 * d3;
+
+        theta_bar[0] = L00_bar * d0;
+        theta_bar[1] = L11_bar * d1;
+        theta_bar[2] = L22_bar * d2;
+        theta_bar[3] = L33_bar * d3;
+        theta_bar[4] = L10_bar;
+        theta_bar[5] = L20_bar;
+        theta_bar[6] = L21_bar;
+        theta_bar[7] = L30_bar;
+        theta_bar[8] = L31_bar;
+        theta_bar[9] = L32_bar;
+    }
+
+    template <class T>
+    ARTICULUS_HD inline SpatialInertia<T> log_cholesky_to_spatial(const T theta[10])
+    {
+        T pi[10];
+        log_cholesky_to_inertial_params(theta, pi);
+        return spatial_from_inertial_parameters(pi);
+    }
+
+    template <class T>
+    ARTICULUS_HD inline bool spatial_to_log_cholesky(const SpatialInertia<T>& inertia, T theta[10])
+    {
+        T pi[10];
+        inertial_parameters_from_spatial(inertia, pi);
+        return inertial_params_to_log_cholesky(pi, theta);
+    }
+
     // Forward differential of (m, c, I_C) -> pi (10-element standard barycentric vector).
     // d_inertia_com is upper triangle [xx, xy, xz, yy, yz, zz].
     template <class V>

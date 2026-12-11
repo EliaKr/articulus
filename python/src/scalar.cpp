@@ -3892,6 +3892,125 @@ namespace articulus_py
                 "friction"_a = true,
                 "Standalone O(nv) joint-dynamics Jacobian diagonals: "
                 "(d_armature, d_damping, d_friction), each (nv,) or None when disabled.");
+
+            using InAny = nb::ndarray<const T, nb::c_contig, nb::device::cpu>;
+            auto check_last10 = [](const InAny& arr, const char* name) {
+                if (arr.ndim() < 1 || arr.shape(arr.ndim() - 1) != 10) {
+                    throw std::invalid_argument(
+                        std::string(name) + " must have trailing dimension 10");
+                }
+                std::vector<std::size_t> shape(arr.ndim());
+                std::size_t count = 1;
+                for (std::size_t d = 0; d < arr.ndim(); ++d) {
+                    shape[d] = arr.shape(d);
+                    if (d + 1 < arr.ndim()) {
+                        count *= shape[d];
+                    }
+                }
+                return std::pair<std::vector<std::size_t>, std::size_t>(std::move(shape), count);
+            };
+            auto make_nd = [](Owned<T>& data, const std::vector<std::size_t>& shape) {
+                return nb::cast(
+                    nb::ndarray<nb::numpy, T>(data.data(), shape.size(), shape.data(), data.owner));
+            };
+
+            m.def(
+                "log_cholesky_to_inertial_params",
+                [check_last10, make_nd](const InAny& theta) {
+                    auto [shape, count] = check_last10(theta, "theta");
+                    Owned<T> out(count * 10);
+                    const T* src = theta.data();
+                    T* dst = out.data();
+                    for (std::size_t i = 0; i < count; ++i) {
+                        articulus::log_cholesky_to_inertial_params(src + i * 10, dst + i * 10);
+                    }
+                    return make_nd(out, shape);
+                },
+                "theta"_a,
+                "Map unconstrained Log-Cholesky parameters (..., 10) onto physically consistent "
+                "standard barycentric inertial parameters pi (..., 10) = "
+                "[m, hx, hy, hz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz].");
+            m.def(
+                "inertial_params_to_log_cholesky",
+                [check_last10, make_nd](const InAny& pi) {
+                    auto [shape, count] = check_last10(pi, "pi");
+                    Owned<T> out(count * 10);
+                    const T* src = pi.data();
+                    T* dst = out.data();
+                    for (std::size_t i = 0; i < count; ++i) {
+                        if (!articulus::inertial_params_to_log_cholesky(
+                                src + i * 10, dst + i * 10)) {
+                            throw std::invalid_argument(
+                                "inertial_params_to_log_cholesky: 4x4 pseudo-inertia is not "
+                                "strictly positive definite at entry "
+                                + std::to_string(i));
+                        }
+                    }
+                    return make_nd(out, shape);
+                },
+                "pi"_a,
+                "Inverse map from standard barycentric inertial parameters pi (..., 10) to "
+                "unconstrained Log-Cholesky parameters theta (..., 10). Raises ValueError if any "
+                "4x4 pseudo-inertia is not strictly positive definite.");
+            m.def(
+                "log_cholesky_to_inertial_params_jvp",
+                [check_last10, make_nd](const InAny& theta, const InAny& d_theta) {
+                    auto [shape, count] = check_last10(theta, "theta");
+                    auto [dshape, dcount] = check_last10(d_theta, "d_theta");
+                    if (shape != dshape || count != dcount) {
+                        throw std::invalid_argument(
+                            "log_cholesky_to_inertial_params_jvp: theta and d_theta shapes must "
+                            "match");
+                    }
+                    Owned<T> pi_out(count * 10);
+                    Owned<T> dpi_out(count * 10);
+                    const T* t_src = theta.data();
+                    const T* dt_src = d_theta.data();
+                    for (std::size_t i = 0; i < count; ++i) {
+                        articulus::log_cholesky_to_inertial_params_jvp(t_src + i * 10,
+                            dt_src + i * 10, pi_out.data() + i * 10, dpi_out.data() + i * 10);
+                    }
+                    return nb::make_tuple(make_nd(pi_out, shape), make_nd(dpi_out, shape));
+                },
+                "theta"_a, "d_theta"_a,
+                "Forward-mode JVP of log_cholesky_to_inertial_params: returns (pi, d_pi).");
+            m.def(
+                "log_cholesky_to_inertial_params_vjp",
+                [check_last10, make_nd](const InAny& theta, const InAny& pi_bar) {
+                    auto [shape, count] = check_last10(theta, "theta");
+                    auto [bshape, bcount] = check_last10(pi_bar, "pi_bar");
+                    if (shape != bshape || count != bcount) {
+                        throw std::invalid_argument(
+                            "log_cholesky_to_inertial_params_vjp: theta and pi_bar shapes must "
+                            "match");
+                    }
+                    Owned<T> tb_out(count * 10);
+                    const T* t_src = theta.data();
+                    const T* pb_src = pi_bar.data();
+                    for (std::size_t i = 0; i < count; ++i) {
+                        articulus::log_cholesky_to_inertial_params_vjp(
+                            t_src + i * 10, pb_src + i * 10, tb_out.data() + i * 10);
+                    }
+                    return make_nd(tb_out, shape);
+                },
+                "theta"_a, "pi_bar"_a,
+                "Reverse-mode VJP of log_cholesky_to_inertial_params: returns theta_bar.");
+            m.def(
+                "inertial_params_from_inertia",
+                [](const articulus::SpatialInertia<T>& inertia) {
+                    Owned<T> out(10);
+                    articulus::inertial_parameters_from_spatial(inertia, out.data());
+                    return make_vector(out, 10);
+                },
+                "inertia"_a,
+                "Convert a SpatialInertia to its 10-element standard barycentric vector pi.");
+            m.def(
+                "inertia_from_inertial_params",
+                [](const In1<T>& pi) {
+                    require_size(pi, 10, "pi");
+                    return articulus::spatial_from_inertial_parameters(pi.data());
+                },
+                "pi"_a, "Convert a 10-element standard barycentric vector pi to a SpatialInertia.");
         }
 
     } // namespace

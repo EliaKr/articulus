@@ -1193,38 +1193,46 @@ def test_torch_cuda_graph_param_derivatives():
 @needs_torch
 @pytest.mark.parametrize("device", _torch_devices())
 def test_torch_log_cholesky_sysid_and_codesign(device):
-    """Physically-consistent Log-Cholesky SPD pseudo-inertia (S++^4) SysID + 3D link-offset
-    co-design smoke test using `articulus.torch.rnea` and `articulus.torch.aba`."""
+    """Physically-consistent Log-Cholesky SPD pseudo-inertia (S++^4) API + SysID & 3D link-offset
+    co-design test across `articulus` (NumPy/C++) and `articulus.torch` (CPU/CUDA)."""
     import articulus.torch as at
 
-    def log_cholesky_to_pseudo_and_pi(theta: torch.Tensor):
-        """Map unconstrained theta (..., 10) -> SPD 4x4 pseudo-inertia J = L L^T and standard
-        barycentric parameters pi (..., 10) = [m, hx, hy, hz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]."""
-        d0, d1, d2, d3 = torch.exp(theta[..., 0]), torch.exp(theta[..., 1]), \
-            torch.exp(theta[..., 2]), torch.exp(theta[..., 3])
-        l10, l20, l21, l30, l31, l32 = (theta[..., i] for i in range(4, 10))
-        z = torch.zeros_like(d0)
-        row0 = torch.stack([d0, z, z, z], dim=-1)
-        row1 = torch.stack([l10, d1, z, z], dim=-1)
-        row2 = torch.stack([l20, l21, d2, z], dim=-1)
-        row3 = torch.stack([l30, l31, l32, d3], dim=-1)
-        L = torch.stack([row0, row1, row2, row3], dim=-2)
-        J = L @ L.transpose(-1, -2)
-        # Pseudo-inertia J = [[Sigma, h], [h^T, m]] where I_o = tr(Sigma) I - Sigma
-        Sigma = J[..., :3, :3]
-        h = J[..., :3, 3]
-        m = J[..., 3, 3]
-        s_xx, s_yy, s_zz = Sigma[..., 0, 0], Sigma[..., 1, 1], Sigma[..., 2, 2]
-        s_xy, s_xz, s_yz = Sigma[..., 0, 1], Sigma[..., 0, 2], Sigma[..., 1, 2]
-        Ixx = s_yy + s_zz
-        Iyy = s_xx + s_zz
-        Izz = s_xx + s_yy
-        Ixy, Ixz, Iyz = -s_xy, -s_xz, -s_yz
-        pi = torch.stack([m, h[..., 0], h[..., 1], h[..., 2],
-                          Ixx, Ixy, Iyy, Ixz, Iyz, Izz], dim=-1)
-        return J, pi
-
     rng = np.random.default_rng(1203)
+    # 1. Verify C++/Python Log-Cholesky forward, inverse round-trip, non-SPD rejection, JVP & VJP
+    theta_np = rng.uniform(-0.3, 0.3, size=(4, 10))
+    dtheta_np = rng.uniform(-0.5, 0.5, size=(4, 10))
+    pi_bar_np = rng.uniform(-0.5, 0.5, size=(4, 10))
+    pi_np = arti.log_cholesky_to_inertial_params(theta_np)
+    theta_rt = arti.inertial_params_to_log_cholesky(pi_np)
+    np.testing.assert_allclose(theta_rt, theta_np, atol=1e-12)
+    pi_jvp, dpi_np = arti.log_cholesky_to_inertial_params_jvp(theta_np, dtheta_np)
+    np.testing.assert_allclose(pi_jvp, pi_np, atol=1e-13)
+    eps = 1e-6
+    dpi_fd = (arti.log_cholesky_to_inertial_params(theta_np + eps * dtheta_np)
+              - arti.log_cholesky_to_inertial_params(theta_np - eps * dtheta_np)) / (2 * eps)
+    np.testing.assert_allclose(dpi_np, dpi_fd, atol=1e-7)
+    tbar_np = arti.log_cholesky_to_inertial_params_vjp(theta_np, pi_bar_np)
+    np.testing.assert_allclose(np.sum(pi_bar_np * dpi_np), np.sum(tbar_np * dtheta_np), atol=1e-12)
+    # Non-SPD pseudo-inertia must raise ValueError
+    bad_pi = pi_np[0].copy()
+    bad_pi[0] = -1.0
+    with pytest.raises((ValueError, RuntimeError)):
+        arti.inertial_params_to_log_cholesky(bad_pi)
+
+    # 2. Verify PyTorch built-in `at.log_cholesky_to_inertial_params` & inverse + gradcheck
+    theta_t = torch.tensor(theta_np, dtype=torch.float64, device=device, requires_grad=True)
+    pi_t = at.log_cholesky_to_inertial_params(theta_t)
+    np.testing.assert_allclose(pi_t.detach().cpu().numpy(), pi_np, atol=1e-13)
+    theta_t_rt = at.inertial_params_to_log_cholesky(pi_t)
+    torch.testing.assert_close(theta_t_rt, theta_t, atol=1e-12, rtol=1e-12)
+    assert torch.autograd.gradcheck(
+        at.log_cholesky_to_inertial_params, (theta_t,),
+        eps=1e-6, atol=1e-6, rtol=1e-5, check_forward_ad=True)
+    assert torch.autograd.gradcheck(
+        at.inertial_params_to_log_cholesky, (pi_t.detach().clone().requires_grad_(True),),
+        eps=1e-6, atol=1e-6, rtol=1e-5, check_forward_ad=True)
+
+    # 3. End-to-end SysID + 3D link-offset co-design with built-in at.log_cholesky_to_inertial_params
     model, _ = _build_model(floating=False, mimic=False)
     nb = model.num_bodies
     B = 16
@@ -1236,18 +1244,15 @@ def test_torch_log_cholesky_sysid_and_codesign(device):
     a = torch.tensor(a_np, dtype=torch.float64, device=device)
     tau_in = torch.tensor(tau_np, dtype=torch.float64, device=device)
 
-    # Generate ground-truth targets from a known SPD pseudo-inertia + shifted link lengths
     theta_true = torch.tensor(rng.uniform(-0.3, 0.3, size=(nb - 1, 10)),
                               dtype=torch.float64, device=device)
-    _, pi_true_act = log_cholesky_to_pseudo_and_pi(theta_true)
-    pi_true = torch.cat([nom["pi"][0, :1], pi_true_act], dim=0)
+    pi_true = torch.cat([nom["pi"][0, :1], at.log_cholesky_to_inertial_params(theta_true)], dim=0)
     trans_true = nom["trans"][0] + torch.tensor(rng.uniform(-0.08, 0.08, size=(nb, 3)),
                                                 dtype=torch.float64, device=device)
     with torch.no_grad():
         tau_target = at.rnea(model, q, v, a, inertial_params=pi_true, placements=trans_true)
         acc_target = at.aba(model, q, v, tau_in, inertial_params=pi_true, placements=trans_true)
 
-    # Initialize far from ground truth and optimize with Adam
     theta = (theta_true + torch.tensor(rng.uniform(-0.4, 0.4, size=(nb - 1, 10)),
                                        dtype=torch.float64, device=device)).detach().requires_grad_(True)
     trans = (nom["trans"][0].clone()).detach().requires_grad_(True)
@@ -1256,8 +1261,7 @@ def test_torch_log_cholesky_sysid_and_codesign(device):
     losses = []
     for _ in range(80):
         opt.zero_grad()
-        J, pi_act = log_cholesky_to_pseudo_and_pi(theta)
-        pi_full = torch.cat([nom["pi"][0, :1], pi_act], dim=0)
+        pi_full = torch.cat([nom["pi"][0, :1], at.log_cholesky_to_inertial_params(theta)], dim=0)
         tau_pred = at.rnea(model, q, v, a, inertial_params=pi_full, placements=trans)
         acc_pred = at.aba(model, q, v, tau_in, inertial_params=pi_full, placements=trans)
         loss = (tau_pred - tau_target).square().mean() + (acc_pred - acc_target).square().mean()
@@ -1266,8 +1270,9 @@ def test_torch_log_cholesky_sysid_and_codesign(device):
         losses.append(float(loss.item()))
 
     assert losses[-1] < losses[0] / 10.0, f"SysID/co-design failed to converge: {losses[0]} -> {losses[-1]}"
+    # Round-trip through inverse map confirms strict SPD pseudo-inertia for every body
     with torch.no_grad():
-        J_final, _ = log_cholesky_to_pseudo_and_pi(theta)
-        eigvals = torch.linalg.eigvalsh(J_final)
-        assert float(eigvals.min().item()) > 0.0, "Final pseudo-inertia must remain strictly SPD"
+        pi_final = at.log_cholesky_to_inertial_params(theta)
+        theta_check = at.inertial_params_to_log_cholesky(pi_final)
+        torch.testing.assert_close(theta_check, theta, atol=1e-10, rtol=1e-10)
 

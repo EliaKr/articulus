@@ -109,6 +109,7 @@ __all__ = [
     "contact_acceleration", "contact_jacobian_transpose_matvec",
     "constrained_aba", "impulse_dynamics", "step", "constrained_step", "integrate", "difference",
     "interpolate", "joint_torque_regressor", "rnea_gravity_jacobian", "rnea_joint_dynamics_jacobian",
+    "log_cholesky_to_inertial_params", "inertial_params_to_log_cholesky",
     "tangent_group", "cuda_graph", "CudaGraph",
 ]
 
@@ -10030,10 +10031,67 @@ def rnea_joint_dynamics_jacobian(model: Any, v: Any, a: Any, *, armature: bool =
     return (oa if armature else None, od if damping else None, of if friction else None)
 
 
+def log_cholesky_to_inertial_params(theta: Any):
+    """Map unconstrained Log-Cholesky parameters `theta` of shape `(..., 10)` onto physically
+    consistent standard barycentric inertial parameters `pi` of shape `(..., 10)` =
+    `[m, hx, hy, hz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]` via the 4x4 SPD pseudo-inertia `J = L L^T`.
+    Differentiable in reverse mode, forward_ad, `torch.compile`, and CUDA graphs."""
+    torch = _require_torch()
+    if theta.ndim < 1 or theta.shape[-1] != 10:
+        raise ValueError(f"theta must have trailing dimension 10; got shape {tuple(theta.shape)}")
+    d0 = torch.exp(theta[..., 0])
+    d1 = torch.exp(theta[..., 1])
+    d2 = torch.exp(theta[..., 2])
+    d3 = torch.exp(theta[..., 3])
+    l10, l20, l21, l30, l31, l32 = (theta[..., i] for i in range(4, 10))
+    j00 = d0 * d0
+    j10 = l10 * d0
+    j11 = l10 * l10 + d1 * d1
+    j20 = l20 * d0
+    j21 = l20 * l10 + l21 * d1
+    j22 = l20 * l20 + l21 * l21 + d2 * d2
+    j30 = l30 * d0
+    j31 = l30 * l10 + l31 * d1
+    j32 = l30 * l20 + l31 * l21 + l32 * d2
+    j33 = l30 * l30 + l31 * l31 + l32 * l32 + d3 * d3
+    return torch.stack([
+        j33, j30, j31, j32,
+        j11 + j22, -j10, j00 + j22, -j20, -j21, j00 + j11,
+    ], dim=-1)
+
+
+def inertial_params_to_log_cholesky(pi: Any):
+    """Inverse map from standard barycentric inertial parameters `pi` of shape `(..., 10)` to
+    unconstrained Log-Cholesky parameters `theta` of shape `(..., 10)`. Raises a Cholesky error if
+    any 4x4 pseudo-inertia `J(pi)` is not strictly positive definite."""
+    torch = _require_torch()
+    if pi.ndim < 1 or pi.shape[-1] != 10:
+        raise ValueError(f"pi must have trailing dimension 10; got shape {tuple(pi.shape)}")
+    m, hx, hy, hz = pi[..., 0], pi[..., 1], pi[..., 2], pi[..., 3]
+    ixx, ixy, iyy, ixz, iyz, izz = (pi[..., i] for i in range(4, 10))
+    j00 = 0.5 * (-ixx + iyy + izz)
+    j11 = 0.5 * (ixx - iyy + izz)
+    j22 = 0.5 * (ixx + iyy - izz)
+    j10, j20, j21 = -ixy, -ixz, -iyz
+    row0 = torch.stack([j00, j10, j20, hx], dim=-1)
+    row1 = torch.stack([j10, j11, j21, hy], dim=-1)
+    row2 = torch.stack([j20, j21, j22, hz], dim=-1)
+    row3 = torch.stack([hx, hy, hz, m], dim=-1)
+    J = torch.stack([row0, row1, row2, row3], dim=-2)
+    L = torch.linalg.cholesky(J)
+    return torch.stack([
+        torch.log(L[..., 0, 0]), torch.log(L[..., 1, 1]),
+        torch.log(L[..., 2, 2]), torch.log(L[..., 3, 3]),
+        L[..., 1, 0], L[..., 2, 0], L[..., 2, 1],
+        L[..., 3, 0], L[..., 3, 1], L[..., 3, 2],
+    ], dim=-1)
+
+
 _WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias",
                 "upload_placements", "upload_gravity", "upload_armature", "upload_damping",
                 "upload_friction", "joint_torque_regressor", "rnea_gravity_jacobian",
-                "rnea_joint_dynamics_jacobian", "cuda_graph", "CudaGraph"}
+                "rnea_joint_dynamics_jacobian", "log_cholesky_to_inertial_params",
+                "inertial_params_to_log_cholesky", "cuda_graph", "CudaGraph"}
 for _name in __all__:
     if _name not in _WITHOUT_OUT and callable(globals()[_name]):
         globals()[_name] = _with_out(globals()[_name])

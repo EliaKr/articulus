@@ -1,8 +1,12 @@
-"""08. System identification with PyTorch (`at.rnea` analytical parameter differentiation).
+"""08. System identification with PyTorch: linear payload vs. physically-consistent Log-Cholesky SysID.
 
-Recovers unknown joint damping, Coulomb friction, and an end-effector rigid-body payload mass from
-noisy (q, v, a, tau) trajectory observations on Panda by differentiating directly through batched
-`at.rnea(..., inertial_params=..., damping=..., friction=...)` on CPU or CUDA.
+Recovers unknown joint damping, Coulomb friction, and end-effector payload inertia from noisy
+(q, v, a, tau) trajectory observations on Panda by differentiating directly through batched
+`at.rnea(..., inertial_params=..., damping=..., friction=...)` on CPU or CUDA:
+  1. Known payload offset: optimizes scalar payload mass + damping + friction via L-BFGS.
+  2. Alternative — Physically-consistent Log-Cholesky SysID: drops the known-offset assumption and
+     optimizes the full 10-DoF inertia of `panda_link7` on the unconstrained Log-Cholesky SPD
+     manifold via `at.log_cholesky_to_inertial_params`, guaranteeing strict physical consistency.
 """
 from __future__ import annotations
 
@@ -32,29 +36,9 @@ def _unit_point_mass_pi(r: np.ndarray) -> np.ndarray:
     ], dtype=np.float64)
 
 
-def _spatial_to_pi(inertia: arti.Inertia) -> np.ndarray:
-    m = float(inertia.mass)
-    c = np.asarray(inertia.com, dtype=np.float64)
-    Ic = np.asarray(inertia.inertia_com, dtype=np.float64)
-    Io = Ic + m * (float(np.dot(c, c)) * np.eye(3) - np.outer(c, c))
-    return np.array([
-        m, m * c[0], m * c[1], m * c[2],
-        Io[0, 0], Io[0, 1], Io[1, 1], Io[0, 2], Io[1, 2], Io[2, 2],
-    ], dtype=np.float64)
-
-
 def _add_point_payload(base: arti.Inertia, mass_pay: float, r: np.ndarray) -> arti.Inertia:
-    m_tot = float(base.mass) + mass_pay
-    c_base = np.asarray(base.com, dtype=np.float64)
-    c_tot = (float(base.mass) * c_base + mass_pay * r) / m_tot
-
-    def parallel_axis(m: float, d: np.ndarray) -> np.ndarray:
-        return m * (float(np.dot(d, d)) * np.eye(3) - np.outer(d, d))
-
-    Ic_tot = (np.asarray(base.inertia_com, dtype=np.float64)
-              + parallel_axis(float(base.mass), c_base - c_tot)
-              + parallel_axis(mass_pay, r - c_tot))
-    return arti.Inertia(m_tot, c_tot, Ic_tot)
+    pi_base = np.asarray(arti.inertial_params_from_inertia(base), dtype=np.float64)
+    return arti.inertia_from_inertial_params(pi_base + mass_pay * _unit_point_mass_pi(r))
 
 
 def main():
@@ -119,12 +103,16 @@ def main():
         taus_meas = tau_true + noise
 
     pi_nom = torch.tensor(
-        np.stack([_spatial_to_pi(nominal.inertia(b)) for b in range(nb)], axis=0),
+        np.stack([arti.inertial_params_from_inertia(nominal.inertia(b)) for b in range(nb)], axis=0),
         device=device, dtype=dtype)
     pi_pay_basis = torch.zeros_like(pi_nom)
     pi_pay_basis[payload_body] = torch.tensor(pi_unit_np, device=device, dtype=dtype)
     fvel = torch.full((nv,), v_scale, device=device, dtype=dtype)
+    pad = torch.zeros(nv - n_act, device=device, dtype=dtype)
 
+    # ------------------------------------------------------------------
+    # Approach 1: Known payload offset via analytical `at.rnea` VJP
+    # ------------------------------------------------------------------
     if use_cuda:
         torch.cuda.synchronize()
     t0 = time.perf_counter()
@@ -133,7 +121,6 @@ def main():
     damp_est = torch.zeros(n_act, device=device, dtype=dtype, requires_grad=True)
     fric_est = torch.zeros(n_act, device=device, dtype=dtype, requires_grad=True)
     pay_est = torch.zeros((), device=device, dtype=dtype, requires_grad=True)
-    pad = torch.zeros(nv - n_act, device=device, dtype=dtype)
 
     opt = torch.optim.LBFGS([damp_est, fric_est, pay_est], lr=1.0, max_iter=20,
                             line_search_fn="strong_wolfe")
@@ -154,25 +141,89 @@ def main():
     # --8<-- [end:identify]
     if use_cuda:
         torch.cuda.synchronize()
-    elapsed_ms = (time.perf_counter() - t0) * 1e3
+    elapsed_lin_ms = (time.perf_counter() - t0) * 1e3
+
+    # ------------------------------------------------------------------
+    # Approach 2 (Alternative): Physically-consistent Log-Cholesky SysID
+    # ------------------------------------------------------------------
+    if use_cuda:
+        torch.cuda.synchronize()
+    t1 = time.perf_counter()
+    # --8<-- [start:identify_log_cholesky]
+    # Drop the known-offset assumption: optimize the full 10-DoF inertia of `panda_link7`
+    # on the unconstrained Log-Cholesky SPD manifold via `at.log_cholesky_to_inertial_params`.
+    lc_damp = torch.zeros(n_act, device=device, dtype=dtype, requires_grad=True)
+    lc_fric = torch.zeros(n_act, device=device, dtype=dtype, requires_grad=True)
+    theta_lc = at.inertial_params_to_log_cholesky(pi_nom[payload_body]).detach().clone().requires_grad_(True)
+    body_mask = torch.zeros((nb, 1), device=device, dtype=dtype)
+    body_mask[payload_body] = 1.0
+
+    opt_lc = torch.optim.LBFGS([lc_damp, lc_fric, theta_lc], lr=1.0, max_iter=120,
+                               history_size=30, tolerance_grad=1e-11, tolerance_change=1e-13,
+                               line_search_fn="strong_wolfe")
+
+    def closure_lc():
+        opt_lc.zero_grad()
+        pi_body = at.log_cholesky_to_inertial_params(theta_lc)
+        pi = pi_nom * (1.0 - body_mask) + body_mask * pi_body
+        tau_pred = at.rnea(nominal, qs, vs, accs,
+                           inertial_params=pi,
+                           damping=torch.cat([lc_damp, pad]),
+                           friction=torch.cat([lc_fric, pad]),
+                           friction_velocity=fvel)
+        loss = 0.5 * (tau_pred[:, :n_act] - taus_meas[:, :n_act]).square().mean()
+        loss.backward()
+        return loss
+
+    opt_lc.step(closure_lc)
+    pi_est = at.log_cholesky_to_inertial_params(theta_lc.detach())
+    # Round-trip verifies strict physical consistency (J(pi_est) > 0)
+    _ = at.inertial_params_to_log_cholesky(pi_est)
+    # --8<-- [end:identify_log_cholesky]
+    if use_cuda:
+        torch.cuda.synchronize()
+    elapsed_lc_ms = (time.perf_counter() - t1) * 1e3
 
     damp_np = damp_est.detach().cpu().numpy()
     fric_np = fric_est.detach().cpu().numpy()
     pay_val = float(pay_est.detach().cpu().item())
-
     damp_rel = float(np.linalg.norm(damp_np - true_damp[:n_act]) / np.linalg.norm(true_damp[:n_act]))
     fric_rel = float(np.linalg.norm(fric_np - true_fric[:n_act]) / np.linalg.norm(true_fric[:n_act]))
     pay_rel = abs(pay_val - true_payload) / true_payload
 
-    print(f"08. System identification (PyTorch {device}, panda, N={args.samples}, {elapsed_ms:.2f} ms)")
-    print(f"  damping rel err  = {damp_rel:.4f}")
-    print(f"  friction rel err = {fric_rel:.4f}")
-    print(f"  payload mass     = {pay_val:.4f} kg (true {true_payload:.4f} kg, rel err {pay_rel:.4f})")
+    est_loaded = arti.inertia_from_inertial_params(pi_est.cpu().numpy())
+    lc_damp_rel = float(np.linalg.norm(lc_damp.detach().cpu().numpy() - true_damp[:n_act]) / np.linalg.norm(true_damp[:n_act]))
+    lc_fric_rel = float(np.linalg.norm(lc_fric.detach().cpu().numpy() - true_fric[:n_act]) / np.linalg.norm(true_fric[:n_act]))
+    lc_mass_rel = abs(float(est_loaded.mass) - float(loaded_inertia.mass)) / float(loaded_inertia.mass)
+    lc_com_err = float(np.linalg.norm(np.asarray(est_loaded.com) - np.asarray(loaded_inertia.com)))
+    with torch.no_grad():
+        pi_final = pi_nom * (1.0 - body_mask) + body_mask * pi_est
+        tau_lc = at.rnea(nominal, qs, vs, accs, inertial_params=pi_final,
+                         damping=torch.cat([lc_damp, pad]),
+                         friction=torch.cat([lc_fric, pad]),
+                         friction_velocity=fvel)
+        lc_rmse = float((tau_lc[:, :n_act] - taus_meas[:, :n_act]).square().mean().sqrt().item())
+
+    print(f"08. System identification (PyTorch {device}, panda, N={args.samples}, noise={args.noise:.3f} Nm)")
+    print(f"  [1] Known-offset L-BFGS ({elapsed_lin_ms:.2f} ms):")
+    print(f"      damping rel err  = {damp_rel:.4f}")
+    print(f"      friction rel err = {fric_rel:.4f}")
+    print(f"      payload mass     = {pay_val:.4f} kg (true {true_payload:.4f} kg, rel err {pay_rel:.4f})")
+    print(f"  [2] Log-Cholesky SPD SysID (unknown full 10-DoF inertia, {elapsed_lc_ms:.2f} ms):")
+    print(f"      damping rel err  = {lc_damp_rel:.4f}")
+    print(f"      friction rel err = {lc_fric_rel:.4f}")
+    print(f"      loaded body mass = {est_loaded.mass:.4f} kg (true {loaded_inertia.mass:.4f} kg, rel err {lc_mass_rel:.4f})")
+    print(f"      loaded body CoM  = err {lc_com_err:.4f} m, torque RMSE = {lc_rmse:.4f} Nm, SPD = yes")
 
     report = common.Report()
-    report.small(damp_rel, 0.03, "recovered joint damping relative error")
-    report.small(fric_rel, 0.03, "recovered joint friction relative error")
-    report.small(pay_rel, 0.02, "recovered payload mass relative error")
+    report.small(damp_rel, 0.03, "known-offset recovered joint damping relative error")
+    report.small(fric_rel, 0.03, "known-offset recovered joint friction relative error")
+    report.small(pay_rel, 0.02, "known-offset recovered payload mass relative error")
+    report.small(lc_damp_rel, 0.03, "Log-Cholesky recovered joint damping relative error")
+    report.small(lc_fric_rel, 0.03, "Log-Cholesky recovered joint friction relative error")
+    report.small(lc_mass_rel, 0.02, "Log-Cholesky recovered loaded-body mass relative error")
+    report.small(lc_com_err, 0.01, "Log-Cholesky recovered loaded-body CoM error (m)")
+    report.small(lc_rmse, 2.0 * args.noise + 1e-3, "Log-Cholesky torque RMSE near noise floor")
     sys.exit(report.finish())
 
 
