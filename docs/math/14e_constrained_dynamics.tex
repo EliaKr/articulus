@@ -8,7 +8,7 @@
   \qquad
   \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})=\boldsymbol{0},
 \end{equation*}
-together with post-impact velocities $(\boldsymbol{v}^+, \boldsymbol{\Lambda})$ and the Delassus matrix $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose+\epsilon\boldsymbol{I}$.
+where $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}$ is the stacked contact acceleration (Section~\ref{sec:contacts}), together with post-impact velocities $(\boldsymbol{v}^+, \boldsymbol{\Lambda})$ and the Delassus matrix $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose+\epsilon\boldsymbol{I}$.
 
 \textbf{Picture.} Articulus provides two complementary solvers for this KKT system. The \emph{direct solver} eliminates $\boldsymbol{a}$ algebraically using a tree-sparse $\boldsymbol{M}=\boldsymbol{L}\transpose\boldsymbol{D}\boldsymbol{L}$ factorization and solves the $n_c\times n_c$ Delassus Schur complement $\boldsymbol{G}_f\boldsymbol{\lambda}_f=-\boldsymbol{\rho}_{\mathrm{free}}$ in one shot. The \emph{proximal recursive solver} avoids forming $\boldsymbol{M}$ or $\boldsymbol{G}_f$ altogether by interpreting a penalty stiffness $k=1/\mu$ as added spatial inertia on each contact body, turning each augmented-Lagrangian refinement into an $O(N_b)$ ABA sweep.
 
@@ -33,13 +33,18 @@ In unconstrained forward dynamics (ABA, Section~\ref{sec:aba}), the joint torque
   \end{bmatrix}.
   \label{eq:constraint-kkt}
 \end{equation}
-This $(n_v+n_c)\times(n_v+n_c)$ linear saddle-point system is the \emph{constrained forward-dynamics KKT system}~\cite{featherstone2008,carpentier2021}, where $\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})\in\mathbb{R}^{n_c}$ is an optional Baumgarte stabilization term~\cite{ascher1997,featherstone2008}.
+This $(n_v+n_c)\times(n_v+n_c)$ linear saddle-point system is the \emph{constrained forward-dynamics KKT system}~\cite{featherstone2008,carpentier2021}, where
+\begin{equation}
+  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}
+  \label{eq:constraint-accel-def}
+\end{equation}
+is the stacked contact acceleration (Section~\ref{sec:contacts}, including the classical $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ term for world-aligned/world point contacts) and $\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})\in\mathbb{R}^{n_c}$ is an optional Baumgarte stabilization term~\cite{ascher1997,featherstone2008}.
 
 \paragraph{Baumgarte stabilization.}
 Enforcing only $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})=\boldsymbol{0}$ keeps the contact acceleration at zero, so numerical integration errors in position and velocity drift over time. Adding the Baumgarte stabilization term
 \begin{equation}
   \boldsymbol{\gamma}_c(\boldsymbol{q},\boldsymbol{v})
-  = \boldsymbol{Q}_c\bigl(\boldsymbol{K}_d\,\boldsymbol{P}_c\boldsymbol{\mathcal{V}}_f + \boldsymbol{K}_p\,\boldsymbol{P}_c\boldsymbol{e}_c\bigr)
+  = \boldsymbol{Q}_c\bigl(\boldsymbol{K}_d\,\boldsymbol{P}_c\boldsymbol{\mathcal{V}}_f + \boldsymbol{K}_p\,\boldsymbol{e}_c\bigr)
   \label{eq:constraint-baumgarte}
 \end{equation}
 turns the constraint into $\boldsymbol{r}_c + \boldsymbol{\gamma}_c = \boldsymbol{0}$, acting as a geometric PD feedback that drives position and velocity drift back to zero. Here $\boldsymbol{P}_c$ selects the constrained rows of frame $f$ (the three linear rows for a point contact, or $\boldsymbol{I}_6$ for a wrench contact), $\boldsymbol{\mathcal{V}}_f$ is frame $f$'s local twist, and $\boldsymbol{e}_c$ is the placement error against a constant reference pose $\boldsymbol{T}_{\mathrm{ref}}$: for a point contact, $\boldsymbol{e}_c = \boldsymbol{R}(\boldsymbol{p}_f - \boldsymbol{p}_{\mathrm{ref}})$ in frame axes; for a wrench contact, $\boldsymbol{e}_c = \log(\boldsymbol{T}_{\mathrm{ref}}^{-1}\,{}^{W}\!\boldsymbol{T}_f)\in\mathbb{R}^6$. Because $\dot{\boldsymbol{e}}_c = \boldsymbol{\nu}_f - \boldsymbol{\omega}_f\times\boldsymbol{e}_c$ for a point and $\dot{\boldsymbol{e}}_c = \boldsymbol{J}_r^{-1}(\boldsymbol{e}_c)\boldsymbol{\mathcal{V}}_f$ in 6D, this Baumgarte-type feedback imposes the classical linear error ODE $\ddot{\boldsymbol{e}}_c + \boldsymbol{K}_d\dot{\boldsymbol{e}}_c + \boldsymbol{K}_p\boldsymbol{e}_c = \boldsymbol{0}$ locally around $\boldsymbol{e}_c = \boldsymbol{0}$ (its analytical derivatives differentiate the exact geometric feedback~\eqref{eq:constraint-baumgarte}). (Reference poses are stored as a unit quaternion and position and held constant during differentiation; the tangent of the logarithm is $\delta\boldsymbol{e}_c = \boldsymbol{J}_r^{-1}(\boldsymbol{e}_c)\,\boldsymbol{t}_f$.)

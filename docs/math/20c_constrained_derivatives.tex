@@ -14,7 +14,7 @@ $\mu$ of the recursive solver never enters: the derivatives are those of the exa
 \textbf{You need.} Sections~\ref{sec:constrained-dynamics} and~\ref{sec:contacts}, the derivatives of ABA
 (Section~\ref{sec:aba-derivatives}), and the JVP and VJP rules (Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}).
 
-\textbf{Remember.} Tangent: $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})=(\delta\boldsymbol{\tau},0)-\delta \boldsymbol{R}$. Cotangent: solve $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},-\bar{\boldsymbol{\lambda}})$, then $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-(\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1+\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2)$.
+\textbf{Remember.} Tangent: $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})=(\delta\boldsymbol{\tau},0)-(\delta\boldsymbol{r}_1,\delta\boldsymbol{r}_2)$. Cotangent: solve $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},-\bar{\boldsymbol{\lambda}})$, then $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-(\partial \boldsymbol{r}_1\transpose \boldsymbol{w}_1+\partial \boldsymbol{r}_2\transpose \boldsymbol{w}_2)$.
 Dense: the closed-form $\boldsymbol{K}^{-1}$ applied to the dense residual derivatives. On redundant contacts, the
 frame-local minimum-norm selection $\boldsymbol{\lambda}_f=\boldsymbol{P}_f\boldsymbol{\lambda}_f$ adds a null-space
 projector-and-frame-turn correction $(\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u}-(\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr)$ to JVP/dense $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ and its exact pullback to VJP.
@@ -24,29 +24,29 @@ projector-and-frame-turn correction $(\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\de
 
 The solution $(\boldsymbol{a},\boldsymbol{\lambda})$ of the constrained dynamics is the zero of
 \begin{equation}
-  \boldsymbol{R}_1(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau};\boldsymbol{a},\boldsymbol{\lambda})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})-\boldsymbol{\tau} ,\qquad
-  \boldsymbol{R}_2(\boldsymbol{q},\boldsymbol{v};\boldsymbol{a})=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v}) ,
+  \boldsymbol{r}_1(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau};\boldsymbol{a},\boldsymbol{\lambda})=\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})-\boldsymbol{\tau} ,\qquad
+  \boldsymbol{r}_2(\boldsymbol{q},\boldsymbol{v};\boldsymbol{a})=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v}) ,
   \label{eq:constraint-residuals}
 \end{equation}
 with $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a};\boldsymbol{\lambda})=\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$ the inverse dynamics with contacts and
 $\boldsymbol{r}=\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}$ (up to the classical term of a point, equation~\eqref{eq:contact-acceleration}) the contact
 accelerations, both of Section~\ref{sec:contacts}. Both residuals are affine in $(\boldsymbol{a},\boldsymbol{\lambda})$, with the Jacobian
 \begin{equation}
-  \boldsymbol{K}=\frac{\partial(\boldsymbol{R}_1,\boldsymbol{R}_2)}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}=\begin{bmatrix}\boldsymbol{M}&-\boldsymbol{J}_c\transpose\\\boldsymbol{J}_c&0\end{bmatrix} .
+  \boldsymbol{K}=\frac{\partial(\boldsymbol{r}_1,\boldsymbol{r}_2)}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}=\begin{bmatrix}\boldsymbol{M}&-\boldsymbol{J}_c\transpose\\\boldsymbol{J}_c&0\end{bmatrix} .
   \label{eq:constraint-k}
 \end{equation}
 
 \begin{derivbox}{Tangent equation}
-\textbf{Step 1: differentiate the zero-residual condition.} For every input $\boldsymbol{x}=(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ the constrained solution $(\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x}))$ keeps both residuals equal to zero: $\boldsymbol{R}(\boldsymbol{x};\,\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x}))\equiv\boldsymbol{0}$.
-Perturbing $\boldsymbol{x}$ along $\delta\boldsymbol{x}$ changes $\boldsymbol{R}$ in two ways: directly through $\boldsymbol{x}$ (with $(\boldsymbol{a}^*,\boldsymbol{\lambda}^*)$ frozen), which produces a residual drift $\delta\boldsymbol{R}$, and indirectly through the resulting shift $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ of the solution, which changes $\boldsymbol{R}$ by $\frac{\partial\boldsymbol{R}}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda}) = \boldsymbol{K}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$.
+\textbf{Step 1: differentiate the zero-residual condition.} For every input $\boldsymbol{x}=(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ the constrained solution $(\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x}))$ keeps both residuals equal to zero: $\boldsymbol{r}_{\mathrm{kkt}}(\boldsymbol{x};\,\boldsymbol{a}^*(\boldsymbol{x}),\boldsymbol{\lambda}^*(\boldsymbol{x})) := (\boldsymbol{r}_1, \boldsymbol{r}_2) \equiv \boldsymbol{0}$.
+Perturbing $\boldsymbol{x}$ along $\delta\boldsymbol{x}$ changes $\boldsymbol{r}_{\mathrm{kkt}}$ in two ways: directly through $\boldsymbol{x}$ (with $(\boldsymbol{a}^*,\boldsymbol{\lambda}^*)$ frozen), which produces a residual drift $\delta\boldsymbol{r}_{\mathrm{kkt}}$, and indirectly through the resulting shift $(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$ of the solution, which changes $\boldsymbol{r}_{\mathrm{kkt}}$ by $\frac{\partial\boldsymbol{r}_{\mathrm{kkt}}}{\partial(\boldsymbol{a},\boldsymbol{\lambda})}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda}) = \boldsymbol{K}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$.
 By the chain rule (and the implicit function theorem whenever $\boldsymbol{K}$ is invertible), those two effects must cancel:
 \begin{equation*}
-  \delta \boldsymbol{R}+\boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\boldsymbol{0} .
+  \delta \boldsymbol{r}_{\mathrm{kkt}}+\boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\boldsymbol{0} .
 \end{equation*}
 
-\textbf{Step 2: isolate $\delta\boldsymbol{\tau}$.} $\boldsymbol{\tau}$ enters only $\boldsymbol{R}_1$, linearly as $-\boldsymbol{\tau}$, so the frozen-solution drift splits as $\delta \boldsymbol{R}=(\delta \boldsymbol{R}_1-\delta\boldsymbol{\tau},\,\delta \boldsymbol{R}_2)$, where $\delta \boldsymbol{R}_1$ and $\delta \boldsymbol{R}_2$ now denote the tangents along $(\delta \boldsymbol{q},\delta \boldsymbol{v})$ alone. Moving $\delta\boldsymbol{R}$ to the right-hand side gives the linearized saddle-point system
+\textbf{Step 2: isolate $\delta\boldsymbol{\tau}$.} $\boldsymbol{\tau}$ enters only $\boldsymbol{r}_1$, linearly as $-\boldsymbol{\tau}$, so the frozen-solution drift splits as $\delta \boldsymbol{r}_{\mathrm{kkt}}=(\delta \boldsymbol{r}_1-\delta\boldsymbol{\tau},\,\delta \boldsymbol{r}_2)$, where $\delta \boldsymbol{r}_1$ and $\delta \boldsymbol{r}_2$ now denote the tangents along $(\delta \boldsymbol{q},\delta \boldsymbol{v})$ alone. Moving $\delta\boldsymbol{r}_{\mathrm{kkt}}$ to the right-hand side gives the linearized saddle-point system
 \begin{equation}
-  \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\begin{bmatrix}\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1\\-\delta \boldsymbol{R}_2\end{bmatrix} .
+  \boldsymbol{K}\begin{bmatrix}\delta \boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}=\begin{bmatrix}\delta\boldsymbol{\tau}-\delta \boldsymbol{r}_1\\-\delta \boldsymbol{r}_2\end{bmatrix} .
   \label{eq:constraint-tangent}
 \end{equation}
 
@@ -59,8 +59,8 @@ $\boldsymbol{x}=\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose \boldsymbol{y}$ an
 which is trivial exactly when $\boldsymbol{J}_c$ has full row rank. Even when contacts are redundant, the acceleration component $\delta \boldsymbol{a}$ is unique.
 \end{derivbox}
 
-\paragraph{The evaluation point.} As for ABA (equation~\eqref{eq:guide-aba-chain}), $\delta \boldsymbol{R}_1$ and $\delta \boldsymbol{R}_2$ depend
-on $(\boldsymbol{a},\boldsymbol{\lambda})$ ($\boldsymbol{R}_1$ through the body accelerations and the contact wrenches, $\boldsymbol{R}_2$ through $\boldsymbol{J}_c\boldsymbol{a}$), so they are
+\paragraph{The evaluation point.} As for ABA (equation~\eqref{eq:guide-aba-chain}), $\delta \boldsymbol{r}_1$ and $\delta \boldsymbol{r}_2$ depend
+on $(\boldsymbol{a},\boldsymbol{\lambda})$ ($\boldsymbol{r}_1$ through the body accelerations and the contact wrenches, $\boldsymbol{r}_2$ through $\boldsymbol{J}_c\boldsymbol{a}$), so they are
 evaluated at the solution itself. The derivatives correspond to the converged solution; if a solve stops at the
 refinement limit, they are evaluated at the final iterate, as reflected by the reported residual.
 
@@ -70,22 +70,22 @@ refinement limit, they are evaluated at the final iterate, as reflected by the r
 
 At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
 \begin{itemize}
-\item $\delta \boldsymbol{R}_1$ is RNEA-JVP (Section~\ref{sec:guide-jvp}) with $\delta \boldsymbol{a}=0$, the contact wrenches $\boldsymbol{\lambda}$ and
+\item $\delta \boldsymbol{r}_1$ is RNEA-JVP (Section~\ref{sec:guide-jvp}) with $\delta \boldsymbol{a}=0$, the contact wrenches $\boldsymbol{\lambda}$ and
   $\delta\boldsymbol{\lambda}=0$. A force in world coordinates still turns with its frame, equation~\eqref{eq:contact-wrench-tangent}.
-\item $\delta \boldsymbol{R}_2$ is the contact accelerations' tangent of Section~\ref{sec:contacts}, from the bodies' $\delta \boldsymbol{\mathcal{V}}$ and
+\item $\delta \boldsymbol{r}_2$ is the contact accelerations' tangent of Section~\ref{sec:contacts}, from the bodies' $\delta \boldsymbol{\mathcal{V}}$ and
   $\delta \boldsymbol{\mathcal{A}}$ of the same forward passes (with $\delta \boldsymbol{a}=0$ and the accelerations gravity-free), plus the tangent of the
   Baumgarte term below.
 \end{itemize}
 
-\paragraph{The Baumgarte term.} Write $\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\boldsymbol{P}_c\boldsymbol{g}_c$ with $\boldsymbol{g}_c=\boldsymbol{K}_d\boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\boldsymbol{e}_c$ in the frame
+\paragraph{The Baumgarte term.} Write $\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\boldsymbol{g}_c$ with $\boldsymbol{g}_c=\boldsymbol{K}_d\boldsymbol{P}_c\boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\boldsymbol{e}_c\in\mathbb{R}^{d_c}$ in the frame
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
 (equation~\eqref{eq:pose-tangent}), $\boldsymbol{\omega}_t$ its angular part and $\boldsymbol{v}_t$ its linear part. Then
 \begin{equation}
-  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{P}_c(\boldsymbol{K}_d\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c)+\theta_c\bigr),\quad
+  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{K}_d\boldsymbol{P}_c\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c+\theta_c\bigr),\quad
   \theta_c=\begin{cases}
     0 & \text{Local},\\
-    \boldsymbol{\omega}_t\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{LWA, both parts},\\
-    t_f\times(\boldsymbol{P}_c\boldsymbol{g}_c) & \text{World},
+    \boldsymbol{\omega}_t\times\boldsymbol{g}_c & \text{LWA, both parts},\\
+    t_f\times\boldsymbol{g}_c & \text{World},
   \end{cases}
   \label{eq:constraint-baumgarte-tangent}
 \end{equation}
@@ -110,7 +110,7 @@ by its right Jacobian's inverse, $\delta \boldsymbol{e}=\boldsymbol{J}_r^{-1}(\b
 \subsubsection{Solving with \texorpdfstring{$\boldsymbol{K}$}{K}}
 
 Equation~\eqref{eq:constraint-tangent} is a system of the primal's form, $\boldsymbol{M}\boldsymbol{x}-\boldsymbol{J}_c\transpose \boldsymbol{y}=\boldsymbol{\mathcal{B}}_1$, $\boldsymbol{J}_c\boldsymbol{x}=\boldsymbol{\mathcal{B}}_2$, with
-$\boldsymbol{\mathcal{B}}_1=\delta\boldsymbol{\tau}-\delta \boldsymbol{R}_1$ in place of $\boldsymbol{\tau}-\boldsymbol{h}$ and $\boldsymbol{\mathcal{B}}_2=-\delta \boldsymbol{R}_2$ in place of the offsets. Both solvers solve it as
+$\boldsymbol{\mathcal{B}}_1=\delta\boldsymbol{\tau}-\delta \boldsymbol{r}_1$ in place of $\boldsymbol{\tau}-\boldsymbol{h}$ and $\boldsymbol{\mathcal{B}}_2=-\delta \boldsymbol{r}_2$ in place of the offsets. Both solvers solve it as
 they solve the primal.
 
 \paragraph{Recursive.} In the frames, $\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{x}=\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2$, so the offsets are $\boldsymbol{o}=-\boldsymbol{Q}^{-1}\boldsymbol{\mathcal{B}}_2$ and the
@@ -147,8 +147,8 @@ If $\boldsymbol{J}_c$ has full row rank, the transposed KKT system $\boldsymbol{
 and the input cotangents are $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and
 \begin{equation}
   (\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})
-  = -\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_1
-  + \frac{\partial \boldsymbol{R}_2}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_2\Bigr).
+  = -\Bigl(\frac{\partial \boldsymbol{r}_1}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_1
+  + \frac{\partial \boldsymbol{r}_2}{\partial(\boldsymbol{q},\boldsymbol{v})}\transpose \boldsymbol{w}_2\Bigr).
   \label{eq:constraint-cotangent}
 \end{equation}
 Hence~\eqref{eq:constraint-k-transpose} is solved directly with the cached factors of the forward contact solver---either direct Cholesky on the Delassus matrix $\boldsymbol{G}_f$ or proximal recursive ABA~\cite{carpentier2021}---and converges to the exact gradient for any proximal parameter $\mu>0$.
@@ -158,14 +158,14 @@ Since $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})=\boldsymbol{K}\transpos
 \begin{equation*}
   \bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a} + \bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}
   = \boldsymbol{w}\transpose\boldsymbol{K}\begin{bmatrix}\delta\boldsymbol{a}\\\delta\boldsymbol{\lambda}\end{bmatrix}
-  = \boldsymbol{w}_1\transpose\delta\boldsymbol{\tau} - \boldsymbol{w}_1\transpose\delta\boldsymbol{R}_1 - \boldsymbol{w}_2\transpose\delta\boldsymbol{R}_2,
+  = \boldsymbol{w}_1\transpose\delta\boldsymbol{\tau} - \boldsymbol{w}_1\transpose\delta\boldsymbol{r}_1 - \boldsymbol{w}_2\transpose\delta\boldsymbol{r}_2,
 \end{equation*}
 which immediately yields $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and equation~\eqref{eq:constraint-cotangent}. Because $\boldsymbol{K}\transpose=\bigl[\begin{smallmatrix}\boldsymbol{M}&\boldsymbol{J}_c\transpose\\-\boldsymbol{J}_c&\boldsymbol{0}\end{smallmatrix}\bigr]$, we have $\boldsymbol{K}\transpose(\boldsymbol{w}_1,\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose\boldsymbol{w}_2,\,-\boldsymbol{J}_c\boldsymbol{w}_1)$ whereas $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\boldsymbol{M}\boldsymbol{w}_1+\boldsymbol{J}_c\transpose\boldsymbol{w}_2,\,\boldsymbol{J}_c\boldsymbol{w}_1)$, establishing~\eqref{eq:constraint-k-transpose}.
 \end{proof}
 
 The two products of equation~\eqref{eq:constraint-cotangent} are reverse passes that exist already:
-$\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ at $(\boldsymbol{a},\boldsymbol{\lambda})$, including the
-contacts' rotation cotangent~\eqref{eq:contact-rotation-cotangent}; $\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2$ is the contact
+$\partial \boldsymbol{r}_1\transpose \boldsymbol{w}_1$ is RNEA-VJP (Section~\ref{sec:guide-vjp}) with $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ at $(\boldsymbol{a},\boldsymbol{\lambda})$, including the
+contacts' rotation cotangent~\eqref{eq:contact-rotation-cotangent}; $\partial \boldsymbol{r}_2\transpose \boldsymbol{w}_2$ is the contact
 accelerations' VJP with $\bar{\boldsymbol{r}}=\boldsymbol{w}_2$, plus the transpose of the Baumgarte tangent.
 
 \paragraph{The Baumgarte cotangent.} Map $\bar{\boldsymbol{r}}_c$ to the frame, $\bar{\boldsymbol{g}}=\boldsymbol{Q}_c\transpose\bar{\boldsymbol{r}}_c$ (read as a force),
@@ -236,9 +236,9 @@ proving that~\eqref{eq:constraint-redundant-split}--\eqref{eq:constraint-redunda
 
 \begin{lstlisting}[style=pseudocode,caption={Constrained ABA JVP and VJP (with exact redundant-contact null-space correction and pullback)}]
 # --- Constrained ABA JVP: given primal $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$, cached factors, and $(\delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{\tau})$ ---
-$\delta\boldsymbol{R}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}=\boldsymbol{0}, \delta\boldsymbol{\lambda}=\boldsymbol{0})$  # incl.\ world-force turn
-$\delta\boldsymbol{R}_2 \leftarrow$ contact-acceleration tangent at $(\boldsymbol{a}^*, \delta\boldsymbol{a}=\boldsymbol{0})$ + Baumgarte tangent eq.~\eqref{eq:constraint-baumgarte-tangent}
-solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}_{\mathrm{mn}}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{R}_1,\; -\delta\boldsymbol{R}_2)$ on cached factors (eq.~\eqref{eq:constraint-k-proximal} or~\eqref{eq:constraint-k-direct})
+$\delta\boldsymbol{r}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}=\boldsymbol{0}, \delta\boldsymbol{\lambda}=\boldsymbol{0})$  # incl.\ world-force turn
+$\delta\boldsymbol{r}_2 \leftarrow$ contact-acceleration tangent at $(\boldsymbol{a}^*, \delta\boldsymbol{a}=\boldsymbol{0})$ + Baumgarte tangent eq.~\eqref{eq:constraint-baumgarte-tangent}
+solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}_{\mathrm{mn}}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors (eq.~\eqref{eq:constraint-k-proximal} or~\eqref{eq:constraint-k-direct})
 if $\boldsymbol{J}_c$ is rank-deficient (and $\delta\boldsymbol{q}\neq\boldsymbol{0}$, $\boldsymbol{\lambda}^*\neq\boldsymbol{0}$):
     compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$ and $\boldsymbol{t}_{\mathrm{loc}} = (\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*$
     $\delta\boldsymbol{\lambda} \leftarrow \boldsymbol{Q}^{-\mathsf T}\bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}}) + (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}_{\mathrm{loc}}\bigr]$    # eq.~\eqref{eq:constraint-redundant-full-tangent}
@@ -280,7 +280,7 @@ Then, by equation~\eqref{eq:constraint-tangent},
     &=\boldsymbol{K}^{-1}\begin{bmatrix}\boldsymbol{I}_{n_v}\\0\end{bmatrix}
      =\begin{bmatrix}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\\-\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\end{bmatrix},\\
   \frac{\partial(\boldsymbol{a},\boldsymbol{\lambda}_f)}{\partial \boldsymbol{x}}
-    &=-\boldsymbol{K}^{-1}\begin{bmatrix}\partial \boldsymbol{R}_1/\partial \boldsymbol{x}\\\boldsymbol{Q}^{-1}\partial \boldsymbol{R}_2/\partial \boldsymbol{x}\end{bmatrix}
+    &=-\boldsymbol{K}^{-1}\begin{bmatrix}\partial \boldsymbol{r}_1/\partial \boldsymbol{x}\\\boldsymbol{Q}^{-1}\partial \boldsymbol{r}_2/\partial \boldsymbol{x}\end{bmatrix}
       \quad(\boldsymbol{x}=\boldsymbol{q},\boldsymbol{v}).
 \end{aligned}
   \label{eq:constraint-dense}
@@ -302,8 +302,8 @@ $\partial/\partial\boldsymbol{\tau}$ is $\boldsymbol{B}_1=\boldsymbol{I}_{n_v}$,
 primal is the same solve with $(\boldsymbol{B}_1,\boldsymbol{B}_2)=(\boldsymbol{\tau}-\boldsymbol{h},-\boldsymbol{\rho})$ (equation~\eqref{eq:constraint-direct}), so it comes from the
 factors the derivatives build anyway, in the same pass over the tree.
 
-\paragraph{The residuals' derivatives.} $\partial \boldsymbol{R}_1/\partial(\boldsymbol{q},\boldsymbol{v})$ are the RNEA derivatives with contacts
-(Sections~\ref{sec:rnea-derivatives} and~\ref{sec:contacts}) at $(\boldsymbol{a},\boldsymbol{\lambda})$. $\partial \boldsymbol{R}_2/\partial(\boldsymbol{q},\boldsymbol{v})$ takes one walk
+\paragraph{The residuals' derivatives.} $\partial \boldsymbol{r}_1/\partial(\boldsymbol{q},\boldsymbol{v})$ are the RNEA derivatives with contacts
+(Sections~\ref{sec:rnea-derivatives} and~\ref{sec:contacts}) at $(\boldsymbol{a},\boldsymbol{\lambda})$. $\partial \boldsymbol{r}_2/\partial(\boldsymbol{q},\boldsymbol{v})$ takes one walk
 per contact from its body $b$ to the root. With $\boldsymbol{\mathcal{S}}_k$ the column of joint $k$ on the walk, $\boldsymbol{x}$ the body before that
 joint, and every quantity in $b$'s frame (accelerations gravity-free),
 \begin{equation}
@@ -318,7 +318,7 @@ joint, and every quantity in $b$'s frame (accelerations gravity-free),
 and the frame's pose tangent along $q_k$ is $\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$. Each column then goes through the
 residual~\eqref{eq:contact-acceleration} (with $\delta \boldsymbol{c}=\delta \boldsymbol{a}_{\mathrm{lin}}+\delta\boldsymbol{\omega}\times\boldsymbol{\nu}+\boldsymbol{\omega}\times
 \delta\boldsymbol{\nu}$ for the classical rows) and the Baumgarte tangent~\eqref{eq:constraint-baumgarte-tangent}, as the tangents do,
-but in the contacts' frames: $\partial(\boldsymbol{Q}^{-1}\boldsymbol{R}_2)=\boldsymbol{Q}^{-1}\partial \boldsymbol{R}_2+(\partial \boldsymbol{Q}^{-1})\boldsymbol{R}_2$, and $\boldsymbol{R}_2=0$ at the solution,
+but in the contacts' frames: $\partial(\boldsymbol{Q}^{-1}\boldsymbol{r}_2)=\boldsymbol{Q}^{-1}\partial \boldsymbol{r}_2+(\partial \boldsymbol{Q}^{-1})\boldsymbol{r}_2$, and $\boldsymbol{r}_2=0$ at the solution,
 so the frames' rows are those of equation~\eqref{eq:constraint-dense} without the coordinates' turn. The same walk gives
 $\boldsymbol{J}_{\mathrm{loc}}$, column by column, as $\boldsymbol{P}_c\,\Ad{{}^f\boldsymbol{T}_b}\boldsymbol{\mathcal{S}}_k$.
 
@@ -340,13 +340,13 @@ for the $n_v$ columns of each input, against $O(n_v^3)$ with a dense $\boldsymbo
 \begin{lstlisting}[style=pseudocode,caption={Dense constrained ABA derivatives via support-path contact walks and sparse KKT solves}]
 # 1. Primal solution $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$ + tree-sparse $\boldsymbol{M} = \boldsymbol{L}\transpose\boldsymbol{D}\boldsymbol{L}$ + factored Delassus $\boldsymbol{G}_f$
 # 2. Residual derivatives at $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$:
-compute $\partial\boldsymbol{R}_1/\partial(\boldsymbol{q}, \boldsymbol{v})$ via dense RNEA derivatives + world-contact correction (eq.~\eqref{eq:contact-dense})
+compute $\partial\boldsymbol{r}_1/\partial(\boldsymbol{q}, \boldsymbol{v})$ via dense RNEA derivatives + world-contact correction (eq.~\eqref{eq:contact-dense})
 for each contact $c$ on body $b$:
     walk ancestors $k$ from $b$ to root: evaluate $\partial(\boldsymbol{\mathcal{V}}_b, \boldsymbol{\mathcal{A}}_b)/\partial(q_k, \dot{q}_k)$ (eq.~\eqref{eq:constraint-walk})
-    project into frame-space residual rows $\boldsymbol{Q}^{-1}\partial\boldsymbol{R}_2/\partial(\boldsymbol{q}, \boldsymbol{v})$ (incl.\ Baumgarte) and $\boldsymbol{J}_{\mathrm{loc}}$
+    project into frame-space residual rows $\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial(\boldsymbol{q}, \boldsymbol{v})$ (incl.\ Baumgarte) and $\boldsymbol{J}_{\mathrm{loc}}$
 
 # 3. Multi-column KKT solve via eq.~\eqref{eq:constraint-k-columns} (never forming $\boldsymbol{M}^{-1}$ or $\boldsymbol{\mathcal{W}}$):
-for $(\boldsymbol{B}_1, \boldsymbol{B}_2) \in \{(\boldsymbol{I}_{n_v}, \boldsymbol{0}),\; (-\partial\boldsymbol{R}_1/\partial\boldsymbol{q}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{R}_2/\partial\boldsymbol{q}),\; (-\partial\boldsymbol{R}_1/\partial\boldsymbol{v}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{R}_2/\partial\boldsymbol{v})\}$:
+for $(\boldsymbol{B}_1, \boldsymbol{B}_2) \in \{(\boldsymbol{I}_{n_v}, \boldsymbol{0}),\; (-\partial\boldsymbol{r}_1/\partial\boldsymbol{q}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial\boldsymbol{q}),\; (-\partial\boldsymbol{r}_1/\partial\boldsymbol{v}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial\boldsymbol{v})\}$:
     $\boldsymbol{X}_0 \leftarrow \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf T}\boldsymbol{B}_1$
     $\boldsymbol{Y}_f \leftarrow \boldsymbol{G}_f^{+}(\boldsymbol{B}_2 - \boldsymbol{J}_{\mathrm{loc}}\boldsymbol{X}_0)$
     $\boldsymbol{X} \leftarrow \boldsymbol{X}_0 + \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf T}(\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{Y}_f)$,   $\boldsymbol{Y} \leftarrow \boldsymbol{Q}^{-\mathsf T}\boldsymbol{Y}_f$
@@ -357,25 +357,25 @@ for $(\boldsymbol{B}_1, \boldsymbol{B}_2) \in \{(\boldsymbol{I}_{n_v}, \boldsymb
 
 The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system with
 \begin{equation}
-  \boldsymbol{R}_1=\boldsymbol{M}\Delta \boldsymbol{v}-\boldsymbol{J}_c\transpose\Lambda ,\qquad \boldsymbol{R}_2=\boldsymbol{J}_c\bigl(\Delta \boldsymbol{v}+(1+\boldsymbol{e})\,\boldsymbol{v}\bigr) ,
+  \boldsymbol{r}_1=\boldsymbol{M}\Delta \boldsymbol{v}-\boldsymbol{J}_c\transpose\Lambda ,\qquad \boldsymbol{r}_2=\boldsymbol{J}_c\bigl(\Delta \boldsymbol{v}+(1+\boldsymbol{e})\,\boldsymbol{v}\bigr) ,
   \label{eq:impulse-residuals}
 \end{equation}
-so $\boldsymbol{R}_1$ is RNEA at rest without gravity, with $\boldsymbol{a}=\Delta \boldsymbol{v}$ and the contact forces $\Lambda$, and $\boldsymbol{R}_2$ is the contact
+so $\boldsymbol{r}_1$ is RNEA at rest without gravity, with $\boldsymbol{a}=\Delta \boldsymbol{v}$ and the contact forces $\Lambda$, and $\boldsymbol{r}_2$ is the contact
 accelerations at rest with $\boldsymbol{a}=\boldsymbol{w}=\Delta \boldsymbol{v}+(1+\boldsymbol{e})\boldsymbol{v}$ (with $\boldsymbol{v}=0$ the velocity products vanish and $\boldsymbol{r}=\boldsymbol{J}_c\boldsymbol{w}$). At rest the
 RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term: $\boldsymbol{C}_i$, $\delta v_k$ and $\boldsymbol{e}_k$ vanish, so
 $\boldsymbol{c}_{0,k}=-s_k\times \boldsymbol{a}_{\pi_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
 and~\eqref{eq:guide-rnea-derivative-below} reduce to
 \begin{equation}
-  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=(\boldsymbol{\mathcal{F}}^I_j)\transpose \boldsymbol{c}_{0,k}\quad(k\preceq j),\qquad
-  \frac{\partial \boldsymbol{R}_{1,j}}{\partial q_k}=s_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{c}_{0,k}+s_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
+  \frac{\partial \boldsymbol{r}_{1,j}}{\partial q_k}=(\boldsymbol{\mathcal{F}}^I_j)\transpose \boldsymbol{c}_{0,k}\quad(k\preceq j),\qquad
+  \frac{\partial \boldsymbol{r}_{1,j}}{\partial q_k}=s_j\transpose\bigl(\boldsymbol{\mathcal{I}}^c_{b(k)}\boldsymbol{c}_{0,k}+s_k\times^*\boldsymbol{\mathcal{F}}_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
 \end{equation}
 plus the turning of the contact forces given in world axes (Section~\ref{sec:contacts}); neither $\boldsymbol{C}_i$ nor
-$\partial \boldsymbol{R}_1/\partial \boldsymbol{v}$, which is zero, is formed. The
+$\partial \boldsymbol{r}_1/\partial \boldsymbol{v}$, which is zero, is formed. The
 tangent~\eqref{eq:constraint-tangent} holds with $\delta\boldsymbol{\tau}=0$ and
 \begin{equation}
-  \delta \boldsymbol{R}_2=\delta \boldsymbol{J}_c\,\boldsymbol{w}+(1+\boldsymbol{e})\,\boldsymbol{J}_c\,\delta \boldsymbol{v} ,\qquad \delta \boldsymbol{v}^+=\delta \boldsymbol{v}+\delta(\Delta \boldsymbol{v}) ,
+  \delta \boldsymbol{r}_2=\delta \boldsymbol{J}_c\,\boldsymbol{w}+(1+\boldsymbol{e})\,\boldsymbol{J}_c\,\delta \boldsymbol{v} ,\qquad \delta \boldsymbol{v}^+=\delta \boldsymbol{v}+\delta(\Delta \boldsymbol{v}) ,
 \end{equation}
-since $\boldsymbol{R}_1$ does not depend on $\boldsymbol{v}$. In $\boldsymbol{v}$ the right-hand side is $-(0,(1+\boldsymbol{e})\boldsymbol{J}_c)$, so
+since $\boldsymbol{r}_1$ does not depend on $\boldsymbol{v}$. In $\boldsymbol{v}$ the right-hand side is $-(0,(1+\boldsymbol{e})\boldsymbol{J}_c)$, so
 \begin{equation}
   \frac{\partial(\Delta \boldsymbol{v},\Lambda_f)}{\partial \boldsymbol{v}}=-(1+\boldsymbol{e})\,\boldsymbol{K}^{-1}\begin{bmatrix}0\\\boldsymbol{J}_{\mathrm{loc}}\end{bmatrix}
   =-(1+\boldsymbol{e})\begin{bmatrix}\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{J}_{\mathrm{loc}}\\\boldsymbol{G}^{-1}\boldsymbol{J}_{\mathrm{loc}}\end{bmatrix} ,\qquad
@@ -389,7 +389,7 @@ For the cotangents, $\bar{\boldsymbol{v}}^+$ is the cotangent of $\Delta \boldsy
 solution of equation~\eqref{eq:constraint-k-transpose} for $(\bar{\boldsymbol{v}}^+,\bar{\Lambda})$, Step~1 of the cotangents' derivation
 gives
 \begin{equation}
-  \bar{\boldsymbol{q}}=-\Bigl(\frac{\partial \boldsymbol{R}_1}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_1+\frac{\partial \boldsymbol{R}_2}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_2\Bigr) ,\qquad
+  \bar{\boldsymbol{q}}=-\Bigl(\frac{\partial \boldsymbol{r}_1}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_1+\frac{\partial \boldsymbol{r}_2}{\partial \boldsymbol{q}}\transpose \boldsymbol{w}_2\Bigr) ,\qquad
   \bar{\boldsymbol{v}}=\bar{\boldsymbol{v}}^+-(1+\boldsymbol{e})\,\boldsymbol{J}_c\transpose \boldsymbol{w}_2 ,
   \label{eq:impulse-cotangent}
 \end{equation}
@@ -398,9 +398,9 @@ the first through RNEA-VJP at rest and the contact accelerations' VJP at $\bolds
 \begin{lstlisting}[style=pseudocode,caption={Impact impulse JVP, VJP, and dense derivatives}]
 # Let $(\Delta\boldsymbol{v}, \boldsymbol{\Lambda})$ be the primal impulse solution and $\boldsymbol{w} = \Delta\boldsymbol{v} + (1 + e)\boldsymbol{v}$
 # --- Impulse JVP ---
-$\delta\boldsymbol{R}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{0}, \Delta\boldsymbol{v}, \boldsymbol{\Lambda};\; \delta\boldsymbol{q}, \boldsymbol{0}, \boldsymbol{0}, \boldsymbol{0};\; \boldsymbol{g}=\boldsymbol{0})$
-$\delta\boldsymbol{R}_2 \leftarrow (\delta\boldsymbol{J}_c)\boldsymbol{w} + (1 + e)\boldsymbol{J}_c\,\delta\boldsymbol{v}$
-solve $\boldsymbol{K}(\delta(\Delta\boldsymbol{v}), \delta\boldsymbol{\Lambda}) = (-\delta\boldsymbol{R}_1,\; -\delta\boldsymbol{R}_2)$ on cached factors;   $\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \delta(\Delta\boldsymbol{v})$
+$\delta\boldsymbol{r}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{0}, \Delta\boldsymbol{v}, \boldsymbol{\Lambda};\; \delta\boldsymbol{q}, \boldsymbol{0}, \boldsymbol{0}, \boldsymbol{0};\; \boldsymbol{g}=\boldsymbol{0})$
+$\delta\boldsymbol{r}_2 \leftarrow (\delta\boldsymbol{J}_c)\boldsymbol{w} + (1 + e)\boldsymbol{J}_c\,\delta\boldsymbol{v}$
+solve $\boldsymbol{K}(\delta(\Delta\boldsymbol{v}), \delta\boldsymbol{\Lambda}) = (-\delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors;   $\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \delta(\Delta\boldsymbol{v})$
 
 # --- Impulse VJP (eq.~\eqref{eq:impulse-cotangent}) ---
 solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{v}}^+, -\bar{\boldsymbol{\Lambda}})$ (with range projection on $\bar{\boldsymbol{\Lambda}}$ if redundant)
@@ -409,7 +409,7 @@ $\bar{\boldsymbol{v}} \leftarrow \bar{\boldsymbol{v}}^+ - (1 + e)\,\boldsymbol{J
 
 # --- Dense impulse derivatives ---
 # $\partial(\Delta\boldsymbol{v}, \boldsymbol{\Lambda}_f)/\partial\boldsymbol{v}$ via eq.~\eqref{eq:impulse-dense-v};   $\partial\boldsymbol{v}^+/\partial\boldsymbol{v} \leftarrow \boldsymbol{I}_{n_v} + \partial\Delta\boldsymbol{v}/\partial\boldsymbol{v}$
-# $\partial(\boldsymbol{v}^+, \boldsymbol{\Lambda}_f)/\partial\boldsymbol{q}$ via eq.~\eqref{eq:constraint-k-columns} with velocity-free $\partial\boldsymbol{R}_1/\partial\boldsymbol{q}$ and $\partial\boldsymbol{R}_2/\partial\boldsymbol{q}$ at $\boldsymbol{w}$
+# $\partial(\boldsymbol{v}^+, \boldsymbol{\Lambda}_f)/\partial\boldsymbol{q}$ via eq.~\eqref{eq:constraint-k-columns} with velocity-free $\partial\boldsymbol{r}_1/\partial\boldsymbol{q}$ and $\partial\boldsymbol{r}_2/\partial\boldsymbol{q}$ at $\boldsymbol{w}$
 \end{lstlisting}
 
 \subsection{Accuracy}

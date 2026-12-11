@@ -133,9 +133,9 @@ dense solve's). Table~\ref{tab:constrained-derivatives-code} maps the math to th
 \toprule
 Math (Section~\ref{math:sec:constrained-derivatives}) & Code\\
 \midrule
-$\delta \boldsymbol{R}_1$ at fixed $(\boldsymbol{a},\boldsymbol{\lambda})$ & \code{rnea} then \code{rnea\_jvp\_tangent} with \code{contact\_forces} $=\boldsymbol{\lambda}$ and
+$\delta \boldsymbol{r}_1$ at fixed $(\boldsymbol{a},\boldsymbol{\lambda})$ & \code{rnea} then \code{rnea\_jvp\_tangent} with \code{contact\_forces} $=\boldsymbol{\lambda}$ and
   \code{da\_input} null (\code{constrained\_aba\_tangent\_rhs})\\
-$\delta \boldsymbol{R}_2$, eq.~\eqref{math:eq:constraint-baumgarte-tangent}, \eqref{math:eq:constraint-error-tangent} &
+$\delta \boldsymbol{r}_2$, eq.~\eqref{math:eq:constraint-baumgarte-tangent}, \eqref{math:eq:constraint-error-tangent} &
   \code{constraint\_residual\_jvp}: gravity-free forward passes, \code{contact\_acceleration\_tangent},
   \code{add\_baumgarte\_jvp} (\code{constraint\_placement\_error\_tangent} for $\delta \boldsymbol{e}$)\\
 the $\boldsymbol{K}$-solve, eq.~\eqref{math:eq:constraint-k-proximal}, \eqref{math:eq:constraint-k-direct} &
@@ -143,7 +143,7 @@ the $\boldsymbol{K}$-solve, eq.~\eqref{math:eq:constraint-k-proximal}, \eqref{ma
   \code{ConstraintDenseSolve::solve}\\
 $\boldsymbol{K}\transpose$ by sign flips, eq.~\eqref{math:eq:constraint-k-transpose} & \code{constrained\_aba\_cotangent}:
   \code{negated\_contact\_values}, the solve, \code{negate\_contact\_values}\\
-$\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$, $\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2$, eq.~\eqref{math:eq:constraint-cotangent} &
+$\partial \boldsymbol{r}_1\transpose \boldsymbol{w}_1$, $\partial \boldsymbol{r}_2\transpose \boldsymbol{w}_2$, eq.~\eqref{math:eq:constraint-cotangent} &
   \code{constrained\_aba\_pullback}: \code{rnea\_vjp\_reverse} with \code{tau\_bar\_input} $=\boldsymbol{w}_1$, then
   \code{constraint\_residual\_vjp} (\code{seed\_contact\_acceleration\_cotangents}, \code{add\_baumgarte\_vjp},
   \code{finish\_contact\_acceleration\_vjp}) and \code{negate\_coordinate\_cotangents}\\
@@ -170,7 +170,7 @@ the impulses, eq.~\eqref{math:eq:impulse-residuals}--\eqref{math:eq:impulse-cota
 contact accelerations, and the $\boldsymbol{K}$-solve's refinements, which reuse the primal's factors (the recursive solver's
 factors depend on $(\boldsymbol{q},\mu)$ only). The dense derivatives add \code{rnea\_derivatives}, \code{crba} and its factor, one
 walk per contact and the column solves; the factored $\boldsymbol{M}$ and $\boldsymbol{G}$ serve all three inputs $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$, and with the direct
-solver the primal too. The impulses' dense derivatives take $\partial \boldsymbol{R}_1/\partial \boldsymbol{q}$ from the at-rest form of the RNEA
+solver the primal too. The impulses' dense derivatives take $\partial \boldsymbol{r}_1/\partial \boldsymbol{q}$ from the at-rest form of the RNEA
 derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached through
 \code{detail::rnea\_derivatives\_at\_rest}, \code{simd::rnea\_derivatives\_impl<false, true>} and the internal
 \code{cuda::rnea\_derivatives\_at\_rest}): no gravity, no $\boldsymbol{C}_i$ matrices and no $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, in one call
