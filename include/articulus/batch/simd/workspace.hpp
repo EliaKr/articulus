@@ -44,7 +44,8 @@
 #include <pthread.h>
 #endif
 
-namespace articulus::simd {
+namespace articulus::simd
+{
 
     // clang-format off
     /**
@@ -59,8 +60,8 @@ namespace articulus::simd {
      * @tparam Width Number of lanes in one packed group.
      */
     // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    class Workspace {
+    template <class T, int Width = native_width_v<T>> class Workspace
+    {
     public:
         static_assert(Width > 0, "SIMD workspace width must be positive");
 
@@ -117,8 +118,8 @@ namespace articulus::simd {
                 const std::size_t flat = static_cast<std::size_t>(model_->nv())
                     * static_cast<std::size_t>(batch_size());
                 for (auto* array :
-                    {&step_storage_.tau, &step_storage_.dtau, &step_storage_.a, &step_storage_.da,
-                        &step_storage_.a_bar, &step_storage_.q_bar, &step_storage_.v_bar}) {
+                    { &step_storage_.tau, &step_storage_.dtau, &step_storage_.a, &step_storage_.da,
+                        &step_storage_.a_bar, &step_storage_.q_bar, &step_storage_.v_bar }) {
                     array->resize(flat);
                 }
                 step_storage_.ready = true;
@@ -173,9 +174,9 @@ namespace articulus::simd {
         // `threads == 1` keeps execution serial. `threads == 0` selects one
         // thread per physical core, capped by the number of packed robot groups
         // in this workspace.
-        Workspace(const Model<T>& model, int batch_size, int threads = 1) : Workspace(model, batch_size, threads, ExternalThreadTeam{})
-        {
-        }
+        Workspace(const Model<T>& model, int batch_size, int threads = 1) :
+            Workspace(model, batch_size, threads, ExternalThreadTeam { })
+        { }
 
         // clang-format off
         /**
@@ -183,71 +184,72 @@ namespace articulus::simd {
          * @throws std::invalid_argument When `team` has no `parallel` or no threads.
          */
         // clang-format on
-        Workspace(const Model<T>& model, int batch_size, ExternalThreadTeam team) : Workspace(model, batch_size, checked_team(team).threads, team)
-        {
-        }
+        Workspace(const Model<T>& model, int batch_size, ExternalThreadTeam team) :
+            Workspace(model, batch_size, checked_team(team).threads, team)
+        { }
 
     private:
         // `shared_pool`: run on that pool (the mimic tree workspace on its parent's, which never
         // runs at the same time) instead of starting one.
         Workspace(const Model<T>& model, int batch_size, int threads, ExternalThreadTeam team,
-            detail::ThreadPool* shared_pool = nullptr) : model_(&model),
-                                                         batch_size_(batch_size),
-                                                         packed_batch_size_(checked_packed_batch_size(batch_size)),
-                                                         joint_dof_offset_(joint_offsets(model, 1)),
-                                                         joint_matrix_offset_(joint_offsets(model, 2)),
-                                                         scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
-                                                         pack_block_stride_(pack_block_stride(model)),
-                                                         pack_blocks_(pack_block_stride_ * scratch_slots_),
-                                                         output_tiles_(output_tile_capacity(packed_batch_size_, scratch_slots_)),
-                                                         Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-                                                         Xtree_(static_cast<std::size_t>(model.num_bodies())),
-                                                         Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
-                                                         frame_transform_(static_cast<std::size_t>(model.num_frames())),
-                                                         compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
-                                                         joint_inertia_tolerance_(static_cast<std::size_t>(model.num_bodies())),
-                                                         gravity_{pack_type(model.gravity().x), pack_type(model.gravity().y),
+            detail::ThreadPool* shared_pool = nullptr) :
+            model_(&model),
+            batch_size_(batch_size),
+            packed_batch_size_(checked_packed_batch_size(batch_size)),
+            joint_dof_offset_(joint_offsets(model, 1)),
+            joint_matrix_offset_(joint_offsets(model, 2)),
+            scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
+            pack_block_stride_(pack_block_stride(model)),
+            pack_blocks_(pack_block_stride_ * scratch_slots_),
+            output_tiles_(output_tile_capacity(packed_batch_size_, scratch_slots_)),
+            Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+            Xtree_(static_cast<std::size_t>(model.num_bodies())),
+            Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
+            frame_transform_(static_cast<std::size_t>(model.num_frames())),
+            compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
+            joint_inertia_tolerance_(static_cast<std::size_t>(model.num_bodies())),
+            gravity_ { pack_type(model.gravity().x), pack_type(model.gravity().y),
 
-                                                             pack_type(model.gravity().z)},
+                pack_type(model.gravity().z) },
 
-                                                         joint_nv_(static_cast<std::size_t>(model.num_bodies())),
-                                                         joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
-                                                         v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-                                                         frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-                                                         joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
-                                                         joint_jacobian_rate_(
-                                                             static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
-                                                         com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         com_subtree_moment_rate_(
-                                                             static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-                                                         f_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         contact_wrench_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         contact_tangent_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         contact_motion_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
-                                                         articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-                                                         articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         articulated_D_factor_(
-                                                             static_cast<std::size_t>(joint_matrix_offset_.back()) * scratch_slots_),
-                                                         articulated_D_inverse_scalar_(
-                                                             static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
-                                                         articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-                                                         own_thread_pool_(shared_pool != nullptr
-                                                                 ? nullptr
-                                                                 : std::make_unique<detail::ThreadPool>(
-                                                                       checked_thread_count(threads, packed_batch_size_), team)),
-                                                         thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get()),
-                                                         requested_threads_(threads),
-                                                         external_team_(team)
+            joint_nv_(static_cast<std::size_t>(model.num_bodies())),
+            joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
+            v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+            frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+            joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+            joint_jacobian_rate_(
+                static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+            com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            com_subtree_moment_rate_(
+                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            f_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_wrench_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_tangent_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_motion_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
+            articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
+            articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            articulated_D_factor_(
+                static_cast<std::size_t>(joint_matrix_offset_.back()) * scratch_slots_),
+            articulated_D_inverse_scalar_(
+                static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
+            own_thread_pool_(shared_pool != nullptr
+                    ? nullptr
+                    : std::make_unique<detail::ThreadPool>(
+                          checked_thread_count(threads, packed_batch_size_), team)),
+            thread_pool_(shared_pool != nullptr ? shared_pool : own_thread_pool_.get()),
+            requested_threads_(threads),
+            external_team_(team)
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
@@ -333,8 +335,7 @@ namespace articulus::simd {
             }
         }
 
-        template <class Fn>
-        void parallel_for_tangent_group(int tasks, Fn&& fn)
+        template <class Fn> void parallel_for_tangent_group(int tasks, Fn&& fn)
         {
             const int workers = tangent_group_thread_count(tasks);
             if (workers <= thread_pool_->thread_count()) {
@@ -450,8 +451,7 @@ namespace articulus::simd {
             return output_tiles_.data();
         }
 
-        template <class Function>
-        void parallel_for(int count, Function&& function) const
+        template <class Function> void parallel_for(int count, Function&& function) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count < 0) {
@@ -461,8 +461,7 @@ namespace articulus::simd {
             thread_pool_->parallel_for(count, std::forward<Function>(function));
         }
 
-        template <class Function>
-        void parallel_for_dynamic(int count, Function&& function) const
+        template <class Function> void parallel_for_dynamic(int count, Function&& function) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count < 0) {
@@ -527,6 +526,13 @@ namespace articulus::simd {
             return Xtree_transform_.data();
         }
 
+        ARTICULUS_FORCEINLINE const packed_transform_type& xtree_transform(
+            int body, int packed_robot) const
+        {
+            return Xtree_transform_view_[static_cast<std::size_t>(packed_robot) * placement_stride_
+                + body];
+        }
+
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
 
         // One packed robot's parameters: the model's own, or its per-robot values once uploaded.
@@ -552,7 +558,7 @@ namespace articulus::simd {
         const pack_type& joint_inertia_tolerance(int body, int packed_robot) const
         {
             return joint_inertia_tolerance_view_[static_cast<std::size_t>(packed_robot)
-                    * inertia_stride_
+                    * tolerance_stride_
                 + body];
         }
 
@@ -560,7 +566,7 @@ namespace articulus::simd {
         {
             const Vec3<pack_type>& gravity
                 = gravity_view_[static_cast<std::size_t>(packed_robot) * gravity_stride_];
-            return {{}, {-gravity.x, -gravity.y, -gravity.z}};
+            return { { }, { -gravity.x, -gravity.y, -gravity.z } };
         }
 
         // clang-format off
@@ -587,12 +593,21 @@ namespace articulus::simd {
             ensure_inertia_overrides();
             const int full_packs = batch_size_ / Width;
             std::vector<T> tolerances(bodies * static_cast<std::size_t>(Width));
+            std::vector<SpatialTransform<T>> robot_xtree;
+            if (placement_stride_ != 0) {
+                robot_xtree.resize(bodies);
+            }
             for (int packed = 0; packed < full_packs; ++packed) {
                 const int base_robot = packed * Width;
                 for (int lane = 0; lane < Width; ++lane) {
+                    const SpatialTransform<T>* xtree = nullptr;
+                    if (placement_stride_ != 0) {
+                        extract_robot_xtrees(base_robot + lane, robot_xtree.data());
+                        xtree = robot_xtree.data();
+                    }
                     model_->joint_inertia_tolerances(
                         inertias.data() + static_cast<std::size_t>(base_robot + lane) * bodies, 1,
-                        tolerances.data() + static_cast<std::size_t>(lane) * bodies, 1);
+                        xtree, 1, tolerances.data() + static_cast<std::size_t>(lane) * bodies, 1);
                 }
                 const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
                 for (std::size_t body = 0; body < bodies; ++body) {
@@ -659,6 +674,171 @@ namespace articulus::simd {
             for (std::size_t i = 0; i < robots.size(); ++i) {
                 set_robot_inertias(robots[i], inertias.data() + i * bodies, 1, tolerance.data());
             }
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own fixed body placements (`Xtree`), without changing the
+         * model.
+         *
+         * The first upload allocates the per-robot transforms and updates the ABA positivity
+         * floors; until then all robots share the model's placements at zero cost.
+         *
+         * @param placements Child-to-parent poses at zero joint position,
+         * `placements[robot * num_bodies + body]`.
+         * @throws std::invalid_argument When the size is wrong, a placement is not finite, or a
+         * rotation is not proper.
+         */
+        // clang-format on
+        void upload_placements(const std::vector<SE3<T>>& placements)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (placements.size() != bodies * batch_size_) {
+                throw std::invalid_argument("SIMD placements need one entry per body and robot");
+            }
+            std::vector<SpatialTransform<T>> xtrees;
+            xtrees.reserve(placements.size());
+            for (const SE3<T>& pose : placements) {
+                const SpatialTransform<T> xtree = SpatialTransform<T>::from_pose(pose);
+                articulus::detail::check_placement(xtree, "SIMD body placement");
+                xtrees.push_back(xtree);
+            }
+            ensure_placement_overrides();
+            const int full_packs = batch_size_ / Width;
+            std::vector<T> tolerances(bodies * static_cast<std::size_t>(Width));
+            std::vector<SpatialInertia<T>> robot_inertia;
+            if (inertia_stride_ != 0) {
+                robot_inertia.resize(bodies);
+            }
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const int base_robot = packed * Width;
+                for (int lane = 0; lane < Width; ++lane) {
+                    const SpatialInertia<T>* inertias = model_->inertia().data();
+                    if (inertia_stride_ != 0) {
+                        extract_robot_inertias(base_robot + lane, robot_inertia.data());
+                        inertias = robot_inertia.data();
+                    }
+                    model_->joint_inertia_tolerances(inertias, 1,
+                        xtrees.data() + static_cast<std::size_t>(base_robot + lane) * bodies, 1,
+                        tolerances.data() + static_cast<std::size_t>(lane) * bodies, 1);
+                }
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    alignas(64) T E[9][Width];
+                    alignas(64) T r[3][Width];
+                    alignas(64) T tol[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        const SpatialTransform<T>& xtree
+                            = xtrees[static_cast<std::size_t>(base_robot + lane) * bodies + body];
+                        for (int entry = 0; entry < 9; ++entry) {
+                            E[entry][lane] = xtree.E.v[entry];
+                        }
+                        r[0][lane] = xtree.r.x;
+                        r[1][lane] = xtree.r.y;
+                        r[2][lane] = xtree.r.z;
+                        tol[lane] = tolerances[static_cast<std::size_t>(lane) * bodies + body];
+                    }
+                    packed_transform_type& dst = robot_Xtree_transform_[pack_base + body];
+                    for (int entry = 0; entry < 9; ++entry) {
+                        dst.E.v[entry] = pack_type::load(E[entry]);
+                    }
+                    dst.r.x = pack_type::load(r[0]);
+                    dst.r.y = pack_type::load(r[1]);
+                    dst.r.z = pack_type::load(r[2]);
+                    robot_joint_inertia_tolerance_[pack_base + body] = pack_type::load(tol);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                set_robot_placements(robot,
+                    xtrees.data() + static_cast<std::size_t>(robot) * bodies, tolerances.data());
+            }
+            invalidate_body_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_placements` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param placements `placements[i * num_bodies + body]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_placements(
+            const std::vector<int>& robots, const std::vector<SE3<T>>& placements)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (placements.size() != bodies * robots.size()) {
+                throw std::invalid_argument("SIMD placements need one entry per body and robot");
+            }
+            std::vector<SpatialTransform<T>> xtrees;
+            xtrees.reserve(placements.size());
+            for (const SE3<T>& pose : placements) {
+                const SpatialTransform<T> xtree = SpatialTransform<T>::from_pose(pose);
+                articulus::detail::check_placement(xtree, "SIMD body placement");
+                xtrees.push_back(xtree);
+            }
+            check_robots(robots);
+            ensure_placement_overrides();
+            std::vector<T> tolerance(bodies);
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                set_robot_placements(robots[i], xtrees.data() + i * bodies, tolerance.data());
+            }
+            invalidate_body_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own fixed body placement translations (`Xtree.r`), keeping
+         * the current placement rotations unchanged.
+         * @param translations `translations[robot * num_bodies + body]`.
+         * @throws std::invalid_argument When the size is wrong or a vector is not finite.
+         */
+        // clang-format on
+        void upload_translations(const std::vector<Vec3<T>>& translations)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (translations.size() != bodies * batch_size_) {
+                throw std::invalid_argument("SIMD translations need one entry per body and robot");
+            }
+            for (const Vec3<T>& offset : translations) {
+                articulus::detail::check_finite_vector(offset, "body translation");
+            }
+            ensure_placement_overrides();
+            std::vector<T> tolerance(bodies);
+            for (int robot = 0; robot < batch_size_; ++robot) {
+                set_robot_translations(robot,
+                    translations.data() + static_cast<std::size_t>(robot) * bodies,
+                    tolerance.data());
+            }
+            invalidate_body_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_translations` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param translations `translations[i * num_bodies + body]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_translations(
+            const std::vector<int>& robots, const std::vector<Vec3<T>>& translations)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (translations.size() != bodies * robots.size()) {
+                throw std::invalid_argument("SIMD translations need one entry per body and robot");
+            }
+            for (const Vec3<T>& offset : translations) {
+                articulus::detail::check_finite_vector(offset, "body translation");
+            }
+            check_robots(robots);
+            ensure_placement_overrides();
+            std::vector<T> tolerance(bodies);
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                set_robot_translations(
+                    robots[i], translations.data() + i * bodies, tolerance.data());
+            }
+            invalidate_body_state();
         }
 
         // clang-format off
@@ -893,6 +1073,7 @@ namespace articulus::simd {
         void clear_parameter_overrides()
         {
             std::vector<CompactInertia<pack_type>>().swap(robot_compact_inertia_);
+            std::vector<packed_transform_type>().swap(robot_Xtree_transform_);
             std::vector<pack_type>().swap(robot_joint_inertia_tolerance_);
             std::vector<Vec3<pack_type>>().swap(robot_gravity_);
             std::vector<pack_type>().swap(robot_armature_);
@@ -901,12 +1082,14 @@ namespace articulus::simd {
             std::vector<pack_type>().swap(robot_friction_velocity_);
             use_shared_parameters();
             share_parameters_with_tree_workspace();
+            invalidate_body_state();
         }
 
         /** @brief Bytes held by the per-robot uploads (zero until the first upload). */
         std::size_t parameter_override_bytes() const
         {
             return robot_compact_inertia_.size() * sizeof(CompactInertia<pack_type>)
+                + robot_Xtree_transform_.size() * sizeof(packed_transform_type)
                 + robot_joint_inertia_tolerance_.size() * sizeof(pack_type)
                 + robot_gravity_.size() * sizeof(Vec3<pack_type>)
                 + (robot_armature_.size() + robot_damping_.size() + robot_friction_.size()
@@ -1047,9 +1230,9 @@ namespace articulus::simd {
             if (count > constraint_stride_) {
                 constraint_stride_ = count;
                 const std::size_t size = static_cast<std::size_t>(count) * scratch_slots_;
-                constraint_force_.assign(size, SpatialForce<pack_type>{});
-                constraint_base_force_.assign(size, SpatialForce<pack_type>{});
-                constraint_offset_.assign(size, SpatialMotion<pack_type>{});
+                constraint_force_.assign(size, SpatialForce<pack_type> { });
+                constraint_base_force_.assign(size, SpatialForce<pack_type> { });
+                constraint_offset_.assign(size, SpatialMotion<pack_type> { });
             }
             const std::size_t values
                 = static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch_size_) * 5;
@@ -1169,8 +1352,8 @@ namespace articulus::simd {
             packed.linear.z.store(vz);
             for (int lane = 0; lane < lanes; ++lane) {
                 store(lane,
-                    SpatialMotion<T>{
-                        {wx[lane], wy[lane], wz[lane]}, {vx[lane], vy[lane], vz[lane]}});
+                    SpatialMotion<T> {
+                        { wx[lane], wy[lane], wz[lane] }, { vx[lane], vy[lane], vz[lane] } });
             }
         }
 
@@ -1191,7 +1374,7 @@ namespace articulus::simd {
                 for (int entry = 0; entry < 9; ++entry) {
                     m.v[entry] = r[entry][lane];
                 }
-                store(lane, SE3<T>{SO3<T>(m), {tx[lane], ty[lane], tz[lane]}});
+                store(lane, SE3<T> { SO3<T>(m), { tx[lane], ty[lane], tz[lane] } });
             }
         }
 
@@ -1334,17 +1517,17 @@ namespace articulus::simd {
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = pack_type(scalar_rotation.v[entry]);
             }
-            return {SO3<pack_type>(rotation),
-                {pack_type(pose.translation.x), pack_type(pose.translation.y),
-                    pack_type(pose.translation.z)}};
+            return { SO3<pack_type>(rotation),
+                { pack_type(pose.translation.x), pack_type(pose.translation.y),
+                    pack_type(pose.translation.z) } };
         }
 
         static SpatialMotion<pack_type> pack_motion(const SpatialMotion<T>& motion)
         {
-            return {{pack_type(motion.angular.x), pack_type(motion.angular.y),
-                        pack_type(motion.angular.z)},
-                {pack_type(motion.linear.x), pack_type(motion.linear.y),
-                    pack_type(motion.linear.z)}};
+            return { { pack_type(motion.angular.x), pack_type(motion.angular.y),
+                         pack_type(motion.angular.z) },
+                { pack_type(motion.linear.x), pack_type(motion.linear.y),
+                    pack_type(motion.linear.z) } };
         }
 
         static packed_transform_type pack_transform(const SpatialTransform<T>& transform)
@@ -1353,16 +1536,16 @@ namespace articulus::simd {
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = pack_type(transform.E.v[entry]);
             }
-            return {rotation,
-                {pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z)}};
+            return { rotation,
+                { pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z) } };
         }
 
         static SpatialMotion<T> unpack_motion_impl(const SpatialMotion<pack_type>& packed, int lane)
         {
-            return {{packed.angular.x.lane(lane), packed.angular.y.lane(lane),
-                        packed.angular.z.lane(lane)},
-                {packed.linear.x.lane(lane), packed.linear.y.lane(lane),
-                    packed.linear.z.lane(lane)}};
+            return { { packed.angular.x.lane(lane), packed.angular.y.lane(lane),
+                         packed.angular.z.lane(lane) },
+                { packed.linear.x.lane(lane), packed.linear.y.lane(lane),
+                    packed.linear.z.lane(lane) } };
         }
 
         SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
@@ -1431,16 +1614,19 @@ namespace articulus::simd {
             for (int entry = 0; entry < 9; ++entry) {
                 rotation.v[entry] = packed_rotation.v[entry].lane(lane);
             }
-            return {SO3<T>(rotation),
-                {packed.translation.x.lane(lane), packed.translation.y.lane(lane),
-                    packed.translation.z.lane(lane)}};
+            return { SO3<T>(rotation),
+                { packed.translation.x.lane(lane), packed.translation.y.lane(lane),
+                    packed.translation.z.lane(lane) } };
         }
 
         void use_shared_parameters()
         {
             compact_inertia_view_ = compact_inertia_.data();
+            Xtree_transform_view_ = Xtree_transform_.data();
             joint_inertia_tolerance_view_ = joint_inertia_tolerance_.data();
             inertia_stride_ = 0;
+            placement_stride_ = 0;
+            tolerance_stride_ = 0;
             gravity_view_ = &gravity_;
             gravity_stride_ = 0;
             armature_view_ = armature_.empty() ? nullptr : armature_.data();
@@ -1575,8 +1761,11 @@ namespace articulus::simd {
         {
             if (tree_workspace_ != nullptr) {
                 tree_workspace_->compact_inertia_view_ = compact_inertia_view_;
+                tree_workspace_->Xtree_transform_view_ = Xtree_transform_view_;
                 tree_workspace_->joint_inertia_tolerance_view_ = joint_inertia_tolerance_view_;
                 tree_workspace_->inertia_stride_ = inertia_stride_;
+                tree_workspace_->placement_stride_ = placement_stride_;
+                tree_workspace_->tolerance_stride_ = tolerance_stride_;
                 tree_workspace_->gravity_view_ = gravity_view_;
                 tree_workspace_->gravity_stride_ = gravity_stride_;
             }
@@ -1603,6 +1792,24 @@ namespace articulus::simd {
         }
 
         // Tail lanes of the last pack keep the model's values, so they never look singular.
+        void ensure_tolerance_overrides()
+        {
+            if (!robot_joint_inertia_tolerance_.empty() || packed_batch_size_ == 0) {
+                return;
+            }
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const std::size_t count = bodies * packed_batch_size_;
+            robot_joint_inertia_tolerance_.resize(count);
+            for (std::size_t packed = 0; packed < static_cast<std::size_t>(packed_batch_size_);
+                ++packed) {
+                std::copy(joint_inertia_tolerance_.begin(), joint_inertia_tolerance_.end(),
+                    robot_joint_inertia_tolerance_.begin() + packed * bodies);
+            }
+            joint_inertia_tolerance_view_ = robot_joint_inertia_tolerance_.data();
+            tolerance_stride_ = bodies;
+            share_parameters_with_tree_workspace();
+        }
+
         void ensure_inertia_overrides()
         {
             if (!robot_compact_inertia_.empty() || packed_batch_size_ == 0) {
@@ -1611,17 +1818,33 @@ namespace articulus::simd {
             const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
             const std::size_t count = bodies * packed_batch_size_;
             robot_compact_inertia_.resize(count);
-            robot_joint_inertia_tolerance_.resize(count);
             for (std::size_t packed = 0; packed < static_cast<std::size_t>(packed_batch_size_);
                 ++packed) {
                 std::copy(compact_inertia_.begin(), compact_inertia_.end(),
                     robot_compact_inertia_.begin() + packed * bodies);
-                std::copy(joint_inertia_tolerance_.begin(), joint_inertia_tolerance_.end(),
-                    robot_joint_inertia_tolerance_.begin() + packed * bodies);
             }
             compact_inertia_view_ = robot_compact_inertia_.data();
-            joint_inertia_tolerance_view_ = robot_joint_inertia_tolerance_.data();
             inertia_stride_ = bodies;
+            ensure_tolerance_overrides();
+            share_parameters_with_tree_workspace();
+        }
+
+        void ensure_placement_overrides()
+        {
+            if (!robot_Xtree_transform_.empty() || packed_batch_size_ == 0) {
+                return;
+            }
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const std::size_t count = bodies * packed_batch_size_;
+            robot_Xtree_transform_.resize(count);
+            for (std::size_t packed = 0; packed < static_cast<std::size_t>(packed_batch_size_);
+                ++packed) {
+                std::copy(Xtree_transform_.begin(), Xtree_transform_.end(),
+                    robot_Xtree_transform_.begin() + packed * bodies);
+            }
+            Xtree_transform_view_ = robot_Xtree_transform_.data();
+            placement_stride_ = bodies;
+            ensure_tolerance_overrides();
             share_parameters_with_tree_workspace();
         }
 
@@ -1633,13 +1856,52 @@ namespace articulus::simd {
             pack = pack_type::load(lanes.data());
         }
 
+        void extract_robot_inertias(int robot, SpatialInertia<T>* out) const
+        {
+            const int bodies = model_->num_bodies();
+            const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
+            const int lane = robot % Width;
+            for (int body = 0; body < bodies; ++body) {
+                const CompactInertia<pack_type>& packed = robot_compact_inertia_[base + body];
+                const CompactInertia<T> scalar { packed.mass.lane(lane),
+                    { packed.center.x.lane(lane), packed.center.y.lane(lane),
+                        packed.center.z.lane(lane) },
+                    packed.xx.lane(lane), packed.xy.lane(lane), packed.xz.lane(lane),
+                    packed.yy.lane(lane), packed.yz.lane(lane), packed.zz.lane(lane) };
+                out[body] = scalar.expand();
+            }
+        }
+
+        void extract_robot_xtrees(int robot, SpatialTransform<T>* out) const
+        {
+            const int bodies = model_->num_bodies();
+            const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
+            const int lane = robot % Width;
+            for (int body = 0; body < bodies; ++body) {
+                const packed_transform_type& packed = robot_Xtree_transform_[base + body];
+                SpatialTransform<T> scalar;
+                for (int entry = 0; entry < 9; ++entry) {
+                    scalar.E.v[entry] = packed.E.v[entry].lane(lane);
+                }
+                scalar.r = { packed.r.x.lane(lane), packed.r.y.lane(lane), packed.r.z.lane(lane) };
+                out[body] = scalar;
+            }
+        }
+
         // One robot's inertias, read as inertias[body * stride], and what is derived from them.
         // Caller supplies `tolerance` scratch of length `model_->num_bodies()`.
         void set_robot_inertias(
             int robot, const SpatialInertia<T>* inertias, std::size_t stride, T* tolerance)
         {
             const int bodies = model_->num_bodies();
-            model_->joint_inertia_tolerances(inertias, stride, tolerance, 1);
+            std::vector<SpatialTransform<T>> robot_xtree;
+            const SpatialTransform<T>* xtree = nullptr;
+            if (placement_stride_ != 0) {
+                robot_xtree.resize(static_cast<std::size_t>(bodies));
+                extract_robot_xtrees(robot, robot_xtree.data());
+                xtree = robot_xtree.data();
+            }
+            model_->joint_inertia_tolerances(inertias, stride, xtree, 1, tolerance, 1);
             const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
             const int lane = robot % Width;
             for (int body = 0; body < bodies; ++body) {
@@ -1660,26 +1922,80 @@ namespace articulus::simd {
             }
         }
 
-        static CompactInertia<pack_type> pack_compact_inertia(const CompactInertia<T>& inertia)
+        void set_robot_placements(int robot, const SpatialTransform<T>* xtrees, T* tolerance)
         {
-            return {pack_type(inertia.mass),
-                {pack_type(inertia.center.x), pack_type(inertia.center.y),
-                    pack_type(inertia.center.z)},
-                pack_type(inertia.xx), pack_type(inertia.xy), pack_type(inertia.xz),
-                pack_type(inertia.yy), pack_type(inertia.yz), pack_type(inertia.zz)};
+            const int bodies = model_->num_bodies();
+            std::vector<SpatialInertia<T>> robot_inertia;
+            const SpatialInertia<T>* inertias = model_->inertia().data();
+            if (inertia_stride_ != 0) {
+                robot_inertia.resize(static_cast<std::size_t>(bodies));
+                extract_robot_inertias(robot, robot_inertia.data());
+                inertias = robot_inertia.data();
+            }
+            model_->joint_inertia_tolerances(inertias, 1, xtrees, 1, tolerance, 1);
+            const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
+            const int lane = robot % Width;
+            for (int body = 0; body < bodies; ++body) {
+                const SpatialTransform<T>& xtree = xtrees[body];
+                packed_transform_type& packed = robot_Xtree_transform_[base + body];
+                for (int entry = 0; entry < 9; ++entry) {
+                    set_lane(packed.E.v[entry], lane, xtree.E.v[entry]);
+                }
+                set_lane(packed.r.x, lane, xtree.r.x);
+                set_lane(packed.r.y, lane, xtree.r.y);
+                set_lane(packed.r.z, lane, xtree.r.z);
+                set_lane(robot_joint_inertia_tolerance_[base + body], lane,
+                    tolerance[static_cast<std::size_t>(body)]);
+            }
         }
 
-        const Model<T>* model_{};
-        int batch_size_{};
-        int packed_batch_size_{};
+        void set_robot_translations(int robot, const Vec3<T>* translations, T* tolerance)
+        {
+            const int bodies = model_->num_bodies();
+            const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
+            const int lane = robot % Width;
+            std::vector<SpatialTransform<T>> xtrees(static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                packed_transform_type& packed = robot_Xtree_transform_[base + body];
+                set_lane(packed.r.x, lane, translations[body].x);
+                set_lane(packed.r.y, lane, translations[body].y);
+                set_lane(packed.r.z, lane, translations[body].z);
+                xtrees[static_cast<std::size_t>(body)].r = translations[body];
+            }
+            std::vector<SpatialInertia<T>> robot_inertia;
+            const SpatialInertia<T>* inertias = model_->inertia().data();
+            if (inertia_stride_ != 0) {
+                robot_inertia.resize(static_cast<std::size_t>(bodies));
+                extract_robot_inertias(robot, robot_inertia.data());
+                inertias = robot_inertia.data();
+            }
+            model_->joint_inertia_tolerances(inertias, 1, xtrees.data(), 1, tolerance, 1);
+            for (int body = 0; body < bodies; ++body) {
+                set_lane(robot_joint_inertia_tolerance_[base + body], lane,
+                    tolerance[static_cast<std::size_t>(body)]);
+            }
+        }
+
+        static CompactInertia<pack_type> pack_compact_inertia(const CompactInertia<T>& inertia)
+        {
+            return { pack_type(inertia.mass),
+                { pack_type(inertia.center.x), pack_type(inertia.center.y),
+                    pack_type(inertia.center.z) },
+                pack_type(inertia.xx), pack_type(inertia.xy), pack_type(inertia.xz),
+                pack_type(inertia.yy), pack_type(inertia.yz), pack_type(inertia.zz) };
+        }
+
+        const Model<T>* model_ { };
+        int batch_size_ { };
+        int packed_batch_size_ { };
         // Prefix sums over bodies of nv and nv^2, with the total in the last
         // entry. ABA joint scratch is sized by these instead of the worst case
         // of six degrees of freedom per body.
         std::vector<int> joint_dof_offset_;
         std::vector<int> joint_matrix_offset_;
         // Worker threads, and so blocks of per-worker scratch. Declared before that scratch.
-        int scratch_slots_{};
-        std::size_t pack_block_stride_{};
+        int scratch_slots_ { };
+        std::size_t pack_block_stride_ { };
         std::vector<T, detail::AlignedAllocator<T, 64>> pack_blocks_;
         std::vector<T, detail::AlignedAllocator<T, 64>> output_tiles_;
         std::vector<packed_transform_type> Xup_;
@@ -1690,10 +2006,11 @@ namespace articulus::simd {
         std::vector<packed_pose_type> frame_transform_;
         std::vector<CompactInertia<pack_type>> compact_inertia_;
         std::vector<pack_type> joint_inertia_tolerance_;
-        Vec3<pack_type> gravity_{};
+        Vec3<pack_type> gravity_ { };
         // The parameters the algorithms read: the arrays above with a stride of zero, the per-robot
         // uploads below, or, on a tree-layout workspace, the arrays of the workspace that owns it.
         std::vector<CompactInertia<pack_type>> robot_compact_inertia_;
+        std::vector<packed_transform_type> robot_Xtree_transform_;
         std::vector<pack_type> robot_joint_inertia_tolerance_;
         std::vector<int> frame_support_ = std::vector<int>(
             static_cast<std::size_t>(model_ != nullptr ? model_->num_bodies() : 0));
@@ -1708,18 +2025,21 @@ namespace articulus::simd {
         std::vector<pack_type> robot_damping_;
         std::vector<pack_type> robot_friction_;
         std::vector<pack_type> robot_friction_velocity_;
-        const pack_type* armature_view_{};
-        const pack_type* damping_view_{};
-        const pack_type* friction_view_{};
-        const pack_type* friction_velocity_view_{};
-        std::size_t armature_stride_{};
-        std::size_t damping_stride_{};
-        std::size_t friction_stride_{};
-        const CompactInertia<pack_type>* compact_inertia_view_{};
-        const pack_type* joint_inertia_tolerance_view_{};
-        std::size_t inertia_stride_{};
-        const Vec3<pack_type>* gravity_view_{};
-        std::size_t gravity_stride_{};
+        const pack_type* armature_view_ { };
+        const pack_type* damping_view_ { };
+        const pack_type* friction_view_ { };
+        const pack_type* friction_velocity_view_ { };
+        std::size_t armature_stride_ { };
+        std::size_t damping_stride_ { };
+        std::size_t friction_stride_ { };
+        const CompactInertia<pack_type>* compact_inertia_view_ { };
+        const packed_transform_type* Xtree_transform_view_ { };
+        const pack_type* joint_inertia_tolerance_view_ { };
+        std::size_t inertia_stride_ { };
+        std::size_t placement_stride_ { };
+        std::size_t tolerance_stride_ { };
+        const Vec3<pack_type>* gravity_view_ { };
+        std::size_t gravity_stride_ { };
         std::vector<int> joint_nv_;
         std::vector<SpatialMotion<pack_type>> joint_subspace_;
         std::vector<SpatialMotion<pack_type>> v_;
@@ -1743,14 +2063,15 @@ namespace articulus::simd {
         std::vector<SpatialForce<pack_type>> constraint_force_;
         std::vector<SpatialForce<pack_type>> constraint_base_force_;
         std::vector<SpatialMotion<pack_type>> constraint_offset_;
-        int constraint_stride_{};
+        int constraint_stride_ { };
         std::vector<T> constraint_values_;
         std::vector<T> constraint_dense_;
         std::vector<Pack<T, Width>> constraint_packs_;
-        struct alignas(64) ConstraintPackStatus {
-            int iterations{};
-            T residual{};
-            T cotangent_residual{};
+        struct alignas(64) ConstraintPackStatus
+        {
+            int iterations { };
+            T residual { };
+            T cotangent_residual { };
         };
         std::vector<ConstraintPackStatus, detail::AlignedAllocator<ConstraintPackStatus, 64>>
             constraint_status_;
@@ -1764,22 +2085,22 @@ namespace articulus::simd {
         std::vector<pack_type> articulated_D_factor_;
         std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
-        bool body_poses_valid_{false};
-        bool frame_poses_valid_{false};
-        bool body_velocities_valid_{false};
-        bool frame_velocities_valid_{false};
-        bool body_accelerations_valid_{false};
-        bool jacobians_valid_{false};
-        bool jacobian_rates_valid_{false};
-        bool frame_accelerations_valid_{false};
+        bool body_poses_valid_ { false };
+        bool frame_poses_valid_ { false };
+        bool body_velocities_valid_ { false };
+        bool frame_velocities_valid_ { false };
+        bool body_accelerations_valid_ { false };
+        bool jacobians_valid_ { false };
+        bool jacobian_rates_valid_ { false };
+        bool frame_accelerations_valid_ { false };
         std::unique_ptr<detail::ThreadPool> own_thread_pool_;
-        detail::ThreadPool* thread_pool_{};
-        int requested_threads_{0};
-        ExternalThreadTeam external_team_{};
+        detail::ThreadPool* thread_pool_ { };
+        int requested_threads_ { 0 };
+        ExternalThreadTeam external_team_ { };
         std::unique_ptr<detail::ThreadPool> tangent_group_pool_;
 
         // Mimic-joint support (all empty for models without mimic joints).
-        ModelView<T> mimic_view_{};
+        ModelView<T> mimic_view_ { };
         MimicStorage mimic_storage_;
         std::unique_ptr<Model<T>> tree_model_;
         std::unique_ptr<Workspace> tree_workspace_;

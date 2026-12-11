@@ -594,6 +594,76 @@ namespace articulus_test::scalar_model
         invalid.mass = std::numeric_limits<T>::quiet_NaN();
         expect_throws_as<std::invalid_argument>(
             [&] { (void)model.with_inertia(1, invalid); }, "non-finite mass");
+
+        // Placements (with_placement / with_placements) rebuild tolerances and leave original
+        // intact.
+        std::vector<articulus::SE3<T>> placements = model.placements();
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            const articulus::SE3<T> p = model.placement(body);
+            expect_vec_near(p.translation, placements[static_cast<std::size_t>(body)].translation,
+                T(0), "placement(body) matches placements()");
+        }
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            const articulus::Twist6<T> delta { { T(0.11) * T(body), T(-0.07) * T(body), T(0.05) },
+                { T(0.08) * T(body), T(-0.04), T(0.06) } };
+            placements[static_cast<std::size_t>(body)]
+                = placements[static_cast<std::size_t>(body)] * articulus::SE3<T>::exp(delta);
+        }
+        const articulus::Model<T> placed = model.with_placements(placements);
+        articulus::Model<T> rebuilt_placed;
+        rebuilt_placed.add_root(model.body_name(0), model.inertia()[0]);
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            rebuilt_placed.add_body(model.body_name(body), model.parent()[body],
+                model.joint_models()[body], placements[static_cast<std::size_t>(body)],
+                model.inertia()[static_cast<std::size_t>(body)], model.joint_info(body));
+        }
+        const articulus::ModelView<T> placed_view = placed.view();
+        const articulus::ModelView<T> expected_placed = rebuilt_placed.view();
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_vec_near(placed.Xtree()[body].r, expected_placed.Xtree[body].r, T(0),
+                "with_placements translation");
+            for (int entry = 0; entry < 9; ++entry) {
+                expect_near(placed.Xtree()[body].E.v[entry], expected_placed.Xtree[body].E.v[entry],
+                    T(0), "with_placements rotation");
+            }
+            expect_near(placed_view.joint_inertia_tolerance[body],
+                expected_placed.joint_inertia_tolerance[body], T(0), "with_placements tolerance");
+        }
+        expect_vec_near(model.Xtree()[1].r, model.placement(1).translation, T(0),
+            "with_placements left original untouched");
+        const articulus::Model<T> one_placed = model.with_placement(1, placements[1]);
+        expect_vec_near(
+            one_placed.Xtree()[1].r, placed.Xtree()[1].r, T(0), "with_placement target");
+        expect_vec_near(one_placed.Xtree()[2].r, model.Xtree()[2].r, T(0),
+            "with_placement left other body untouched");
+
+        std::vector<articulus::SpatialTransform<T>> xtrees;
+        for (const articulus::SE3<T>& pose : placements) {
+            xtrees.push_back(articulus::SpatialTransform<T>::from_pose(pose));
+        }
+        model.joint_inertia_tolerances(
+            model.inertia().data(), 1, xtrees.data(), 1, tolerance.data(), 1);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_near(tolerance[static_cast<std::size_t>(body)],
+                expected_placed.joint_inertia_tolerance[body], T(0),
+                "joint_inertia_tolerances with xtree");
+        }
+
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.with_placement(model.num_bodies(), placements[0]); },
+            "placement body out of range");
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.placement(model.num_bodies()); }, "placement getter out of range");
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_placements({ }); }, "wrong placement count");
+        articulus::SE3<T> bad_rot = placements[1];
+        bad_rot.rotation = articulus::SO3<T>(articulus::Mat3<T>::identity() * T(2));
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_placement(1, bad_rot); }, "non-orthonormal placement");
+        articulus::SE3<T> bad_trans = placements[1];
+        bad_trans.translation.x = std::numeric_limits<T>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_placement(1, bad_trans); }, "non-finite placement");
     }
 
     // Model construction rejects a body inertia, a placement or a joint axis no algorithm can use,

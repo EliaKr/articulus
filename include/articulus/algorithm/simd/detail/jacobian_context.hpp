@@ -59,7 +59,7 @@ namespace articulus::simd::detail
                 }
             }
 
-            const auto& xtree = workspace.Xtree_transform_data()[body];
+            const auto& xtree = workspace.xtree_transform(body, packed_robot);
             const auto& joint_model = model.joint_models()[body];
             // Same fast path as KinematicsContext::compose_joint_transform (see
             // simd/detail/kinematics_context.hpp): avoid the out-of-line std::visit call for the

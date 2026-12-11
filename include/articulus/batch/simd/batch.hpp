@@ -300,6 +300,40 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
+        /** @copydoc Workspace::upload_placements(const std::vector<SE3<T>>&) */
+        void upload_placements(const std::vector<SE3<T>>& placements)
+        {
+            workspace_.upload_placements(placements);
+            generalized_accelerations_valid_ = false;
+        }
+
+        // clang-format off
+        /** @copydoc Workspace::upload_placements(const std::vector<int>&, const std::vector<SE3<T>>&) */
+        // clang-format on
+        void upload_placements(
+            const std::vector<int>& robots, const std::vector<SE3<T>>& placements)
+        {
+            workspace_.upload_placements(robots, placements);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_translations(const std::vector<Vec3<T>>&) */
+        void upload_translations(const std::vector<Vec3<T>>& translations)
+        {
+            workspace_.upload_translations(translations);
+            generalized_accelerations_valid_ = false;
+        }
+
+        // clang-format off
+        /** @copydoc Workspace::upload_translations(const std::vector<int>&, const std::vector<Vec3<T>>&) */
+        // clang-format on
+        void upload_translations(
+            const std::vector<int>& robots, const std::vector<Vec3<T>>& translations)
+        {
+            workspace_.upload_translations(robots, translations);
+            generalized_accelerations_valid_ = false;
+        }
+
         /** @copydoc Workspace::upload_gravity(const std::vector<Vec3<T>>&) */
         void upload_gravity(const std::vector<Vec3<T>>& gravity)
         {

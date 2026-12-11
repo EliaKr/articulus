@@ -229,12 +229,18 @@ namespace articulus
         const std::int32_t* alive_parent_slot { };
         // What device kernels read for inertias; set by DeviceModel (see CompactInertia).
         const CompactInertia<T>* compact_inertia { };
-        // Per-robot parameters of a device batch (Batch::upload_inertias, upload_gravity). With
-        // inertia_stride = 0, the default, all robots read the same compact_inertia and
-        // joint_inertia_tolerance entries, one per body; otherwise those hold inertia_stride
+        // Per-robot parameters of a device batch (Batch::upload_inertias, upload_placements,
+        // upload_gravity). With inertia_stride = 0, the default, all robots read the same
+        // compact_inertia entries, one per body; otherwise compact_inertia holds inertia_stride
         // entries per robot, robot-major, and `inertia` and `inertia_matrix` stay the model's own.
-        // Without robot_gravity all robots use `gravity`.
+        // With xtree_stride = 0, all robots read the same Xtree entries; otherwise Xtree holds
+        // xtree_stride entries per robot, robot-major. With tolerance_stride = 0, all robots read
+        // the same joint_inertia_tolerance entries; otherwise joint_inertia_tolerance holds
+        // tolerance_stride entries per robot (set whenever per-robot inertias or placements are
+        // uploaded). Without robot_gravity all robots use `gravity`.
         std::size_t inertia_stride { };
+        std::size_t xtree_stride { };
+        std::size_t tolerance_stride { };
         const Vec3<T>* robot_gravity { };
         // Armature, damping and friction per independent joint coordinate (see
         // algorithm/detail/core/joint_dynamics.hpp); null when unset, which costs only the check.
@@ -327,6 +333,16 @@ namespace articulus
         ARTICULUS_HD std::size_t inertia_index(int body, int robot) const
         {
             return static_cast<std::size_t>(parameter_robot(robot)) * inertia_stride + body;
+        }
+
+        ARTICULUS_HD std::size_t tolerance_index(int body, int robot) const
+        {
+            return static_cast<std::size_t>(parameter_robot(robot)) * tolerance_stride + body;
+        }
+
+        ARTICULUS_HD const SpatialTransform<T>& xtree_of(int body, int robot) const
+        {
+            return Xtree[static_cast<std::size_t>(parameter_robot(robot)) * xtree_stride + body];
         }
 
         ARTICULUS_HD Vec3<T> gravity_of(int robot) const
@@ -751,6 +767,81 @@ namespace articulus
 
         // clang-format off
         /**
+         * @brief A copy of this model with one body's fixed joint placement replaced.
+         *
+         * @param body Body index.
+         * @param child_to_parent_at_zero Child-to-parent pose @f${}^{P}T_C^0@f$ at zero joint
+         * position.
+         * @throws std::out_of_range When `body` is not a body of the model.
+         * @throws std::invalid_argument When the placement is not finite or its rotation is not
+         * proper.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_placement(int body, const SE3<T>& child_to_parent_at_zero) const
+        {
+            if (body < 0 || body >= num_bodies()) {
+                throw std::out_of_range("Articulus body index is out of range");
+            }
+            const SpatialTransform<T> xtree
+                = SpatialTransform<T>::from_pose(child_to_parent_at_zero);
+            detail::check_placement(xtree, "Articulus joint placement");
+            Model<T> result(*this);
+            result.Xtree_[static_cast<std::size_t>(body)] = xtree;
+            result.rebuild_inertia_data();
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model with every body's fixed joint placement replaced
+         * (`num_bodies()` entries).
+         * @see with_placement
+         * @throws std::invalid_argument When the size is wrong, a placement is not finite, or a
+         * rotation is not proper.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_placements(const std::vector<SE3<T>>& placements) const
+        {
+            if (placements.size() != Xtree_.size()) {
+                throw std::invalid_argument("Articulus placements need one entry per body");
+            }
+            std::vector<SpatialTransform<T>> xtrees;
+            xtrees.reserve(placements.size());
+            for (const SE3<T>& pose : placements) {
+                const SpatialTransform<T> xtree = SpatialTransform<T>::from_pose(pose);
+                detail::check_placement(xtree, "Articulus joint placement");
+                xtrees.push_back(xtree);
+            }
+            Model<T> result(*this);
+            result.Xtree_ = std::move(xtrees);
+            result.rebuild_inertia_data();
+            return result;
+        }
+
+        /** @brief Fixed child-to-parent placement @f${}^{P}T_C^0@f$ of one body at zero joint
+         * position. */
+        SE3<T> placement(int body) const
+        {
+            if (body < 0 || body >= num_bodies()) {
+                throw std::out_of_range("Articulus body index is out of range");
+            }
+            return Xtree_[static_cast<std::size_t>(body)].to_pose();
+        }
+
+        /** @brief Fixed child-to-parent placements @f${}^{P}T_C^0@f$ of every body at zero joint
+         * position. */
+        std::vector<SE3<T>> placements() const
+        {
+            std::vector<SE3<T>> result;
+            result.reserve(Xtree_.size());
+            for (const SpatialTransform<T>& xtree : Xtree_) {
+                result.push_back(xtree.to_pose());
+            }
+            return result;
+        }
+
+        // clang-format off
+        /**
          * @brief A copy of this model with rotor inertia on its joints: `armature[i]` is added to
          * entry `(i, i)` of the mass matrix.
          *
@@ -880,6 +971,21 @@ namespace articulus
         void joint_inertia_tolerances(const SpatialInertia<T>* inertia, std::size_t inertia_stride,
             T* tolerance, std::size_t tolerance_stride) const
         {
+            joint_inertia_tolerances(
+                inertia, inertia_stride, nullptr, 0, tolerance, tolerance_stride);
+        }
+
+        // clang-format off
+        /**
+         * @brief The ABA positivity floor per body for another set of inertias and/or placements.
+         *
+         * When `xtree` is null, the model's own `Xtree()` link offsets are used.
+         */
+        // clang-format on
+        void joint_inertia_tolerances(const SpatialInertia<T>* inertia, std::size_t inertia_stride,
+            const SpatialTransform<T>* xtree, std::size_t xtree_stride, T* tolerance,
+            std::size_t tolerance_stride) const
+        {
             const std::size_t count = parent_.size();
             std::vector<T> scales(3 * count, T(0));
             T* angular = scales.data();
@@ -887,7 +993,7 @@ namespace articulus
             T* linear = cross + count;
             for (int index = 0; index < num_bodies(); ++index) {
                 accumulate_joint_inertia_scale(index, inertia[index * inertia_stride], angular,
-                    cross, linear, tolerance, tolerance_stride);
+                    cross, linear, tolerance, tolerance_stride, xtree, xtree_stride);
             }
         }
 
@@ -1721,7 +1827,8 @@ namespace articulus
         // their ancestors.
         void accumulate_joint_inertia_scale(int index, const SpatialInertia<T>& own,
             T* angular_scale, T* cross_scale, T* linear_scale, T* tolerance,
-            std::size_t tolerance_stride) const
+            std::size_t tolerance_stride, const SpatialTransform<T>* xtree = nullptr,
+            std::size_t xtree_stride = 0) const
         {
             const T mass = std::abs(own.mass);
             const T center = own.center.norm();
@@ -1747,7 +1854,8 @@ namespace articulus
                 }
                 tolerance[slot * tolerance_stride]
                     = joint_inertia_tolerance_factor * math::constants<T>::epsilon * scale;
-                distance += Xtree_[slot].r.norm();
+                distance += xtree != nullptr ? xtree[slot * xtree_stride].r.norm()
+                                             : Xtree_[slot].r.norm();
             }
         }
 

@@ -45,6 +45,65 @@ namespace articulus_test::per_robot
         return { T(0.1) * T(robot % 7), T(-0.2) * T(robot % 5), T(-9.0) - T(0.05) * T(robot % 3) };
     }
 
+    template <class T>
+    articulus::SE3<T> varied_placement(const articulus::SE3<T>& nominal, int body, int robot)
+    {
+        if (body == 0) {
+            return nominal;
+        }
+        const T s = T(0.04) * T(((robot * 5 + body * 3) % 9) - 4);
+        const T t = T(0.03) * T(((robot * 2 + body * 7) % 7) - 3);
+        const articulus::Twist6<T> delta { { s, -T(0.7) * s, T(0.5) * t },
+            { t, T(0.6) * s, -T(0.8) * t } };
+        return nominal * articulus::SE3<T>::exp(delta);
+    }
+
+    template <class T> struct PlacementParameters
+    {
+        // placements[robot * bodies + body], as upload_placements takes them.
+        std::vector<articulus::SE3<T>> placements;
+        std::vector<articulus::SpatialInertia<T>> inertias;
+        std::vector<articulus::Vec3<T>> gravity;
+        std::vector<articulus::Model<T>> models;
+    };
+
+    template <class T>
+    PlacementParameters<T> make_placement_parameters(
+        const articulus::Model<T>& model, int batch, bool also_vary_inertias = false)
+    {
+        const int bodies = model.num_bodies();
+        PlacementParameters<T> parameters;
+        parameters.placements.resize(static_cast<std::size_t>(bodies) * batch);
+        if (also_vary_inertias) {
+            parameters.inertias.resize(static_cast<std::size_t>(bodies) * batch);
+        }
+        for (int robot = 0; robot < batch; ++robot) {
+            std::vector<articulus::SE3<T>> own_placements(static_cast<std::size_t>(bodies));
+            std::vector<articulus::SpatialInertia<T>> own_inertias(
+                static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                own_placements[static_cast<std::size_t>(body)]
+                    = varied_placement(model.placement(body), body, robot);
+                parameters.placements[static_cast<std::size_t>(robot) * bodies + body]
+                    = own_placements[static_cast<std::size_t>(body)];
+                if (also_vary_inertias) {
+                    own_inertias[static_cast<std::size_t>(body)]
+                        = varied_inertia(model.inertia()[body], body, robot);
+                    parameters.inertias[static_cast<std::size_t>(robot) * bodies + body]
+                        = own_inertias[static_cast<std::size_t>(body)];
+                }
+            }
+            articulus::Model<T> robot_model = model.with_placements(own_placements);
+            if (also_vary_inertias) {
+                parameters.gravity.push_back(varied_gravity<T>(robot));
+                robot_model = robot_model.with_inertias(own_inertias)
+                                  .with_gravity(parameters.gravity.back());
+            }
+            parameters.models.push_back(std::move(robot_model));
+        }
+        return parameters;
+    }
+
     template <class T> struct Parameters
     {
         // inertias[robot * bodies + body], as the uploads take them.

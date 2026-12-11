@@ -1,6 +1,7 @@
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>
@@ -291,6 +292,181 @@ namespace articulus_test::simd_parameters
         expect(workspace.parameter_override_bytes() == 0, "a rejected upload holds no memory");
     }
 
+    template <class T, int Width>
+    void test_placements_every_algorithm(
+        const articulus::Model<T>& model, bool also_vary_inertias = false)
+    {
+        namespace simd = articulus::simd;
+        const int batch = 2 * Width + 1;
+        const PlacementParameters<T> parameters
+            = make_placement_parameters(model, batch, also_vary_inertias);
+        const Inputs<T> in(model, batch);
+        simd::Workspace<T, Width> workspace(model, batch);
+        expect(workspace.parameter_override_bytes() == 0, "no placement bytes before upload");
+        workspace.upload_placements(parameters.placements);
+        if (also_vary_inertias) {
+            workspace.upload_inertias(parameters.inertias);
+            workspace.upload_gravity(parameters.gravity);
+        }
+        expect(workspace.parameter_override_bytes() > 0, "placement bytes allocated");
+        expect_results_near(
+            batch_results(model, workspace, in), scalar_results(parameters.models, in));
+
+        // Also check forward kinematics poses and body Jacobians.
+        simd::forward_kinematics(model, workspace, in.state.q.data());
+        const int target_body = model.num_bodies() - 1;
+        std::vector<T> J_batch(static_cast<std::size_t>(batch) * 6 * model.nv());
+        simd::body_jacobian(model, workspace, in.state.q.data(), target_body, J_batch.data());
+        const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+        for (int robot = 0; robot < batch; ++robot) {
+            articulus::Workspace<T> sw(parameters.models[static_cast<std::size_t>(robot)]);
+            const T* q_r = in.state.q.data() + static_cast<std::size_t>(robot) * model.nq();
+            articulus::forward_kinematics(
+                parameters.models[static_cast<std::size_t>(robot)], sw, q_r);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const articulus::SE3<T> got = workspace.body_pose(body, robot);
+                const articulus::SE3<T>& ref = sw.pose[static_cast<std::size_t>(body)];
+                expect_vec_near(got.translation, ref.translation, tol, "simd placement fk trans");
+                for (int entry = 0; entry < 9; ++entry) {
+                    expect_near(got.rotation.matrix().v[entry], ref.rotation.matrix().v[entry], tol,
+                        "simd placement fk rot");
+                }
+            }
+            std::vector<T> J_ref(static_cast<std::size_t>(6) * model.nv());
+            articulus::body_jacobian(parameters.models[static_cast<std::size_t>(robot)], sw, q_r,
+                target_body, J_ref.data());
+            for (int entry = 0; entry < 6 * model.nv(); ++entry) {
+                const T got = J_batch[static_cast<std::size_t>(robot) * 6 * model.nv() + entry];
+                expect_near(got, J_ref[static_cast<std::size_t>(entry)], tol,
+                    "simd placement body jacobian");
+            }
+        }
+
+        // Also check constrained ABA with per-robot placements (when the model has frames).
+        if (model.num_frames() > 0) {
+            const int frame = model.num_frames() - 1;
+            const std::vector<articulus::Contact> contact_specs { { frame,
+                articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } };
+            const articulus::ContactSet<T> contacts(model, contact_specs);
+            const articulus::ConstraintSettings<T> settings { };
+            const int nc = contacts.force_dimension();
+            std::vector<T> a_c(static_cast<std::size_t>(batch) * model.nv());
+            std::vector<T> lam_c(static_cast<std::size_t>(batch) * nc);
+            simd::constrained_aba(model, workspace, contacts, in.state.q.data(), in.state.v.data(),
+                in.state.tau.data(), settings, a_c.data(), lam_c.data());
+            for (int robot = 0; robot < batch; ++robot) {
+                const articulus::Model<T>& rm = parameters.models[static_cast<std::size_t>(robot)];
+                articulus::Workspace<T> sw(rm);
+                const articulus::ContactSet<T> rc(rm, contact_specs);
+                std::vector<T> a_ref(static_cast<std::size_t>(model.nv()));
+                std::vector<T> lam_ref(static_cast<std::size_t>(nc));
+                const T* q_r = in.state.q.data() + static_cast<std::size_t>(robot) * model.nq();
+                const T* v_r = in.state.v.data() + static_cast<std::size_t>(robot) * model.nv();
+                const T* tau_r = in.state.tau.data() + static_cast<std::size_t>(robot) * model.nv();
+                articulus::constrained_aba(
+                    rm, sw, rc, q_r, v_r, tau_r, settings, a_ref.data(), lam_ref.data());
+                const T ctol = std::is_same_v<T, float> ? T(5e-3) : T(1e-7);
+                for (int i = 0; i < model.nv(); ++i) {
+                    expect_near(a_c[static_cast<std::size_t>(robot) * model.nv() + i],
+                        a_ref[static_cast<std::size_t>(i)], ctol,
+                        "simd placement constrained_aba a");
+                }
+                for (int i = 0; i < nc; ++i) {
+                    expect_near(lam_c[static_cast<std::size_t>(robot) * nc + i],
+                        lam_ref[static_cast<std::size_t>(i)], ctol,
+                        "simd placement constrained_aba lam");
+                }
+            }
+        }
+    }
+
+    template <class T, int Width> void test_placements_partial_translations_and_clear()
+    {
+        namespace simd = articulus::simd;
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int batch = 2 * Width + 1;
+        const int bodies = model.num_bodies();
+        const PlacementParameters<T> parameters = make_placement_parameters(model, batch, true);
+        const Inputs<T> in(model, batch);
+
+        // Verify upload order invariance (inertias then placements vs placements then inertias).
+        simd::Workspace<T, Width> ws_ip(model, batch);
+        ws_ip.upload_inertias(parameters.inertias);
+        ws_ip.upload_placements(parameters.placements);
+        ws_ip.upload_gravity(parameters.gravity);
+        expect_results_near(batch_results(model, ws_ip, in), scalar_results(parameters.models, in));
+
+        // Partial upload_placements + upload_translations preserving rotations.
+        simd::Workspace<T, Width> ws(model, batch);
+        const std::vector<int> robots { 0, Width, batch - 1 };
+        std::vector<articulus::SE3<T>> some_placements;
+        std::vector<articulus::Model<T>> expected(static_cast<std::size_t>(batch), model);
+        for (const int robot : robots) {
+            std::vector<articulus::SE3<T>> own(static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                own[static_cast<std::size_t>(body)]
+                    = parameters.placements[static_cast<std::size_t>(robot) * bodies + body];
+                some_placements.push_back(own[static_cast<std::size_t>(body)]);
+            }
+            expected[static_cast<std::size_t>(robot)] = model.with_placements(own);
+        }
+        ws.upload_placements(robots, some_placements);
+        expect_results_near(batch_results(model, ws, in), scalar_results(expected, in));
+
+        // Now upload_translations on one robot, preserving its custom rotations.
+        std::vector<articulus::Vec3<T>> shifted(static_cast<std::size_t>(bodies));
+        std::vector<articulus::SE3<T>> updated_pose
+            = expected[static_cast<std::size_t>(Width)].placements();
+        for (int body = 0; body < bodies; ++body) {
+            shifted[static_cast<std::size_t>(body)]
+                = updated_pose[static_cast<std::size_t>(body)].translation
+                + articulus::Vec3<T> { T(0.05) * T(body), T(-0.02), T(0.03) };
+            updated_pose[static_cast<std::size_t>(body)].translation
+                = shifted[static_cast<std::size_t>(body)];
+        }
+        ws.upload_translations({ Width }, shifted);
+        expected[static_cast<std::size_t>(Width)] = model.with_placements(updated_pose);
+        expect_results_near(batch_results(model, ws, in), scalar_results(expected, in));
+
+        // Clearing restores nominal model and frees bytes.
+        ws.clear_parameter_overrides();
+        expect(ws.parameter_override_bytes() == 0, "clearing placements frees bytes");
+        const std::vector<articulus::Model<T>> nominal(static_cast<std::size_t>(batch), model);
+        expect_results_near(batch_results(model, ws, in), scalar_results(nominal, in));
+    }
+
+    template <class T> void test_placements_invalid()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        articulus::simd::Workspace<T> workspace(model, 3);
+        const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_placements(std::vector<articulus::SE3<T>>(1)); },
+            "wrong placement count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_translations(std::vector<articulus::Vec3<T>>(1)); },
+            "wrong translation count");
+        std::vector<articulus::SE3<T>> placements(bodies * 3);
+        for (int r = 0; r < 3; ++r) {
+            for (std::size_t b = 0; b < bodies; ++b) {
+                placements[static_cast<std::size_t>(r) * bodies + b]
+                    = model.placement(static_cast<int>(b));
+            }
+        }
+        placements[1].rotation = articulus::SO3<T>(articulus::Mat3<T>::identity() * T(2));
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_placements(placements); }, "non-orthonormal placement");
+        placements[1] = model.placement(1);
+        placements[1].translation.y = std::numeric_limits<T>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_placements(placements); }, "non-finite placement");
+        std::vector<articulus::Vec3<T>> translations(bodies * 3);
+        translations[1].z = std::numeric_limits<T>::infinity();
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_translations(translations); }, "non-finite translation");
+        expect(workspace.parameter_override_bytes() == 0, "a rejected upload holds no memory");
+    }
+
     TestCases cases()
     {
         constexpr int float_width = articulus::simd::native_width_v<float>;
@@ -375,6 +551,36 @@ namespace articulus_test::simd_parameters
             { "partial_upload_and_clear<double, native>",
                 [] { test_partial_upload_and_clear<double, double_width>(); } },
             { "invalid_uploads<double>", [] { test_invalid_uploads<double>(); } },
+            { "placements_every_algorithm<float, native>",
+                [] {
+                    test_placements_every_algorithm<float, float_width>(
+                        models::branching_tree<float>());
+                } },
+            { "placements_every_algorithm<double, native>",
+                [] {
+                    test_placements_every_algorithm<double, double_width>(
+                        models::branching_tree<double>(), true);
+                } },
+            { "placements_every_algorithm<double, 1>",
+                [] {
+                    test_placements_every_algorithm<double, 1>(
+                        models::branching_tree<double>(), true);
+                } },
+            { "placements_every_algorithm_mimic<double, native>",
+                [] {
+                    test_placements_every_algorithm<double, double_width>(
+                        simd_mimic::make_model<double>(), true);
+                } },
+            { "placements_every_algorithm_mimic_floating<double, native>",
+                [] {
+                    test_placements_every_algorithm<double, double_width>(
+                        simd_mimic::make_model<double>(true), true);
+                } },
+            { "placements_partial_translations_and_clear<float, native>",
+                [] { test_placements_partial_translations_and_clear<float, float_width>(); } },
+            { "placements_partial_translations_and_clear<double, native>",
+                [] { test_placements_partial_translations_and_clear<double, double_width>(); } },
+            { "placements_invalid<double>", [] { test_placements_invalid<double>(); } },
         };
     }
 

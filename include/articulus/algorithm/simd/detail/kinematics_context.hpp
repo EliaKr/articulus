@@ -28,7 +28,7 @@ namespace articulus::simd::detail
             int body) const
         {
             const int qi = model.q_index()[body];
-            const auto& xtree = workspace.Xtree_transform_data()[body];
+            const auto& xtree = workspace.xtree_transform(body, packed_robot);
             if constexpr (HasMimic) {
                 const int source = model.mimic_source()[body];
                 if (source >= 0) {
