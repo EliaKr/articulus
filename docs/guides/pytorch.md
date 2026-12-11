@@ -287,6 +287,7 @@ with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):
 ```python
 ws = at.make_workspace(model, batch_size, device=device)
 at.upload_inertias(ws, mass, com, inertia_com)     # (batch, nb), (batch, nb, 3), (batch, nb, 3, 3)
+at.upload_placements(ws, link_offsets)             # (batch, nb, 3) offsets or SE3 / (batch, nb, 7) poses
 at.upload_gravity(ws, gravity)                     # (batch, 3)
 at.upload_damping(ws, damping)                     # also upload_armature, upload_friction
 
@@ -297,7 +298,8 @@ at.upload_gravity(ws, gravity[robots], robots=robots)   # reset some robots
 ws.clear_parameter_overrides()
 ```
 
-- **Constants:** no gradient flows to the parameters.
+- **Constants:** uploaded workspace parameters do not carry gradients (see below for differentiable
+  parameters).
 - **CUDA tensors stay on the GPU:** the upload is enqueued on the current stream, with no host round trip
   and no synchronization, and captures in `at.cuda_graph`. They are not checked. Host values into a CUDA
   workspace are checked and uploaded.
@@ -306,6 +308,50 @@ ws.clear_parameter_overrides()
 - **Run `backward` before uploading.** A workspace holds only the current parameters, so a graph built
   before an upload raises `RuntimeError` in `backward` instead of returning wrong gradients.
 - **Shared values** belong on the model (`model.with_damping(...)`): no workspace and no per-robot cost.
+
+## Differentiable model parameters and dense regressors
+
+`aba`, `rnea`, `constrained_aba`, `impulse_dynamics`, `step`, and `constrained_step` accept optional
+differentiable model parameter tensors directly as keyword arguments, with a zero-overhead fast path when
+omitted:
+
+| Argument | Shape (`B` = batch, `nb` = bodies, `nv` = DoFs) | Notes |
+|---|---|---|
+| `mass` | `(B, nb)` or `(nb,)` | physical body masses |
+| `com` | `(B, nb, 3)` or `(nb, 3)` | body-frame centers of mass |
+| `inertia_com` | `(B, nb, 6)` or `(nb, 6)` (or `(..., nb, 3, 3)`) | upper triangle `[xx, xy, xz, yy, yz, zz]` about CoM |
+| `inertial_params` | `(B, nb, 10)` or `(nb, 10)` | standard barycentric `[m, hx, hy, hz, Ixx, Ixy, Iyy, Ixz, Iyz, Izz]` (mutually exclusive with physical inertia args) |
+| `placements` | `at.SE3` `(..., nb, 7)/(..., nb, 6)` or `(..., nb, 3)` | full 6D body poses or 3D translation-only link offsets |
+| `gravity` | `(B, 3)` or `(3,)` | world-frame gravitational acceleration |
+| `armature`, `damping`, `friction` | `(B, nv)` or `(nv,)` | pass `friction_velocity=` if the model has none |
+
+- **Batched or shared across the batch:** an unbatched tensor (e.g., `(nb, 10)` or `(3,)`) is broadcast
+  across all `B` robots and its gradients are automatically summed across the batch in `backward()`.
+- **Both AD modes and compilation:** reverse-mode (`backward()`), forward-mode (`forward_ad`),
+  multi-tangent (`tangent_group=k`), `torch.compile(fullgraph=True)`, and `at.cuda_graph` are all
+  supported on CPU and CUDA.
+- **Physically-consistent SysID & morphology co-design:** parameterize each body's $4\times 4$ SPD
+  pseudo-inertia $\mathbf{J}_i = L_i L_i^T \in \mathcal{S}_{++}^4$ via unconstrained Log-Cholesky
+  parameters, read off the linear barycentric vector $\boldsymbol{\pi}_i$ (`inertial_params`), and
+  jointly optimize inertias and 3D link offsets (`placements`) with standard PyTorch optimizers:
+
+```python
+# Unconstrained Log-Cholesky -> SPD 4x4 pseudo-inertia J -> standard barycentric pi (nb, 10)
+# Jointly differentiate through inverse/forward dynamics and 3D link lengths:
+tau = at.rnea(model, q, v, a, inertial_params=pi, placements=link_offsets, gravity=gravity)
+acc = at.aba(model, q, v, tau_meas, inertial_params=pi, placements=link_offsets, gravity=gravity)
+loss = (tau - tau_meas).square().mean() + (acc - a_meas).square().mean()
+loss.backward()                                    # gradients flow to Log-Cholesky params and link_offsets
+```
+
+- **Dense RNEA regressors & Jacobians (CPU & CUDA, `torch.compile`-ready):**
+
+```python
+Y = at.joint_torque_regressor(model, q, v, a)                                  # (B, nv, 10 * nb)
+reg = at.joint_torque_regressor(model, q, v, a, placements=True, gravity=True, joint_dynamics=True)
+Jg = at.rnea_gravity_jacobian(model, q)                                        # (B, nv, 3)
+d_arm, d_damp, d_fric = at.rnea_joint_dynamics_jacobian(model, v, a)           # each (B, nv)
+```
 
 ## CUDA
 

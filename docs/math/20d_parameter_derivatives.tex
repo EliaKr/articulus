@@ -1,0 +1,182 @@
+\section{Model, inertial, and placement parameter derivatives}
+\label{sec:parameter-derivatives}
+
+\begin{ataglance}[Parameter derivatives at a glance]
+\textbf{Goal.} Differentiate inverse dynamics (RNEA), forward dynamics (ABA), constrained ABA,
+impact impulses, and semi-implicit Euler steps with respect to body inertias (physical or standard
+barycentric), parent-to-child body placements (link lengths and mount orientations), world gravity,
+and joint-level armature, damping, and friction --- both matrix-free (single-/multi-tangent JVP and
+VJP in $O(N_b)$) and as dense $O(N_b\bar{d})$ RNEA parameter Jacobians.
+\end{ataglance}
+
+\subsection{Parameterizations and local differentials}
+\label{sec:param-conventions}
+
+\paragraph{Inertial parameters: physical vs.\ standard barycentric.}
+Each rigid body $i\in\{0,\dots,N_b{-}1\}$ is stored by its physical parameters
+$(m_i,\boldsymbol{c}_i,\boldsymbol{I}_{C,i})$, where $\boldsymbol{I}_{C,i}=\boldsymbol{I}_{C,i}\transpose$
+is the $3\times 3$ rotational inertia about the center of mass $\boldsymbol{c}_i$.
+For system identification and physically-consistent learning, the \emph{standard barycentric vector}
+\begin{equation}
+  \boldsymbol{\pi}_i = \bigl(m_i,\; h_{x,i},\; h_{y,i},\; h_{z,i},\;
+    I_{xx,i}^o,\; I_{xy,i}^o,\; I_{yy,i}^o,\; I_{xz,i}^o,\; I_{yz,i}^o,\; I_{zz,i}^o\bigr)\transpose \in \R^{10},
+  \label{eq:standard-inertial-params}
+\end{equation}
+with first moment $\boldsymbol{h}_i = m_i\boldsymbol{c}_i$ and origin-frame rotational inertia
+$\boldsymbol{I}_{o,i} = \boldsymbol{I}_{C,i} - m_i\skewmat{\boldsymbol{c}_i}^2$, makes the body spatial
+inertia linear in $\boldsymbol{\pi}_i$:
+\begin{equation}
+  \boldsymbol{\mathcal{I}}_i(\boldsymbol{\pi}_i)
+  = \mat{\boldsymbol{I}_{o,i} & \skewmat{\boldsymbol{h}_i} \\ -\skewmat{\boldsymbol{h}_i} & m_i\boldsymbol{I}_3}.
+  \label{eq:spatial-inertia-barycentric}
+\end{equation}
+For any body spatial velocity $\boldsymbol{\mathcal{V}}_i=(\boldsymbol{\omega}_i,\boldsymbol{v}_i)$ and
+acceleration $\boldsymbol{\mathcal{A}}_i=(\boldsymbol{\alpha}_i,\boldsymbol{a}_i)$, the net rigid-body wrench
+is linear in $\boldsymbol{\pi}_i$,
+\begin{equation}
+  \boldsymbol{\mathcal{F}}_i^{\mathrm{body}}
+  = \boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i
+    + \boldsymbol{\mathcal{V}}_i\times^*(\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)
+  = \boldsymbol{Y}_i(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i)\,\boldsymbol{\pi}_i,
+  \qquad \boldsymbol{Y}_i \in \R^{6\times 10}.
+  \label{eq:body-regressor}
+\end{equation}
+Tangents $(\delta m_i,\delta\boldsymbol{c}_i,\delta\boldsymbol{I}_{C,i})$ and cotangents
+$(\bar{m}_i,\bar{\boldsymbol{c}}_i,\bar{\boldsymbol{I}}_{C,i})$ convert locally in registers to and from
+$(\delta\boldsymbol{\pi}_i,\bar{\boldsymbol{\pi}}_i)$ via the exact Jacobian of
+$(m_i,\boldsymbol{c}_i,\boldsymbol{I}_{C,i})\mapsto\boldsymbol{\pi}_i$:
+\begin{align}
+  \delta\boldsymbol{h}_i &= \delta m_i\,\boldsymbol{c}_i + m_i\,\delta\boldsymbol{c}_i,
+  & \delta\boldsymbol{I}_{o,i} &= \delta\boldsymbol{I}_{C,i}
+    - \delta m_i\,\skewmat{\boldsymbol{c}_i}^2
+    - m_i\bigl(\skewmat{\delta\boldsymbol{c}_i}\skewmat{\boldsymbol{c}_i}
+              + \skewmat{\boldsymbol{c}_i}\skewmat{\delta\boldsymbol{c}_i}\bigr),
+  \label{eq:phys-to-std-tangent}\\
+  \bar{m}_i &= \bar{\pi}_{m,i} + \boldsymbol{c}_i\transpose\bar{\boldsymbol{h}}_i
+    - \operatorname{tr}\!\bigl(\bar{\boldsymbol{I}}_{o,i}\skewmat{\boldsymbol{c}_i}^2\bigr),
+  & \bar{\boldsymbol{c}}_i &= m_i\,\bar{\boldsymbol{h}}_i
+    + 2m_i\bigl(\operatorname{tr}(\bar{\boldsymbol{I}}_{o,i})\boldsymbol{c}_i
+      - \bar{\boldsymbol{I}}_{o,i}\boldsymbol{c}_i\bigr),
+  \qquad \bar{\boldsymbol{I}}_{C,i} = \bar{\boldsymbol{I}}_{o,i}.
+  \label{eq:std-to-phys-cotangent}
+\end{align}
+Because $\boldsymbol{\pi}_i$ is also a linear bijection with the $4\times 4$ pseudo-inertia matrix
+$\boldsymbol{J}_i=\mat{\boldsymbol{\Sigma}_i & \boldsymbol{h}_i \\ \boldsymbol{h}_i\transpose & m_i}\in\mathcal{S}_{++}^4$
+(where $\boldsymbol{I}_{o,i}=\operatorname{tr}(\boldsymbol{\Sigma}_i)\boldsymbol{I}_3-\boldsymbol{\Sigma}_i$),
+unconstrained Log-Cholesky parameterizations $\boldsymbol{\theta}_i\mapsto\boldsymbol{L}_i\mapsto\boldsymbol{J}_i=\boldsymbol{L}_i\boldsymbol{L}_i\transpose\mapsto\boldsymbol{\pi}_i$
+compose directly with Articulus's standard-parameter JVP/VJP in the outer loop while guaranteeing strict
+physical consistency at every iteration.
+
+\paragraph{Body placements (`parent\_to\_child\_at\_zero`) and 3D link offsets.}
+Let ${}^{\pi(i)}\boldsymbol{T}_i^0 = (\boldsymbol{R}_i^0,\boldsymbol{p}_i^0)\in\SE(3)$ denote body $i$'s
+zero-configuration mount pose in its parent frame, so the parent-to-child transform is
+${}^{\pi(i)}\boldsymbol{T}_i = {}^{\pi(i)}\boldsymbol{T}_i^0\,\boldsymbol{T}_{J,i}(\boldsymbol{q}_i)$
+and $\boldsymbol{T}_i = {}^{\pi(i)}\boldsymbol{T}_i\inv$.
+A right-trivialized 6D placement twist perturbation $\delta\boldsymbol{\eta}_i\in\R^6$,
+\begin{equation}
+  {}^{\pi(i)}\boldsymbol{T}_i^0(\varepsilon)
+  = {}^{\pi(i)}\boldsymbol{T}_i^0\,\Exp(\varepsilon\,\delta\boldsymbol{\eta}_i),
+  \label{eq:placement-perturbation}
+\end{equation}
+induces a child-frame transport generator $\tilde{\boldsymbol{\xi}}_i\in\R^6$ that simply replaces
+$\boldsymbol{\mathcal{D}}_i=\boldsymbol{\mathcal{S}}_i\delta\boldsymbol{q}_i$ in Lemma~\ref{lem:edge}:
+\begin{equation}
+  \tilde{\boldsymbol{\xi}}_i
+  = \boldsymbol{\mathcal{S}}_i\,\delta\boldsymbol{q}_i
+    + \Ad{\boldsymbol{T}_{J,i}\inv}\,\delta\boldsymbol{\eta}_i.
+  \label{eq:effective-edge-twist}
+\end{equation}
+A pure 3D link-offset perturbation $\delta\boldsymbol{p}_i^0\in\R^3$ (holding $\boldsymbol{R}_i^0$ fixed)
+is the special case $\delta\boldsymbol{\eta}_i = \twist{\boldsymbol{0}}{(\boldsymbol{R}_i^0)\transpose\delta\boldsymbol{p}_i^0}$.
+In reverse mode, every parent--child transport (velocity, acceleration, force, and contact kinematics)
+already accumulates the child-frame edge cotangent wrench $\bar{\boldsymbol{\xi}}_i\in\R^6$ whose projection
+$\boldsymbol{\mathcal{S}}_i\transpose\bar{\boldsymbol{\xi}}_i$ gives $\bar{\boldsymbol{q}}_i$; pulling back
+through~\eqref{eq:effective-edge-twist} adds zero extra tree sweeps:
+\begin{equation}
+  \bar{\boldsymbol{\eta}}_i \mathrel{+}= \Ad{\boldsymbol{T}_{J,i}\inv}\transpose\bar{\boldsymbol{\xi}}_i,
+  \qquad
+  \bar{\boldsymbol{p}}_i^0 \mathrel{+}= \boldsymbol{R}_i^0\,(\bar{\boldsymbol{\eta}}_i)_{\mathrm{lin}}.
+  \label{eq:placement-cotangent}
+\end{equation}
+
+\paragraph{Gravity and joint-level dynamics.}
+World gravity enters RNEA exclusively through the root acceleration $\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\boldsymbol{g})$,
+so $\delta\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\delta\boldsymbol{g})$ in forward mode, and in reverse mode
+$\bar{\boldsymbol{\mathcal{A}}}_0 = \sum_{\pi(i)=0}\Ad{\boldsymbol{T}_i}\transpose\bar{\boldsymbol{\mathcal{A}}}_i$
+yields $\bar{\boldsymbol{g}} = -(\bar{\boldsymbol{\mathcal{A}}}_0)_{\mathrm{lin}}$.
+For joint-level armature $A_k$, viscous damping $D_k$, and smoothed Coulomb friction
+$F_k\,v_k / \sqrt{v_k^2 + s_k^2}$,
+\begin{align}
+  \delta\tau_k &\mathrel{+}= \delta A_k\,a_k + \delta D_k\,v_k
+    + \delta F_k\,\frac{v_k}{\sqrt{v_k^2 + s_k^2}},
+  \label{eq:joint-dyn-param-jvp}\\
+  \bar{A}_k &= a_k\,\bar{\tau}_k,\qquad
+  \bar{D}_k = v_k\,\bar{\tau}_k,\qquad
+  \bar{F}_k = \frac{v_k}{\sqrt{v_k^2 + s_k^2}}\,\bar{\tau}_k.
+  \label{eq:joint-dyn-param-vjp}
+\end{align}
+
+\subsection{Matrix-free parameter JVP and VJP across all dynamics operators}
+\label{sec:param-jvp-vjp}
+
+\begin{itemize}[leftmargin=1.6em]
+  \item \textbf{RNEA-JVP / RNEA-VJP.} Forward mode substitutes $\tilde{\boldsymbol{\xi}}_i$ from~\eqref{eq:effective-edge-twist}
+    in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation}, initializes
+    $\delta\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\delta\boldsymbol{g})$, adds
+    $\delta\boldsymbol{\mathcal{F}}_i^{\mathrm{inert}}=\delta\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{A}}_i
+    + \boldsymbol{\mathcal{V}}_i\times^*(\delta\boldsymbol{\mathcal{I}}_i\boldsymbol{\mathcal{V}}_i)$ to
+    $\delta\boldsymbol{\mathcal{F}}_i$, and adds~\eqref{eq:joint-dyn-param-jvp} to $\delta\boldsymbol{\tau}$.
+    Reverse mode reads $\bar{\boldsymbol{\pi}}_i = \boldsymbol{Y}_i(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i)\transpose\bar{\boldsymbol{\mathcal{F}}}_i$
+    from the existing motion cotangent $\bar{\boldsymbol{\mathcal{F}}}_i$, pulls $\bar{\boldsymbol{\xi}}_i$ back
+    via~\eqref{eq:placement-cotangent}, and evaluates $\bar{\boldsymbol{g}}$ and~\eqref{eq:joint-dyn-param-vjp}.
+  \item \textbf{ABA-JVP / ABA-VJP.} Both delegate to RNEA-JVP / RNEA-VJP evaluated at the primal
+    acceleration $\boldsymbol{a}^*$ with the ABA factorization reused for $\boldsymbol{M}\inv$.
+    In reverse mode, all parameter cotangents of ABA are the negation of RNEA-VJP's evaluated at
+    $\bar{\boldsymbol{\tau}}=\boldsymbol{M}\inv\bar{\boldsymbol{a}}$:
+    $\bar{\boldsymbol{\theta}}_{\mathrm{ABA}} = -\bar{\boldsymbol{\theta}}_{\mathrm{RNEA}}(\boldsymbol{M}\inv\bar{\boldsymbol{a}})$.
+  \item \textbf{Constrained ABA and impact impulses (Direct \& Recursive, including redundant contacts).}
+    Inertias, gravity, and joint dynamics enter only the dynamics residual $\boldsymbol{r}_1$ via RNEA-JVP / RNEA-VJP
+    at $(\boldsymbol{a}^*,\boldsymbol{\lambda}^*)$ (or zero-velocity, gravity-free RNEA at $\Delta\boldsymbol{v}$ for
+    impulses). Body placements also enter the kinematic constraint residual $\boldsymbol{r}_2$ (contact Jacobians,
+    Baumgarte stabilization, reference-frame coordinate turns, and redundant-contact null-space lift/pullback);
+    substituting $\tilde{\boldsymbol{\xi}}_i$ in contact-kinematics JVP and accumulating $\bar{\boldsymbol{\xi}}_i$
+    in contact-kinematics VJP captures every placement contribution identically across the Direct and Recursive
+    solvers.
+  \item \textbf{Semi-implicit Euler steps (`step`, `constrained\_step`).} Integration is parameter-independent,
+    so parameter tangents and cotangents pass directly to the underlying ABA / constrained-ABA call (plus
+    applied-contact placement derivatives via $\boldsymbol{J}_a\transpose\boldsymbol{f}_a$ JVP/VJP when
+    \code{applied} contacts are attached).
+  \item \textbf{Multi-tangent groups.} \code{TangentGroup} carries optional per-direction parameter tangents
+    for $d\in\{0,\dots,k{-}1\}$, amortizing a single primal pass and ABA/Delassus/mimic factorization across
+    all $k$ state-and-parameter perturbation directions.
+\end{itemize}
+
+\subsection{Dense RNEA torque regressor and parameter Jacobians}
+\label{sec:dense-regressor}
+
+For linear-in-parameters system identification, \code{joint\_torque\_regressor} computes the dense inertial
+regressor $\boldsymbol{Y}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}
+\in \R^{n_v \times 10N_b}$ (row-major, matching Pinocchio's \code{computeJointTorqueRegressor}) in $O(N_b\bar{d})$:
+\begin{enumerate}[leftmargin=1.6em]
+  \item \textbf{Pass 1 (root to leaves):} compute gravity-included local motions $(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i)$,
+    world poses ${}^W\boldsymbol{T}_i$, world joint subspaces $\boldsymbol{\mathcal{S}}_k^W = \Ad{{}^W\boldsymbol{T}_i}\boldsymbol{\mathcal{S}}_k$,
+    and each body's world-frame $6\times 10$ regressor $\boldsymbol{Y}_i^W = \Ad{{}^W\boldsymbol{T}_i}^{-\mathsf{T}}\boldsymbol{Y}_i(\boldsymbol{\mathcal{V}}_i,\boldsymbol{\mathcal{A}}_i)$.
+  \item \textbf{Pass 2 (ancestor fill):} for each body $i$ and each ancestor-or-self coordinate $k\preceq i$,
+    accumulate $(\boldsymbol{\mathcal{S}}_k^W)\transpose\boldsymbol{Y}_i^W$ into columns $[10i,10i{+}10)$ of row $k$
+    (all non-ancestor entries are zeroed). On mimic models, tree rows are folded onto independent leaders
+    scaled by the mimic coupling $\boldsymbol{G}\transpose\tilde{\boldsymbol{Y}}$.
+\end{enumerate}
+In the same pass, nullable output pointers enable optional dense Jacobians with zero cost when omitted:
+\begin{itemize}[leftmargin=1.6em]
+  \item \textbf{Placement Jacobian} $\partial\boldsymbol{\tau}/\partial\boldsymbol{\eta}\in\R^{n_v\times 6N_b}$:
+    reuses the world-frame composite-inertia RNEA derivative formulas with the six mount basis twists
+    $\boldsymbol{\mathcal{E}}_{i,m}^W = \Ad{{}^W\boldsymbol{T}_{\pi(i)}{}^{\pi(i)}\boldsymbol{T}_i^0}\boldsymbol{e}_m$
+    ($m=0,\dots,5$).
+  \item \textbf{Gravity Jacobian} $\partial\boldsymbol{\tau}/\partial\boldsymbol{g}\in\R^{n_v\times 3}$:
+    $-(\boldsymbol{\mathcal{S}}_k^W)\transpose\boldsymbol{\mathcal{I}}_{b(k)}^c\twist{\boldsymbol{0}}{\boldsymbol{e}_m}$
+    for $m\in\{0,1,2\}$. A standalone $O(N_b)$ function \code{rnea\_gravity\_jacobian} evaluates this using only
+    subtree masses and first moments.
+  \item \textbf{Joint-dynamics diagonals} $\partial\boldsymbol{\tau}/\partial(A_k,D_k,F_k)\in\R^{n_v}$:
+    $(a_k,\,v_k,\,v_k/\sqrt{v_k^2+s_k^2})$, also available standalone in $O(n_v)$ via
+    \code{rnea\_joint\_dynamics\_jacobian}.
+\end{itemize}
