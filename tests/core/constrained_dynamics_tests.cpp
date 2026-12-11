@@ -1524,6 +1524,238 @@ namespace articulus_test::scalar_constrained
 #endif
     }
 
+    // Multiple distinct (non-coincident) point contacts on the same rigid body:
+    // (a) 2 distinct points on a 7-DoF floating-base body (6 rows, rank 5: 1D null space along
+    //     the rigid line segment between the two points)
+    // (b) 3 non-collinear points on the same body (9 rows, rank 6 -> 3D null space, exercises +=
+    //     inertia accumulation on a single body + redundant derivative lift/pullback).
+    void test_multiple_distinct_points_on_one_body()
+    {
+        Model<double> model = models::floating_hinge<double>();
+        const int base = 1;
+        const int p1 = model.add_frame("p1", base,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.25, 0.0, 0.0 } });
+        const int p2 = model.add_frame("p2", base,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { -0.15, 0.22, 0.05 } });
+        const int p3 = model.add_frame("p3", base,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { -0.10, -0.24, 0.18 } });
+
+        // (a) 2 distinct points on base (6 rows, rank 5; v = 0 for rigid-distance compatibility).
+        {
+            const ContactSet<double> set(model,
+                { { p1, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                    { p2, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+            Fixture f(model, set);
+            std::fill(f.v.begin(), f.v.end(), 0.0);
+            check_redundant_fd_and_adjoints(f, "two_points_one_body");
+        }
+
+        // (b) 3 non-collinear distinct points on base (9 rows, rank 6; v = 0 for compatibility).
+        {
+            const ContactSet<double> set(model,
+                { { p1, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                    { p2, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                    { p3, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+            Fixture f(model, set);
+            std::fill(f.v.begin(), f.v.end(), 0.0);
+            check_redundant_fd_and_adjoints(f, "three_points_one_body");
+        }
+    }
+
+    // Nearly redundant contacts with a small positive Delassus eigenvalue: a 3-DoF spatial chain
+    // near a stretched-out kinematic configuration (q_2 = 1e-2) with a full-rank 3D point contact
+    // at the tip, giving a genuinely small positive eigenvalue in the 3x3 Delassus matrix.
+    void test_nearly_redundant_contacts()
+    {
+        Model<double> model;
+        model.add_root();
+        const auto inertia = articulus::SpatialInertia<double>::from_com(
+            1.2, { 0.25, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.04);
+        const int b1 = model.add_body("b1", 0, articulus::JointModel<double>::revolute({ 0, 0, 1 }),
+            articulus::SE3<double>::identity(), inertia);
+        const int b2 = model.add_body("b2", b1, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
+            inertia);
+        const int b3 = model.add_body("b3", b2, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
+            inertia);
+        const int tip = model.add_frame("tip", b3,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } });
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
+
+        const ContactSet<double> set(
+            model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        Fixture f(model, set);
+        // Near-stretched configuration: b2 and b3 are nearly collinear (small positive radial
+        // mobility -> small positive Delassus eigenvalue, yet strictly full row rank).
+        f.q = { 0.2, 0.0, 1.5e-2 };
+        Workspace<double> ws(model);
+        Vector G(f.m * f.m);
+        articulus::delassus(model, ws, set, f.q.data(), G.data());
+
+        // Check that G is SPD with a small positive eigenvalue (det(G) / trace(G)^3 << 1).
+        const double det = G[0] * (G[4] * G[8] - G[5] * G[7]) - G[1] * (G[3] * G[8] - G[5] * G[6])
+            + G[2] * (G[3] * G[7] - G[4] * G[6]);
+        const double trace = G[0] + G[4] + G[8];
+        const double ratio = det / (trace * trace * trace);
+        expect(det > 0.0 && ratio > 1e-12 && ratio < 1e-4,
+            "nearly redundant Delassus has a small positive eigenvalue");
+
+        ConstraintSettings<double> tight = defaults();
+        tight.mu = 1e-6;
+        tight.tolerance = 1e-10;
+        tight.max_iterations = 200;
+
+        Vector a(f.n), lambda(f.m);
+        const auto res = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
+            f.tau.data(), tight, a.data(), lambda.data());
+        expect(res.converged && res.compatible, "nearly redundant primal converged");
+
+        const Vector dq = random_vector(f.n, 84), dv = random_vector(f.n, 85),
+                     dtau = random_vector(f.n, 86);
+        articulus::JvpWorkspace<double> jws(model);
+        articulus::VjpWorkspace<double> vws(model);
+        Vector da(f.n), dlam(f.m);
+        articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(), f.tau.data(),
+            dq.data(), dv.data(), dtau.data(), tight, a.data(), lambda.data(), da.data(),
+            dlam.data());
+
+        // Compare against central finite differences.
+        const double h = 1e-6;
+        Vector q_p(f.q.size()), q_m(f.q.size()), v_p = f.v, v_m = f.v, tau_p = f.tau, tau_m = f.tau;
+        for (std::size_t i = 0; i < f.n; ++i) {
+            v_p[i] += h * dv[i];
+            v_m[i] -= h * dv[i];
+            tau_p[i] += h * dtau[i];
+            tau_m[i] -= h * dtau[i];
+        }
+        articulus::integrate(model, f.q.data(), dq.data(), h, q_p.data());
+        articulus::integrate(model, f.q.data(), dq.data(), -h, q_m.data());
+        Vector a_p(f.n), lam_p(f.m), a_m(f.n), lam_m(f.m);
+        articulus::constrained_aba(
+            model, ws, set, q_p.data(), v_p.data(), tau_p.data(), tight, a_p.data(), lam_p.data());
+        articulus::constrained_aba(
+            model, ws, set, q_m.data(), v_m.data(), tau_m.data(), tight, a_m.data(), lam_m.data());
+        Vector da_fd(f.n), dlam_fd(f.m);
+        for (std::size_t i = 0; i < f.n; ++i) {
+            da_fd[i] = (a_p[i] - a_m[i]) / (2.0 * h);
+        }
+        for (std::size_t i = 0; i < f.m; ++i) {
+            dlam_fd[i] = (lam_p[i] - lam_m[i]) / (2.0 * h);
+        }
+        for (std::size_t i = 0; i < f.n; ++i) {
+            expect_near(da[i], da_fd[i], 1e-4 * (1.0 + std::abs(da_fd[i])),
+                "nearly redundant JVP da vs FD");
+        }
+        for (std::size_t i = 0; i < f.m; ++i) {
+            expect_near(dlam[i], dlam_fd[i], 1e-4 * (1.0 + std::abs(dlam_fd[i])),
+                "nearly redundant JVP dlambda vs FD");
+        }
+
+        // Adjoint pairing check.
+        const Vector a_bar = random_vector(f.n, 87), lam_bar = random_vector(f.m, 88);
+        Vector q_bar(f.n), v_bar(f.n), tau_bar(f.n);
+        articulus::constrained_aba_vjp(model, ws, vws, set, f.q.data(), f.v.data(), f.tau.data(),
+            a_bar.data(), lam_bar.data(), tight, a.data(), lambda.data(), q_bar.data(),
+            v_bar.data(), tau_bar.data());
+        double lhs = 0.0, rhs = 0.0;
+        for (std::size_t i = 0; i < f.n; ++i) {
+            lhs += a_bar[i] * da[i];
+            rhs += q_bar[i] * dq[i] + v_bar[i] * dv[i] + tau_bar[i] * dtau[i];
+        }
+        for (std::size_t i = 0; i < f.m; ++i) {
+            lhs += lam_bar[i] * dlam[i];
+        }
+        expect_near(lhs, rhs, 1e-6 * (1.0 + std::abs(lhs)), "nearly redundant JVP/VJP pairing");
+    }
+
+    // Proximal derivative convergence versus iteration tolerance: sweeping tolerance from 1e-2
+    // down to 1e-11 monotonically improves agreement of Recursive primal, JVP, VJP, and dense
+    // derivatives with the exact Direct solver equilibrium derivatives.
+    void test_proximal_tolerance_convergence()
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool");
+        const ContactSet<double> set(
+            model, { { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const Fixture f(model, set);
+        Workspace<double> ws(model);
+        articulus::DerivativeWorkspace<double> dws(model);
+        articulus::JvpWorkspace<double> jws(model);
+        articulus::VjpWorkspace<double> vws(model);
+
+        const Vector dq = random_vector(f.n, 92), dv = random_vector(f.n, 93),
+                     dtau = random_vector(f.n, 94);
+        const Vector a_bar = random_vector(f.n, 95), lam_bar = random_vector(f.m, 96);
+
+        // Exact reference from Direct solver.
+        ConstraintSettings<double> direct_cfg;
+        direct_cfg.solver = articulus::ConstraintSolver::Direct;
+        Vector a_ref(f.n), lam_ref(f.m), da_ref(f.n), dlam_ref(f.m);
+        Vector qb_ref(f.n), vb_ref(f.n), tb_ref(f.n);
+        Vector dadq_ref(f.n * f.n), dadv_ref(f.n * f.n), dadtau_ref(f.n * f.n);
+        Vector dldq_ref(f.m * f.n), dldv_ref(f.m * f.n), dldtau_ref(f.m * f.n);
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(),
+            direct_cfg, a_ref.data(), lam_ref.data());
+        articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(), f.tau.data(),
+            dq.data(), dv.data(), dtau.data(), direct_cfg, a_ref.data(), lam_ref.data(),
+            da_ref.data(), dlam_ref.data());
+        articulus::constrained_aba_vjp(model, ws, vws, set, f.q.data(), f.v.data(), f.tau.data(),
+            a_bar.data(), lam_bar.data(), direct_cfg, a_ref.data(), lam_ref.data(), qb_ref.data(),
+            vb_ref.data(), tb_ref.data());
+        articulus::constrained_aba_derivatives(model, ws, dws, jws, set, f.q.data(), f.v.data(),
+            f.tau.data(), direct_cfg, a_ref.data(), lam_ref.data(), dadq_ref.data(),
+            dadv_ref.data(), dadtau_ref.data(), dldq_ref.data(), dldv_ref.data(),
+            dldtau_ref.data());
+
+        const auto max_err = [](const Vector& x, const Vector& y) {
+            double e = 0.0;
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                e = std::max(e, std::abs(x[i] - y[i]));
+            }
+            return e;
+        };
+
+        const double tolerances[] = { 1e-2, 1e-5, 1e-8, 1e-11 };
+        double prev_jvp = 1e30, prev_vjp = 1e30, prev_dense = 1e30;
+        for (const double tol : tolerances) {
+            ConstraintSettings<double> prox;
+            prox.solver = articulus::ConstraintSolver::Recursive;
+            prox.mu = 1e-1;
+            prox.tolerance = tol;
+            prox.max_iterations = 200;
+
+            Vector a(f.n), lam(f.m), da(f.n), dlam(f.m);
+            Vector qb(f.n), vb(f.n), tb(f.n);
+            Vector dadq(f.n * f.n), dadv(f.n * f.n), dadtau(f.n * f.n);
+            Vector dldq(f.m * f.n), dldv(f.m * f.n), dldtau(f.m * f.n);
+            articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(), f.tau.data(),
+                dq.data(), dv.data(), dtau.data(), prox, a.data(), lam.data(), da.data(),
+                dlam.data());
+            articulus::constrained_aba_vjp(model, ws, vws, set, f.q.data(), f.v.data(), f.tau.data(),
+                a_bar.data(), lam_bar.data(), prox, a.data(), lam.data(), qb.data(), vb.data(),
+                tb.data());
+            articulus::constrained_aba_derivatives(model, ws, dws, jws, set, f.q.data(), f.v.data(),
+                f.tau.data(), prox, a.data(), lam.data(), dadq.data(), dadv.data(), dadtau.data(),
+                dldq.data(), dldv.data(), dldtau.data());
+
+            const double jvp_err = std::max(max_err(da, da_ref), max_err(dlam, dlam_ref));
+            const double vjp_err = std::max(
+                { max_err(qb, qb_ref), max_err(vb, vb_ref), max_err(tb, tb_ref) });
+            const double dense_err
+                = std::max({ max_err(dadq, dadq_ref), max_err(dldq, dldq_ref) });
+            expect(jvp_err <= prev_jvp + 1e-12, "proximal JVP error decreases with tolerance");
+            expect(vjp_err <= prev_vjp + 1e-12, "proximal VJP error decreases with tolerance");
+            expect(dense_err <= prev_dense + 1e-12, "proximal dense error decreases with tolerance");
+            prev_jvp = jvp_err;
+            prev_vjp = vjp_err;
+            prev_dense = dense_err;
+        }
+        expect(prev_jvp < 1e-8, "proximal JVP converges to Direct equilibrium");
+        expect(prev_vjp < 1e-8, "proximal VJP converges to Direct equilibrium");
+        expect(prev_dense < 1e-8, "proximal dense derivatives converge to Direct equilibrium");
+    }
+
     TestCases cases()
     {
         TestCases cases {
@@ -1541,6 +1773,9 @@ namespace articulus_test::scalar_constrained
             { "redundant_small_cotangent_vjp", [] { test_redundant_small_cotangent_vjp(); } },
             { "redundant_warm_start_derivatives", [] { test_redundant_warm_start_derivatives(); } },
             { "incompatible_constraints", [] { test_incompatible_constraints_result_and_validation(); } },
+            { "multiple_distinct_points_one_body",
+                [] { test_multiple_distinct_points_on_one_body(); } },
+            { "nearly_redundant_contacts", [] { test_nearly_redundant_contacts(); } },
         };
         // Every case again with the direct solver.
         const std::size_t count = cases.size();
@@ -1569,6 +1804,8 @@ namespace articulus_test::scalar_constrained
         }
         // The recursive solver's ABA only (the direct one factors M without ABA's checks).
         cases.push_back({ "indefinite_inertia_throws", [] { test_indefinite_inertia_throws(); } });
+        cases.push_back(
+            { "proximal_tolerance_convergence", [] { test_proximal_tolerance_convergence(); } });
         return cases;
     }
 

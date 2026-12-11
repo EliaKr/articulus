@@ -966,6 +966,54 @@ namespace articulus_test::scalar_mimic
             "check_joint_space_inertia accepted a negative mimic cluster");
     }
 
+    // Deterministic test of mimic joints coupling two disjoint fixed-base branches whose lowest
+    // common ancestor is the world root (body 0).
+    void test_world_root_lca_mimic()
+    {
+        const auto hinge = [](T x, T y, T z) { return articulus::JointModel<T>::revolute({ x, y, z }); };
+        const auto place = [](T x, T y, T z) {
+            return articulus::SE3<T> { articulus::SO3<T>::identity(), { x, y, z } };
+        };
+        const auto link = [](T m, T c, T I) {
+            return articulus::SpatialInertia<T>::from_com(
+                m, { c, T(0.02), T(-0.01) }, articulus::Mat3<T>::identity() * I);
+        };
+        const auto build_world_lca = [&](bool coupled) {
+            Model<T> model;
+            model.add_root();
+            // Branch A rooted at world 0
+            const int a1 = model.add_body(
+                "a1", 0, hinge(0, 0, 1), place(-0.2, 0.0, 0.1), link(1.4, 0.1, 0.05));
+            const int a2 = model.add_body(
+                "a2", a1, hinge(0, 1, 0), place(0.0, 0.0, 0.25), link(0.9, 0.08, 0.03));
+            // Branch B rooted at world 0 (disjoint from Branch A -> LCA is body 0)
+            const int b1 = model.add_body(
+                "b1", 0, hinge(1, 0, 0), place(0.25, 0.1, 0.0), link(1.2, 0.09, 0.04));
+            if (coupled) {
+                model.add_mimic_body("b2", b1, hinge(0, 0, 1), place(0.0, 0.2, 0.0), a1, -0.8, 0.15,
+                    link(0.7, 0.05, 0.02));
+                model.add_mimic_body("a3", a2, hinge(0, 1, 0), place(0.15, 0.0, 0.0), b1, 1.25,
+                    -0.1, link(0.6, 0.04, 0.02));
+            } else {
+                model.add_body(
+                    "b2", b1, hinge(0, 0, 1), place(0.0, 0.2, 0.0), link(0.7, 0.05, 0.02));
+                model.add_body(
+                    "a3", a2, hinge(0, 1, 0), place(0.15, 0.0, 0.0), link(0.6, 0.04, 0.02));
+            }
+            model.add_body("b3", 4, hinge(0, 1, 0), place(0.0, 0.0, 0.18), link(0.5, 0.03, 0.015));
+            return model;
+        };
+
+        const Model<T> model = build_world_lca(true);
+        const Model<T> full = build_world_lca(false);
+        expect(model.num_mimic_joints() == 2, "world-LCA mimic count");
+        expect(model.nv() + 2 == full.nv(), "world-LCA dimensions");
+        check_against_full(model, full, "world_root_lca");
+        check_crba_and_derivatives(model, full, "world_root_lca");
+        check_aba_jvp(model, "world_root_lca");
+        check_inverse_mass_matvec(model, "world_root_lca");
+    }
+
     TestCases cases()
     {
         return {
@@ -978,6 +1026,7 @@ namespace articulus_test::scalar_mimic
             { "aba_and_minv_match_reduced_dynamics",
                 [] { test_aba_and_minv_match_reduced_dynamics(); } },
             { "complex_clusters", [] { test_complex_clusters(); } },
+            { "world_root_lca_mimic", [] { test_world_root_lca_mimic(); } },
             { "random_trees", [] { test_random_trees(); } },
             { "cast_keeps_mimics", [] { test_cast_keeps_mimics(); } },
         };

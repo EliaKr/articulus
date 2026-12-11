@@ -6,6 +6,7 @@
 #include <articulus/algorithm/centroidal.hpp>
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/coriolis.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
 #include <articulus/algorithm/coriolis_vjp.hpp>
@@ -16,6 +17,7 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
 
 #include <algorithm>
 #include <array>
@@ -717,6 +719,7 @@ namespace articulus_test::scalar_derivatives
 
         articulus::Workspace<T> ws(model);
         articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
         const double tol = std::is_same_v<T, float> ? 1e-5 : 1e-13;
 
         std::vector<T> M0(nn), Mf(nn), Minv0(nn), Minvf(nn), C0(nn), Cf(nn);
@@ -913,6 +916,289 @@ namespace articulus_test::scalar_derivatives
         check_model(mimic.with_armature(m_arm), "mimic+armature rnea_derivatives mass");
     }
 
+    // Deterministic branched model with two independent fixed-base root joints (both parented
+    // directly to world root 0): verifies exact block-diagonal decoupling of M, M^-1, RNEA/ABA
+    // dense derivatives, JVP, and VJP.
+    void test_independent_fixed_base_root_branches()
+    {
+        using T = double;
+        articulus::Model<T> model;
+        model.add_root();
+        const auto inertia1 = articulus::SpatialInertia<T>::from_com(
+            1.6, { 0.04, -0.02, 0.08 }, articulus::Mat3<T>::identity() * 0.05);
+        const auto inertia2 = articulus::SpatialInertia<T>::from_com(
+            1.1, { -0.03, 0.05, 0.06 }, articulus::Mat3<T>::identity() * 0.03);
+        const int l1 = model.add_body("l1", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { -0.3, 0.0, 0.1 } }, inertia1);
+        model.add_body("l2", l1, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.0, 0.0, 0.25 } }, inertia2);
+        const int r1 = model.add_body("r1", 0, articulus::JointModel<T>::revolute({ 1, 0, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.35, 0.1, 0.0 } }, inertia1);
+        model.add_body("r2", r1, articulus::JointModel<T>::prismatic({ 0, 0, 1 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.0, 0.2, 0.0 } }, inertia2);
+        model = model.with_gravity({ 0.2, -0.4, -9.81 });
+
+        const int nv = model.nv();
+        expect(nv == 4, "independent root branches nv == 4");
+        const std::vector<T> q { 0.4, -0.5, 0.3, 0.15 };
+        const std::vector<T> v { -0.6, 0.8, 0.5, -0.4 };
+        const std::vector<T> tau { 1.2, -0.7, 0.9, 0.4 };
+
+        articulus::Workspace<T> ws(model);
+        articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
+        std::vector<T> M(16), Minv(16), ddq_dq(16), ddq_dv(16), ddq_dtau(16);
+        articulus::crba(model, ws, q.data(), M.data());
+        articulus::inverse_mass_matrix(model, ws, q.data(), Minv.data());
+        articulus::aba_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), ddq_dq.data(),
+            ddq_dv.data(), ddq_dtau.data());
+
+        // Off-diagonal 2x2 blocks between independent root branches must be identically zero.
+        for (int i = 0; i < 2; ++i) {
+            for (int j = 2; j < 4; ++j) {
+                expect_near(M[static_cast<std::size_t>(i * 4 + j)], 0.0, 1e-14,
+                    "independent root branches M block-diagonal");
+                expect_near(Minv[static_cast<std::size_t>(i * 4 + j)], 0.0, 1e-14,
+                    "independent root branches Minv block-diagonal");
+                expect_near(ddq_dq[static_cast<std::size_t>(i * 4 + j)], 0.0, 1e-14,
+                    "independent root branches ddq_dq block-diagonal");
+                expect_near(ddq_dv[static_cast<std::size_t>(i * 4 + j)], 0.0, 1e-14,
+                    "independent root branches ddq_dv block-diagonal");
+                expect_near(ddq_dtau[static_cast<std::size_t>(i * 4 + j)], 0.0, 1e-14,
+                    "independent root branches ddq_dtau block-diagonal");
+                expect_near(ddq_dq[static_cast<std::size_t>(j * 4 + i)], 0.0, 1e-14,
+                    "independent root branches ddq_dq lower block-diagonal");
+            }
+        }
+        check_aba_derivatives(model, q, v, tau, " (independent root branches)");
+
+        // JVP and VJP match the dense Jacobians.
+        const std::vector<T> dq { 0.3, -0.2, 0.5, -0.1 };
+        const std::vector<T> dv { -0.4, 0.6, -0.2, 0.3 };
+        const std::vector<T> dtau { 0.2, 0.4, -0.5, 0.1 };
+        articulus::VjpWorkspace<T> vws(model);
+        std::vector<T> a(4), da(4);
+        articulus::aba_jvp(model, ws, jws, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+            dtau.data(), a.data(), da.data());
+        for (int i = 0; i < 4; ++i) {
+            T expected = 0.0;
+            for (int j = 0; j < 4; ++j) {
+                expected += ddq_dq[static_cast<std::size_t>(i * 4 + j)] * dq[j]
+                    + ddq_dv[static_cast<std::size_t>(i * 4 + j)] * dv[j]
+                    + ddq_dtau[static_cast<std::size_t>(i * 4 + j)] * dtau[j];
+            }
+            expect_near(da[i], expected, 1e-11, "independent root branches ABA JVP");
+        }
+        const std::vector<T> a_bar { 0.7, -0.3, 0.4, 0.9 };
+        std::vector<T> q_bar(4), v_bar(4), tau_bar(4);
+        articulus::aba_vjp(model, ws, vws, q.data(), v.data(), tau.data(), a_bar.data(), a.data(),
+            tau_bar.data(), q_bar.data(), v_bar.data());
+        double lhs = 0.0, rhs = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            lhs += a_bar[i] * da[i];
+            rhs += q_bar[i] * dq[i] + v_bar[i] * dv[i] + tau_bar[i] * dtau[i];
+        }
+        expect_near(lhs, rhs, 1e-12, "independent root branches ABA JVP/VJP pairing");
+    }
+
+    // Dirty output buffers (+/- 1e30) for every scalar dense operator: catches any missing
+    // zero-fills outside the sparsity pattern.
+    void test_dirty_output_buffers_dense_operators()
+    {
+        using T = double;
+        articulus::Model<T> model = models::branching_tree<T>();
+        const int tip = model.add_frame("dirty_tip", model.num_bodies() - 1,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.1, -0.05, 0.08 } });
+        const articulus::ContactSet<T> set(
+            model, { { tip, articulus::ContactKind::Point, articulus::ReferenceFrame::Local } });
+        const int nv = model.nv();
+        const int m = set.force_dimension();
+        const std::size_t N = static_cast<std::size_t>(nv);
+        const std::size_t M = static_cast<std::size_t>(m);
+
+        std::mt19937 rng(4242);
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        articulus::random_configuration(model, rng, q.data());
+        std::vector<T> v(N), a(N), tau(N);
+        Random r(4243);
+        for (std::size_t i = 0; i < N; ++i) {
+            v[i] = r.uniform(-0.8, 0.8);
+            a[i] = r.uniform(-0.8, 0.8);
+            tau[i] = r.uniform(-0.8, 0.8);
+        }
+
+        const auto dirty = [](std::size_t size) {
+            std::vector<T> buf(size);
+            for (std::size_t i = 0; i < size; ++i) {
+                buf[i] = (i % 2 == 0) ? T(1e30) : T(-1e30);
+            }
+            return buf;
+        };
+        const auto check_same = [](const std::vector<T>& clean, const std::vector<T>& from_dirty,
+                                    const char* label) {
+            expect(clean.size() == from_dirty.size(), label);
+            for (std::size_t i = 0; i < clean.size(); ++i) {
+                expect_near(from_dirty[i], clean[i], 1e-12, label);
+            }
+        };
+
+        articulus::Workspace<T> ws(model);
+        articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
+
+        // crba
+        {
+            std::vector<T> c(N * N, 0.0), d = dirty(N * N);
+            articulus::crba(model, ws, q.data(), c.data());
+            articulus::crba(model, ws, q.data(), d.data());
+            check_same(c, d, "dirty buffer: crba");
+        }
+        // inverse_mass_matrix
+        {
+            std::vector<T> c(N * N, 0.0), d = dirty(N * N);
+            articulus::inverse_mass_matrix(model, ws, q.data(), c.data());
+            articulus::inverse_mass_matrix(model, ws, q.data(), d.data());
+            check_same(c, d, "dirty buffer: inverse_mass_matrix");
+        }
+        // rnea_derivatives (with mass matrix)
+        {
+            std::vector<T> cq(N * N, 0.0), cv(N * N, 0.0), cm(N * N, 0.0);
+            std::vector<T> dq = dirty(N * N), dv = dirty(N * N), dm = dirty(N * N);
+            articulus::rnea_derivatives(
+                model, ws, dws, q.data(), v.data(), a.data(), cq.data(), cv.data(), cm.data());
+            articulus::rnea_derivatives(
+                model, ws, dws, q.data(), v.data(), a.data(), dq.data(), dv.data(), dm.data());
+            check_same(cq, dq, "dirty buffer: rnea_derivatives dq");
+            check_same(cv, dv, "dirty buffer: rnea_derivatives dv");
+            check_same(cm, dm, "dirty buffer: rnea_derivatives M");
+        }
+        // aba_derivatives
+        {
+            std::vector<T> cq(N * N, 0.0), cv(N * N, 0.0), ct(N * N, 0.0);
+            std::vector<T> dq = dirty(N * N), dv = dirty(N * N), dt = dirty(N * N);
+            articulus::aba_derivatives(
+                model, ws, dws, q.data(), v.data(), tau.data(), cq.data(), cv.data(), ct.data());
+            articulus::aba_derivatives(
+                model, ws, dws, q.data(), v.data(), tau.data(), dq.data(), dv.data(), dt.data());
+            check_same(cq, dq, "dirty buffer: aba_derivatives dq");
+            check_same(cv, dv, "dirty buffer: aba_derivatives dv");
+            check_same(ct, dt, "dirty buffer: aba_derivatives dtau");
+        }
+        // body_jacobian, frame_jacobian, and their time derivatives
+        {
+            std::vector<T> c(6 * N, 0.0), d = dirty(6 * N);
+            articulus::body_jacobian(model, ws, q.data(), model.num_bodies() - 1, c.data(),
+                articulus::ReferenceFrame::World);
+            articulus::body_jacobian(model, ws, q.data(), model.num_bodies() - 1, d.data(),
+                articulus::ReferenceFrame::World);
+            check_same(c, d, "dirty buffer: body_jacobian");
+
+            std::fill(c.begin(), c.end(), 0.0);
+            d = dirty(6 * N);
+            articulus::frame_jacobian(
+                model, ws, q.data(), tip, c.data(), articulus::ReferenceFrame::LocalWorldAligned);
+            articulus::frame_jacobian(
+                model, ws, q.data(), tip, d.data(), articulus::ReferenceFrame::LocalWorldAligned);
+            check_same(c, d, "dirty buffer: frame_jacobian");
+
+            std::fill(c.begin(), c.end(), 0.0);
+            d = dirty(6 * N);
+            articulus::body_jacobian_time_derivative(model, ws, q.data(), v.data(),
+                model.num_bodies() - 1, c.data(), articulus::ReferenceFrame::Local);
+            articulus::body_jacobian_time_derivative(model, ws, q.data(), v.data(),
+                model.num_bodies() - 1, d.data(), articulus::ReferenceFrame::Local);
+            check_same(c, d, "dirty buffer: body_jacobian_time_derivative");
+
+            std::fill(c.begin(), c.end(), 0.0);
+            d = dirty(6 * N);
+            articulus::frame_jacobian_time_derivative(
+                model, ws, q.data(), v.data(), tip, c.data(), articulus::ReferenceFrame::World);
+            articulus::frame_jacobian_time_derivative(
+                model, ws, q.data(), v.data(), tip, d.data(), articulus::ReferenceFrame::World);
+            check_same(c, d, "dirty buffer: frame_jacobian_time_derivative");
+        }
+        // coriolis_matrix & centroidal_momentum_matrix
+        {
+            std::vector<T> c(N * N, 0.0), d = dirty(N * N);
+            articulus::coriolis_matrix(model, ws, dws, q.data(), v.data(), c.data());
+            articulus::coriolis_matrix(model, ws, dws, q.data(), v.data(), d.data());
+            check_same(c, d, "dirty buffer: coriolis_matrix");
+
+            std::vector<T> ca(6 * N, 0.0), da = dirty(6 * N);
+            articulus::centroidal_map(model, ws, q.data(), ca.data());
+            articulus::centroidal_map(model, ws, q.data(), da.data());
+            check_same(ca, da, "dirty buffer: centroidal_map");
+        }
+        // contact_jacobian, delassus, constrained_aba_derivatives, impulse_dynamics_derivatives
+        {
+            std::vector<T> cj(M * N, 0.0), dj = dirty(M * N);
+            articulus::contact_jacobian(model, ws, set, q.data(), cj.data());
+            articulus::contact_jacobian(model, ws, set, q.data(), dj.data());
+            check_same(cj, dj, "dirty buffer: contact_jacobian");
+
+            std::vector<T> cg(M * M, 0.0), dg = dirty(M * M);
+            articulus::delassus(model, ws, set, q.data(), cg.data());
+            articulus::delassus(model, ws, set, q.data(), dg.data());
+            check_same(cg, dg, "dirty buffer: delassus");
+
+            articulus::ConstraintSettings<T> cfg;
+            cfg.solver = articulus::ConstraintSolver::Direct;
+            std::vector<T> ca(N, 0.0), cl(M, 0.0), da_out = dirty(N), dl_out = dirty(M);
+            std::vector<T> cadq(N * N, 0.0), cadv(N * N, 0.0), cadt(N * N, 0.0);
+            std::vector<T> cldq(M * N, 0.0), cldv(M * N, 0.0), cldt(M * N, 0.0);
+            std::vector<T> dadq = dirty(N * N), dadv = dirty(N * N), dadt = dirty(N * N);
+            std::vector<T> dldq = dirty(M * N), dldv = dirty(M * N), dldt = dirty(M * N);
+            articulus::constrained_aba_derivatives(model, ws, dws, jws, set, q.data(), v.data(),
+                tau.data(), cfg, ca.data(), cl.data(), cadq.data(), cadv.data(), cadt.data(),
+                cldq.data(), cldv.data(), cldt.data());
+            articulus::constrained_aba_derivatives(model, ws, dws, jws, set, q.data(), v.data(),
+                tau.data(), cfg, da_out.data(), dl_out.data(), dadq.data(), dadv.data(),
+                dadt.data(), dldq.data(), dldv.data(), dldt.data());
+            check_same(cadq, dadq, "dirty buffer: constrained_aba_derivatives dadq");
+            check_same(cadv, dadv, "dirty buffer: constrained_aba_derivatives dadv");
+            check_same(cadt, dadt, "dirty buffer: constrained_aba_derivatives dadtau");
+            check_same(cldq, dldq, "dirty buffer: constrained_aba_derivatives dldq");
+            check_same(cldv, dldv, "dirty buffer: constrained_aba_derivatives dldv");
+            check_same(cldt, dldt, "dirty buffer: constrained_aba_derivatives dldtau");
+
+            std::vector<T> cvp(N, 0.0), cimp(M, 0.0), dvp = dirty(N), dimp = dirty(M);
+            std::vector<T> cvdq(N * N, 0.0), cvdv(N * N, 0.0), cidq(M * N, 0.0), cidv(M * N, 0.0);
+            std::vector<T> dvdq = dirty(N * N), dvdv = dirty(N * N), didq = dirty(M * N),
+                           didv = dirty(M * N);
+            articulus::impulse_dynamics_derivatives(model, ws, dws, jws, set, q.data(), v.data(),
+                0.25, cfg, cvp.data(), cimp.data(), cvdq.data(), cvdv.data(), cidq.data(),
+                cidv.data());
+            articulus::impulse_dynamics_derivatives(model, ws, dws, jws, set, q.data(), v.data(),
+                0.25, cfg, dvp.data(), dimp.data(), dvdq.data(), dvdv.data(), didq.data(),
+                didv.data());
+            check_same(cvdq, dvdq, "dirty buffer: impulse_dynamics_derivatives dvdq");
+            check_same(cvdv, dvdv, "dirty buffer: impulse_dynamics_derivatives dvdv");
+            check_same(cidq, didq, "dirty buffer: impulse_dynamics_derivatives dimpdq");
+            check_same(cidv, didv, "dirty buffer: impulse_dynamics_derivatives dimpdv");
+        }
+        // step_derivatives
+        {
+            std::vector<T> cqn(static_cast<std::size_t>(model.nq()), 0.0), cvn(N, 0.0);
+            std::vector<T> dqn = dirty(static_cast<std::size_t>(model.nq())), dvn = dirty(N);
+            std::vector<T> cqq(N * N, 0.0), cqv(N * N, 0.0), cqt(N * N, 0.0);
+            std::vector<T> cvq(N * N, 0.0), cvv(N * N, 0.0), cvt(N * N, 0.0);
+            std::vector<T> dqq = dirty(N * N), dqv = dirty(N * N), dqt = dirty(N * N);
+            std::vector<T> dvq = dirty(N * N), dvv = dirty(N * N), dvt = dirty(N * N);
+            articulus::step_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), 0.01,
+                cqn.data(), cvn.data(), cqq.data(), cqv.data(), cqt.data(), cvq.data(), cvv.data(),
+                cvt.data());
+            articulus::step_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), 0.01,
+                dqn.data(), dvn.data(), dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(),
+                dvt.data());
+            check_same(cqq, dqq, "dirty buffer: step_derivatives dq_dq");
+            check_same(cqv, dqv, "dirty buffer: step_derivatives dq_dv");
+            check_same(cqt, dqt, "dirty buffer: step_derivatives dq_dtau");
+            check_same(cvq, dvq, "dirty buffer: step_derivatives dv_dq");
+            check_same(cvv, dvv, "dirty buffer: step_derivatives dv_dv");
+            check_same(cvt, dvt, "dirty buffer: step_derivatives dv_dtau");
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -926,6 +1212,10 @@ namespace articulus_test::scalar_derivatives
             { "aba_derivatives_chain", [] { test_aba_derivatives_chain(); } },
             { "aba_derivatives_branching_tree", [] { test_aba_derivatives_branching_tree(); } },
             { "aba_derivatives_float_wide_chain", [] { test_aba_derivatives_float_wide_chain(); } },
+            { "independent_fixed_base_root_branches",
+                [] { test_independent_fixed_base_root_branches(); } },
+            { "dirty_output_buffers_dense_operators",
+                [] { test_dirty_output_buffers_dense_operators(); } },
             { "far_from_origin_invariance<float>",
                 [] { test_far_from_origin_invariance<float>(false); } },
             { "far_from_origin_invariance<double>",
