@@ -3095,7 +3095,7 @@ namespace articulus_py
                         cuda_tensor_data<T>(y), cuda_tensor_data<T>(dy), cuda_stream);
                     return nb::make_tuple(y, dy);
                 },
-                "batch"_a, "dq"_a, "contact_force_tangents"_a = nb::none(), "count"_a,
+                "batch"_a, "dq"_a, nb::arg("contact_force_tangents").none(), "count"_a,
                 nb::kw_only(), nb::arg("param_tangents").none() = nb::none(), "stream"_a = 0,
                 "Multi-tangent JVP of contact_jacobian_transpose_matvec on CUDA.");
             m.def(
@@ -4899,9 +4899,9 @@ namespace articulus_py
                     return nb::make_tuple(nb::make_tuple(pose, velocity_p, acceleration_p),
                         nb::make_tuple(pose_t, velocity_t, acceleration_t));
                 },
-                "batch"_a, "frames"_a, "dq"_a, "dv"_a = nb::none(), "da"_a = nb::none(), "count"_a,
-                nb::kw_only(), "velocity"_a = false, "acceleration"_a = false, "primals"_a = false,
-                "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
+                "batch"_a, "frames"_a, "dq"_a, nb::arg("dv").none(), nb::arg("da").none(),
+                "count"_a, nb::kw_only(), "velocity"_a = false, "acceleration"_a = false,
+                "primals"_a = false, "reference"_a = ReferenceFrame::Local, "stream"_a = 0,
                 "Multi-tangent JVP of frame_kinematics on CUDA.");
             m.def(
                 "frame_kinematics_vjp_cuda",
@@ -7574,8 +7574,8 @@ namespace articulus_py
                     return nb::make_tuple(nb::make_tuple(map, inertia, momentum),
                         nb::make_tuple(dmap, dinertia, dmomentum));
                 },
-                "batch"_a, "dq"_a, "dv"_a = nb::none(), "count"_a, nb::kw_only(), "state"_a = false,
-                "stream"_a = 0,
+                "batch"_a, "dq"_a, nb::arg("dv").none(), "count"_a, nb::kw_only(),
+                "state"_a = false, "stream"_a = 0,
                 "Multi-tangent JVP of centroidal_map (with optional state) on CUDA.");
             m.def(
                 "center_of_mass_jacobian_vjp_cuda",
@@ -7746,7 +7746,7 @@ namespace articulus_py
                     return nb::make_tuple(
                         nb::make_tuple(com, vel, acc), nb::make_tuple(dcom, dvel, dacc));
                 },
-                "batch"_a, "dq"_a, "dv"_a = nb::none(), "da"_a = nb::none(), "count"_a,
+                "batch"_a, "dq"_a, nb::arg("dv").none(), nb::arg("da").none(), "count"_a,
                 nb::kw_only(), "level"_a = 0, "stream"_a = 0,
                 "Fused multi-tangent JVP of center_of_mass(q[, v[, a]]) on CUDA.");
             const auto center_of_mass_vjp_impl = [](B& b, const CudaIn2<T>& com_bar,
@@ -11142,7 +11142,7 @@ namespace articulus_py
                     return nb::make_tuple(primal, tangent);
                 },
                 "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),
-                "d1"_a = nb::none(), "count"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("d1").none(), "count"_a, nb::kw_only(), "stream"_a = 0,
                 "Fused primal + multi-tangent JVP for manifold operations on CUDA.");
         }
 
