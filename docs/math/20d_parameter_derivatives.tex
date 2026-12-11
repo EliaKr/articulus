@@ -62,8 +62,8 @@ $(m_i,\boldsymbol{c}_i,\boldsymbol{I}_{C,i})\mapsto\boldsymbol{\pi}_i$:
 \end{align}
 Because $\boldsymbol{\pi}_i$ is also a linear bijection with the $4\times 4$ pseudo-inertia matrix
 $\boldsymbol{J}_i=\mat{\boldsymbol{\Sigma}_i & \boldsymbol{h}_i \\ \boldsymbol{h}_i\transpose & m_i}\in\mathcal{S}_{++}^4$
-(where $\boldsymbol{I}_{o,i}=\operatorname{tr}(\boldsymbol{\Sigma}_i)\boldsymbol{I}_3-\boldsymbol{\Sigma}_i$),
-unconstrained Log-Cholesky parameterizations $\boldsymbol{\theta}_i\mapsto\boldsymbol{L}_i\mapsto\boldsymbol{J}_i=\boldsymbol{L}_i\boldsymbol{L}_i\transpose\mapsto\boldsymbol{\pi}_i$
+(where $\boldsymbol{I}_{o,i}=\operatorname{tr}(\boldsymbol{\Sigma}_i)\boldsymbol{I}_3-\boldsymbol{\Sigma}_i$)~\cite{wensing2018},
+unconstrained Log-Cholesky parameterizations $\boldsymbol{\theta}_i\mapsto\boldsymbol{L}_i\mapsto\boldsymbol{J}_i=\boldsymbol{L}_i\boldsymbol{L}_i\transpose\mapsto\boldsymbol{\pi}_i$~\cite{martinez2024}
 compose directly with Articulus's standard-parameter JVP/VJP in the outer loop while guaranteeing strict
 physical consistency at every iteration.
 
