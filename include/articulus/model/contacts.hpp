@@ -106,12 +106,15 @@ namespace articulus
         bool warm_start { false };
     };
 
-    /** @brief What the iteration of the constrained dynamics did: refinements taken and the final
-     * residual. */
+    /** @brief What the iteration of the constrained dynamics did: refinements taken, final
+     * residual, whether the residual met the tolerance, and whether the constraint RHS was
+     * compatible with the contact Jacobian range. */
     template <class T> struct ConstraintResult
     {
         int iterations { };
         T residual { };
+        bool converged { true };
+        bool compatible { true };
     };
 
     /**

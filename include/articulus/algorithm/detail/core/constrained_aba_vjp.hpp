@@ -176,6 +176,74 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Squared norm of Q^-1 lambda_bar in the contacts' frames (0 when lambda_bar is null).
+    template <class Context>
+    ARTICULUS_HD typename Context::value_type cotangent_frame_norm_squared(
+        Context& context, const typename Context::scalar_type* lambda_bar)
+    {
+        using value_type = typename Context::value_type;
+        if (lambda_bar == nullptr) {
+            return value_type(0);
+        }
+        const auto& set = *context.contact_set;
+        value_type norm_sq { };
+        for (int contact = 0; contact < set.count; ++contact) {
+            const auto local = constraint_projection(context, contact,
+                constraint_motion_from_coordinates(
+                    context, contact, load_contact_motion(context, lambda_bar, contact)));
+            norm_sq += motion_squared_norm(local);
+        }
+        return norm_sq;
+    }
+
+    // Scalar tolerance scale for a recursive cotangent attempt: min(1, ||Q^-1 lambda_bar||)
+    // (clamped below at machine epsilon) when contacts may be rank-deficient and lambda_bar is
+    // nonzero; returns 0 when contacts are proven full-rank or lambda_bar is zero (no stall-stop
+    // or redundant fallback needed).
+    template <class Context>
+    ARTICULUS_HD typename Context::scalar_type cotangent_redundant_tolerance_scale(
+        Context& context, const typename Context::scalar_type* lambda_bar)
+    {
+        using value_type = typename Context::value_type;
+        using scalar_type = typename Context::scalar_type;
+        if (lambda_bar == nullptr || context.contact_set->force_dimension == 0) {
+            return scalar_type(0);
+        }
+        const value_type null_mask = contacts_null_mask_recursive(context);
+        if (context.constraint_converged(null_mask, scalar_type(0))) {
+            return scalar_type(0);
+        }
+        const value_type bar_sq = cotangent_frame_norm_squared(context, lambda_bar);
+        if (context.constraint_converged(bar_sq, scalar_type(0))) {
+            return scalar_type(0);
+        }
+        const scalar_type eps = math::constants<scalar_type>::epsilon;
+        if constexpr (std::is_same_v<value_type, scalar_type>) {
+            const scalar_type norm = math::sqrt(bar_sq);
+            return norm < scalar_type(1) ? (norm > eps ? norm : eps) : scalar_type(1);
+        } else {
+            scalar_type min_scale = scalar_type(1);
+            bool any_nonzero = false;
+            for (int lane = 0; lane < value_type::width; ++lane) {
+                if (null_mask.lane(lane) == scalar_type(0)) {
+                    continue;
+                }
+                const scalar_type b = bar_sq.lane(lane);
+                if (b > scalar_type(0)) {
+                    any_nonzero = true;
+                    const scalar_type norm = math::sqrt(b);
+                    if (norm < min_scale) {
+                        min_scale = norm;
+                    }
+                }
+            }
+            if (!any_nonzero) {
+                return scalar_type(0);
+            }
+            return min_scale > eps ? min_scale : eps;
+        }
+    }
+
     // q_bar, v_bar, tau_bar of the constrained dynamics for (a_bar, lambda_bar), after
     // constrained_aba on this context gave a and lambda. q_bar and v_bar are the context's
     // q_bar_output, v_bar_output, zero; a_bar_output is scratch. lambda_bar may be null. tau

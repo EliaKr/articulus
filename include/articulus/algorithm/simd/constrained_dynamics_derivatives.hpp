@@ -199,6 +199,13 @@ namespace articulus::simd
         // With the direct solver the primal runs on the same batch: one CRBA for both.
         auto d = detail::constraint_batch(
             model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
+        const std::size_t bm = d.B * d.K;
+        const bool recursive_warm = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
+        T* guess_buf = workspace.constraint_values(3, static_cast<int>(d.K));
+        T* delta_buf = workspace.constraint_values(4, static_cast<int>(d.K));
+        if (recursive_warm) {
+            std::copy(lambda, lambda + bm, guess_buf);
+        }
         ConstraintResult<T> result { };
         if (settings.solver == ConstraintSolver::Direct) {
             result = detail::direct_constrained_aba(
@@ -252,8 +259,15 @@ namespace articulus::simd
                 });
             });
         if (any_singular.load(std::memory_order_relaxed)) {
+            const T* delta_lambda = lambda;
+            if (recursive_warm) {
+                for (std::size_t i = 0; i < bm; ++i) {
+                    delta_buf[i] = lambda[i] - guess_buf[i];
+                }
+                delta_lambda = delta_buf;
+            }
             detail::add_redundant_derivatives_batch(
-                model, workspace, set, settings, q, d, lambda, dlambda_dq);
+                model, workspace, set, settings, q, d, delta_lambda, dlambda_dq);
         }
         return result;
     }
@@ -267,11 +281,18 @@ namespace articulus::simd
         T restitution, const ConstraintSettings<T>& settings, T* v_plus, T* impulse, T* dv_plus_dq,
         T* dv_plus_dv, T* dimpulse_dq, T* dimpulse_dv)
     {
-        const ConstraintResult<T> result
-            = impulse_dynamics(model, workspace, set, q, v, restitution, settings, v_plus, impulse);
         const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
         const std::size_t N = static_cast<std::size_t>(model.nv());
         const std::size_t K = static_cast<std::size_t>(set.force_dimension());
+        workspace.reserve_constraints(set.size(), static_cast<int>(K));
+        const bool recursive_warm = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
+        T* guess_buf = workspace.constraint_values(3, static_cast<int>(K));
+        T* delta_buf = workspace.constraint_values(4, static_cast<int>(K));
+        if (recursive_warm) {
+            std::copy(impulse, impulse + B * K, guess_buf);
+        }
+        const ConstraintResult<T> result
+            = impulse_dynamics(model, workspace, set, q, v, restitution, settings, v_plus, impulse);
         auto d = detail::constraint_batch(model, workspace, set, q, 3 * B * N);
         // R1 = M dv_jump - J_c^T Lambda: RNEA at rest without gravity, with the jump and the
         // impulses.
@@ -331,8 +352,15 @@ namespace articulus::simd
                 });
             });
         if (any_singular.load(std::memory_order_relaxed)) {
+            const T* delta_impulse = impulse;
+            if (recursive_warm) {
+                for (std::size_t i = 0; i < B * K; ++i) {
+                    delta_buf[i] = impulse[i] - guess_buf[i];
+                }
+                delta_impulse = delta_buf;
+            }
             detail::add_redundant_derivatives_batch(
-                model, workspace, set, settings, q, d, impulse, dimpulse_dq);
+                model, workspace, set, settings, q, d, delta_impulse, dimpulse_dq);
         }
         return result;
     }

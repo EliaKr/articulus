@@ -623,7 +623,7 @@ namespace articulus::cuda
             view.constraint_values
                 = view.constraint_vectors + constraint_vector_count * coordinates;
             view.constraint_residual = view.constraint_values
-                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+                + 5 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
             view.constraint_cotangent_residual = view.constraint_residual + batch_size_;
         }
         view.constraint_iterations = constraint_iterations_;
@@ -650,7 +650,7 @@ namespace articulus::cuda
         const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch;
         constraint_scalars_
             = detail::allocate_zeroed_buffer<T>((2 + constraint_vector_count) * coordinates
-                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
+                + 5 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
         // One more int: the flag of an unconverged cotangent solve.
         constraint_iterations_ = detail::allocate_zeroed_buffer<int>(batch + 1);
     }
@@ -682,7 +682,7 @@ namespace articulus::cuda
         return constraint_scalars_ == nullptr ? nullptr
                                               : constraint_scalars_
                 + (2 + constraint_vector_count) * static_cast<std::size_t>(model_.nv) * batch_size_
-                + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+                + 5 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
     }
 
     template <class T>

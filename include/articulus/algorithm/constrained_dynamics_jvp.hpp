@@ -88,16 +88,29 @@ namespace articulus
                 const std::size_t m = static_cast<std::size_t>(set.force_dimension());
                 T* vectors = workspace.constraint_vectors.data();
                 T* values = workspace.constraint_values.data();
+                T* guess = values + 3 * m;
+                T* delta = values + 4 * m;
+                if (settings.warm_start) {
+                    std::copy(lambda, lambda + m, guess);
+                }
                 context.tau_input = tau;
                 context.acceleration_output = a;
                 status
                     = detail::algorithm_core::constrained_aba(context, root, settings, a, lambda);
+                const T* delta_lambda = nullptr;
+                if (settings.warm_start) {
+                    for (std::size_t c = 0; c < m; ++c) {
+                        delta[c] = lambda[c] - guess[c];
+                    }
+                    delta_lambda = delta;
+                }
                 context.dq_input = dq;
                 context.dv_input = dv;
                 detail::algorithm_core::constrained_aba_tangent(context, root, settings, a, lambda,
-                    dtau, vectors, vectors + n, values, values + m, da, dlambda);
+                    dtau, vectors, vectors + n, values, values + m, da, dlambda, delta_lambda);
             });
-        return detail::constraint_result(status);
+        return detail::finalize_recursive_result(
+            status, model, workspace, set, q, v, tau, settings, references, external_forces);
     }
 
     /** @overload */
@@ -202,10 +215,22 @@ namespace articulus
                 const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
                 T* vectors = workspace.constraint_vectors.data();
                 T* values = workspace.constraint_values.data();
+                T* guess = values + 3 * m;
+                T* delta = values + 4 * m;
+                if (settings.warm_start) {
+                    std::copy(lambda, lambda + m, guess);
+                }
                 context.tau_input = tau;
                 context.acceleration_output = a;
                 status
                     = detail::algorithm_core::constrained_aba(context, root, settings, a, lambda);
+                const T* delta_lambda = nullptr;
+                if (settings.warm_start) {
+                    for (std::size_t c = 0; c < m; ++c) {
+                        delta[c] = lambda[c] - guess[c];
+                    }
+                    delta_lambda = delta;
+                }
                 for (int j = 0; j < group.count; ++j) {
                     const std::size_t j_off = static_cast<std::size_t>(j) * n;
                     const std::size_t m_off = static_cast<std::size_t>(j) * m;
@@ -215,10 +240,11 @@ namespace articulus
                     const T* dtau_j = group.dtau != nullptr ? group.dtau + j_off : nullptr;
                     detail::algorithm_core::constrained_aba_tangent(context, root, settings, a,
                         lambda, dtau_j, vectors, vectors + n, values, values + m, da + j_off,
-                        dlambda + m_off);
+                        dlambda + m_off, delta_lambda);
                 }
             });
-        return detail::constraint_result(status);
+        return detail::finalize_recursive_result(
+            status, model, workspace, set, q, v, tau, settings, references, external_forces);
     }
 
     /** @overload */
@@ -276,6 +302,9 @@ namespace articulus
                         direct, static_cast<const T*>(nullptr), free, v_plus, impulse);
                     detail::negate_values(free, direct.m);
                     result.residual = detail::direct_residual(direct, v_plus, free);
+                    result.converged = result.residual <= settings.tolerance;
+                    result.compatible = result.converged || !detail::direct_singular(direct)
+                        || direct.dense.solve.is_compatible(settings.tolerance);
                     for (std::size_t i = 0; i < n; ++i) {
                         w[i] = v_plus[i] + (T(1) + restitution) * v[i];
                         dw[i] = (T(1) + restitution) * dv[i];
@@ -307,11 +336,23 @@ namespace articulus
                 const std::size_t m = static_cast<std::size_t>(set.force_dimension());
                 T* vectors = workspace.constraint_vectors.data();
                 T* values = workspace.constraint_values.data();
+                T* guess = values + 3 * m;
+                T* delta = values + 4 * m;
                 T* w = vectors + 2 * n;
                 T* dw = vectors + 3 * n;
                 T* zero = vectors + 4 * n;
+                if (settings.warm_start) {
+                    std::copy(impulse, impulse + m, guess);
+                }
                 status = detail::algorithm_core::impulse_dynamics(
                     context, settings, restitution, v_plus, impulse);
+                const T* delta_impulse = nullptr;
+                if (settings.warm_start) {
+                    for (std::size_t c = 0; c < m; ++c) {
+                        delta[c] = impulse[c] - guess[c];
+                    }
+                    delta_impulse = delta;
+                }
                 for (std::size_t i = 0; i < n; ++i) {
                     w[i] = v_plus[i] + (T(1) + restitution) * v[i];
                     dw[i] = (T(1) + restitution) * dv[i];
@@ -321,13 +362,14 @@ namespace articulus
                 context.dv_input = zero;
                 context.dq_input = dq;
                 detail::algorithm_core::impulse_dynamics_tangent(context, settings, v_plus, impulse,
-                    w, dw, vectors, vectors + n, values, values + m, dv_plus, dimpulse);
+                    w, dw, vectors, vectors + n, values, values + m, dv_plus, dimpulse,
+                    delta_impulse);
             });
         for (std::size_t i = 0; i < n; ++i) {
             v_plus[i] += v[i];
             dv_plus[i] += dv[i];
         }
-        return detail::constraint_result(status);
+        return detail::constraint_result(status, settings.tolerance);
     }
 
     /** @overload */
@@ -382,6 +424,9 @@ namespace articulus
                         direct, static_cast<const T*>(nullptr), free, v_plus, impulse);
                     detail::negate_values(free, direct.m);
                     result.residual = detail::direct_residual(direct, v_plus, free);
+                    result.converged = result.residual <= settings.tolerance;
+                    result.compatible = result.converged || !detail::direct_singular(direct)
+                        || direct.dense.solve.is_compatible(settings.tolerance);
                     for (std::size_t i = 0; i < n; ++i) {
                         w[i] = v_plus[i] + (T(1) + restitution) * v[i];
                         zero[i] = T(0);
@@ -425,11 +470,23 @@ namespace articulus
             model, workspace, &jvp, nullptr, set, q, v, nullptr, [&](auto& context) {
                 T* vectors = workspace.constraint_vectors.data();
                 T* values = workspace.constraint_values.data();
+                T* guess = values + 3 * m;
+                T* delta = values + 4 * m;
                 T* w = vectors + 2 * n;
                 T* dw = vectors + 3 * n;
                 T* zero = vectors + 4 * n;
+                if (settings.warm_start) {
+                    std::copy(impulse, impulse + m, guess);
+                }
                 status = detail::algorithm_core::impulse_dynamics(
                     context, settings, restitution, v_plus, impulse);
+                const T* delta_impulse = nullptr;
+                if (settings.warm_start) {
+                    for (std::size_t c = 0; c < m; ++c) {
+                        delta[c] = impulse[c] - guess[c];
+                    }
+                    delta_impulse = delta;
+                }
                 for (std::size_t i = 0; i < n; ++i) {
                     w[i] = v_plus[i] + (T(1) + restitution) * v[i];
                     zero[i] = T(0);
@@ -446,7 +503,7 @@ namespace articulus
                     context.dq_input = group.dq != nullptr ? group.dq + j_off : nullptr;
                     detail::algorithm_core::impulse_dynamics_tangent(context, settings, v_plus,
                         impulse, w, dw, vectors, vectors + n, values, values + m, dv_plus + j_off,
-                        dimpulse + m_off);
+                        dimpulse + m_off, delta_impulse);
                     if (dv_j != nullptr) {
                         for (std::size_t i = 0; i < n; ++i) {
                             dv_plus[j_off + i] += dv_j[i];
@@ -457,7 +514,7 @@ namespace articulus
         for (std::size_t i = 0; i < n; ++i) {
             v_plus[i] += v[i];
         }
-        return detail::constraint_result(status);
+        return detail::constraint_result(status, settings.tolerance);
     }
 
     /** @overload */

@@ -127,13 +127,17 @@ namespace articulus
         detail::require_buffer(lambda, static_cast<std::size_t>(set.force_dimension()), "lambda");
 #endif
         const int n = model.nv, m = set.force_dimension();
+        const std::size_t M = static_cast<std::size_t>(m);
         const bool iterate = settings.solver == ConstraintSolver::Recursive;
+        detail::reserve_constraints(workspace, set);
+        if (iterate && settings.warm_start) {
+            std::copy(lambda, lambda + M, workspace.constraint_values.data() + 3 * M);
+        }
         ConstraintResult<T> result { };
         if (iterate) {
             result = constrained_aba(
                 model, workspace, set, q, v, tau, settings, a, lambda, references, external_forces);
         }
-        detail::reserve_constraints(workspace, set);
         detail::ConstraintDirect<T> direct {
             detail::constraint_dense_scratch(model, workspace, set, settings, q), n, m
         };
@@ -179,8 +183,17 @@ namespace articulus
                 detail::forces_rows_to_coordinates(scratch, n, Y);
             }
         }
+        const T* delta_lambda = lambda;
+        if (iterate && settings.warm_start) {
+            T* guess = workspace.constraint_values.data() + 3 * M;
+            T* delta = workspace.constraint_values.data() + 4 * M;
+            for (std::size_t c = 0; c < M; ++c) {
+                delta[c] = lambda[c] - guess[c];
+            }
+            delta_lambda = delta;
+        }
         detail::add_redundant_multiplier_derivatives(
-            direct, model, workspace, jvp, set, q, lambda, dlambda_dq);
+            direct, model, workspace, jvp, set, q, delta_lambda, dlambda_dq);
         return result;
     }
 
@@ -227,13 +240,17 @@ namespace articulus
 #endif
         const int n = model.nv, m = set.force_dimension();
         const std::size_t N = static_cast<std::size_t>(n);
+        const std::size_t M = static_cast<std::size_t>(m);
         const bool iterate = settings.solver == ConstraintSolver::Recursive;
+        detail::reserve_constraints(workspace, set);
+        if (iterate && settings.warm_start) {
+            std::copy(impulse, impulse + M, workspace.constraint_values.data() + 3 * M);
+        }
         ConstraintResult<T> result { };
         if (iterate) {
             result = impulse_dynamics(
                 model, workspace, set, q, v, restitution, settings, v_plus, impulse);
         }
-        detail::reserve_constraints(workspace, set);
         detail::ConstraintDirect<T> direct {
             detail::constraint_dense_scratch(model, workspace, set, settings, q), n, m
         };
@@ -268,6 +285,9 @@ namespace articulus
                         direct, static_cast<const T*>(nullptr), r, jump, impulse);
                     detail::negate_values(r, m);
                     result.residual = detail::direct_residual_frames(direct, jump, r);
+                    result.converged = result.residual <= settings.tolerance;
+                    result.compatible = result.converged || !detail::direct_singular(direct)
+                        || direct.dense.solve.is_compatible(settings.tolerance);
                     for (std::size_t i = 0; i < N; ++i) {
                         v_plus[i] = v[i] + jump[i];
                     }
@@ -300,8 +320,17 @@ namespace articulus
             T* Y = dimpulse_dq != nullptr ? dimpulse_dq : scratch.Y;
             scratch.solve.solve(scratch.Dq, T(-1), scratch.R2q, T(-1), n, X, Y);
             detail::forces_rows_to_coordinates(scratch, n, Y);
+            const T* delta_impulse = impulse;
+            if (iterate && settings.warm_start) {
+                T* guess = workspace.constraint_values.data() + 3 * M;
+                T* delta = workspace.constraint_values.data() + 4 * M;
+                for (std::size_t c = 0; c < M; ++c) {
+                    delta[c] = impulse[c] - guess[c];
+                }
+                delta_impulse = delta;
+            }
             detail::add_redundant_multiplier_derivatives(
-                direct, model, workspace, jvp, set, q, impulse, dimpulse_dq);
+                direct, model, workspace, jvp, set, q, delta_impulse, dimpulse_dq);
         }
         if (dv_plus_dv != nullptr || dimpulse_dv != nullptr) {
             // R1 does not depend on v: B1 is zero.

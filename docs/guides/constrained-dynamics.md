@@ -160,21 +160,23 @@ $\boldsymbol{\gamma}$ is zero, or the Baumgarte term below. $\boldsymbol{\lambda
 ## Redundant contacts
 
 When the contacts are redundant (four foot wrenches on flat ground, or a wrench and a point on the same
-frame), the Delassus matrix is singular: the accelerations are unique, the forces are not.
+frame), the Delassus matrix is singular: a solution exists only when the constraint right-hand side is
+**compatible** ($\boldsymbol{b} = -\dot{\boldsymbol{J}}_c\boldsymbol{v} - \boldsymbol{\gamma} \in \operatorname{range}(\boldsymbol{J}_c)$). Under compatibility, the accelerations are unique while the forces are determined up to $\ker(\boldsymbol{J}_c^{\mathsf T})$.
 
-- **Forces:** both solvers return the forces of **least norm in the contacts' frames**. For point contacts
-  and `LOCAL` or `LOCAL_WORLD_ALIGNED` wrenches, that is also the least-norm $\boldsymbol{\lambda}$; for `WORLD`
-  wrenches it is not.
+- **Compatibility & status:** `ConstraintResult` reports `iterations`, `residual`, `converged`
+  (`residual <= tolerance`), and `compatible`. Inconsistent Baumgarte reference poses on redundant contacts
+  violate compatibility (`result.compatible == false`, and throw `std::runtime_error` on scalar / NaN-poison
+  on batched backends when runtime validation is enabled).
+- **Forces:** cold-started, both solvers return the forces of **least norm in the contacts' frames**
+  ($\boldsymbol{\lambda}_f = \boldsymbol{P}_f\boldsymbol{\lambda}_f$, $\boldsymbol{\lambda} = \boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$). For point contacts and `LOCAL` or `LOCAL_WORLD_ALIGNED` wrenches, that is also the least-norm $\boldsymbol{\lambda}$; for 6D `WORLD` wrenches it minimizes $\|\boldsymbol{Q}^{\mathsf T}\boldsymbol{\lambda}\|_2$ instead.
 - **Warm start:** the recursive solver keeps the guess's part along the redundancy, so with a warm start the
-  forces are those **nearest the guess**.
-- **Tangents:** $\dot{\boldsymbol{\lambda}}$ is the least-norm solution of the linearized system. It omits the change
-  along the redundancy, which is nonzero when the redundancy turns with `q`. $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$ and the
-  accelerations' derivatives are exact.
-- **Cotangents:** the VJPs **project $\bar{\boldsymbol{\lambda}}$** onto what can change the least-norm forces. They stay
-  the exact adjoints of the JVPs.
+  forces are those **nearest the guess** in the frame norm. Under a fixed warm-start guess, recursive JVP,
+  VJP, and dense derivatives differentiate this exact warm-started map using $\Delta\boldsymbol{\lambda} = \boldsymbol{\lambda}^* - \boldsymbol{\lambda}_{\mathrm{guess}}$ (reducing identically to the cold-start least-norm derivatives when $\boldsymbol{\lambda}_{\mathrm{guess}} = \boldsymbol{0}$).
+- **Tangents & dense derivatives:** under constant contact Jacobian rank, JVP and dense $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ include the exact frame-local null-space projector-and-frame-turn correction $(\boldsymbol{I}-\boldsymbol{P}_f)((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}^{\mathsf T})\Delta\boldsymbol{\lambda})$, matching central finite differences even when the redundant subspace or contact frames move with `q`.
+- **Cotangents:** the VJPs split $\bar{\boldsymbol{\lambda}}$ into its oblique range projection $\boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$ and null-space residual $\boldsymbol{\eta} = (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$, and add the exact pullback of $\boldsymbol{\eta}$ into $\bar{\boldsymbol{q}}$. They are the exact adjoints of the JVPs for arbitrary $\bar{\boldsymbol{\lambda}}$.
 - **Accuracy:** the forces' error is about `tolerance` over the Delassus matrix's smallest nonzero
   eigenvalue. `float` resolves condition numbers well below `1e5` only, and does not converge at a
-  kinematic singularity (`result.residual` stays above the tolerance).
+  kinematic singularity (`result.converged == false`).
 - **Roundoff:** the recursive solution carries a roundoff of about `epsilon / mu` of its size. Finite
   differences of it need `mu >= 1e-2` and a step around `1e-5`; the analytic derivatives do not depend on it.
 

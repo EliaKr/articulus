@@ -194,6 +194,12 @@ namespace articulus::simd
                     model, workspace, set, settings, q, kept, d, lambda, dq, dlambda);
                 return result;
             }
+            const std::size_t B_rec = static_cast<std::size_t>(workspace.batch_size());
+            workspace.reserve_constraints(set.size(), m);
+            T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
+            if (settings.warm_start) {
+                std::copy(lambda, lambda + B_rec * static_cast<std::size_t>(m), delta_buf);
+            }
             return constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
@@ -211,12 +217,23 @@ namespace articulus::simd
                     record_constraint_status(workspace, packed_robot,
                         articulus::detail::algorithm_core::constrained_aba(
                             context, root, settings, pack_a, lambda));
+                    if (settings.warm_start) {
+                        const int base = packed_robot * Width;
+                        for (int lane = 0; lane < Width && base + lane < static_cast<int>(B_rec);
+                            ++lane) {
+                            const std::size_t off
+                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            for (int c = 0; c < m; ++c) {
+                                delta_buf[off + c] = lambda[off + c] - delta_buf[off + c];
+                            }
+                        }
+                    }
                     context.dq_input = pack_dq;
                     context.dv_input = pack_dv;
                     articulus::detail::algorithm_core::constrained_aba_tangent(context, root,
                         settings, pack_a, lambda, pack_dtau, scratch_tau, rhs,
                         workspace.constraint_values(0, m), workspace.constraint_values(1, m),
-                        pack_da, dlambda);
+                        pack_da, dlambda, delta_buf);
                     context.poison(pack_a);
                     context.poison(pack_da);
                     block.store(pack_a, a, nv);
@@ -281,6 +298,12 @@ namespace articulus::simd
                     model, workspace, set, settings, q, kept, d, impulse, dq, dimpulse);
                 return result;
             }
+            const std::size_t B_rec = static_cast<std::size_t>(workspace.batch_size());
+            workspace.reserve_constraints(set.size(), m);
+            T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
+            if (settings.warm_start) {
+                std::copy(impulse, impulse + B_rec * static_cast<std::size_t>(m), delta_buf);
+            }
             return constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
@@ -299,6 +322,17 @@ namespace articulus::simd
                     record_constraint_status(workspace, packed_robot,
                         articulus::detail::algorithm_core::impulse_dynamics(
                             context, settings, Pack<T, Width>(restitution), jump, impulse));
+                    if (settings.warm_start) {
+                        const int base = packed_robot * Width;
+                        for (int lane = 0; lane < Width && base + lane < static_cast<int>(B_rec);
+                            ++lane) {
+                            const std::size_t off
+                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            for (int c = 0; c < m; ++c) {
+                                delta_buf[off + c] = impulse[off + c] - delta_buf[off + c];
+                            }
+                        }
+                    }
                     block_axpy<T, Width>(w, jump, T(1) + restitution, pack_v, nv);
                     block_axpy<T, Width>(dw, zero, T(1) + restitution, pack_dv, nv);
                     context.v_input = zero;
@@ -306,7 +340,7 @@ namespace articulus::simd
                     context.dq_input = pack_dq;
                     articulus::detail::algorithm_core::impulse_dynamics_tangent(context, settings,
                         jump, impulse, w, dw, scratch_tau, rhs, workspace.constraint_values(0, m),
-                        workspace.constraint_values(1, m), djump, dimpulse);
+                        workspace.constraint_values(1, m), djump, dimpulse, delta_buf);
                     block_axpy<T, Width>(jump, jump, T(1), pack_v, nv);
                     block_axpy<T, Width>(djump, djump, T(1), pack_dv, nv);
                     context.poison(jump);
@@ -406,6 +440,11 @@ namespace articulus::simd
                 return result;
             }
             std::vector<T> dlambda_tmp(B * static_cast<std::size_t>(m));
+            workspace.reserve_constraints(set.size(), m);
+            T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
+            if (settings.warm_start) {
+                std::copy(lambda, lambda + B * static_cast<std::size_t>(m), delta_buf);
+            }
             return constraint_run(model, workspace, set, settings, q, references, false, external,
                 [&](auto& context, auto& block, int packed_robot) {
                     context.v_input = block.input(v, nv);
@@ -425,6 +464,15 @@ namespace articulus::simd
                             context, root, settings, pack_a, lambda));
                     const int base = packed_robot * Width;
                     const int lanes = std::min(Width, static_cast<int>(B) - base);
+                    if (settings.warm_start) {
+                        for (int lane = 0; lane < lanes; ++lane) {
+                            const std::size_t off
+                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            for (int c = 0; c < m; ++c) {
+                                delta_buf[off + c] = lambda[off + c] - delta_buf[off + c];
+                            }
+                        }
+                    }
                     for (int j = 0; j < count; ++j) {
                         if (group.dq != nullptr) {
                             block.gather_group(group.dq, nv, count, j, pack_dq);
@@ -448,7 +496,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::constrained_aba_tangent(context, root,
                             settings, pack_a, lambda, pack_dtau, scratch_tau, rhs,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m),
-                            pack_da, dlambda_tmp.data());
+                            pack_da, dlambda_tmp.data(), delta_buf);
                         context.poison(pack_da);
                         block.scatter_group(pack_da, da, nv, count, j);
                         for (int lane = 0; lane < lanes; ++lane) {
@@ -565,6 +613,11 @@ namespace articulus::simd
                 return result;
             }
             std::vector<T> dimp_tmp(B * static_cast<std::size_t>(m));
+            workspace.reserve_constraints(set.size(), m);
+            T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
+            if (settings.warm_start) {
+                std::copy(impulse, impulse + B * static_cast<std::size_t>(m), delta_buf);
+            }
             return constraint_run(model, workspace, set, settings, q,
                 static_cast<const T*>(nullptr), false, ConstraintExternal<T> { },
                 [&](auto& context, auto& block, int packed_robot) {
@@ -588,6 +641,15 @@ namespace articulus::simd
                     context.dv_input = zero;
                     const int base = packed_robot * Width;
                     const int lanes = std::min(Width, static_cast<int>(B) - base);
+                    if (settings.warm_start) {
+                        for (int lane = 0; lane < lanes; ++lane) {
+                            const std::size_t off
+                                = static_cast<std::size_t>(base + lane) * static_cast<std::size_t>(m);
+                            for (int c = 0; c < m; ++c) {
+                                delta_buf[off + c] = impulse[off + c] - delta_buf[off + c];
+                            }
+                        }
+                    }
                     for (int j = 0; j < count; ++j) {
                         if (group.dq != nullptr) {
                             block.gather_group(group.dq, nv, count, j, pack_dq);
@@ -604,7 +666,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::impulse_dynamics_tangent(context,
                             settings, jump, impulse, w, dw, scratch_tau, rhs,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m),
-                            djump, dimp_tmp.data());
+                            djump, dimp_tmp.data(), delta_buf);
                         block_axpy<T, Width>(djump, djump, T(1), pack_dv, nv);
                         context.poison(djump);
                         block.scatter_group(djump, dv_plus, nv, count, j);

@@ -154,6 +154,7 @@ namespace articulus::simd
                 result.residual
                     = worst_residual(result.residual, workspace.constraint_residual(pack));
             }
+            result.converged = result.residual <= settings.tolerance;
             return result;
         }
 
@@ -505,6 +506,7 @@ namespace articulus::simd
                 });
             T* status = d.extra;
             std::atomic<bool> redundant_eta { false };
+            std::atomic<bool> incompatible { false };
             // One robot's solve: a pack with a singular lane falls back to it.
             const auto solve_robot = [&](std::size_t robot, int worker) {
                 T* vectors = nullptr;
@@ -518,7 +520,22 @@ namespace articulus::simd
                 for (std::size_t c = 0; c < K; ++c) {
                     b2[c] = -b2[c];
                 }
-                status[2 * robot + 1] = articulus::detail::direct_residual(direct, x, b2);
+                const T res = articulus::detail::direct_residual(direct, x, b2);
+                status[2 * robot + 1] = res;
+                if (!(res <= settings.tolerance) && articulus::detail::direct_singular(direct)
+                    && !direct.dense.solve.is_compatible(settings.tolerance)) {
+                    incompatible.store(true, std::memory_order_relaxed);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                    const T nan = std::numeric_limits<T>::quiet_NaN();
+                    for (std::size_t i = 0; i < N; ++i) {
+                        x[i] = nan;
+                    }
+                    for (std::size_t c = 0; c < K; ++c) {
+                        y[c] = nan;
+                    }
+                    status[2 * robot + 1] = nan;
+#endif
+                }
                 scatter(jump, N, robot, x, true);
                 scatter(forces, K, robot, y);
                 if (cotangent != nullptr) {
@@ -600,6 +617,8 @@ namespace articulus::simd
                 result.iterations = std::max(result.iterations, int(status[2 * robot]));
                 result.residual = worst_residual(result.residual, status[2 * robot + 1]);
             }
+            result.converged = result.residual <= settings.tolerance;
+            result.compatible = !incompatible.load(std::memory_order_relaxed);
             return result;
         }
 

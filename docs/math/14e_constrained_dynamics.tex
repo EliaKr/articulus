@@ -210,13 +210,14 @@ Table~\ref{tab:constrained-solvers} and Figure~\ref{fig:constrained-solvers} con
 \end{figure}
 
 \begin{caveatbox}{redundant contacts}
-When contacts are redundant (e.g.\ four foot wrenches on the ground, or a wrench and a point on the same body), $\boldsymbol{G}_f$ is singular: accelerations $\boldsymbol{a}$ are unique while forces $\boldsymbol{\lambda}$ are not.
+When contacts are redundant (e.g.\ four foot wrenches on the ground, or a wrench and a point on the same body), $\boldsymbol{G}_f$ is singular and $\ker\boldsymbol{K}=\{\boldsymbol{0}\}\times\ker\boldsymbol{G}_f$.
 \begin{itemize}[leftmargin=1.6em,itemsep=2pt]
-  \item \textbf{Least-norm frame forces.} Both solvers (cold-started) return the unique force minimizing $\|\boldsymbol{\lambda}_f\|_2$ in the contacts' local frames. For points and Local/LocalWorldAligned wrenches this also minimizes $\|\boldsymbol{\lambda}\|_2$; for World wrenches it does not, because the World transform is not orthogonal.
-  \item \textbf{Warm-start nullspace preservation.} With a warm start $\boldsymbol{\lambda}_{f,0}$, the proximal solver preserves $\boldsymbol{\lambda}_{f,0}$'s component in $\ker(\boldsymbol{G}_f)$, converging to the feasible force nearest to $\boldsymbol{\lambda}_{f,0}$ in the frame norm.
+  \item \textbf{Compatibility.} A solution exists if and only if the constraint right-hand side is consistent, $\boldsymbol{b}:=-\dot{\boldsymbol{J}}_c\boldsymbol{v}-\boldsymbol{\gamma}\in\operatorname{range}(\boldsymbol{J}_c)$ (equivalently $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{\rho}_{\mathrm{free}}=\boldsymbol{0}$ with $\boldsymbol{P}_f=\boldsymbol{G}_f\boldsymbol{G}_f^+$). Inconsistent Baumgarte reference poses on redundant contacts violate compatibility: the pseudoinverse returns a least-squares residual with $\boldsymbol{\rho}\neq\boldsymbol{0}$, and proximal iterations diverge linearly in $\ker\boldsymbol{G}_f$. Under compatibility, accelerations $\boldsymbol{a}$ are unique while forces $\boldsymbol{\lambda}$ are determined up to $\ker(\boldsymbol{J}_c\transpose)$.
+  \item \textbf{Least-norm frame forces.} Cold-started ($\boldsymbol{\lambda}_{f,0}=\boldsymbol{0}$), both solvers return the unique force minimizing $\|\boldsymbol{\lambda}_f\|_2$ in the contacts' local frames ($\boldsymbol{\lambda}_f=\boldsymbol{P}_f\boldsymbol{\lambda}_f$). For points and Local/LocalWorldAligned wrenches this also minimizes $\|\boldsymbol{\lambda}\|_2$; for World wrenches it minimizes $\|\boldsymbol{Q}\transpose\boldsymbol{\lambda}\|_2$ instead, because $\boldsymbol{Q}_c=\Ad{{}^W\!\boldsymbol{T}_f}$ is not orthogonal.
+  \item \textbf{Warm-start nullspace preservation.} With a warm start $\boldsymbol{\lambda}_{f,0}=\boldsymbol{Q}\transpose\boldsymbol{\lambda}_{\mathrm{guess}}$, the proximal solver preserves $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{\lambda}_{f,0}$, converging to the feasible force nearest to $\boldsymbol{\lambda}_{f,0}$ in the frame norm. Projected warm starts ($\boldsymbol{\lambda}_{f,0}\in\operatorname{range}(\boldsymbol{G}_f)$) recover the local minimum-norm selection.
   \item \textbf{Conditioning.} Force accuracy scales as $\mathrm{tol}/\sigma_{\min}^+(\boldsymbol{G}_f)$. Single precision reliably resolves $\kappa(\boldsymbol{G}_f)\ll 10^5$; near kinematic singularities ($\kappa(\boldsymbol{G}_f)\sim 10^8$), double precision is required.
 \end{itemize}
-(The corresponding tangent and cotangent semantics on redundant contacts are treated in Section~\ref{sec:constrained-derivatives}.)
+(The corresponding tangent and cotangent semantics on redundant contacts---including the moving-subspace projector derivative---are treated in Section~\ref{sec:constrained-derivatives}.)
 \end{caveatbox}
 
 \subsection{Impact impulse dynamics}

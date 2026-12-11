@@ -64,14 +64,19 @@ NB_MODULE(_core, m)
         .def_rw("Kd", &PyConstraintSettings::Kd);
 
     nb::class_<PyConstraintResult>(m, "ConstraintResult",
-        "What the iteration of the constrained dynamics did: the refinements taken and the final "
-        "residual (the largest over a batch). A residual above the tolerance means the solve did "
-        "not converge, and its derivatives are those of an unconverged solution.")
+        "What the iteration of the constrained dynamics did: the refinements taken, the final "
+        "residual (the largest over a batch), whether the residual met the tolerance (converged), "
+        "and whether the constraint RHS was compatible with the contact Jacobian range "
+        "(compatible).")
         .def_ro("iterations", &PyConstraintResult::iterations)
         .def_ro("residual", &PyConstraintResult::residual)
+        .def_ro("converged", &PyConstraintResult::converged)
+        .def_ro("compatible", &PyConstraintResult::compatible)
         .def("__repr__", [](const PyConstraintResult& self) {
             return "<articulus.ConstraintResult iterations=" + std::to_string(self.iterations)
-                + " residual=" + std::to_string(self.residual) + ">";
+                + " residual=" + std::to_string(self.residual)
+                + " converged=" + (self.converged ? "True" : "False")
+                + " compatible=" + (self.compatible ? "True" : "False") + ">";
         });
 
     // Whether the library was built with its optional runtime input validation

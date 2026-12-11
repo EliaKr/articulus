@@ -80,7 +80,7 @@ namespace articulus_test::constrained_parity
 
     template <class T>
     Results<T> oracle(const std::vector<articulus::Model<T>>& models, const Case& c,
-        const ContactInputs<T>& in, const std::vector<T>& references)
+        const ContactInputs<T>& in, const std::vector<T>& references, bool impulses_only = false)
     {
         const Inputs<T>& b = in.base;
         const std::size_t nq = static_cast<std::size_t>(b.nq), nv = static_cast<std::size_t>(b.nv);
@@ -111,18 +111,21 @@ namespace articulus_test::constrained_parity
             const T* dtau = in.dtau.data() + robot * nv;
             const T* r_bar = in.r_bar.data() + robot * dim;
             const T* refs = c.baumgarte ? references.data() + robot * count * 7 : nullptr;
-            articulus::constrained_aba(model, ws, set, q, v, tau, settings, slot("a", nv, r),
-                slot("lambda", dim, r), refs);
-            articulus::constrained_aba_jvp(model, ws, jvp, set, q, v, tau, dq, dv, dtau, settings,
-                slot("jvp_a", nv, r), slot("jvp_lambda", dim, r), slot("jvp_da", nv, r),
-                slot("jvp_dlambda", dim, r), refs);
-            articulus::constrained_aba_vjp(model, ws, vjp, set, q, v, tau, bar, r_bar, settings,
-                slot("vjp_a", nv, r), slot("vjp_lambda", dim, r), slot("vjp_q", nv, r),
-                slot("vjp_v", nv, r), slot("vjp_tau", nv, r), refs);
-            articulus::constrained_aba_derivatives(model, ws, derivatives, jvp, set, q, v, tau,
-                settings, slot("d_a", nv, r), slot("d_lambda", dim, r), slot("da_dq", nv * nv, r),
-                slot("da_dv", nv * nv, r), slot("da_dtau", nv * nv, r), slot("dl_dq", dim * nv, r),
-                slot("dl_dv", dim * nv, r), slot("dl_dtau", dim * nv, r), refs);
+            if (!impulses_only) {
+                articulus::constrained_aba(model, ws, set, q, v, tau, settings, slot("a", nv, r),
+                    slot("lambda", dim, r), refs);
+                articulus::constrained_aba_jvp(model, ws, jvp, set, q, v, tau, dq, dv, dtau,
+                    settings, slot("jvp_a", nv, r), slot("jvp_lambda", dim, r),
+                    slot("jvp_da", nv, r), slot("jvp_dlambda", dim, r), refs);
+                articulus::constrained_aba_vjp(model, ws, vjp, set, q, v, tau, bar, r_bar, settings,
+                    slot("vjp_a", nv, r), slot("vjp_lambda", dim, r), slot("vjp_q", nv, r),
+                    slot("vjp_v", nv, r), slot("vjp_tau", nv, r), refs);
+                articulus::constrained_aba_derivatives(model, ws, derivatives, jvp, set, q, v, tau,
+                    settings, slot("d_a", nv, r), slot("d_lambda", dim, r),
+                    slot("da_dq", nv * nv, r), slot("da_dv", nv * nv, r),
+                    slot("da_dtau", nv * nv, r), slot("dl_dq", dim * nv, r),
+                    slot("dl_dv", dim * nv, r), slot("dl_dtau", dim * nv, r), refs);
+            }
             articulus::impulse_dynamics(
                 model, ws, set, q, v, e, settings, slot("v_plus", nv, r), slot("impulse", dim, r));
             articulus::impulse_dynamics_jvp(model, ws, jvp, set, q, v, e, dq, dv, settings,

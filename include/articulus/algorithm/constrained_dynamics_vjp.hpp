@@ -97,11 +97,21 @@ namespace articulus
         }
         std::fill(q_bar, q_bar + model.nv, T(0));
         std::fill(v_bar, v_bar + model.nv, T(0));
+        const std::size_t m_all = static_cast<std::size_t>(set.force_dimension());
+        detail::reserve_constraints(workspace, set);
+        if (settings.warm_start) {
+            std::copy(lambda, lambda + m_all, workspace.constraint_values.data() + 3 * m_all);
+        }
         detail::algorithm_core::ConstraintStatus<T> status { }, cotangent { };
+        T cotangent_tol_scale { };
         // `projection`: with redundant contacts, lambda_bar onto what can change the forces.
         const auto run = [&](detail::ConstraintDirect<T>* projection) {
             std::fill(q_bar, q_bar + model.nv, T(0));
             std::fill(v_bar, v_bar + model.nv, T(0));
+            if (projection != nullptr && settings.warm_start) {
+                std::copy(workspace.constraint_values.data() + 3 * m_all,
+                    workspace.constraint_values.data() + 4 * m_all, lambda);
+            }
             detail::constraint_run(model, workspace, nullptr, &vjp, set, q, v, references,
                 external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
                     const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
@@ -109,6 +119,8 @@ namespace articulus
                     const std::size_t m = static_cast<std::size_t>(set.force_dimension());
                     T* vectors = workspace.constraint_vectors.data();
                     T* values = workspace.constraint_values.data();
+                    T* guess = values + 3 * m;
+                    T* delta = values + 4 * m;
                     context.tau_input = tau;
                     context.acceleration_output = a;
                     status = detail::algorithm_core::constrained_aba(
@@ -129,33 +141,48 @@ namespace articulus
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
                     context.a_bar_output = vectors + n;
-                    // The first attempt with a force cotangent stops at its first stall: the
-                    // projected rerun below takes over.
                     const auto solve = [&](const auto& with) {
                         return detail::algorithm_core::constrained_aba_cotangent(context, root,
                             with, a, lambda, a_bar, cotangent_of_lambda, vectors, values,
                             values + m, tau_bar);
                     };
-                    cotangent = projection == nullptr && lambda_bar != nullptr
-                        ? solve(detail::algorithm_core::stop_at_stall(settings))
-                        : solve(settings);
+                    if (projection == nullptr && lambda_bar != nullptr) {
+                        cotangent_tol_scale
+                            = detail::algorithm_core::cotangent_redundant_tolerance_scale(
+                                context, lambda_bar);
+                        if (cotangent_tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * cotangent_tol_scale;
+                            cotangent = solve(detail::algorithm_core::stop_at_stall(attempt));
+                        } else {
+                            cotangent = solve(settings);
+                        }
+                    } else {
+                        cotangent = solve(settings);
+                    }
                     if (has_eta) {
-                        detail::direct_multiplier_lift(*projection, lambda, vectors);
+                        const T* delta_lambda = lambda;
+                        if (settings.warm_start) {
+                            for (std::size_t c = 0; c < m; ++c) {
+                                delta[c] = lambda[c] - guess[c];
+                            }
+                            delta_lambda = delta;
+                        }
+                        detail::direct_multiplier_lift(*projection, delta_lambda, vectors);
                         detail::algorithm_core::add_redundant_multiplier_vjp(
-                            context, vectors, lambda, eta);
+                            context, vectors, delta_lambda, eta);
                     }
                 });
         };
         run(nullptr);
-        // An unconverged cotangent solve is that of redundant contacts, whose cotangent system
-        // has no exact solution unless lambda_bar is projected (or of a contact configuration too
-        // ill-conditioned to resolve, for which the projection changes nothing).
-        if (lambda_bar != nullptr
-            && cotangent.residual_squared > settings.tolerance * settings.tolerance) {
+        const T attempt_tol = settings.tolerance * cotangent_tol_scale;
+        if (lambda_bar != nullptr && cotangent_tol_scale > T(0)
+            && !(cotangent.residual_squared <= attempt_tol * attempt_tol)) {
             auto projection = detail::constraint_direct(model, workspace, set, settings, q);
             run(&projection);
         }
-        return detail::constraint_result(status);
+        return detail::finalize_recursive_result(
+            status, model, workspace, set, q, v, tau, settings, references, external_forces);
     }
 
     /** @overload */
@@ -215,6 +242,9 @@ namespace articulus
                         direct, static_cast<const T*>(nullptr), free, v_plus, impulse);
                     detail::negate_values(free, direct.m);
                     result.residual = detail::direct_residual(direct, v_plus, free);
+                    result.converged = result.residual <= settings.tolerance;
+                    result.compatible = result.converged || !detail::direct_singular(direct)
+                        || direct.dense.solve.is_compatible(settings.tolerance);
                     for (std::size_t i = 0; i < n; ++i) {
                         w[i] = v_plus[i] + (T(1) + restitution) * v[i];
                         zero[i] = T(0);
@@ -258,17 +288,29 @@ namespace articulus
             return result;
         }
         const std::size_t n = static_cast<std::size_t>(model.nv);
+        const std::size_t m_all = static_cast<std::size_t>(set.force_dimension());
+        detail::reserve_constraints(workspace, set);
+        if (settings.warm_start) {
+            std::copy(impulse, impulse + m_all, workspace.constraint_values.data() + 3 * m_all);
+        }
         T* vectors = workspace.constraint_vectors.data();
         T* through_contacts = vectors + 5 * n;
         detail::algorithm_core::ConstraintStatus<T> status { }, cotangent { };
+        T cotangent_tol_scale { };
         // `projection`: with redundant contacts, impulse_bar onto what can change the impulses.
         const auto run = [&](detail::ConstraintDirect<T>* projection) {
             std::fill(q_bar, q_bar + model.nv, T(0));
             std::fill(through_contacts, through_contacts + n, T(0));
+            if (projection != nullptr && settings.warm_start) {
+                std::copy(workspace.constraint_values.data() + 3 * m_all,
+                    workspace.constraint_values.data() + 4 * m_all, impulse);
+            }
             detail::constraint_run(
                 model, workspace, nullptr, &vjp, set, q, v, nullptr, [&](auto& context) {
                     const std::size_t m = static_cast<std::size_t>(set.force_dimension());
                     T* values = workspace.constraint_values.data();
+                    T* guess = values + 3 * m;
+                    T* delta = values + 4 * m;
                     T* w = vectors + 2 * n;
                     T* zero = vectors + 3 * n;
                     status = detail::algorithm_core::impulse_dynamics(
@@ -295,27 +337,43 @@ namespace articulus
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
                     context.a_bar_output = through_contacts;
-                    // As in constrained_aba_vjp: the first attempt stops at its first stall.
                     const auto solve = [&](const auto& with) {
                         return detail::algorithm_core::impulse_dynamics_cotangent(context, with,
                             v_plus, impulse, w, v_plus_bar, cotangent_of_impulse, vectors + n,
                             vectors, vectors + 4 * n, values, values + m);
                     };
-                    cotangent = projection == nullptr && impulse_bar != nullptr
-                        ? solve(detail::algorithm_core::stop_at_stall(settings))
-                        : solve(settings);
+                    if (projection == nullptr && impulse_bar != nullptr) {
+                        cotangent_tol_scale
+                            = detail::algorithm_core::cotangent_redundant_tolerance_scale(
+                                context, impulse_bar);
+                        if (cotangent_tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * cotangent_tol_scale;
+                            cotangent = solve(detail::algorithm_core::stop_at_stall(attempt));
+                        } else {
+                            cotangent = solve(settings);
+                        }
+                    } else {
+                        cotangent = solve(settings);
+                    }
                     if (has_eta) {
-                        detail::direct_multiplier_lift(*projection, impulse, vectors);
+                        const T* delta_impulse = impulse;
+                        if (settings.warm_start) {
+                            for (std::size_t c = 0; c < m; ++c) {
+                                delta[c] = impulse[c] - guess[c];
+                            }
+                            delta_impulse = delta;
+                        }
+                        detail::direct_multiplier_lift(*projection, delta_impulse, vectors);
                         detail::algorithm_core::add_redundant_multiplier_vjp(
-                            context, vectors, impulse, eta);
+                            context, vectors, delta_impulse, eta);
                     }
                 });
         };
         run(nullptr);
-        // As in constrained_aba_vjp: an unconverged cotangent solve is that of redundant
-        // contacts.
-        if (impulse_bar != nullptr
-            && cotangent.residual_squared > settings.tolerance * settings.tolerance) {
+        const T attempt_tol = settings.tolerance * cotangent_tol_scale;
+        if (impulse_bar != nullptr && cotangent_tol_scale > T(0)
+            && !(cotangent.residual_squared <= attempt_tol * attempt_tol)) {
             auto projection = detail::constraint_direct(model, workspace, set, settings, q);
             run(&projection);
         }
@@ -323,7 +381,7 @@ namespace articulus
             v_plus[i] += v[i];
             v_bar[i] = v_plus_bar[i] + (T(1) + restitution) * through_contacts[i];
         }
-        return detail::constraint_result(status);
+        return detail::constraint_result(status, settings.tolerance);
     }
 
     /** @overload */

@@ -566,7 +566,8 @@ namespace articulus::detail::algorithm_core
 
     // (da, dlambda) of the constrained dynamics along the context's dq, dv and dtau, after
     // constrained_aba on this context gave a and lambda. tau, rhs (nv) and r, rhs_contacts (the
-    // contacts' size) are scratch.
+    // contacts' size) are scratch. When `delta_lambda` is given (lambda* - lambda_guess for a
+    // warm-started solve), it is used for the redundant-contact null-space lift and frame turn.
     template <class Context, class Settings>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constrained_aba_tangent(
         Context& context, const SpatialMotion<typename Context::value_type>& root,
@@ -574,12 +575,14 @@ namespace articulus::detail::algorithm_core
         const typename Context::scalar_type* lambda, const typename Context::scalar_type* dtau,
         typename Context::scalar_type* tau, typename Context::scalar_type* rhs,
         typename Context::scalar_type* r, typename Context::scalar_type* rhs_contacts,
-        typename Context::scalar_type* da, typename Context::scalar_type* dlambda)
+        typename Context::scalar_type* da, typename Context::scalar_type* dlambda,
+        const typename Context::scalar_type* delta_lambda = nullptr)
     {
         constrained_aba_tangent_rhs(
             context, root, settings, a, lambda, dtau, tau, rhs, r, rhs_contacts);
         const auto status = constrained_solve(context, settings, rhs, rhs_contacts, da, dlambda);
-        add_redundant_multiplier_tangent_recursive(context, settings, lambda, tau, r, dlambda);
+        add_redundant_multiplier_tangent_recursive(
+            context, settings, delta_lambda != nullptr ? delta_lambda : lambda, tau, r, dlambda);
         return status;
     }
 
@@ -620,12 +623,14 @@ namespace articulus::detail::algorithm_core
         const typename Context::scalar_type* dw, typename Context::scalar_type* tau,
         typename Context::scalar_type* rhs, typename Context::scalar_type* r,
         typename Context::scalar_type* rhs_contacts, typename Context::scalar_type* ddv_jump,
-        typename Context::scalar_type* dimpulse)
+        typename Context::scalar_type* dimpulse,
+        const typename Context::scalar_type* delta_impulse = nullptr)
     {
         impulse_dynamics_tangent_rhs(context, dv_jump, impulse, w, dw, tau, rhs, r, rhs_contacts);
         const auto status
             = constrained_solve(context, settings, rhs, rhs_contacts, ddv_jump, dimpulse);
-        add_redundant_multiplier_tangent_recursive(context, settings, impulse, tau, r, dimpulse);
+        add_redundant_multiplier_tangent_recursive(context, settings,
+            delta_impulse != nullptr ? delta_impulse : impulse, tau, r, dimpulse);
         return status;
     }
 

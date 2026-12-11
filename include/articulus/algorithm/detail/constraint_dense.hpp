@@ -326,6 +326,35 @@ namespace articulus::detail
 
         ARTICULUS_HD void pseudo_solve(T* values, int N) { range_apply(values, N, true); }
 
+        // Whether the last solve's frame-space Schur RHS `r` (column 0, length m) lies in
+        // range(G_f) within `tol * sqrt(1 + ||r||^2)`. Only meaningful for scalar singular G_f
+        // (`refine || pseudo`) after `solve(..., N = 1, ...)`.
+        ARTICULUS_HD bool is_compatible(T tol)
+        {
+            if constexpr (lanes) {
+                return true;
+            } else {
+                if (failed || m == 0 || (!refine && !pseudo)) {
+                    return !failed;
+                }
+                decompose();
+                T norm_sq { };
+                for (int c = 0; c < m; ++c) {
+                    z[c] = r[c];
+                    norm_sq += r[c] * r[c];
+                }
+                project(z, 1);
+                T null_sq { };
+                for (int c = 0; c < m; ++c) {
+                    const T diff = r[c] - z[c];
+                    null_sq += diff * diff;
+                }
+                const T eps_floor = T(100) * T(m) * math::constants<T>::epsilon;
+                const T eff_tol = tol > eps_floor ? tol : eps_floor;
+                return null_sq <= eff_tol * eff_tol * (T(1) + norm_sq);
+            }
+        }
+
         ARTICULUS_HD static std::size_t scratch_size(int n, int m)
         {
             const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);

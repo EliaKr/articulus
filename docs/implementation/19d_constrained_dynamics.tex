@@ -27,8 +27,8 @@ batch's attached set) versions take the same arguments, robot-major, as the othe
 proximal parameter $\mu$ and its adaptation (\code{mu\_min}, \code{mu\_decrease}, \code{mu\_stall}), the tolerance and
 the refinement limit, and the Baumgarte gains \code{Kp}, \code{Kd}. The optional references are seven values per
 contact (a unit quaternion $\boldsymbol{w},\boldsymbol{x},\boldsymbol{y},\boldsymbol{z}$ and a position); without them \code{Kp} is unused. Every call returns a
-\code{ConstraintResult} (refinements and final residual; the largest over a SIMD batch, with each pack's in the
-workspace), and CUDA keeps each robot's in the batch (\code{download\_constraint\_status}). The derivatives assume a
+\code{ConstraintResult} (\code{iterations}, \code{residual}, \code{converged}, and \code{compatible}; the worst over a SIMD batch, with each pack's in the
+workspace), and CUDA keeps each robot's in the batch (\code{download\_constraint\_status}). Under runtime validation, proven incompatibility on redundant contacts ($\boldsymbol{b}\notin\operatorname{range}(\boldsymbol{J}_c)$) throws \code{std::runtime\_error} on scalar and NaN-poisons the affected robot on SIMD. The derivatives assume a
 converged solve.
 
 Body-local external wrenches (\code{external\_forces}, and \code{external\_force\_tangents} for the JVPs, in
@@ -42,11 +42,7 @@ which \code{articulus.torch} computes via \code{forward\_velocities}. SIMD threa
 \code{constrained\_step}'s given-force set is \code{applied}, added as $\boldsymbol{J}_a^{\mathsf T}\boldsymbol{f}_a$.
 
 \begin{caveatbox}{redundant contacts}
-Redundant contacts (a singular Delassus matrix) get the forces of least norm in the contacts' frames, the tangents of
-least norm, and VJPs that project $\bar{\boldsymbol{\lambda}}$ onto the range of the frame-space $\boldsymbol{G}$
-(Math.~Section~\ref{math:sec:constrained-dynamics}, its caution box). For World wrenches the frame norm is not the norm of
-the coordinates. The forces' error is about the tolerance over $\boldsymbol{G}$'s smallest nonzero eigenvalue, single precision
-needs $\kappa(\boldsymbol{G})$ well below $10^5$, and the recursive solve's roundoff is about $\epsilon/\mu$ of its size.
+Redundant contacts (a singular Delassus matrix) require compatible right-hand sides ($\boldsymbol{b}\in\operatorname{range}(\boldsymbol{J}_c)$); cold-started, they get the forces of least norm in the contacts' frames ($\boldsymbol{\lambda}_f=\boldsymbol{P}_f\boldsymbol{\lambda}_f$, $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$). Under constant contact Jacobian rank, JVP, VJP, and dense derivatives differentiate this exact frame-local least-norm map---including the null-space projector-and-frame-turn correction $(\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u}-(\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr)$ and its exact VJP pullback (Math.~Section~\ref{math:sec:constrained-derivatives}). For World wrenches the frame norm is not the Euclidean norm of the reported coordinates. The forces' error is about the tolerance over $\boldsymbol{G}_f$'s smallest nonzero eigenvalue, single precision needs $\kappa(\boldsymbol{G}_f)$ well below $10^5$, and the recursive solve's roundoff is about $\epsilon/\mu$ of its size.
 \end{caveatbox}
 
 \subsection{The recursive solver}
@@ -151,8 +147,7 @@ $\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1$, $\partial \boldsymbol{R}
   \code{constrained\_aba\_pullback}: \code{rnea\_vjp\_reverse} with \code{tau\_bar\_input} $=\boldsymbol{w}_1$, then
   \code{constraint\_residual\_vjp} (\code{seed\_contact\_acceleration\_cotangents}, \code{add\_baumgarte\_vjp},
   \code{finish\_contact\_acceleration\_vjp}) and \code{negate\_coordinate\_cotangents}\\
-the projection of $\bar{\boldsymbol{\lambda}}$ & \code{direct\_project\_cotangent} (\code{ConstraintDenseSolve::project}); the
-  recursive VJPs call it only when their cotangent solve did not converge\\
+redundant-contact null-space correction and pullback & \code{direct\_split\_cotangent}, \code{direct\_multiplier\_lift}, \code{direct\_combine\_range\_and\_nullspace}, \code{redundant\_multiplier\_local\_tangent}, \code{add\_redundant\_multiplier\_tangent\_recursive}, \code{add\_redundant\_multiplier\_vjp}, and \code{add\_redundant\_multiplier\_derivatives}\\
 $\boldsymbol{K}^{-1}$ and the dense derivatives, eq.~\eqref{math:eq:constraint-k-inverse}, \eqref{math:eq:constraint-dense} &
   \code{constrained\_aba\_derivatives}: \code{crba}, one run (with the direct solver, its primal by
   \code{direct\_primal}, then the residual's walk at it; otherwise \code{constraint\_dense\_matrices}), then
@@ -181,15 +176,13 @@ derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached 
 \code{cuda::rnea\_derivatives\_at\_rest}): no gravity, no $\boldsymbol{C}_i$ matrices and no $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}$, in one call
 on every backend.
 
-\paragraph{Redundant contacts.} The scalar and SIMD recursive VJPs read the status of their cotangent solve; when it did
-not converge they build the frame maps and the dense solve and rerun with $\boldsymbol{Q}\,\boldsymbol{P}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$. With a force
-cotangent the first attempt runs with \code{stop\_at\_stall(settings)} (\code{core/constrained\_aba.hpp}): its
-refinements stop at a plateau, a residual norm that shrinks by less than a tenth while still a hundred times above the
-tolerance, since an unprojected $\bar{\boldsymbol{\lambda}}$ of redundant contacts has no exact solution and the attempt would otherwise
-lower $\mu$ to \code{mu\_min} and run to \code{max\_iterations}. Stalls near the tolerance (roundoff, in single
-precision especially) still lower $\mu$ as usual. The rerun uses the settings themselves. A SIMD pack reruns
-as a whole. CUDA does the same per robot with the device flag of the next subsection. The tangents need no special
-case: the refinements start from $\boldsymbol{y}_f=0$ and return the least-norm $\delta\boldsymbol{\lambda}_f$.
+\paragraph{Redundant contacts.} Across all three backends (scalar, SIMD, and CUDA), redundant contacts differentiate the exact frame-local least-norm multiplier map $\boldsymbol{\lambda}_f^*=\boldsymbol{P}_f\boldsymbol{\lambda}_f^*$ (assuming constant rank and a cold start or a warm start already in $\operatorname{range}(\boldsymbol{G}_f)$):
+\begin{itemize}
+  \item \textbf{Direct JVP, VJP, and dense derivatives.} Whenever \code{direct\_singular} holds, the direct JVP computes the lift $\boldsymbol{u}=\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}^{\mathsf T}\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$ (\code{direct\_multiplier\_lift}), evaluates $\boldsymbol{t}_{\mathrm{loc}}=(\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u}-(\delta\boldsymbol{Q}^{\mathsf T})\boldsymbol{\lambda}^*$ (\code{redundant\_multiplier\_local\_tangent}), and combines range and null-space parts via \code{direct\_combine\_range\_and\_nullspace}. Dense derivatives add the full $m\times n_v$ null-space block to $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ (\code{add\_redundant\_multiplier\_derivatives}). The direct VJP splits $\bar{\boldsymbol{\lambda}}$ into $\bar{\boldsymbol{\lambda}}_{\mathrm{proj}}=\boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$ and $\boldsymbol{\eta}=(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$ (\code{direct\_split\_cotangent}) and adds the exact pullback of $\boldsymbol{\eta}$ into $\bar{\boldsymbol{q}}$ (\code{add\_redundant\_multiplier\_vjp}).
+  \item \textbf{Recursive JVP.} \code{add\_redundant\_multiplier\_tangent\_recursive} first runs a fast sufficient $LDL^{\mathsf T}$ rank check on $\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{J}_{\mathrm{loc}}^{\mathsf T}$ (\code{contacts\_null\_mask\_recursive}, for $\le 4$ contacts and $m\le 12$ on non-mimic trees) to skip the correction with zero extra solves on well-conditioned full-rank contacts. Otherwise it solves $\boldsymbol{K}(\boldsymbol{u},\boldsymbol{\alpha})=(\boldsymbol{0},\boldsymbol{\lambda}_f^*)$ on the cached ABA factors, computes $\boldsymbol{t}_{\mathrm{loc}}$, and applies $(\boldsymbol{I}-\boldsymbol{P}_f)$ matrix-free by iterating the contraction $\boldsymbol{S}(\boldsymbol{r})=\mu(\boldsymbol{G}_f+\mu\boldsymbol{I})^{-1}\boldsymbol{r}$.
+  \item \textbf{Recursive VJP.} Before attempting the cotangent solve with a nonzero $\bar{\boldsymbol{\lambda}}$, \code{cotangent\_redundant\_tolerance\_scale} checks \code{contacts\_null\_mask\_recursive} and computes $\min(1, \|\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}\|_2)$: proven full-rank contacts run with normal \code{settings} (never stall-aborting or false-alarming), while potentially rank-deficient contacts run with \code{stop\_at\_stall} at the relative tolerance $\mathrm{tol}\cdot\min(1,\|\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}\|_2)$ so small multiplier cotangents cannot silently skip the fallback. When triggered, scalar, SIMD, and CUDA build the frame-space dense solve, split $\bar{\boldsymbol{\lambda}}$ via \code{direct\_split\_cotangent}, rerun the cotangent solve with $\bar{\boldsymbol{\lambda}}_{\mathrm{proj}}$, and add \code{add\_redundant\_multiplier\_vjp} to $\bar{\boldsymbol{q}}$.
+  \item \textbf{Warm starts on redundant contacts.} When \code{settings.warm\_start} is enabled on the recursive solver, JVP, VJP, and dense derivatives save the incoming guess $\boldsymbol{\lambda}_{\mathrm{guess}}$ and pass $\Delta\boldsymbol{\lambda}=\boldsymbol{\lambda}^*-\boldsymbol{\lambda}_{\mathrm{guess}}$ into the redundant lift and null-space terms (so $\boldsymbol{Q}^{\mathsf T}\Delta\boldsymbol{\lambda}\in\operatorname{range}(\boldsymbol{J}_{\mathrm{loc}})$ is always consistent and derivatives match the exact warm-started map). In \code{articulus.torch}, cold-started forward passes preserve cold-start semantics in backward/JVP (never treating reconstructed $\boldsymbol{\lambda}^*$ as a warm-start guess).
+\end{itemize}
 
 \subsection{Backends}
 

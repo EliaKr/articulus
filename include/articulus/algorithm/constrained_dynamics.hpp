@@ -101,7 +101,7 @@ namespace articulus
                 workspace.constraint_base_force.resize(count);
                 workspace.constraint_offset.resize(count);
             }
-            const std::size_t values = static_cast<std::size_t>(set.force_dimension()) * 3;
+            const std::size_t values = static_cast<std::size_t>(set.force_dimension()) * 5;
             if (workspace.constraint_values.size() < values) {
                 workspace.constraint_values.resize(values);
             }
@@ -266,13 +266,88 @@ namespace articulus
             negate_values(r, direct.m);
             const int iterations = direct_solve_frames(direct, h, r, a, lambda);
             negate_values(r, direct.m);
-            return { iterations, direct_residual_frames(direct, a, r) };
+            const T residual = direct_residual_frames(direct, a, r);
+            const bool converged = residual <= settings.tolerance;
+            const bool compatible
+                = converged || !direct_singular(direct) || direct.dense.solve.is_compatible(settings.tolerance);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!compatible) {
+                throw std::runtime_error(
+                    "constrained dynamics: incompatible constraint right-hand side on redundant "
+                    "contacts (b is not in range(J_c))");
+            }
+#endif
+            return { iterations, residual, converged, compatible };
         }
 
         template <class T>
-        ConstraintResult<T> constraint_result(const algorithm_core::ConstraintStatus<T>& status)
+        ConstraintResult<T> constraint_result(
+            const algorithm_core::ConstraintStatus<T>& status, T tolerance)
         {
-            return { status.iterations, math::sqrt(status.residual_squared) };
+            const T residual = math::sqrt(status.residual_squared);
+            const bool converged = residual <= tolerance;
+            return { status.iterations, residual, converged, true };
+        }
+
+        // Check whether a non-converged recursive constrained_aba solve failed due to an
+        // incompatible constraint RHS (b not in range(J_c)) on redundant contacts.
+        template <class T>
+        bool check_recursive_compatibility(const ModelView<T>& model, Workspace<T>& workspace,
+            const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+            const ConstraintSettings<T>& settings, const T* references,
+            const SpatialForce<T>* external_forces)
+        {
+            if (set.force_dimension() == 0) {
+                return true;
+            }
+            auto direct = constraint_direct(model, workspace, set, settings, q);
+            bool compatible = true;
+            constraint_run(model, workspace, nullptr, nullptr, set, q, v, references,
+                external_forces, static_cast<const SpatialForce<T>*>(nullptr), [&](auto& context) {
+                    const std::size_t n = static_cast<std::size_t>(model.nv);
+                    T* zero_a = workspace.constraint_vectors.data();
+                    T* h = zero_a + n;
+                    T* r = workspace.constraint_values.data();
+                    std::fill(zero_a, zero_a + n, T(0));
+                    context.a_input = zero_a;
+                    algorithm_core::constraint_rnea_free(
+                        context, SpatialMotion<T> { Vec3<T> { }, -model.gravity }, settings, h, r);
+                    direct_frames(direct, context);
+                    if (!direct_singular(direct)) {
+                        return;
+                    }
+                    for (int i = 0; i < model.nv; ++i) {
+                        h[i] = tau[i] - h[i];
+                    }
+                    negate_values(r, direct.m);
+                    // Populate direct.dense.solve.r = -rho_free = B2 - J_loc M^-1 (tau - h).
+                    direct.dense.solve.solve(
+                        h, T(1), r, T(1), 1, direct.dense.X, direct.dense.Y);
+                    compatible = direct.dense.solve.is_compatible(settings.tolerance);
+                });
+            return compatible;
+        }
+
+        template <class T>
+        ConstraintResult<T> finalize_recursive_result(
+            const algorithm_core::ConstraintStatus<T>& status, const ModelView<T>& model,
+            Workspace<T>& workspace, const ContactSet<T>& set, const T* q, const T* v,
+            const T* tau, const ConstraintSettings<T>& settings, const T* references,
+            const SpatialForce<T>* external_forces)
+        {
+            ConstraintResult<T> result = constraint_result(status, settings.tolerance);
+            if (!result.converged && std::isfinite(result.residual)) {
+                result.compatible = check_recursive_compatibility(
+                    model, workspace, set, q, v, tau, settings, references, external_forces);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+                if (!result.compatible) {
+                    throw std::runtime_error(
+                        "constrained dynamics: incompatible constraint right-hand side on "
+                        "redundant contacts (b is not in range(J_c))");
+                }
+#endif
+            }
+            return result;
         }
 
     } // namespace detail
@@ -342,7 +417,8 @@ namespace articulus
                 status = detail::algorithm_core::constrained_aba(
                     context, SpatialMotion<T> { Vec3<T> { }, -model.gravity }, settings, a, lambda);
             });
-        return detail::constraint_result(status);
+        return detail::finalize_recursive_result(
+            status, model, workspace, set, q, v, tau, settings, references, external_forces);
     }
 
     /** @overload */
@@ -404,7 +480,10 @@ namespace articulus
             for (int i = 0; i < model.nv; ++i) {
                 v_plus[i] += v[i];
             }
-            return { iterations, residual };
+            const bool converged = residual <= settings.tolerance;
+            const bool compatible = converged || !detail::direct_singular(direct)
+                || direct.dense.solve.is_compatible(settings.tolerance);
+            return { iterations, residual, converged, compatible };
         }
         detail::algorithm_core::ConstraintStatus<T> status { };
         detail::constraint_run(
@@ -415,7 +494,7 @@ namespace articulus
         for (int i = 0; i < model.nv; ++i) {
             v_plus[i] += v[i];
         }
-        return detail::constraint_result(status);
+        return detail::constraint_result(status, settings.tolerance);
     }
 
     /** @overload */

@@ -127,7 +127,8 @@ def test_warm_start(device, solver):
     # A warm-started solve stops anywhere within the tolerance of the cold one (measured 3e-10 at
     # the default 1e-10), which central differences divide by their step: 1e-12 keeps that below
     # gradcheck's tolerance. The analytic gradients match the cold ones to 1e-10 either way.
-    s = gradcheck_settings(solver, tolerance=1e-12)
+    s = (arti.ConstraintSettings(solver=S.DIRECT, mu=0.0, tolerance=1e-12)
+         if solver == S.DIRECT else gradcheck_settings(solver, tolerance=1e-12))
     a, lam = at.constrained_aba(model, contacts, q, v, tau, settings=s)
     guess = lam.detach() + 0.5
     a_warm, lam_warm = at.constrained_aba(model, contacts, q, v, tau, settings=s, lambda_guess=guess)
@@ -143,6 +144,67 @@ def test_warm_start(device, solver):
         **check)
     with pytest.raises(ValueError, match="lambda_guess"):
         at.constrained_aba(model, contacts, q, v, tau, lambda_guess=guess[:, :-1])
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("solver", [S.RECURSIVE, S.DIRECT])
+def test_redundant_cold_and_warm_start_torch(device, solver, monkeypatch):
+    """Redundant moving-range contacts with nonorthogonal 6D WORLD wrench:
+    1) Cold-start backward with _KEEP_FORWARD_STATE=False matches _KEEP_FORWARD_STATE=True
+       (does not treat reconstructed lam as a warm-start guess).
+    2) Fixed warm-start lambda_guess passes gradcheck (reverse and forward AD)."""
+    K, R = arti.ContactKind, arti.ReferenceFrame
+    model = arti.Model()
+    model.add_root()
+    inertia = arti.Inertia(1.2, np.array([0.4, 0.05, -0.02]), np.eye(3) * 0.15)
+    t0 = np.eye(4)
+    t1 = np.eye(4)
+    t1[:3, 3] = [0.3, 0.05, 0.0]
+    b0 = model.add_body("link0", 0, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), t0, inertia)
+    b1 = model.add_body("link1", b0, arti.Joint.revolute(np.array([0.0, 1.0, 0.0])), t1, inertia)
+    f0 = np.eye(4)
+    f0[:3, 3] = [0.25, -0.05, 0.08]
+    f1 = np.eye(4)
+    f1[:3, 3] = [0.25, 0.1, -0.05]
+    model.add_frame("tip0", b0, f0)
+    model.add_frame("tip1", b1, f1)
+    contacts = arti.ContactSet(model, [
+        ("tip0", K.POINT, R.LOCAL_WORLD_ALIGNED),
+        ("tip1", K.WRENCH, R.WORLD),
+    ])
+    q, _, tau = inputs(model, 2, device, seed=19)
+    # Zero velocity keeps the over-constrained 2-DoF arm (m=9 > nv=2) compatible during FD.
+    v_zero = torch.zeros_like(tau)
+    s = (arti.ConstraintSettings(solver=S.DIRECT, mu=0.0, tolerance=1e-12)
+         if solver == S.DIRECT else gradcheck_settings(solver, tolerance=1e-12))
+    check = dict(check_forward_ad=True, **CHECK)
+
+    # 1. Cold-start backward reconstruction (_KEEP_FORWARD_STATE=False) matches kept-factor
+    # backward (_KEEP_FORWARD_STATE=True) and passes gradcheck.
+    a_bar = torch.randn_like(tau)
+    lam_bar = torch.randn(2, contacts.force_dimension, dtype=tau.dtype, device=device)
+    grads = []
+    for keep in (True, False):
+        monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", keep)
+        q_i, tau_i = (x.detach().clone().requires_grad_() for x in (q, tau))
+        a, lam = at.constrained_aba(model, contacts, q_i, v_zero, tau_i, settings=s)
+        ((a * a_bar).sum() + (lam * lam_bar).sum()).backward()
+        grads.append((q_i.grad.clone(), tau_i.grad.clone()))
+    for g_kept, g_reconstructed in zip(grads[0], grads[1]):
+        torch.testing.assert_close(g_reconstructed, g_kept, atol=1e-8, rtol=1e-8)
+
+    monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", False)
+    assert torch.autograd.gradcheck(
+        lambda q, t: at.constrained_aba(model, contacts, q, v_zero, t, settings=s), (q, tau),
+        **check)
+
+    # 2. Warm-start with mixed range + null-space guess passes gradcheck (reverse + forward AD).
+    monkeypatch.setattr(at, "_KEEP_FORWARD_STATE", True)
+    guess = torch.linspace(-0.7, 0.9, 2 * contacts.force_dimension,
+                           dtype=tau.dtype, device=device).reshape(2, contacts.force_dimension)
+    assert torch.autograd.gradcheck(
+        lambda q, t: at.constrained_aba(model, contacts, q, v_zero, t, settings=s, lambda_guess=guess),
+        (q, tau), **check)
 
 
 @pytest.mark.parametrize("device", ["cpu1", "cpu3", pytest.param("cuda", marks=cuda)])

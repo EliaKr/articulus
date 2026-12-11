@@ -1210,6 +1210,320 @@ namespace articulus_test::scalar_constrained
         }
     }
 
+    // Recursive VJP with redundant moving-range contacts and a tiny multiplier cotangent
+    // (||lambda_bar|| < settings.tolerance) must still trigger the exact null-space pullback.
+    void test_redundant_small_cotangent_vjp()
+    {
+        const Model<double> arm2 = two_dof_arm();
+        const int tip0 = arm2.frame_index("tip0"), tip1 = arm2.frame_index("tip1");
+        const ContactSet<double> set(arm2,
+            { { tip0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                { tip1, ContactKind::Wrench, ReferenceFrame::World } });
+        const Fixture f(arm2, set);
+        // Zero velocity keeps the over-constrained 2-DoF arm (m=9 > nv=2) compatible (no
+        // centripetal acceleration outside range(J_c)).
+        const Vector v_zero(f.n, 0.0);
+        ConstraintSettings<double> rec = defaults();
+        rec.solver = articulus::ConstraintSolver::Recursive;
+        rec.tolerance = 1e-6;
+        ConstraintSettings<double> dir = rec;
+        dir.solver = articulus::ConstraintSolver::Direct;
+
+        Workspace<double> ws(arm2);
+        articulus::VjpWorkspace<double> vjp(arm2);
+        articulus::JvpWorkspace<double> jvp(arm2);
+        Vector a_bar(f.n, 0.0);
+        // Magnitude 1e-7 < rec.tolerance (1e-6): an unscaled residual check would skip fallback!
+        Vector lambda_bar(f.m);
+        for (std::size_t c = 0; c < f.m; ++c) {
+            lambda_bar[c] = 1e-7 * (0.3 * double(c + 1) - 0.8);
+        }
+        Vector a_rec(f.n), lam_rec(f.m), q_bar_rec(f.n), v_bar_rec(f.n), tau_bar_rec(f.n);
+        Vector a_dir(f.n), lam_dir(f.m), q_bar_dir(f.n), v_bar_dir(f.n), tau_bar_dir(f.n);
+        articulus::constrained_aba_vjp(arm2, ws, vjp, set, f.q.data(), v_zero.data(), f.tau.data(),
+            a_bar.data(), lambda_bar.data(), rec, a_rec.data(), lam_rec.data(), q_bar_rec.data(),
+            v_bar_rec.data(), tau_bar_rec.data());
+        articulus::constrained_aba_vjp(arm2, ws, vjp, set, f.q.data(), v_zero.data(), f.tau.data(),
+            a_bar.data(), lambda_bar.data(), dir, a_dir.data(), lam_dir.data(), q_bar_dir.data(),
+            v_bar_dir.data(), tau_bar_dir.data());
+        expect_vectors_near(q_bar_rec, q_bar_dir, 1e-11,
+            "small lambda_bar redundant recursive VJP q_bar matches direct");
+        expect_vectors_near(v_bar_rec, v_bar_dir, 1e-11,
+            "small lambda_bar redundant recursive VJP v_bar matches direct");
+        expect_vectors_near(tau_bar_rec, tau_bar_dir, 1e-11,
+            "small lambda_bar redundant recursive VJP tau_bar matches direct");
+
+        // Adjoint pairing check against JVP.
+        Vector dq(f.n), dv(f.n), dtau(f.n);
+        for (std::size_t i = 0; i < f.n; ++i) {
+            dq[i] = 0.7 - 0.4 * double(i);
+            dv[i] = 0.0;
+            dtau[i] = 0.2 * double(i + 1);
+        }
+        Vector a_j(f.n), lam_j(f.m), da(f.n), dlam(f.m);
+        articulus::constrained_aba_jvp(arm2, ws, jvp, set, f.q.data(), v_zero.data(), f.tau.data(),
+            dq.data(), dv.data(), dtau.data(), rec, a_j.data(), lam_j.data(), da.data(),
+            dlam.data());
+        double lhs = 0.0, rhs = 0.0;
+        for (std::size_t i = 0; i < f.n; ++i) {
+            lhs += a_bar[i] * da[i];
+            rhs += q_bar_rec[i] * dq[i] + v_bar_rec[i] * dv[i] + tau_bar_rec[i] * dtau[i];
+        }
+        for (std::size_t c = 0; c < f.m; ++c) {
+            lhs += lambda_bar[c] * dlam[c];
+        }
+        expect_near(lhs, rhs, 1e-11, "small lambda_bar redundant recursive adjoint pairing");
+    }
+
+    // Option B warm-start derivatives on configuration-dependent redundant contacts with a
+    // nonorthogonal 6D WORLD contact: zero guess (cold equivalence), pure null-space guess, and
+    // mixed range + null-space guess, verified against central FD with fixed guess and JVP/VJP
+    // adjoint pairing.
+    void test_redundant_warm_start_derivatives()
+    {
+        const Model<double> arm2 = two_dof_arm();
+        const int tip0 = arm2.frame_index("tip0"), tip1 = arm2.frame_index("tip1");
+        // LWA point on link 0 + 6D WORLD wrench on link 1: rank-deficient, configuration-dependent
+        // range, and nonorthogonal SE(3) adjoint Q_c = Ad(M_f).
+        const ContactSet<double> set(arm2,
+            { { tip0, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                { tip1, ContactKind::Wrench, ReferenceFrame::World } });
+        const Fixture f(arm2, set);
+        // Zero velocity keeps the over-constrained 2-DoF arm (m=9 > nv=2) compatible so central
+        // finite differences stay on the consistent constraint manifold.
+        const Vector v_zero(f.n, 0.0);
+        ConstraintSettings<double> cold = defaults();
+        cold.solver = articulus::ConstraintSolver::Recursive;
+        cold.mu = 1e-2;
+        cold.tolerance = 1e-12;
+        ConstraintSettings<double> warm = cold;
+        warm.warm_start = true;
+
+        Workspace<double> ws(arm2);
+        articulus::JvpWorkspace<double> jvp(arm2);
+        articulus::VjpWorkspace<double> vjp(arm2);
+        articulus::DerivativeWorkspace<double> dws(arm2);
+
+        // Compute cold-start primal and derivatives.
+        Vector a_cold(f.n), lam_cold(f.m);
+        Vector dq(f.n), dv(f.n, 0.0), dtau(f.n);
+        for (std::size_t i = 0; i < f.n; ++i) {
+            dq[i] = 0.6 - 0.35 * double(i);
+            dtau[i] = 0.3 + 0.2 * double(i);
+        }
+        Vector da_cold(f.n), dlam_cold(f.m);
+        articulus::constrained_aba_jvp(arm2, ws, jvp, set, f.q.data(), v_zero.data(), f.tau.data(),
+            dq.data(), dv.data(), dtau.data(), cold, a_cold.data(), lam_cold.data(), da_cold.data(),
+            dlam_cold.data());
+        Vector a_bar(f.n), lam_bar(f.m);
+        for (std::size_t i = 0; i < f.n; ++i) {
+            a_bar[i] = 0.4 + 0.3 * double(i);
+        }
+        for (std::size_t c = 0; c < f.m; ++c) {
+            lam_bar[c] = -0.5 + 0.25 * double(c);
+        }
+        Vector q_bar_cold(f.n), v_bar_cold(f.n), tau_bar_cold(f.n);
+        Vector a_tmp(f.n), lam_tmp(f.m);
+        articulus::constrained_aba_vjp(arm2, ws, vjp, set, f.q.data(), v_zero.data(), f.tau.data(),
+            a_bar.data(), lam_bar.data(), cold, a_tmp.data(), lam_tmp.data(), q_bar_cold.data(),
+            v_bar_cold.data(), tau_bar_cold.data());
+
+        // Construct a pure null-space vector in contact coordinates:
+        // start from an arbitrary vector `raw`, subtract its range projection via direct solver's
+        // frame-local projector so Q^T v_null lies strictly in ker(G_f).
+        Vector raw(f.m);
+        for (std::size_t c = 0; c < f.m; ++c) {
+            raw[c] = 0.8 * std::sin(double(c) + 1.0);
+        }
+        Vector pure_null(f.m, 0.0);
+        {
+            auto direct = articulus::detail::constraint_direct(arm2.view(), ws, set, cold, f.q.data());
+            articulus::detail::constraint_run(arm2.view(), ws, nullptr, nullptr, set, f.q.data(),
+                v_zero.data(), nullptr, [&](auto& context) {
+                    articulus::detail::algorithm_core::contact_world_transforms(context);
+                    articulus::detail::direct_frames(direct, context);
+                    Vector local_v = raw;
+                    articulus::detail::constraint_frame_map(direct.dense.set, direct.dense.frames,
+                        articulus::detail::ConstraintMap::force_from_coordinates, local_v.data());
+                    Vector proj_v = local_v;
+                    direct.dense.solve.project(proj_v.data(), 1);
+                    for (std::size_t c = 0; c < f.m; ++c) {
+                        pure_null[c] = local_v[c] - proj_v[c];
+                    }
+                    articulus::detail::constraint_frame_map(direct.dense.set, direct.dense.frames,
+                        articulus::detail::ConstraintMap::force_to_coordinates, pure_null.data());
+                });
+        }
+        double null_norm = 0.0;
+        for (double x : pure_null) {
+            null_norm += x * x;
+        }
+        expect(null_norm > 1e-4, "constructed pure null-space guess is genuinely nonzero");
+
+        // Mixed guess = range component (0.7 * lam_cold) + null-space component (pure_null).
+        Vector mixed_guess(f.m);
+        for (std::size_t c = 0; c < f.m; ++c) {
+            mixed_guess[c] = 0.7 * lam_cold[c] + pure_null[c];
+        }
+        const Vector zero_guess(f.m, 0.0);
+
+        const std::vector<std::pair<std::string, Vector>> guesses {
+            { "zero_guess", zero_guess },
+            { "pure_null_guess", pure_null },
+            { "mixed_range_and_null_guess", mixed_guess },
+        };
+
+        for (const auto& [name, guess] : guesses) {
+            // 1. JVP with warm start.
+            Vector a_w(f.n), lam_w = guess, da_w(f.n), dlam_w(f.m);
+            const auto res_jvp = articulus::constrained_aba_jvp(arm2, ws, jvp, set, f.q.data(),
+                v_zero.data(), f.tau.data(), dq.data(), dv.data(), dtau.data(), warm, a_w.data(),
+                lam_w.data(), da_w.data(), dlam_w.data());
+            expect(res_jvp.converged && res_jvp.compatible, name + ": JVP converged and compatible");
+
+            // 2. VJP with warm start.
+            Vector a_v(f.n), lam_v = guess, q_bar_w(f.n), v_bar_w(f.n), tau_bar_w(f.n);
+            const auto res_vjp = articulus::constrained_aba_vjp(arm2, ws, vjp, set, f.q.data(),
+                v_zero.data(), f.tau.data(), a_bar.data(), lam_bar.data(), warm, a_v.data(),
+                lam_v.data(), q_bar_w.data(), v_bar_w.data(), tau_bar_w.data());
+            expect(res_vjp.converged && res_vjp.compatible, name + ": VJP converged and compatible");
+
+            // 3. Dense derivatives with warm start.
+            Vector a_d(f.n), lam_d = guess;
+            Vector da_dq(f.n * f.n), da_dv(f.n * f.n), da_dtau(f.n * f.n);
+            Vector dl_dq(f.m * f.n), dl_dv(f.m * f.n), dl_dtau(f.m * f.n);
+            articulus::constrained_aba_derivatives(arm2, ws, dws, jvp, set, f.q.data(),
+                v_zero.data(), f.tau.data(), warm, a_d.data(), lam_d.data(), da_dq.data(),
+                da_dv.data(), da_dtau.data(), dl_dq.data(), dl_dv.data(), dl_dtau.data());
+
+            // 4. Zero guess must match cold-start derivatives identically.
+            if (name == "zero_guess") {
+                expect_vectors_near(da_w, da_cold, 1e-10, "zero warm-start da == cold");
+                expect_vectors_near(dlam_w, dlam_cold, 1e-10, "zero warm-start dlambda == cold");
+                expect_vectors_near(q_bar_w, q_bar_cold, 1e-10, "zero warm-start q_bar == cold");
+                expect_vectors_near(v_bar_w, v_bar_cold, 1e-10, "zero warm-start v_bar == cold");
+                expect_vectors_near(tau_bar_w, tau_bar_cold, 1e-10, "zero warm-start tau_bar == cold");
+            }
+
+            // 5. JVP / VJP adjoint pairing under redundant warm start.
+            double lhs = 0.0, rhs = 0.0;
+            for (std::size_t i = 0; i < f.n; ++i) {
+                lhs += a_bar[i] * da_w[i];
+                rhs += q_bar_w[i] * dq[i] + v_bar_w[i] * dv[i] + tau_bar_w[i] * dtau[i];
+            }
+            for (std::size_t c = 0; c < f.m; ++c) {
+                lhs += lam_bar[c] * dlam_w[c];
+            }
+            expect_near(lhs, rhs, 1e-8, name + ": JVP/VJP adjoint pairing");
+
+            // 6. Central finite differences with the EXACT SAME warm-start guess held fixed.
+            const double h = 1e-6;
+            Vector q_plus = f.q, q_minus = f.q, v_plus = v_zero, v_minus = v_zero;
+            Vector tau_plus = f.tau, tau_minus = f.tau;
+            for (std::size_t i = 0; i < f.n; ++i) {
+                q_plus[i] += h * dq[i];
+                q_minus[i] -= h * dq[i];
+                tau_plus[i] += h * dtau[i];
+                tau_minus[i] -= h * dtau[i];
+            }
+            Vector a_p(f.n), a_m(f.n), lam_p = guess, lam_m = guess;
+            articulus::constrained_aba(arm2, ws, set, q_plus.data(), v_plus.data(), tau_plus.data(),
+                warm, a_p.data(), lam_p.data());
+            articulus::constrained_aba(arm2, ws, set, q_minus.data(), v_minus.data(),
+                tau_minus.data(), warm, a_m.data(), lam_m.data());
+            Vector da_fd(f.n), dlam_fd(f.m);
+            for (std::size_t i = 0; i < f.n; ++i) {
+                da_fd[i] = (a_p[i] - a_m[i]) / (2.0 * h);
+            }
+            for (std::size_t c = 0; c < f.m; ++c) {
+                dlam_fd[c] = (lam_p[c] - lam_m[c]) / (2.0 * h);
+            }
+            expect_vectors_near(da_w, da_fd, 1e-5, name + ": JVP da matches fixed-guess FD");
+            expect_vectors_near(dlam_w, dlam_fd, 1e-5, name + ": JVP dlambda matches fixed-guess FD");
+
+            // 7. Dense derivatives match JVP directional product.
+            Vector dlam_from_dense(f.m, 0.0);
+            for (std::size_t c = 0; c < f.m; ++c) {
+                for (std::size_t i = 0; i < f.n; ++i) {
+                    dlam_from_dense[c] += dl_dq[c * f.n + i] * dq[i]
+                        + dl_dv[c * f.n + i] * dv[i] + dl_dtau[c * f.n + i] * dtau[i];
+                }
+            }
+            expect_vectors_near(
+                dlam_from_dense, dlam_w, 1e-8, name + ": dense dlambda matches JVP");
+        }
+    }
+
+    // Compatibility reporting in ConstraintResult and runtime validation for incompatible
+    // Baumgarte references on redundant contacts.
+    void test_incompatible_constraints_result_and_validation()
+    {
+        const Model<double> model = chain();
+        const int tool = model.num_frames() - 1;
+        // Two point contacts on the exact same frame: J_c has identical blocks, so any
+        // disagreement in Baumgarte position targets makes b not in range(J_c).
+        const ContactSet<double> set(model,
+            { { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const Fixture f(model, set);
+        Workspace<double> ws(model);
+        Vector a(f.n), lambda(f.m);
+
+        // Compatible converged solve: converged == true, compatible == true.
+        ConstraintSettings<double> ok_settings = defaults();
+        ok_settings.Kp = 10.0;
+        const std::vector<double> refs_ok {
+            1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3,
+            1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3,
+        };
+        const auto res_ok = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
+            f.tau.data(), ok_settings, a.data(), lambda.data(), refs_ok.data());
+        expect(res_ok.converged, "compatible converged solve sets converged = true");
+        expect(res_ok.compatible, "compatible converged solve sets compatible = true");
+
+        // Compatible but max_iterations = 0 (unconverged) on Recursive: must NOT throw,
+        // and must report converged = false, compatible = true.
+        if (solver_under_test == articulus::ConstraintSolver::Recursive) {
+            ConstraintSettings<double> no_iter = ok_settings;
+            no_iter.max_iterations = 0;
+            no_iter.mu = 1.0;
+            const auto res_no_iter = articulus::constrained_aba(model, ws, set, f.q.data(),
+                f.v.data(), f.tau.data(), no_iter, a.data(), lambda.data(), refs_ok.data());
+            expect(!res_no_iter.converged, "max_iterations = 0 reports converged = false");
+            expect(res_no_iter.compatible, "compatible max_iterations = 0 reports compatible = true");
+        }
+
+        // Incompatible Baumgarte targets (two contacts on the same frame with different target
+        // positions): throws std::runtime_error when runtime validation is enabled.
+        const std::vector<double> refs_bad {
+            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+        };
+        ConstraintSettings<double> bad_settings = ok_settings;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        expect_throws_as<std::runtime_error>(
+            [&] {
+                articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(),
+                    bad_settings, a.data(), lambda.data(), refs_bad.data());
+            },
+            "incompatible redundant Baumgarte targets throw under runtime validation");
+        if (solver_under_test == articulus::ConstraintSolver::Direct) {
+            bad_settings.mu = 0.0;
+            expect_throws_as<std::runtime_error>(
+                [&] {
+                    articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(),
+                        bad_settings, a.data(), lambda.data(), refs_bad.data());
+                },
+                "incompatible redundant Baumgarte targets throw for direct mu=0 (pseudo)");
+        }
+#else
+        const auto res_bad = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
+            f.tau.data(), bad_settings, a.data(), lambda.data(), refs_bad.data());
+        expect(!res_bad.converged, "incompatible solve reports converged = false");
+        expect(!res_bad.compatible, "incompatible solve reports compatible = false");
+#endif
+    }
+
     TestCases cases()
     {
         TestCases cases {
@@ -1224,6 +1538,9 @@ namespace articulus_test::scalar_constrained
             { "solvers_agree", [] { test_solvers_agree(); } },
             { "redundant_adjoints", [] { test_redundant_adjoints(); } },
             { "warm_start", [] { test_warm_start(); } },
+            { "redundant_small_cotangent_vjp", [] { test_redundant_small_cotangent_vjp(); } },
+            { "redundant_warm_start_derivatives", [] { test_redundant_warm_start_derivatives(); } },
+            { "incompatible_constraints", [] { test_incompatible_constraints_result_and_validation(); } },
         };
         // Every case again with the direct solver.
         const std::size_t count = cases.size();

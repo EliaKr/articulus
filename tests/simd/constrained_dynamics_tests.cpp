@@ -844,7 +844,7 @@ namespace articulus_test::simd_constrained
             expect_constrained_match(oracle(models, c, consistent, references),
                 batched(model, ws, c, consistent, references), batch, tag + " (v=0)", solve_tol);
             // Also verify impulse_dynamics_{jvp,vjp,derivatives} at full nonzero velocity.
-            const auto exp_imp = oracle(models, c, moving, references);
+            const auto exp_imp = oracle(models, c, moving, references, true);
             const auto got_imp = batched(model, ws, c, moving, references);
             Results<T> exp_sub, got_sub;
             for (const char* key :

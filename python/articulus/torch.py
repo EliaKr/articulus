@@ -4594,7 +4594,7 @@ def _constrained_dynamics_native(q, v, x, wrenches, references, guess, contacts,
 
 
 @_native("constrained_dynamics_vjp(Tensor q, Tensor v, Tensor x, Tensor? wrenches, "
-         "Tensor? references, Tensor forces, Tensor y_bar, Tensor? lambda_bar, int contacts, "
+         "Tensor? references, Tensor? forces, Tensor y_bar, Tensor? lambda_bar, int contacts, "
          "int settings, float restitution, bool first, int model, int spec) "
          "-> (Tensor, Tensor, Tensor)",
          lambda q, v, x, wrenches, references, forces, y_bar, lambda_bar, contacts, settings,
@@ -4628,14 +4628,14 @@ def _constrained_dynamics_vjp(q, v, x, wrenches, references, forces, y_bar, lamb
         _, _, q_bar, v_bar, x_bar, _ = _batch.constrained_aba_vjp(
             batch, _OBJECTS[contacts], *arrays, _host_array(x), _host_array(y_bar.contiguous()),
             lambda_bar=_optional_host(lambda_bar), settings=settings,
-            references=_as_array(references), lambda_guess=_host_array(forces),
+            references=_as_array(references), lambda_guess=_as_array(forces),
             external_forces=_native_wrenches(wrenches))
         x_bar = _from_host(x_bar, v)
     else:
         _, _, q_bar, v_bar, _ = _batch.impulse_dynamics_vjp(
             batch, _OBJECTS[contacts], *arrays, _host_array(y_bar.contiguous()),
             impulse_bar=_optional_host(lambda_bar), restitution=restitution, settings=settings,
-            impulse_guess=_host_array(forces))
+            impulse_guess=_as_array(forces))
         x_bar = None
     return _from_host(q_bar, v), _from_host(v_bar, v), _optional(x_bar, v)
 
@@ -5108,7 +5108,7 @@ def _constrained_step_native(q, v, tau, forces, wrenches, references, guess, con
 
 
 @_native("constrained_step_vjp(Tensor q, Tensor v, Tensor tau, Tensor? forces, Tensor? wrenches, "
-         "Tensor? references, Tensor lam, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, "
+         "Tensor? references, Tensor? lam, Tensor v_next, Tensor? q_next_bar, Tensor? v_next_bar, "
          "Tensor? lambda_bar, int contacts, int settings, int applied, float dt, int model, "
          "int spec) -> (Tensor, Tensor, Tensor, Tensor)",
          lambda q, v, tau, forces, wrenches, references, lam, v_next, q_next_bar, v_next_bar,
@@ -5146,7 +5146,7 @@ def _constrained_step_vjp(q, v, tau, forces, wrenches, references, lam, v_next, 
         batch, _OBJECTS[contacts], _host_array(q), _host_array(v), _host_array(tau), dt,
         _host_array(v_next), q_next_bar=_optional_host(q_next_bar),
         v_next_bar=_optional_host(v_next_bar), lambda_bar=_optional_host(lambda_bar),
-        settings=settings, references=_as_array(references), lambda_guess=_host_array(lam),
+        settings=settings, references=_as_array(references), lambda_guess=_as_array(lam),
         external_forces=_native_wrenches(wrenches), applied=_OBJECTS[applied],
         applied_forces=_as_array(forces))
     forces_bar = _from_host(result[4], v) if with_applied else None
@@ -5800,7 +5800,10 @@ class _ConstrainedDynamicsImpl:
         ctx.restitution, ctx.first = restitution, first
         # Both solvers (recursive and direct) keep their factors for the backward
         # (constrained_aba's and the impulses'), which then does not solve the dynamics again.
-        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+        # For recursive warm starts, fall back to re-solving with the original guess so
+        # redundant-contact derivatives use delta_lambda = lambda* - lambda_guess.
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and (
+            guess is None or not _recursive(settings))
         if ctx.kept:
             suffix = "_cuda" if q_value.is_cuda else ""
             if first:
@@ -5814,9 +5817,11 @@ class _ConstrainedDynamicsImpl:
             kept = []
             y, lam = _call("constrained_dynamics", q_value, v, x, wrenches, references, guess,
                            ctx.contacts, ctx.settings, restitution, first, *ctx.native)
-        # The derivatives start from the forces lam: the same solution, without refinements.
-        ctx.save_for_backward(q_value, v, x, wrenches, references, lam, *kept)
-        ctx.save_for_forward(q_value, v, x, wrenches, references, lam)
+        # Kept-factor backward uses the solved forces `lam`; non-kept backward and JVP pass the
+        # original `guess` (None for cold starts) to preserve exact cold/warm-start semantics.
+        ctx.save_for_backward(q_value, v, x, wrenches, references, lam if ctx.kept else guess,
+                              *kept)
+        ctx.save_for_forward(q_value, v, x, wrenches, references, guess)
         return y, lam
 
     @staticmethod
@@ -6033,8 +6038,10 @@ class _ConstrainedStepImpl:
         _bind(ctx, model, spec, contacts, settings, applied)
         ctx.contacts, ctx.settings, ctx.applied = _handle(contacts), _handle(settings), _handle(applied)
         ctx.dt = dt
-        # As constrained_aba's: both solvers keep their factors for the backward.
-        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad)
+        # As constrained_aba's: both solvers keep their factors for the backward (except recursive
+        # warm starts, which re-solve with the original guess for exact delta_lambda).
+        ctx.kept = _KEEP_FORWARD_STATE and any(ctx.needs_input_grad) and (
+            guess is None or not _recursive(settings))
         kept = []
         if ctx.kept:
             suffix = "_cuda" if q_value.is_cuda else ""
@@ -6045,9 +6052,9 @@ class _ConstrainedStepImpl:
             q_next, v_next, lam = _call("constrained_step", q_value, v, tau, forces, wrenches,
                                         references, guess, ctx.contacts, ctx.settings,
                                         ctx.applied, dt, *ctx.native)
-        # The derivatives start from the forces lam, as constrained_aba's.
-        ctx.save_for_backward(q_value, v, tau, forces, wrenches, references, lam, v_next, *kept)
-        ctx.save_for_forward(q_value, v, tau, forces, wrenches, references, lam)
+        ctx.save_for_backward(q_value, v, tau, forces, wrenches, references,
+                              lam if ctx.kept else guess, v_next, *kept)
+        ctx.save_for_forward(q_value, v, tau, forces, wrenches, references, guess)
         ctx.mark_non_differentiable(q_next)
         return q_next, _step_carrier(_require_torch(), model, q_next), v_next, lam
 

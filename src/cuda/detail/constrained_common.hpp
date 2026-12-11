@@ -356,12 +356,16 @@ namespace articulus::cuda::detail
 
     template <class T, class Context>
     inline __device__ void constraint_flag_unconverged(const ConstraintArguments<T>& arguments,
-        const T* cotangent, T residual_squared, Context& context)
+        const T* cotangent, T residual_squared, T tol_scale, Context& context)
     {
-        context.workspace.constraint_cotangent_residual[context.environment] = residual_squared;
+        if (cotangent == nullptr || !(tol_scale > T(0))) {
+            context.workspace.constraint_cotangent_residual[context.environment] = T(0);
+            return;
+        }
+        const T scaled = residual_squared / (tol_scale * tol_scale);
+        context.workspace.constraint_cotangent_residual[context.environment] = scaled;
         const T tolerance = arguments.settings.tolerance;
-        if (cotangent != nullptr && !(residual_squared <= tolerance * tolerance)
-            && arguments.unconverged != nullptr) {
+        if (!(scaled <= tolerance * tolerance) && arguments.unconverged != nullptr) {
             atomicOr(arguments.unconverged, 1);
         }
     }

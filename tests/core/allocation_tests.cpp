@@ -453,14 +453,30 @@ namespace articulus_test::scalar_allocations
         const articulus::ContactForces<T> with_cotangents { &set, lambda.data(), nullptr,
             lambda_bar.data() };
 
-        // The constrained dynamics, with Baumgarte's terms against references at the origin.
+        // The constrained dynamics, with Baumgarte's terms against compatible references (each
+        // contact frame's current pose at q) and zero velocity so the redundant 4-contact set is
+        // mathematically compatible.
         articulus::ConstraintSettings<T> settings { };
         settings.max_iterations = 4;
         settings.Kp = T(2);
         settings.Kd = T(1);
+        std::vector<T> v_zero(nv, T(0));
+        std::vector<articulus::SE3<T>> frames(static_cast<std::size_t>(model.num_frames()));
+        articulus::forward_frame_kinematics(
+            model, workspace, q.data(), static_cast<articulus::SE3<T>*>(nullptr), frames.data());
         std::vector<T> references(static_cast<std::size_t>(set.size()) * 7, T(0));
         for (int contact = 0; contact < set.size(); ++contact) {
-            references[static_cast<std::size_t>(contact) * 7] = T(1);
+            const auto& world
+                = frames[static_cast<std::size_t>(set.contacts()[contact].frame)];
+            const auto quat = world.rotation.quaternion();
+            const std::size_t off = static_cast<std::size_t>(contact) * 7;
+            references[off + 0] = quat.w;
+            references[off + 1] = quat.x;
+            references[off + 2] = quat.y;
+            references[off + 3] = quat.z;
+            references[off + 4] = world.translation.x;
+            references[off + 5] = world.translation.y;
+            references[off + 6] = world.translation.z;
         }
         articulus::ConstraintSettings<T> direct = settings;
         direct.solver = articulus::ConstraintSolver::Direct;
@@ -469,10 +485,10 @@ namespace articulus_test::scalar_allocations
 
         // The workspace sizes its per-contact and dense scratch on its first constrained calls with
         // a set.
-        articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(), settings,
-            out0.data(), lambda.data(), references.data());
+        articulus::constrained_aba(model, workspace, set, q.data(), v_zero.data(), tau.data(),
+            settings, out0.data(), lambda.data(), references.data());
         articulus::constrained_aba_derivatives(model, workspace, derivatives, jvp, set, q.data(),
-            v.data(), tau.data(), settings, out0.data(), lambda.data(), matrix0.data(),
+            v_zero.data(), tau.data(), settings, out0.data(), lambda.data(), matrix0.data(),
             matrix1.data(), matrix2.data(), constrained0.data(), constrained1.data(),
             constrained2.data(), references.data());
 
@@ -551,22 +567,22 @@ namespace articulus_test::scalar_allocations
                     a.data(), dlambda.data(), r.data(), out0.data(), out1.data(), out2.data());
             });
             report.check("constrained_aba", [&] {
-                articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(),
-                    settings, out0.data(), lambda.data(), references.data());
+                articulus::constrained_aba(model, workspace, set, q.data(), v_zero.data(),
+                    tau.data(), settings, out0.data(), lambda.data(), references.data());
             });
             report.check("constrained_aba_jvp", [&] {
-                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v_zero.data(),
                     tau.data(), dq.data(), v.data(), a.data(), settings, out0.data(), lambda.data(),
                     out1.data(), dlambda.data(), references.data());
             });
             report.check("constrained_aba_vjp", [&] {
-                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v_zero.data(),
                     tau.data(), a.data(), dlambda.data(), settings, out0.data(), lambda.data(),
                     out1.data(), out2.data(), out3.data(), references.data());
             });
             report.check("constrained_aba_derivatives", [&] {
                 articulus::constrained_aba_derivatives(model, workspace, derivatives, jvp, set,
-                    q.data(), v.data(), tau.data(), settings, out0.data(), lambda.data(),
+                    q.data(), v_zero.data(), tau.data(), settings, out0.data(), lambda.data(),
                     matrix0.data(), matrix1.data(), matrix2.data(), constrained0.data(),
                     constrained1.data(), constrained2.data(), references.data());
             });
@@ -592,16 +608,16 @@ namespace articulus_test::scalar_allocations
             report.check("delassus",
                 [&] { articulus::delassus(model, workspace, set, q.data(), G.data()); });
             report.check("constrained_aba direct", [&] {
-                articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(),
-                    direct, out0.data(), lambda.data(), references.data());
+                articulus::constrained_aba(model, workspace, set, q.data(), v_zero.data(),
+                    tau.data(), direct, out0.data(), lambda.data(), references.data());
             });
             report.check("constrained_aba_jvp direct", [&] {
-                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v_zero.data(),
                     tau.data(), dq.data(), v.data(), a.data(), direct, out0.data(), lambda.data(),
                     out1.data(), dlambda.data(), references.data());
             });
             report.check("constrained_aba_vjp direct", [&] {
-                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v_zero.data(),
                     tau.data(), a.data(), dlambda.data(), direct, out0.data(), lambda.data(),
                     out1.data(), out2.data(), out3.data(), references.data());
             });

@@ -15,8 +15,9 @@ $\mu$ of the recursive solver never enters: the derivatives are those of the exa
 (Section~\ref{sec:aba-derivatives}), and the JVP and VJP rules (Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}).
 
 \textbf{Remember.} Tangent: $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})=(\delta\boldsymbol{\tau},0)-\delta \boldsymbol{R}$. Cotangent: solve $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},-\bar{\boldsymbol{\lambda}})$, then $\bar{\boldsymbol{\tau}}=\boldsymbol{w}_1$ and $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}})=-(\partial \boldsymbol{R}_1\transpose \boldsymbol{w}_1+\partial \boldsymbol{R}_2\transpose \boldsymbol{w}_2)$.
-Dense: the closed-form $\boldsymbol{K}^{-1}$ applied to the dense residual derivatives. Redundant contacts project $\bar{\boldsymbol{\lambda}}$ onto
-the range of $\boldsymbol{G}$.
+Dense: the closed-form $\boldsymbol{K}^{-1}$ applied to the dense residual derivatives. On redundant contacts, the
+frame-local minimum-norm selection $\boldsymbol{\lambda}_f=\boldsymbol{P}_f\boldsymbol{\lambda}_f$ adds a null-space
+projector-and-frame-turn correction $(\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u}-(\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr)$ to JVP/dense $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ and its exact pullback to VJP.
 \end{ataglance}
 
 \subsection{Implicit-function setup}
@@ -183,48 +184,78 @@ own.
 
 \subsection{Redundant contacts}
 
-When $\boldsymbol{J}_c$ loses rank, $\ker \boldsymbol{K}=\{0\}\times\ker \boldsymbol{G}$ (equation~\eqref{eq:constraint-k-kernel}), and both solves change
-meaning.
+When $\boldsymbol{J}_c$ loses rank, $\ker \boldsymbol{K}=\{\boldsymbol{0}\}\times\ker \boldsymbol{G}$ (equation~\eqref{eq:constraint-k-kernel}). Existence of a primal solution requires compatibility, $\boldsymbol{b}:=-\dot{\boldsymbol{J}}_c\boldsymbol{v}-\boldsymbol{\gamma}\in\operatorname{range}(\boldsymbol{J}_c)$ (equivalently $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{\rho}_{\mathrm{free}}=\boldsymbol{0}$, where $\boldsymbol{P}_f:=\boldsymbol{G}_f\boldsymbol{G}_f^+=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{J}_{\mathrm{loc}}^+$ is the orthogonal projector onto $\operatorname{range}(\boldsymbol{G}_f)=\operatorname{range}(\boldsymbol{J}_{\mathrm{loc}})$ in the contacts' local frames). For derivatives, we assume constant rank of $\boldsymbol{J}_c$ and compatibility in a neighborhood of $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$. For a cold start ($\boldsymbol{\lambda}_{\mathrm{guess}}=\boldsymbol{0}$), the primal selects the frame-local minimum-norm multiplier $\boldsymbol{\lambda}_f^*=\boldsymbol{P}_f(\boldsymbol{q})\boldsymbol{\lambda}_f^*$ and $\boldsymbol{\lambda}^*=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f^*$; more generally, for a fixed warm-start guess $\boldsymbol{\lambda}_{\mathrm{guess}}$ in the recursive solver, $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}\transpose(\boldsymbol{\lambda}^*-\boldsymbol{\lambda}_{\mathrm{guess}})=\boldsymbol{0}$ holds identically, so replacing $\boldsymbol{\lambda}^*$ with $\Delta\boldsymbol{\lambda}:=\boldsymbol{\lambda}^*-\boldsymbol{\lambda}_{\mathrm{guess}}$ in~\eqref{eq:constraint-redundant-tangent}--\eqref{eq:constraint-redundant-vjp} yields the exact lift $\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u}_\Delta=\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda}$ (always consistent) and the exact derivative of the warm-started map.
 \begin{itemize}
-\item \textbf{Tangents.} When the primal stays solvable for nearby inputs, as with structurally redundant contacts,
-  the residuals stay zero along every $\delta \boldsymbol{x}$, so the right-hand side of equation~\eqref{eq:constraint-tangent} is in
-  the range of $\boldsymbol{K}$ and the system has solutions, differing by $\ker \boldsymbol{G}$ in $\delta\boldsymbol{\lambda}$. The proximal refinements start from $\boldsymbol{y}_{f,0}=0$ and leave $\ker \boldsymbol{G}$ untouched
-  (the derivation of their convergence), and the direct solve takes the least-norm solution, so both return the
-  $\delta\boldsymbol{\lambda}$ of least norm in the frames. It omits the change of the least-norm forces along $\ker \boldsymbol{G}$ when that
-  kernel turns with $\boldsymbol{q}$ (the caution box of Section~\ref{sec:constrained-dynamics}).
-\item \textbf{Cotangents.} $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$ has a solution only for a right-hand side orthogonal to
-  $\ker \boldsymbol{K}$, that is for $\bar{\boldsymbol{\lambda}}\perp\ker \boldsymbol{G}$ (in the frames). An arbitrary $\bar{\boldsymbol{\lambda}}$ is not.
+\item \textbf{Tangents.} Because the residuals stay zero along every $\delta \boldsymbol{x}$, the right-hand side of equation~\eqref{eq:constraint-tangent} lies in $\operatorname{range}(\boldsymbol{K})$, so $\delta\boldsymbol{a}$ is unique and the frame-local saddle-point solve (starting from $\boldsymbol{y}_{f,0}=\boldsymbol{0}$ or via $\boldsymbol{G}_f^+$) returns the range component $\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}^*)$ of the multiplier tangent. Differentiating the selection identity $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{\lambda}_f^*=\boldsymbol{0}$ together with $\boldsymbol{\lambda}_f^*=\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*$ determines the complementary null-space component:
+  \begin{equation}
+    (\boldsymbol{I}-\boldsymbol{P}_f)(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}^*)
+    = (\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr),
+    \qquad
+    \boldsymbol{u} := \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*,
+    \label{eq:constraint-redundant-tangent}
+  \end{equation}
+  so the exact tangent in reported coordinates is
+  \begin{equation}
+    \delta\boldsymbol{\lambda}^*
+    = \boldsymbol{Q}^{-\mathsf T}\Bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}})
+      + (\boldsymbol{I}-\boldsymbol{P}_f)\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr)\Bigr].
+    \label{eq:constraint-redundant-full-tangent}
+  \end{equation}
+  In the recursive JVP, $\boldsymbol{u}$ is obtained by solving $\boldsymbol{K}(\boldsymbol{u},\boldsymbol{\alpha})=(\boldsymbol{0},\boldsymbol{\lambda}_f^*)$ on the cached ABA factors, and $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}$ is computed matrix-free by iterating the contraction $\boldsymbol{S}(\boldsymbol{r})=\boldsymbol{r}-\boldsymbol{J}_{\mathrm{loc}}(\boldsymbol{M}+k\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}})^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose(k\boldsymbol{r})=\mu(\boldsymbol{G}_f+\mu\boldsymbol{I})^{-1}\boldsymbol{r}\to(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}$. Note that $(\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*$ is essential for non-orthogonal $\boldsymbol{Q}$ (6D \texttt{WORLD} wrenches) as well as rotating \texttt{LOCAL\_WORLD\_ALIGNED} frames.
+\item \textbf{Cotangents.} $\boldsymbol{K}\transpose \boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}})$ is consistent if and only if $\bar{\boldsymbol{\lambda}}_f:=\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}\perp\ker \boldsymbol{G}_f$. Splitting an arbitrary cotangent $\bar{\boldsymbol{\lambda}}$ into its range-projected part and frame-local null-space residual,
+  \begin{equation}
+    \bar{\boldsymbol{\lambda}}_{\mathrm{proj}} := \boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}},
+    \qquad
+    \boldsymbol{\eta} := (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}},
+    \label{eq:constraint-redundant-split}
+  \end{equation}
+  the adjoint of~\eqref{eq:constraint-redundant-full-tangent} solves the consistent saddle-point system $\boldsymbol{K}(\boldsymbol{w}_1,-\boldsymbol{w}_2)=(\bar{\boldsymbol{a}},-\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ and adds the null-space pullback
+  \begin{equation}
+    \bar{\boldsymbol{q}} \mathrel{+}= \Bigl(\frac{\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})}{\partial\boldsymbol{q}} - \frac{\partial(\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*)}{\partial\boldsymbol{q}}\Bigr)\transpose \boldsymbol{\eta}
+    \label{eq:constraint-redundant-vjp}
+  \end{equation}
+  (with $\boldsymbol{u}$ and $\boldsymbol{\lambda}^*$ held fixed). Projecting $\bar{\boldsymbol{\lambda}}\leftarrow\bar{\boldsymbol{\lambda}}_{\mathrm{proj}}$ alone is exact only when $\boldsymbol{\eta}=\boldsymbol{0}$ (e.g.\ acceleration-only losses or net generalized torque losses $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}^*$) or when both $\boldsymbol{P}_f$ and $\boldsymbol{Q}$ are locally constant.
 \end{itemize}
 
-\begin{derivbox}{Why the projection is the adjoint}
-With $\boldsymbol{P}$ the orthogonal projection onto $\operatorname{range}\boldsymbol{G}=(\ker \boldsymbol{G})^\perp$ in the frames, the least-norm tangent is
-$\delta\boldsymbol{\lambda}_f=\boldsymbol{P}\,\delta\boldsymbol{\lambda}_f'$ for any solution $\delta\boldsymbol{\lambda}_f'$ of equation~\eqref{eq:constraint-tangent}.
-For the map $\delta \boldsymbol{x}\mapsto(\delta \boldsymbol{a},\boldsymbol{P}\delta\boldsymbol{\lambda}_f')$, the adjoint takes $(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}}_f)$ to the adjoint of
-$\delta \boldsymbol{x}\mapsto(\delta \boldsymbol{a},\delta\boldsymbol{\lambda}'_f)$ at $(\bar{\boldsymbol{a}},\boldsymbol{P}\bar{\boldsymbol{\lambda}}_f)$, since $\boldsymbol{P}\transpose=\boldsymbol{P}$. Now
-$\boldsymbol{P}\bar{\boldsymbol{\lambda}}_f\perp\ker \boldsymbol{G}$, so the cotangent system is consistent, and any of its solutions gives the same $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$: two solutions differ by $\boldsymbol{w}\in\ker \boldsymbol{K}\transpose$, which pairs to zero with every $\boldsymbol{K}(\delta \boldsymbol{a},\delta\boldsymbol{\lambda})$.
-In the contacts' coordinates the projection reads $\bar{\boldsymbol{\lambda}}\to \boldsymbol{Q}\,\boldsymbol{P}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$.
+\begin{derivbox}{Exact projector-and-frame-turn derivative and adjoint}
+Since $\boldsymbol{\lambda}_f^*\in\operatorname{range}(\boldsymbol{G}_f)=\operatorname{range}(\boldsymbol{J}_{\mathrm{loc}})$ and $\boldsymbol{G}_f=\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose$, the lift $\boldsymbol{u}=\boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$ satisfies $\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u}=\boldsymbol{G}_f\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*=\boldsymbol{P}_f\boldsymbol{\lambda}_f^*=\boldsymbol{\lambda}_f^*$. Differentiating $(\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{J}_{\mathrm{loc}}=\boldsymbol{0}$ under constant rank gives $(\delta\boldsymbol{P}_f)\boldsymbol{J}_{\mathrm{loc}}=(\boldsymbol{I}-\boldsymbol{P}_f)(\delta\boldsymbol{J}_{\mathrm{loc}})$; applying both sides to $\boldsymbol{u}$ yields $(\delta\boldsymbol{P}_f)\boldsymbol{\lambda}_f^*=(\boldsymbol{I}-\boldsymbol{P}_f)(\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u}$. Meanwhile, differentiating $\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*=\boldsymbol{\lambda}_f^*=\boldsymbol{P}_f\boldsymbol{\lambda}_f^*$ gives
+\begin{equation*}
+  (\boldsymbol{I}-\boldsymbol{P}_f)(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}^* + (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*)
+  = (\boldsymbol{I}-\boldsymbol{P}_f)\delta\boldsymbol{\lambda}_f^*
+  = (\delta\boldsymbol{P}_f)\boldsymbol{\lambda}_f^*
+  = (\boldsymbol{I}-\boldsymbol{P}_f)(\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u},
+\end{equation*}
+which rearranges to~\eqref{eq:constraint-redundant-tangent}--\eqref{eq:constraint-redundant-full-tangent}. Pairing~\eqref{eq:constraint-redundant-full-tangent} with an arbitrary cotangent $\bar{\boldsymbol{\lambda}}$ via $\bar{\boldsymbol{\lambda}}\transpose\boldsymbol{Q}^{-\mathsf T}=(\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}})\transpose$ and $\boldsymbol{P}_f\transpose=\boldsymbol{P}_f$ yields
+\begin{equation*}
+  \bar{\boldsymbol{\lambda}}\transpose\delta\boldsymbol{\lambda}^*
+  = (\boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}})\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}}
+    + \bigl((\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}\bigr)\transpose\bigl((\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*\bigr),
+\end{equation*}
+proving that~\eqref{eq:constraint-redundant-split}--\eqref{eq:constraint-redundant-vjp} is the exact adjoint of~\eqref{eq:constraint-redundant-full-tangent}. Any solution of the consistent transpose system $\boldsymbol{K}\transpose\boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ gives the same $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ because differences in $\ker\boldsymbol{K}\transpose$ pair to zero with $\boldsymbol{K}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$.
 \end{derivbox}
 
-The recursive VJP detects the inconsistency without forming $\boldsymbol{G}$: its cotangent refinements do not converge, since the
-part of $\bar{\boldsymbol{\lambda}}_f$ in $\ker \boldsymbol{G}$ is never matched. It then builds $\boldsymbol{G}$ in the frames and redoes the solve with the
-projected $\bar{\boldsymbol{\lambda}}$. The direct VJP always projects; for a full-rank $\boldsymbol{J}_c$ the projection is the identity.
-
-\begin{lstlisting}[style=pseudocode,caption={Constrained ABA JVP and VJP (with redundant-contact range projection on $\bar{\boldsymbol{\lambda}}$)}]
+\begin{lstlisting}[style=pseudocode,caption={Constrained ABA JVP and VJP (with exact redundant-contact null-space correction and pullback)}]
 # --- Constrained ABA JVP: given primal $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$, cached factors, and $(\delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{\tau})$ ---
 $\delta\boldsymbol{R}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}=\boldsymbol{0}, \delta\boldsymbol{\lambda}=\boldsymbol{0})$  # incl.\ world-force turn
 $\delta\boldsymbol{R}_2 \leftarrow$ contact-acceleration tangent at $(\boldsymbol{a}^*, \delta\boldsymbol{a}=\boldsymbol{0})$ + Baumgarte tangent eq.~\eqref{eq:constraint-baumgarte-tangent}
-solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{R}_1,\; -\delta\boldsymbol{R}_2)$ on cached factors (eq.~\eqref{eq:constraint-k-proximal} or~\eqref{eq:constraint-k-direct})
+solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}_{\mathrm{mn}}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{R}_1,\; -\delta\boldsymbol{R}_2)$ on cached factors (eq.~\eqref{eq:constraint-k-proximal} or~\eqref{eq:constraint-k-direct})
+if $\boldsymbol{J}_c$ is rank-deficient (and $\delta\boldsymbol{q}\neq\boldsymbol{0}$, $\boldsymbol{\lambda}^*\neq\boldsymbol{0}$):
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$ and $\boldsymbol{t}_{\mathrm{loc}} = (\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*$
+    $\delta\boldsymbol{\lambda} \leftarrow \boldsymbol{Q}^{-\mathsf T}\bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}}) + (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}_{\mathrm{loc}}\bigr]$    # eq.~\eqref{eq:constraint-redundant-full-tangent}
 return $(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda})$
 
 # --- Constrained ABA VJP: given primal $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$, cached factors, and $(\bar{\boldsymbol{a}}, \bar{\boldsymbol{\lambda}})$ ---
-# Direct solver: project $\bar{\boldsymbol{\lambda}} \leftarrow \boldsymbol{Q}\,\boldsymbol{P}_{\mathrm{range}(\boldsymbol{G})}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$ up front
-solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{a}}, -\bar{\boldsymbol{\lambda}})$ on cached factors (eq.~\eqref{eq:constraint-k-transpose})
-if recursive solver failed to converge (inconsistent $\bar{\boldsymbol{\lambda}}$ on redundant contacts):
-    build $\boldsymbol{G}_f$, project $\bar{\boldsymbol{\lambda}} \leftarrow \boldsymbol{Q}\,\boldsymbol{P}_{\mathrm{range}(\boldsymbol{G}_f)}\,\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$, and re-solve for $(\boldsymbol{w}_1, -\boldsymbol{w}_2)$
+if $\boldsymbol{J}_c$ is rank-deficient and $\bar{\boldsymbol{\lambda}}\neq\boldsymbol{0}$:
+    split $\bar{\boldsymbol{\lambda}}_{\mathrm{proj}} \leftarrow \boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$,   $\boldsymbol{\eta} \leftarrow (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$    # eq.~\eqref{eq:constraint-redundant-split}
+solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{a}}, -\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ on cached factors (eq.~\eqref{eq:constraint-k-transpose})
 $\bar{\boldsymbol{\tau}} \leftarrow \boldsymbol{w}_1$
 $(\bar{\boldsymbol{q}}_1, \bar{\boldsymbol{v}}_1) \leftarrow \mathrm{RNEA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \text{seed } \boldsymbol{w}_1)$  # incl.\ contact rotation cotangent
 $(\bar{\boldsymbol{q}}_2, \bar{\boldsymbol{v}}_2) \leftarrow$ contact-acceleration VJP + Baumgarte cotangent (seed $\boldsymbol{w}_2$)
-return $\bar{\boldsymbol{q}} \leftarrow -(\bar{\boldsymbol{q}}_1 + \bar{\boldsymbol{q}}_2)$,   $\bar{\boldsymbol{v}} \leftarrow -(\bar{\boldsymbol{v}}_1 + \bar{\boldsymbol{v}}_2)$,   $\bar{\boldsymbol{\tau}}$
+$\bar{\boldsymbol{q}} \leftarrow -(\bar{\boldsymbol{q}}_1 + \bar{\boldsymbol{q}}_2)$,   $\bar{\boldsymbol{v}} \leftarrow -(\bar{\boldsymbol{v}}_1 + \bar{\boldsymbol{v}}_2)$
+if $\boldsymbol{\eta}\neq\boldsymbol{0}$:
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$
+    $\bar{\boldsymbol{q}} \mathrel{+}= \bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q} - \partial(\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*)/\partial\boldsymbol{q}\bigr)\transpose\boldsymbol{\eta}$    # eq.~\eqref{eq:constraint-redundant-vjp}
+return $(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \bar{\boldsymbol{\tau}})$
 \end{lstlisting}
 
 \subsection{Dense constrained ABA derivatives}
@@ -255,8 +286,7 @@ Then, by equation~\eqref{eq:constraint-tangent},
   \label{eq:constraint-dense}
 \end{equation}
 and $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$ row by row. $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia---$\boldsymbol{M}^{-1}$
-projected onto the null space of the contacts. $\boldsymbol{G}$ is factored as in the direct solver, so redundant contacts have the semantics of
-the previous subsection, with $\boldsymbol{G}^{-1}$ its least-norm inverse.
+projected onto the null space of the contacts. When $\boldsymbol{G}_f$ is singular (redundant contacts), $\boldsymbol{G}_f^{-1}$ is its least-norm inverse $\boldsymbol{G}_f^+$ and the null-space derivative $\boldsymbol{Q}^{-\mathsf T}(\boldsymbol{I}-\boldsymbol{P}_f)\bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q}-\partial(\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*)/\partial\boldsymbol{q}\bigr)$ of~\eqref{eq:constraint-redundant-tangent} is added to $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ (neither $\partial\boldsymbol{\lambda}/\partial\boldsymbol{v}$ nor $\partial\boldsymbol{\lambda}/\partial\boldsymbol{\tau}$ has a null-space term because $\boldsymbol{P}_f$ and $\boldsymbol{Q}$ depend on $\boldsymbol{q}$ alone).
 
 \paragraph{Applying $\boldsymbol{K}^{-1}$ through the factor.} Neither $\boldsymbol{M}^{-1}$ nor $\boldsymbol{\mathcal{W}}$ is formed. For the $N$ columns of a
 right-hand side $(\boldsymbol{B}_1,\boldsymbol{B}_2)$, with $\boldsymbol{M}=L\transpose \boldsymbol{D}L$ (equation~\eqref{eq:tree-ltdl}),

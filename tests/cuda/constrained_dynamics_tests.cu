@@ -784,7 +784,7 @@ namespace
                 device_results(device, batch, model, c, consistent, references), size,
                 tag + " (v=0)", solve_tol);
             // Also verify impulse_dynamics_{jvp,vjp,derivatives} at full nonzero velocity.
-            const auto exp_imp = oracle(models, c, moving, references);
+            const auto exp_imp = oracle(models, c, moving, references, true);
             const auto got_imp = device_results(device, batch, model, c, moving, references);
             Results<T> exp_sub, got_sub;
             for (const char* key :

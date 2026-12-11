@@ -764,10 +764,13 @@ namespace articulus_py
     {
         int iterations { };
         double residual { };
+        bool converged { true };
+        bool compatible { true };
 
         template <class T>
         explicit PyConstraintResult(const articulus::ConstraintResult<T>& result) :
-            iterations(result.iterations), residual(static_cast<double>(result.residual))
+            iterations(result.iterations), residual(static_cast<double>(result.residual)),
+            converged(result.converged), compatible(result.compatible)
         { }
     };
 

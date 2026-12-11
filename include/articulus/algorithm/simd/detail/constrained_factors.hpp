@@ -152,18 +152,29 @@ namespace articulus::simd::detail
                     context.v_bar_output = pack_v_bar;
                     context.a_bar_output = scratch_a_bar;
                     const auto root = workspace.root_acceleration(packed_robot);
-                    // As in constrained_aba_vjp: the first attempt with a force cotangent stops
-                    // at its first stall, and the projected rerun takes over.
                     const auto solve = [&](const auto& with) {
                         return articulus::detail::algorithm_core::constrained_aba_cotangent(context,
                             root, with, pack_a, lambda, pack_a_bar, cotangent_of_lambda,
                             scratch_tau, workspace.constraint_values(0, m),
                             workspace.constraint_values(1, m), pack_tau_bar);
                     };
-                    record_cotangent_status(workspace, packed_robot,
-                        cotangent_of_lambda != nullptr && cotangent_of_lambda == lambda_bar
-                            ? solve(articulus::detail::algorithm_core::stop_at_stall(settings))
-                            : solve(settings));
+                    if (cotangent_of_lambda != nullptr && cotangent_of_lambda == lambda_bar) {
+                        const T tol_scale
+                            = articulus::detail::algorithm_core::cotangent_redundant_tolerance_scale(
+                                context, cotangent_of_lambda);
+                        if (tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * tol_scale;
+                            record_cotangent_status(workspace, packed_robot,
+                                solve(articulus::detail::algorithm_core::stop_at_stall(attempt)),
+                                tol_scale);
+                        } else {
+                            record_cotangent_status(
+                                workspace, packed_robot, solve(settings), T(0));
+                        }
+                    } else {
+                        record_cotangent_status(workspace, packed_robot, solve(settings));
+                    }
                     for (T* output : { pack_q_bar, pack_v_bar, pack_tau_bar }) {
                         context.poison(output);
                     }
@@ -174,7 +185,8 @@ namespace articulus::simd::detail
         };
         run(lambda_bar);
         if (lambda_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-            auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+            auto d = constraint_batch(model, workspace, set, q,
+                B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv)));
             bool has_eta = false;
             project_cotangents(
                 model, workspace, set, settings, q, d, lambda_bar, d.extra, &has_eta);
@@ -309,17 +321,29 @@ namespace articulus::simd::detail
                     context.q_bar_output = pack_q_bar;
                     context.v_bar_output = pack_v_bar;
                     context.a_bar_output = through;
-                    // As in impulse_dynamics_vjp: the first attempt stops at its first stall.
                     const auto solve = [&](const auto& with) {
                         return articulus::detail::algorithm_core::impulse_dynamics_cotangent(
                             context, with, pack_jump, impulse, w, pack_v_plus_bar,
                             cotangent_of_impulse, w1, scratch_tau, scratch_a_bar,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m));
                     };
-                    record_cotangent_status(workspace, packed_robot,
-                        cotangent_of_impulse != nullptr && cotangent_of_impulse == impulse_bar
-                            ? solve(articulus::detail::algorithm_core::stop_at_stall(settings))
-                            : solve(settings));
+                    if (cotangent_of_impulse != nullptr && cotangent_of_impulse == impulse_bar) {
+                        const T tol_scale
+                            = articulus::detail::algorithm_core::cotangent_redundant_tolerance_scale(
+                                context, cotangent_of_impulse);
+                        if (tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * tol_scale;
+                            record_cotangent_status(workspace, packed_robot,
+                                solve(articulus::detail::algorithm_core::stop_at_stall(attempt)),
+                                tol_scale);
+                        } else {
+                            record_cotangent_status(
+                                workspace, packed_robot, solve(settings), T(0));
+                        }
+                    } else {
+                        record_cotangent_status(workspace, packed_robot, solve(settings));
+                    }
                     block_axpy<T, Width>(
                         pack_v_bar, pack_v_plus_bar, T(1) + restitution, through, nv);
                     for (T* output : { pack_q_bar, pack_v_bar }) {
@@ -331,7 +355,8 @@ namespace articulus::simd::detail
         };
         run(impulse_bar);
         if (impulse_bar != nullptr && cotangents_unconverged(workspace, settings.tolerance)) {
-            auto d = constraint_batch(model, workspace, set, q, B * static_cast<std::size_t>(m));
+            auto d = constraint_batch(model, workspace, set, q,
+                B * (static_cast<std::size_t>(m) + static_cast<std::size_t>(nv)));
             bool has_eta = false;
             project_cotangents(
                 model, workspace, set, settings, q, d, impulse_bar, d.extra, &has_eta);

@@ -1052,7 +1052,7 @@ namespace articulus::simd {
                 constraint_offset_.assign(size, SpatialMotion<pack_type>{});
             }
             const std::size_t values
-                = static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch_size_) * 3;
+                = static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch_size_) * 5;
             if (constraint_values_.size() < values) {
                 constraint_values_.resize(values);
             }
@@ -1061,7 +1061,7 @@ namespace articulus::simd {
             }
         }
 
-        // Contact-value scratch `index` (0 to 2), the whole batch in the force arrays' layout.
+        // Contact-value scratch `index` (0 to 4), the whole batch in the force arrays' layout.
         T* constraint_values(int index, int dimension)
         {
             return constraint_values_.data()

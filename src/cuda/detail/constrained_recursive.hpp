@@ -35,6 +35,10 @@ namespace articulus::cuda::detail
                 auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
                     arguments.tau, arguments.a, arguments.references, &arguments);
                 core::forward_velocities(context);
+                T* guess_vals = constraint_values_of(workspace, m, 3);
+                T* delta_vals = constraint_values_of(workspace, m, 4);
+                const bool use_warm_delta = settings.warm_start
+                    && (Kind == constraint_dynamics_jvp || Kind == constraint_dynamics_vjp);
                 if constexpr (Kind == constraint_dynamics_vjp_kept
                     || Kind == constraint_dynamics_jvp_kept) {
                     // The forward's factors and mu (and its a, in arguments.a) instead of
@@ -43,11 +47,31 @@ namespace articulus::cuda::detail
                     copy_constrained_factors<false>(context, arguments.layout, arguments.kept,
                         arguments.kept_group == 1 ? env : env / arguments.kept_group);
                 } else {
+                    if (use_warm_delta) {
+                        if (!arguments.project) {
+                            for (int c = 0; c < m; ++c) {
+                                context.contact_value(guess_vals, c)
+                                    = context.contact_value(arguments.lambda, c);
+                            }
+                        } else {
+                            for (int c = 0; c < m; ++c) {
+                                context.contact_value(arguments.lambda, c)
+                                    = context.contact_value(guess_vals, c);
+                            }
+                        }
+                    }
                     const auto status = core::constrained_aba(
                         context, root, settings, arguments.a, arguments.lambda);
                     record_constraint_status(
                         workspace, env, status.iterations, status.residual_squared);
                     poison_failed_constraint(context, status, nv, arguments.a, arguments.lambda);
+                    if (use_warm_delta) {
+                        for (int c = 0; c < m; ++c) {
+                            context.contact_value(delta_vals, c)
+                                = context.contact_value(arguments.lambda, c)
+                                - context.contact_value(guess_vals, c);
+                        }
+                    }
                 }
                 if constexpr (Kind == constraint_dynamics_keep) {
                     copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
@@ -64,7 +88,8 @@ namespace articulus::cuda::detail
                         arguments.lambda, arguments.dtau, constraint_vector_of(workspace, nv, 0),
                         constraint_vector_of(workspace, nv, 1),
                         constraint_values_of(workspace, m, 0),
-                        constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda);
+                        constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda,
+                        use_warm_delta ? delta_vals : nullptr);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
                     if constexpr (Kind == constraint_dynamics_jvp_kept) {
                         bool failed = false;
@@ -89,11 +114,13 @@ namespace articulus::cuda::detail
                     T* u_local = nullptr;
                     T* eta_local = nullptr;
                     bool has_eta = false;
+                    const T* delta_for_redundant
+                        = use_warm_delta ? delta_vals : arguments.lambda;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
                         has_eta = constraint_projected_cotangent(model, workspace, arguments, env,
-                            nv, m, cotangent, arguments.lambda,
+                            nv, m, cotangent, delta_for_redundant,
                             constraint_values_of(workspace, m, 2), u_local, eta_local);
                         cotangent = constraint_values_of(workspace, m, 2);
                     }
@@ -104,15 +131,25 @@ namespace articulus::cuda::detail
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = constraint_vector_of(workspace, nv, 1);
-                    // The first attempt with a force cotangent stops at its first stall: the
-                    // projected launch takes over.
                     core::ConstraintStatus<T> cotangent_status { };
+                    T tol_scale = T(0);
                     if (!arguments.project && cotangent != nullptr) {
-                        cotangent_status = core::constrained_aba_cotangent(context, root,
-                            core::stop_at_stall(settings), arguments.a, arguments.lambda,
-                            arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 0),
-                            constraint_values_of(workspace, m, 0),
-                            constraint_values_of(workspace, m, 1), arguments.tau_bar);
+                        tol_scale = core::cotangent_redundant_tolerance_scale(context, cotangent);
+                        if (tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * tol_scale;
+                            cotangent_status = core::constrained_aba_cotangent(context, root,
+                                core::stop_at_stall(attempt), arguments.a, arguments.lambda,
+                                arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 0),
+                                constraint_values_of(workspace, m, 0),
+                                constraint_values_of(workspace, m, 1), arguments.tau_bar);
+                        } else {
+                            cotangent_status = core::constrained_aba_cotangent(context, root,
+                                settings, arguments.a, arguments.lambda, arguments.a_bar, cotangent,
+                                constraint_vector_of(workspace, nv, 0),
+                                constraint_values_of(workspace, m, 0),
+                                constraint_values_of(workspace, m, 1), arguments.tau_bar);
+                        }
                     } else {
                         cotangent_status = core::constrained_aba_cotangent(context, root, settings,
                             arguments.a, arguments.lambda, arguments.a_bar, cotangent,
@@ -129,10 +166,12 @@ namespace articulus::cuda::detail
                         constraint_scatter(
                             eta_vals, static_cast<std::size_t>(m), B, env, eta_local, false);
                         core::add_redundant_multiplier_vjp(
-                            context, u_vec, arguments.lambda, eta_vals);
+                            context, u_vec, delta_for_redundant, eta_vals);
                     }
-                    constraint_flag_unconverged(
-                        arguments, cotangent, cotangent_status.residual_squared, context);
+                    if (!arguments.project) {
+                        constraint_flag_unconverged(arguments, cotangent,
+                            cotangent_status.residual_squared, tol_scale, context);
+                    }
                 }
             } else {
                 // arguments.a holds the velocity change until the end (the kept VJP: the
@@ -141,17 +180,41 @@ namespace articulus::cuda::detail
                     model, workspace, q, env, v, nullptr, nullptr, nullptr);
                 core::forward_velocities(context);
                 T* jump = arguments.a;
+                T* guess_vals = constraint_values_of(workspace, m, 3);
+                T* delta_vals = constraint_values_of(workspace, m, 4);
+                const bool use_warm_delta = settings.warm_start
+                    && (Kind == constraint_impulses_jvp || Kind == constraint_impulses_vjp);
                 if constexpr (Kind == constraint_impulses_vjp_kept
                     || Kind == constraint_impulses_jvp_kept) {
                     core::contact_world_transforms(context);
                     copy_constrained_factors<false>(context, arguments.layout, arguments.kept,
                         arguments.kept_group == 1 ? env : env / arguments.kept_group);
                 } else {
+                    if (use_warm_delta) {
+                        if (!arguments.project) {
+                            for (int c = 0; c < m; ++c) {
+                                context.contact_value(guess_vals, c)
+                                    = context.contact_value(arguments.lambda, c);
+                            }
+                        } else {
+                            for (int c = 0; c < m; ++c) {
+                                context.contact_value(arguments.lambda, c)
+                                    = context.contact_value(guess_vals, c);
+                            }
+                        }
+                    }
                     const auto status = core::impulse_dynamics(
                         context, settings, arguments.restitution, jump, arguments.lambda);
                     record_constraint_status(
                         workspace, env, status.iterations, status.residual_squared);
                     poison_failed_constraint(context, status, nv, jump, arguments.lambda);
+                    if (use_warm_delta) {
+                        for (int c = 0; c < m; ++c) {
+                            context.contact_value(delta_vals, c)
+                                = context.contact_value(arguments.lambda, c)
+                                - context.contact_value(guess_vals, c);
+                        }
+                    }
                 }
                 if constexpr (Kind == constraint_impulses_keep) {
                     copy_constrained_factors<true>(context, arguments.layout, arguments.kept, env);
@@ -184,7 +247,8 @@ namespace articulus::cuda::detail
                         constraint_vector_of(workspace, nv, 0),
                         constraint_vector_of(workspace, nv, 1),
                         constraint_values_of(workspace, m, 0),
-                        constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda);
+                        constraint_values_of(workspace, m, 1), arguments.da, arguments.dlambda,
+                        use_warm_delta ? delta_vals : nullptr);
                     for (int i = 0; i < nv; ++i) {
                         context.coordinate(arguments.da, i) += arguments.dv != nullptr
                             ? context.coordinate(const_cast<T*>(arguments.dv), i)
@@ -214,11 +278,13 @@ namespace articulus::cuda::detail
                     T* u_local = nullptr;
                     T* eta_local = nullptr;
                     bool has_eta = false;
+                    const T* delta_for_redundant
+                        = use_warm_delta ? delta_vals : arguments.lambda;
                     if (arguments.project && cotangent != nullptr) {
                         core::contact_world_transforms(context);
                         constraint_frame_pass(context, arguments, env, nv, m);
                         has_eta = constraint_projected_cotangent(model, workspace, arguments, env,
-                            nv, m, cotangent, arguments.lambda,
+                            nv, m, cotangent, delta_for_redundant,
                             constraint_values_of(workspace, m, 2), u_local, eta_local);
                         cotangent = constraint_values_of(workspace, m, 2);
                     }
@@ -230,16 +296,29 @@ namespace articulus::cuda::detail
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = through;
-                    // As for the dynamics: the first attempt stops at its first stall.
                     core::ConstraintStatus<T> cotangent_status { };
+                    T tol_scale = T(0);
                     if (!arguments.project && cotangent != nullptr) {
-                        cotangent_status = core::impulse_dynamics_cotangent(context,
-                            core::stop_at_stall(settings), jump, arguments.lambda, w,
-                            arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 5),
-                            constraint_vector_of(workspace, nv, 0),
-                            constraint_vector_of(workspace, nv, 1),
-                            constraint_values_of(workspace, m, 0),
-                            constraint_values_of(workspace, m, 1));
+                        tol_scale = core::cotangent_redundant_tolerance_scale(context, cotangent);
+                        if (tol_scale > T(0)) {
+                            ConstraintSettings<T> attempt = settings;
+                            attempt.tolerance = settings.tolerance * tol_scale;
+                            cotangent_status = core::impulse_dynamics_cotangent(context,
+                                core::stop_at_stall(attempt), jump, arguments.lambda, w,
+                                arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 5),
+                                constraint_vector_of(workspace, nv, 0),
+                                constraint_vector_of(workspace, nv, 1),
+                                constraint_values_of(workspace, m, 0),
+                                constraint_values_of(workspace, m, 1));
+                        } else {
+                            cotangent_status = core::impulse_dynamics_cotangent(context, settings,
+                                jump, arguments.lambda, w, arguments.a_bar, cotangent,
+                                constraint_vector_of(workspace, nv, 5),
+                                constraint_vector_of(workspace, nv, 0),
+                                constraint_vector_of(workspace, nv, 1),
+                                constraint_values_of(workspace, m, 0),
+                                constraint_values_of(workspace, m, 1));
+                        }
                     } else {
                         cotangent_status = core::impulse_dynamics_cotangent(context, settings, jump,
                             arguments.lambda, w, arguments.a_bar, cotangent,
@@ -258,10 +337,12 @@ namespace articulus::cuda::detail
                         constraint_scatter(
                             eta_vals, static_cast<std::size_t>(m), B, env, eta_local, false);
                         core::add_redundant_multiplier_vjp(
-                            context, u_vec, arguments.lambda, eta_vals);
+                            context, u_vec, delta_for_redundant, eta_vals);
                     }
-                    constraint_flag_unconverged(
-                        arguments, cotangent, cotangent_status.residual_squared, context);
+                    if (!arguments.project) {
+                        constraint_flag_unconverged(arguments, cotangent,
+                            cotangent_status.residual_squared, tol_scale, context);
+                    }
                     for (int i = 0; i < nv; ++i) {
                         context.coordinate(arguments.v_bar, i)
                             = context.coordinate(const_cast<T*>(arguments.a_bar), i)
