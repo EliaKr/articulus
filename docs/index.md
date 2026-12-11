@@ -14,7 +14,7 @@ hide:
 thousands of robots on the GPU.**
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
-[Tutorials](tutorials/index.md){ .md-button }
+[Examples](examples/index.md){ .md-button }
 [GitHub](https://github.com/upatras-lar/articulus){ .md-button }
 
 </div>
@@ -72,63 +72,6 @@ thousands of robots on the GPU.**
     a = at.aba(model, q, v, tau)                  # forward dynamics, (batch, nv) on CPU or CUDA
     (0.5 * a.square().sum()).backward()           # gradient of |a|^2 / 2 via analytical VJP
     ```
-
-<div class="grid cards" markdown>
-
--   :material-cpu-64-bit: **One implementation, three backends**
-
-    ---
-
-    Scalar CPU, packed SIMD lanes and CUDA run the same algorithm templates, in single and double
-    precision, with the same batch layout.
-
-    [:octicons-arrow-right-24: Backends](concepts/backends.md)
-
--   :material-function-variant: **Derivatives of everything**
-
-    ---
-
-    Closed-form dense derivatives, JVPs and VJPs of kinematics, dynamics, contacts, constrained
-    dynamics and simulation steps, on every backend.
-
-    [:octicons-arrow-right-24: Differentiation](differentiation/index.md)
-
--   :material-fire: **Made for learning pipelines**
-
-    ---
-
-    Differentiable PyTorch operations with analytical backward passes, per-robot parameters for domain
-    randomization, CUDA graphs and `torch.compile`.
-
-    [:octicons-arrow-right-24: ML pipelines](differentiation/ml.md)
-
--   :material-speedometer: **Fast**
-
-    ---
-
-    State-of-the-art performance or better on scalar CPU, batched CPU and GPU, benchmarked against
-    Pinocchio, GRiD, frax and Bard.
-
-    [:octicons-arrow-right-24: Benchmarks](benchmarks/index.md)
-
--   :material-robot-industrial: **Real robots**
-
-    ---
-
-    URDF loading, floating bases, mimic joints in every algorithm (ABA included), contacts, armature,
-    damping and friction.
-
-    [:octicons-arrow-right-24: Guides](guides/index.md)
-
--   :material-package-variant-closed: **No dependencies**
-
-    ---
-
-    A header-only C++17 core. Python wheels for CPU and CUDA 12/13, and a browser viewer.
-
-    [:octicons-arrow-right-24: Installation](getting-started/installation.md)
-
-</div>
 
 ## See it in action
 
@@ -198,6 +141,65 @@ thousands of robots on the GPU.**
 
 All clips are recorded directly from the built-in [browser viewer](guides/viewer.md), which streams one robot or a whole scene from C++ or Python while your program runs.
 
+## Highlights
+
+<div class="grid cards" markdown>
+
+-   :material-cpu-64-bit: **One implementation, three backends**
+
+    ---
+
+    Scalar CPU, packed SIMD lanes and CUDA run the same algorithm templates, in single and double
+    precision, with the same batch layout.
+
+    [:octicons-arrow-right-24: Backends](concepts/backends.md)
+
+-   :material-function-variant: **Derivatives of everything**
+
+    ---
+
+    Closed-form dense derivatives, JVPs and VJPs of kinematics, dynamics, contacts, constrained
+    dynamics and simulation steps, on every backend.
+
+    [:octicons-arrow-right-24: Differentiation](differentiation/index.md)
+
+-   :material-fire: **Made for learning pipelines**
+
+    ---
+
+    Differentiable PyTorch operations with analytical backward passes, per-robot parameters for domain
+    randomization, CUDA graphs and `torch.compile`.
+
+    [:octicons-arrow-right-24: ML pipelines](differentiation/ml.md)
+
+-   :material-speedometer: **Fast**
+
+    ---
+
+    State-of-the-art performance or better on scalar CPU, batched CPU and GPU, benchmarked against
+    Pinocchio, GRiD, frax and Bard.
+
+    [:octicons-arrow-right-24: Benchmarks](benchmarks/index.md)
+
+-   :material-robot-industrial: **Real robots**
+
+    ---
+
+    URDF loading, floating bases, mimic joints in every algorithm (ABA included), contacts, armature,
+    damping and friction.
+
+    [:octicons-arrow-right-24: Topic guides](guides/index.md)
+
+-   :material-package-variant-closed: **No dependencies**
+
+    ---
+
+    A header-only C++17 core. Python wheels for CPU and CUDA 12/13, and a browser viewer.
+
+    [:octicons-arrow-right-24: Installation](getting-started/installation.md)
+
+</div>
+
 ## Where to start
 
 | | |
@@ -209,13 +211,6 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 | Complete programs | [Examples](examples/index.md) |
 | The API | [Python API](reference/python/index.md) and [C++ API](reference/index.md) references |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |
-
-## Use of AI tools
-
-Articulus is developed with the help of LLM coding assistants, for code, tests, derivations and
-documentation. We review everything they produce and take full responsibility for the code and the
-mathematics. Every algorithm is checked by the test suite against finite differences, closed forms and
-Pinocchio. If you find an error, please [open an issue](https://github.com/upatras-lar/articulus/issues).
 
 Articulus is developed at the [Laboratory of Automation and Robotics](https://lar.upatras.gr) of the
 University of Patras, under the BSD 3-Clause license.
