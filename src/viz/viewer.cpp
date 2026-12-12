@@ -187,15 +187,37 @@ namespace articulus::viz
             out.push_back(']');
         }
 
-        std::optional<std::string> read_file(const fs::path& path)
+        std::optional<std::string> read_file(
+            const fs::path& path, std::uintmax_t max_bytes = std::uintmax_t(256) << 20)
         {
+            std::error_code error;
+            if (!fs::is_regular_file(path, error) || error) {
+                return std::nullopt;
+            }
+            const std::uintmax_t reported_size = fs::file_size(path, error);
+            if (!error && reported_size > max_bytes) {
+                return std::nullopt;
+            }
             std::ifstream file(path, std::ios::binary);
             if (!file) {
                 return std::nullopt;
             }
-            std::ostringstream buffer;
-            buffer << file.rdbuf();
-            return buffer.str();
+            std::string contents;
+            if (!error && reported_size > 0) {
+                contents.reserve(static_cast<std::size_t>(reported_size));
+            }
+            char chunk[65536];
+            while (file.read(chunk, sizeof(chunk)) || file.gcount() > 0) {
+                const std::size_t got = static_cast<std::size_t>(file.gcount());
+                if (contents.size() + got > max_bytes) {
+                    return std::nullopt;
+                }
+                contents.append(chunk, got);
+            }
+            if (file.bad()) {
+                return std::nullopt;
+            }
+            return contents;
         }
 
         // Serves the regular files under `root` at "/mesh/<relative path>" whose
@@ -227,6 +249,9 @@ namespace articulus::viz
             {
                 const std::size_t query = relative.find_first_of("?#");
                 const fs::path request_path = fs::path(relative.substr(0, query));
+                if (request_path.empty() || request_path.is_absolute()) {
+                    return false;
+                }
                 std::error_code error;
                 const fs::path canonical_root = fs::weakly_canonical(root, error);
                 if (error) {
@@ -267,6 +292,8 @@ namespace articulus::viz
                     type = "image/png";
                 } else if (extension == ".jpg" || extension == ".jpeg") {
                     type = "image/jpeg";
+                } else if (extension == ".tga") {
+                    type = "image/x-tga";
                 } else {
                     return false;
                 }
@@ -277,7 +304,7 @@ namespace articulus::viz
                 if (error || size > max_file_bytes) {
                     return false;
                 }
-                const auto contents = read_file(candidate);
+                const auto contents = read_file(candidate, max_file_bytes);
                 if (!contents) {
                     return false;
                 }
@@ -371,21 +398,45 @@ namespace articulus::viz
             // silently drops every mesh that lives elsewhere.
             std::optional<fs::path> root;
             std::vector<fs::path> asset_roots;
+            const auto add_allowed_dir = [&](const fs::path& directory) {
+                if (directory.empty()) {
+                    return;
+                }
+                root = root ? common_ancestor(*root, directory) : directory;
+                if (std::find(asset_roots.begin(), asset_roots.end(), directory)
+                    == asset_roots.end()) {
+                    asset_roots.push_back(directory);
+                }
+            };
             const auto visit = [&](const std::vector<VisualShape>& shapes) {
                 for (const VisualShape& shape : shapes) {
                     if (shape.kind != ShapeKind::Mesh || shape.mesh_path.empty()) {
                         continue;
                     }
                     std::error_code error;
-                    const fs::path directory
-                        = fs::weakly_canonical(fs::path(shape.mesh_path).parent_path(), error);
+                    const fs::path canonical_mesh
+                        = fs::weakly_canonical(fs::path(shape.mesh_path), error);
                     if (error) {
                         continue;
                     }
-                    root = root ? common_ancestor(*root, directory) : directory;
-                    if (std::find(asset_roots.begin(), asset_roots.end(), directory)
-                        == asset_roots.end()) {
-                        asset_roots.push_back(directory);
+                    const fs::path directory = canonical_mesh.parent_path();
+                    add_allowed_dir(directory);
+
+                    // Collada (.dae) and glTF (.gltf) assets commonly reference textures in a
+                    // sibling textures/ directory (e.g. "../textures/albedo.png" or ".tga").
+                    std::string ext = canonical_mesh.extension().string();
+                    std::transform(ext.begin(), ext.end(), ext.begin(),
+                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if ((ext == ".dae" || ext == ".gltf") && directory.has_parent_path()) {
+                        const fs::path sibling_textures = directory.parent_path() / "textures";
+                        std::error_code tex_error;
+                        if (fs::is_directory(sibling_textures, tex_error) && !tex_error) {
+                            const fs::path canonical_textures
+                                = fs::weakly_canonical(sibling_textures, tex_error);
+                            if (!tex_error) {
+                                add_allowed_dir(canonical_textures);
+                            }
+                        }
                     }
                 }
             };
@@ -476,9 +527,11 @@ namespace articulus::viz
                     url.push_back(digits[byte & 0xF]);
                 }
             }
-            const auto size = fs::file_size(absolute, error);
-            const auto stamp = fs::last_write_time(absolute, error);
-            if (!error) {
+            std::error_code size_error;
+            const auto size = fs::file_size(absolute, size_error);
+            std::error_code stamp_error;
+            const auto stamp = fs::last_write_time(absolute, stamp_error);
+            if (!size_error && !stamp_error) {
                 url += "?v=" + std::to_string(size) + "-"
                     + std::to_string(stamp.time_since_epoch().count());
             }
@@ -495,7 +548,7 @@ namespace articulus::viz
                 if (shape.kind == ShapeKind::Mesh) {
                     url = mesh_url(mesh_root, shape.mesh_path);
                     std::error_code error;
-                    if (url.empty() || !fs::exists(shape.mesh_path, error) || error) {
+                    if (url.empty() || !fs::is_regular_file(shape.mesh_path, error) || error) {
                         continue; // no file on disk: let the frontend show its placeholder
                     }
                 }
@@ -736,6 +789,10 @@ namespace articulus::viz
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
         auto& state = *impl_->models[model];
+        if (q == nullptr && state.scene.model.nq() > 0) {
+            throw std::invalid_argument(
+                "articulus::viz::Viewer: configuration pointer must not be null");
+        }
         std::vector<SE3<double>> next_poses(state.pose_buffer.size());
         forward_kinematics(state.scene.model, *state.workspace, q, next_poses.data());
         for (const SE3<double>& pose : next_poses) {
@@ -890,9 +947,15 @@ namespace articulus::viz
 
     bool Viewer::wait_until_loaded(double timeout_seconds) const
     {
+        if (!std::isfinite(timeout_seconds) || timeout_seconds < 0.0) {
+            throw std::invalid_argument(
+                "articulus::viz::Viewer: timeout_seconds must be finite and non-negative");
+        }
+        constexpr double max_timeout_seconds = 1e9;
+        const double clamped_seconds = std::min(timeout_seconds, max_timeout_seconds);
         const auto deadline = std::chrono::steady_clock::now()
             + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(timeout_seconds));
+                std::chrono::duration<double>(clamped_seconds));
         while (true) {
             const int connected = impl_->server.connected_clients();
             if (connected > 0 && impl_->server.loaded_clients() >= connected) {

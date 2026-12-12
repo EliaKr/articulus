@@ -67,9 +67,20 @@ function meshFinished(id) {
   }
   ++meshesDone;
   showProgress();
-  if (meshesDone >= meshesTotal) {
-    finishLoading(id);
+  maybeFinishLoading(id);
+}
+
+function maybeFinishLoading(id = sceneId) {
+  if (buildingScene || id !== sceneId || finishedSceneId === id) {
+    return;
   }
+  if (meshesDone < meshesTotal) {
+    return;
+  }
+  if (modelGroups.length > 0 && !frameReceived) {
+    return;
+  }
+  finishLoading(id);
 }
 
 function finishLoading(id = sceneId) {
@@ -321,7 +332,7 @@ function addShape(group, shape, id) {
         onLoaded(collada.scene);
       }, undefined, onError);
     } else {
-      onError(new Error("unsupported mesh extension: " + extension));
+      queueMicrotask(() => onError(new Error("unsupported mesh extension: " + extension)));
     }
   }
 }
@@ -329,6 +340,8 @@ function addShape(group, shape, id) {
 let modelGroups = [];
 let objectGroups = [];
 let finishedSceneId = -1;
+let buildingScene = false;
+let frameReceived = false;
 
 function fitCameraToScene() {
   const bounds = new THREE.Box3();
@@ -357,6 +370,8 @@ function fitCameraToScene() {
 }
 
 function buildScene(message) {
+  buildingScene = true;
+  frameReceived = false;
   for (const model of modelGroups) {
     scene.remove(model.root);
     disposeObject(model.root);
@@ -365,6 +380,8 @@ function buildScene(message) {
     scene.remove(group);
     disposeObject(group);
   }
+  modelGroups = [];
+  objectGroups = [];
   const id = ++sceneId;
   readyToken = message.readyToken || null;
   finishedSceneId = -1;
@@ -418,11 +435,10 @@ function buildScene(message) {
     scene.add(group);
     return group;
   });
+  buildingScene = false;
   const bodyCount = modelGroups.reduce((count, model) => count + model.bodies.length, 0);
   statusEl.textContent = `connected - ${modelGroups.length} models, ${bodyCount} bodies, ${objectGroups.length} objects`;
-  if (meshesTotal === 0) {
-    finishLoading(id);
-  }
+  maybeFinishLoading(id);
 }
 
 function applyFrame(message) {
@@ -447,6 +463,8 @@ function applyFrame(message) {
     group.position.set(p[0], p[1], p[2]);
     group.quaternion.set(p[3], p[4], p[5], p[6]);
   }
+  frameReceived = true;
+  maybeFinishLoading(sceneId);
 }
 
 function connect() {

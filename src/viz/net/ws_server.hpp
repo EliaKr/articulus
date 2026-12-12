@@ -90,7 +90,8 @@ namespace articulus::viz::net
         void reap_workers();
         void handle_connection(int client_socket);
         void serve_connection(int client_socket);
-        void run_websocket_connection(int client_socket, const std::string& accept_key);
+        void run_websocket_connection(
+            int client_socket, const std::string& accept_key, std::string& leftover);
         void serve_static(int client_socket, const std::string& path);
         bool mark_loaded(const std::string& token);
         bool valid_host(const std::string& host) const;
@@ -99,6 +100,7 @@ namespace articulus::viz::net
 
         int port_;
         int listen_socket_ { -1 };
+        int wake_pipe_[2] { -1, -1 };
         mutable std::mutex scene_mutex_;
         std::string scene_message_;
         mutable std::mutex frame_mutex_;

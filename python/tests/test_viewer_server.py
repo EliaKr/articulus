@@ -69,9 +69,10 @@ def read_frame(reader):
     return header[0] & 0x0F, reader.read(length)
 
 
-def client_frame(opcode, payload=b"", masked=True):
+def client_frame(opcode, payload=b"", masked=True, fin=True, rsv=0):
     mask = os.urandom(4) if masked else b""
-    header = bytes([0x80 | opcode])
+    first = (0x80 if fin else 0) | ((rsv & 0x7) << 4) | (opcode & 0x0F)
+    header = bytes([first])
     if len(payload) <= 125:
         header += bytes([(0x80 if masked else 0) | len(payload)])
     elif len(payload) <= 0xFFFF:
@@ -390,3 +391,48 @@ def test_cone_scene_object_is_serialized(model):
         arti.viz.SceneObject("bad", kind="cone", radius=-0.1, length=0.4)
     with pytest.raises(ValueError):
         arti.viz.SceneObject("bad", kind="cone", radius=0.1, length=0.0)
+
+
+def test_websocket_rfc6455_protocol_errors_and_pipelined_frames(model):
+    viewer = arti.viz.Viewer(model, port=0)
+    # Protocol violations: RSV bit set, fragmented control frame, reserved opcode -> close 1002.
+    bad_frames = [
+        client_frame(0x1, b"rsv", rsv=1),
+        client_frame(0x9, b"frag", fin=False),
+        client_frame(0x3, b"reserved"),
+    ]
+    for frame in bad_frames:
+        tab, reader, _ = open_tab(viewer)
+        tab.sendall(frame)
+        opcode, payload = read_frame(reader)
+        assert opcode == 0x8
+        assert payload == struct.pack(">H", 1002)
+        tab.close()
+
+    # A WebSocket ping pipelined immediately after the HTTP upgrade headers is not dropped.
+    key = base64.b64encode(os.urandom(16)).decode()
+    ping = client_frame(0x9, b"pipe")
+    handshake = (f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{viewer.port}\r\n"
+                 f"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode()
+    with socket.create_connection(("127.0.0.1", viewer.port), timeout=5.0) as tab:
+        tab.sendall(handshake + ping)
+        reader = tab.makefile("rb")
+        status = int(reader.readline().split()[1])
+        assert status == 101
+        while reader.readline() not in (b"\r\n", b""):
+            pass
+        assert read_frame(reader)[0] == 1  # scene
+        assert read_frame(reader)[0] == 1  # initial frame
+        assert read_frame(reader) == (0xA, b"pipe")
+
+
+def test_tga_texture_is_served(model, tmp_path):
+    (tmp_path / "part.stl").write_bytes(STL)
+    (tmp_path / "tex.tga").write_bytes(b"TGA_DATA")
+    obj = arti.viz.SceneObject("a", kind="mesh", mesh=str(tmp_path / "part.stl"))
+    viewer = arti.viz.Viewer([arti.viz.ModelInstance(model)], objects=[obj], port=0)
+    status, headers, body = get(viewer.port, "/mesh/tex.tga")
+    assert status == 200
+    assert "Content-Type: image/x-tga" in headers
+    assert body == b"TGA_DATA"

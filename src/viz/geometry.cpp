@@ -3,6 +3,8 @@
 #include <tinyxml2.h>
 
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <locale>
 #include <sstream>
@@ -200,18 +202,30 @@ namespace articulus::viz
                 shape.kind = ShapeKind::Mesh;
                 shape.mesh_path = resolve_mesh_path(urdf_directory, filename);
                 shape.mesh_scale = vector_attribute(mesh, "scale", { 1.0, 1.0, 1.0 });
+                if (shape.mesh_scale.x == 0.0 || shape.mesh_scale.y == 0.0
+                    || shape.mesh_scale.z == 0.0) {
+                    throw std::invalid_argument("URDF <mesh> scale components must be non-zero");
+                }
                 return true;
             }
             if (const XMLElement* box = geometry->FirstChildElement("box")) {
                 shape.kind = ShapeKind::Box;
                 shape.box_size = vector_attribute(box, "size", { 1.0, 1.0, 1.0 });
+                if (shape.box_size.x <= 0.0 || shape.box_size.y <= 0.0 || shape.box_size.z <= 0.0) {
+                    throw std::invalid_argument(
+                        "URDF <box> size components must be finite and positive");
+                }
                 return true;
             }
             if (const XMLElement* cylinder = geometry->FirstChildElement("cylinder")) {
                 double radius = 0.0;
                 double length = 0.0;
-                optional_attribute(cylinder, "radius", radius);
-                optional_attribute(cylinder, "length", length);
+                const bool has_radius = optional_attribute(cylinder, "radius", radius);
+                const bool has_length = optional_attribute(cylinder, "length", length);
+                if (!has_radius || !has_length || radius <= 0.0 || length <= 0.0) {
+                    throw std::invalid_argument(
+                        "URDF <cylinder> requires finite positive radius and length");
+                }
                 shape.kind = ShapeKind::Cylinder;
                 shape.radius = radius;
                 shape.length = length;
@@ -219,7 +233,9 @@ namespace articulus::viz
             }
             if (const XMLElement* sphere = geometry->FirstChildElement("sphere")) {
                 double radius = 0.0;
-                optional_attribute(sphere, "radius", radius);
+                if (!optional_attribute(sphere, "radius", radius) || radius <= 0.0) {
+                    throw std::invalid_argument("URDF <sphere> requires a finite positive radius");
+                }
                 shape.kind = ShapeKind::Sphere;
                 shape.radius = radius;
                 return true;
@@ -234,16 +250,46 @@ namespace articulus::viz
             SE3<double> neighbor_to_current;
         };
 
-        std::vector<BodyVisuals> load_shapes(
-            const std::string& urdf_path, const Model<double>& model, const char* element_name)
+        std::string read_urdf_file_bounded(const std::string& urdf_path)
         {
+            constexpr std::uintmax_t max_file_bytes = std::uintmax_t(64) << 20;
+            const std::filesystem::path path(urdf_path);
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec) || ec) {
+                throw std::invalid_argument("Could not open URDF file: " + urdf_path);
+            }
+            const std::uintmax_t reported_size = std::filesystem::file_size(path, ec);
+            if (!ec && reported_size > max_file_bytes) {
+                throw std::invalid_argument(
+                    "URDF file exceeds maximum supported size (64 MiB): " + urdf_path);
+            }
             std::ifstream file(urdf_path, std::ios::binary);
             if (!file) {
                 throw std::invalid_argument("Could not open URDF file: " + urdf_path);
             }
-            std::ostringstream buffer;
-            buffer << file.rdbuf();
-            const std::string xml = buffer.str();
+            std::string xml;
+            if (!ec && reported_size > 0) {
+                xml.reserve(static_cast<std::size_t>(reported_size));
+            }
+            char chunk[65536];
+            while (file.read(chunk, sizeof(chunk)) || file.gcount() > 0) {
+                const std::size_t got = static_cast<std::size_t>(file.gcount());
+                if (xml.size() + got > max_file_bytes) {
+                    throw std::invalid_argument(
+                        "URDF file exceeds maximum supported size (64 MiB): " + urdf_path);
+                }
+                xml.append(chunk, got);
+            }
+            if (file.bad()) {
+                throw std::invalid_argument("Error reading URDF file: " + urdf_path);
+            }
+            return xml;
+        }
+
+        std::vector<BodyVisuals> load_shapes(
+            const std::string& urdf_path, const Model<double>& model, const char* element_name)
+        {
+            const std::string xml = read_urdf_file_bounded(urdf_path);
 
             tinyxml2::XMLDocument document;
             if (document.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS) {
