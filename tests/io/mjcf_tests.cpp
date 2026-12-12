@@ -287,6 +287,179 @@ namespace articulus_test::mjcf
             std::filesystem::remove_all(tmp_dir);
         }
 
+        void test_include_order_and_security_and_validation()
+        {
+            const auto tmp_dir = std::filesystem::temp_directory_path() / "articulus_mjcf_sec_test";
+            std::filesystem::remove_all(tmp_dir);
+            std::filesystem::create_directories(tmp_dir / "sub");
+            // 1. Include preserves child order (j1 before j2 before j3)
+            {
+                std::ofstream f(tmp_dir / "sub" / "joints.xml");
+                f << R"XML(<mujoco>
+                  <body name="b1" pos="0 0 1">
+                    <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                    <joint name="j1" type="hinge" axis="0 0 1"/>
+                  </body>
+                  <body name="b2" pos="0 0 2">
+                    <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                    <joint name="j2" type="hinge" axis="0 0 1"/>
+                  </body>
+                  <body name="b3" pos="0 0 3">
+                    <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                    <joint name="j3" type="hinge" axis="0 0 1"/>
+                  </body>
+                </mujoco>)XML";
+            }
+            {
+                std::ofstream f(tmp_dir / "ordered.xml");
+                f << R"XML(<mujoco><worldbody><include file="sub/joints.xml"/></worldbody></mujoco>)XML";
+            }
+            const Model<double> ordered
+                = articulus::mjcf::load_file((tmp_dir / "ordered.xml").string());
+            expect(ordered.body_index("b1") < ordered.body_index("b2")
+                    && ordered.body_index("b2") < ordered.body_index("b3"),
+                "included children keep original XML order");
+
+            // 2. String-only parse rejects <include>
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(
+                        R"XML(<mujoco><include file="foo.xml"/></mujoco>)XML");
+                },
+                "string-only parse rejects <include>");
+
+            // 3. Absolute path and parent-directory traversal rejected
+            {
+                std::ofstream f(tmp_dir / "abs.xml");
+                f << "<mujoco><include file=\"" << (tmp_dir / "sub" / "joints.xml").string()
+                  << "\"/></mujoco>";
+            }
+            expect_throws_as<std::invalid_argument>(
+                [&] { (void)articulus::mjcf::load_file((tmp_dir / "abs.xml").string()); },
+                "absolute <include> path rejected");
+            {
+                std::ofstream f(tmp_dir / "sub" / "escape.xml");
+                f << R"XML(<mujoco><include file="../ordered.xml"/></mujoco>)XML";
+            }
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    (void)articulus::mjcf::load_file((tmp_dir / "sub" / "escape.xml").string());
+                },
+                "escaping <include> path rejected");
+
+            // 4. Root self-include cycle detected
+            {
+                std::ofstream f(tmp_dir / "self.xml");
+                f << R"XML(<mujoco><include file="self.xml"/></mujoco>)XML";
+            }
+            expect_throws_as<std::invalid_argument>(
+                [&] { (void)articulus::mjcf::load_file((tmp_dir / "self.xml").string()); },
+                "self-include cycle rejected");
+            std::filesystem::remove_all(tmp_dir);
+
+            // 5. Element orientation overrides <default> orientation; <default class> merges
+            const std::string def_override_xml = R"XML(
+<mujoco>
+  <compiler angle="degree"/>
+  <default>
+    <default class="c">
+      <geom euler="0 0 90"/>
+      <joint damping="0.5"/>
+    </default>
+    <default class="c">
+      <joint armature="0.2"/>
+    </default>
+  </default>
+  <worldbody>
+    <body name="b" childclass="c">
+      <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+      <joint name="j" type="hinge" axis="0 0 1"/>
+      <geom name="g" type="capsule" fromto="0 0 0 0 0 2" size="0.1"/>
+      <site name="s" pos="0 0 0" quat="1 0 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>)XML";
+            articulus::mjcf::MjcfOptions opts;
+            opts.apply_joint_dynamics = true;
+            opts.add_geom_frames = true;
+            const Model<double> dm = articulus::mjcf::parse(def_override_xml, opts);
+            expect_near(dm.damping()[0], 0.5, 1e-12, "merged default class keeps damping");
+            expect_near(dm.armature()[0], 0.2, 1e-12, "merged default class adds armature");
+            const int g_idx = dm.frame_index("g");
+            expect(g_idx >= 0, "geom frame exists");
+            Workspace<double> dws(dm);
+            const double q0[1] = { 0.0 };
+            std::vector<SE3<double>> dframes(static_cast<std::size_t>(dm.num_frames()));
+            forward_frame_kinematics(
+                dm, dws, q0, static_cast<SE3<double>*>(nullptr), dframes.data());
+            expect_near(dframes[static_cast<std::size_t>(g_idx)].translation.z, 1.0, 1e-12,
+                "fromto geom frame preserves midpoint pose");
+
+            // 6. Same-body mimic (j2 mimics earlier j1 on same body) succeeds
+            const std::string same_body_mimic = R"XML(
+<mujoco>
+  <worldbody>
+    <body name="b">
+      <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+      <joint name="j1" type="slide" axis="1 0 0"/>
+      <joint name="j2" type="slide" axis="0 1 0"/>
+    </body>
+  </worldbody>
+  <equality><joint joint1="j2" joint2="j1" polycoef="0 1"/></equality>
+</mujoco>)XML";
+            articulus::mjcf::MjcfOptions mopts;
+            mopts.constrain_mimic_joints = true;
+            const Model<double> sm = articulus::mjcf::parse(same_body_mimic, mopts);
+            expect(sm.nq() == 1 && sm.mimic_joints().size() == 1, "same-body mimic succeeds");
+
+            // 7. Physical, equality, eulerseq, and zero-mass validation
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(R"XML(
+<mujoco><compiler eulerseq="Xyz"/><worldbody>
+  <body name="b" euler="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+</worldbody></mujoco>)XML");
+                },
+                "mixed-case eulerseq rejected");
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(R"XML(
+<mujoco><worldbody>
+  <body name="b"><inertial pos="0 0 0" mass="-1" diaginertia="0.1 0.1 0.1"/></body>
+</worldbody></mujoco>)XML");
+                },
+                "negative mass rejected");
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(R"XML(
+<mujoco><worldbody>
+  <body name="b"><inertial pos="0 0 0" mass="1" fullinertia="1 1 1 2 0 0"/></body>
+</worldbody></mujoco>)XML");
+                },
+                "non-PSD inertia rejected");
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(R"XML(
+<mujoco><worldbody>
+  <body name="b">
+    <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+    <joint name="j" type="hinge" axis="0 0 1" range="1 -1"/>
+  </body>
+</worldbody></mujoco>)XML");
+                },
+                "inverted range rejected");
+            expect_throws_as<std::invalid_argument>(
+                [] {
+                    (void)articulus::mjcf::parse(R"XML(
+<mujoco><worldbody>
+  <body name="b">
+    <inertial pos="0 0 0" mass="0" diaginertia="0 0 0"/>
+  </body>
+</worldbody></mujoco>)XML");
+                },
+                "zero total mass rejected by default");
+        }
+
         void test_official_menagerie_assets()
         {
 #if defined(ARTICULUS_ASSET_MJCF_DIR)
@@ -390,6 +563,8 @@ namespace articulus_test::mjcf
                 &test_multi_joint_body_and_inertia_from_geom },
             { "mimic_equality_and_free_floating_and_include",
                 &test_mimic_equality_and_free_floating_and_include },
+            { "include_order_and_security_and_validation",
+                &test_include_order_and_security_and_validation },
             { "official_menagerie_assets", &test_official_menagerie_assets },
         };
     }

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -108,6 +109,7 @@ namespace articulus::mjcf
         std::vector<double> parse_doubles(const std::string& text, const char* context)
         {
             std::istringstream stream(text);
+            stream.imbue(std::locale::classic());
             std::vector<double> values;
             double v = 0.0;
             while (stream >> v) {
@@ -213,7 +215,15 @@ namespace articulus::mjcf
             if (seq.size() != 3) {
                 throw std::invalid_argument("MJCF eulerseq must have length 3: " + seq);
             }
-            const bool extrinsic = std::isupper(static_cast<unsigned char>(seq[0])) != 0;
+            const bool upper0 = std::isupper(static_cast<unsigned char>(seq[0])) != 0;
+            const bool upper1 = std::isupper(static_cast<unsigned char>(seq[1])) != 0;
+            const bool upper2 = std::isupper(static_cast<unsigned char>(seq[2])) != 0;
+            if (upper0 != upper1 || upper0 != upper2) {
+                throw std::invalid_argument(
+                    "MJCF eulerseq must not mix uppercase (extrinsic) and lowercase (intrinsic): "
+                    + seq);
+            }
+            const bool extrinsic = upper0;
             const double a0 = angle_to_rad(angles.x, compiler);
             const double a1 = angle_to_rad(angles.y, compiler);
             const double a2 = angle_to_rad(angles.z, compiler);
@@ -260,14 +270,32 @@ namespace articulus::mjcf
             const std::unordered_map<std::string, DefaultClass>& defaults,
             const std::string& child_class, const CompilerConfig& compiler)
         {
-            const auto quat_s = resolve_attr(elem, tag_name, "quat", defaults, child_class);
-            const auto aa_s = resolve_attr(elem, tag_name, "axisangle", defaults, child_class);
-            const auto euler_s = resolve_attr(elem, tag_name, "euler", defaults, child_class);
-            const auto xy_s = resolve_attr(elem, tag_name, "xyaxes", defaults, child_class);
-            const auto z_s = resolve_attr(elem, tag_name, "zaxis", defaults, child_class);
+            auto own_attr = [&](const char* name) -> std::optional<std::string> {
+                if (const char* raw = elem->Attribute(name)) {
+                    return std::string(raw);
+                }
+                return std::nullopt;
+            };
+            std::optional<std::string> quat_s = own_attr("quat");
+            std::optional<std::string> aa_s = own_attr("axisangle");
+            std::optional<std::string> euler_s = own_attr("euler");
+            std::optional<std::string> xy_s = own_attr("xyaxes");
+            std::optional<std::string> z_s = own_attr("zaxis");
 
-            const int count = (quat_s ? 1 : 0) + (aa_s ? 1 : 0) + (euler_s ? 1 : 0) + (xy_s ? 1 : 0)
+            int count = (quat_s ? 1 : 0) + (aa_s ? 1 : 0) + (euler_s ? 1 : 0) + (xy_s ? 1 : 0)
                 + (z_s ? 1 : 0);
+            if (count == 0) {
+                // Only fall back to <default> orientation attributes when the element itself does
+                // not specify one (otherwise an element's quat would falsely conflict with a
+                // default's euler).
+                quat_s = resolve_attr(elem, tag_name, "quat", defaults, child_class);
+                aa_s = resolve_attr(elem, tag_name, "axisangle", defaults, child_class);
+                euler_s = resolve_attr(elem, tag_name, "euler", defaults, child_class);
+                xy_s = resolve_attr(elem, tag_name, "xyaxes", defaults, child_class);
+                z_s = resolve_attr(elem, tag_name, "zaxis", defaults, child_class);
+                count = (quat_s ? 1 : 0) + (aa_s ? 1 : 0) + (euler_s ? 1 : 0) + (xy_s ? 1 : 0)
+                    + (z_s ? 1 : 0);
+            }
             if (count > 1) {
                 throw std::invalid_argument(
                     std::string("Conflicting orientation attributes on MJCF <") + tag_name + ">");
@@ -517,15 +545,61 @@ namespace articulus::mjcf
             if (!in) {
                 throw std::runtime_error("Could not open MJCF file: " + path.string());
             }
-            std::string contents(static_cast<std::size_t>(size), '\0');
-            if (size > 0 && !in.read(contents.data(), static_cast<std::streamsize>(size))) {
+            std::string contents;
+            contents.reserve(static_cast<std::size_t>(size));
+            std::array<char, 65536> buffer { };
+            while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))
+                || in.gcount() > 0) {
+                const auto got = static_cast<std::size_t>(in.gcount());
+                if (contents.size() + got > max_file_bytes) {
+                    throw std::runtime_error("MJCF file exceeds size limit: " + path.string());
+                }
+                contents.append(buffer.data(), got);
+            }
+            if (in.bad()) {
                 throw std::runtime_error("Could not read MJCF file: " + path.string());
             }
             return contents;
         }
 
+        bool is_path_within(
+            const std::filesystem::path& candidate, const std::filesystem::path& root_dir)
+        {
+            auto root_it = root_dir.begin();
+            auto cand_it = candidate.begin();
+            for (; root_it != root_dir.end(); ++root_it, ++cand_it) {
+                if (cand_it == candidate.end() || *cand_it != *root_it) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // The smallest eigenvalue of a symmetric 3x3 matrix (the trigonometric closed form).
+        double smallest_eigenvalue(const Mat3<double>& m)
+        {
+            const double off = m(0, 1) * m(0, 1) + m(0, 2) * m(0, 2) + m(1, 2) * m(1, 2);
+            const double mean = (m(0, 0) + m(1, 1) + m(2, 2)) / 3.0;
+            if (off == 0.0) {
+                return std::min({ m(0, 0), m(1, 1), m(2, 2) });
+            }
+            const double a = m(0, 0) - mean;
+            const double b = m(1, 1) - mean;
+            const double c = m(2, 2) - mean;
+            const double p = std::sqrt((a * a + b * b + c * c + 2.0 * off) / 6.0);
+            const double det = a * (b * c - m(1, 2) * m(1, 2))
+                - m(0, 1) * (m(0, 1) * c - m(1, 2) * m(0, 2))
+                + m(0, 2) * (m(0, 1) * m(1, 2) - b * m(0, 2));
+            const double r = std::clamp(det / (2.0 * p * p * p), -1.0, 1.0);
+            const double phi = std::acos(r) / 3.0;
+            constexpr double two_thirds_pi = 2.0943951023931954923;
+            return mean + 2.0 * p * std::cos(phi + two_thirds_pi);
+        }
+
         void resolve_includes(tinyxml2::XMLDocument& doc, tinyxml2::XMLElement* parent,
-            const std::filesystem::path& base_dir, std::unordered_set<std::string>& active_files)
+            const std::optional<std::filesystem::path>& base_dir,
+            const std::optional<std::filesystem::path>& root_dir,
+            std::unordered_set<std::string>& active_files)
         {
             std::vector<tinyxml2::XMLElement*> children;
             for (tinyxml2::XMLElement* c = parent->FirstChildElement(); c != nullptr;
@@ -534,19 +608,34 @@ namespace articulus::mjcf
             }
             for (tinyxml2::XMLElement* elem : children) {
                 if (std::string_view(elem->Name()) == "include") {
+                    if (!base_dir.has_value() || !root_dir.has_value()) {
+                        throw std::invalid_argument(
+                            "MJCF <include> is not allowed when parsing from a string; use "
+                            "load_file()");
+                    }
                     const char* file_attr = elem->Attribute("file");
                     if (file_attr == nullptr || *file_attr == '\0') {
                         throw std::invalid_argument("MJCF <include> requires a file attribute");
                     }
-                    const std::filesystem::path inc_path = base_dir / file_attr;
+                    const std::filesystem::path rel_path(file_attr);
+                    if (rel_path.is_absolute()) {
+                        throw std::invalid_argument(
+                            "MJCF <include> path must be relative: " + std::string(file_attr));
+                    }
+                    const std::filesystem::path inc_path = *base_dir / rel_path;
                     std::error_code ec;
-                    const std::string key
-                        = std::filesystem::weakly_canonical(inc_path, ec).string();
+                    const std::filesystem::path canon_inc
+                        = std::filesystem::weakly_canonical(inc_path, ec);
+                    if (ec || !is_path_within(canon_inc, *root_dir)) {
+                        throw std::invalid_argument("MJCF <include> path escapes base directory: "
+                            + std::string(file_attr));
+                    }
+                    const std::string key = canon_inc.string();
                     if (!active_files.insert(key).second) {
                         throw std::invalid_argument(
                             "Cyclic MJCF <include> detected: " + inc_path.string());
                     }
-                    const std::string inc_xml = read_text_file(inc_path);
+                    const std::string inc_xml = read_text_file(canon_inc);
                     tinyxml2::XMLDocument inc_doc;
                     if (inc_doc.Parse(inc_xml.data(), inc_xml.size()) != tinyxml2::XML_SUCCESS) {
                         throw std::invalid_argument(
@@ -557,17 +646,19 @@ namespace articulus::mjcf
                         inc_root = inc_doc.RootElement();
                     }
                     if (inc_root != nullptr) {
-                        resolve_includes(inc_doc, inc_root, inc_path.parent_path(), active_files);
+                        resolve_includes(
+                            inc_doc, inc_root, canon_inc.parent_path(), root_dir, active_files);
+                        tinyxml2::XMLNode* anchor = elem;
                         for (tinyxml2::XMLNode* n = inc_root->FirstChild(); n != nullptr;
                             n = n->NextSibling()) {
                             tinyxml2::XMLNode* cloned = n->DeepClone(&doc);
-                            parent->InsertAfterChild(elem, cloned);
+                            anchor = parent->InsertAfterChild(anchor, cloned);
                         }
                     }
                     active_files.erase(key);
                     parent->DeleteChild(elem);
                 } else {
-                    resolve_includes(doc, elem, base_dir, active_files);
+                    resolve_includes(doc, elem, base_dir, root_dir, active_files);
                 }
             }
         }
@@ -579,6 +670,15 @@ namespace articulus::mjcf
             std::string cls;
             if (const char* name = default_elem->Attribute("class")) {
                 cls = name;
+            }
+            // Merge into any previously defined <default class="..."> block of the same name.
+            if (const auto existing = out.find(cls); existing != out.end()) {
+                for (const auto& [tag, existing_attrs] : existing->second.by_tag) {
+                    AttrMap& merged = cur.by_tag[tag];
+                    for (const auto& [k, v] : existing_attrs) {
+                        merged[k] = v;
+                    }
+                }
             }
             for (const tinyxml2::XMLElement* c = default_elem->FirstChildElement(); c != nullptr;
                 c = c->NextSiblingElement()) {
@@ -643,6 +743,10 @@ namespace articulus::mjcf
                         "MJCF <inertial> on body '" + rec.name + "' requires mass");
                 }
                 const double mass = parse_double(mass_s, "inertial/@mass");
+                if (mass < 0.0) {
+                    throw std::invalid_argument(
+                        "MJCF <inertial> mass on body '" + rec.name + "' must be non-negative");
+                }
                 Mat3<double> I_local = Mat3<double>::zero();
                 if (const char* diag_s = inert->Attribute("diaginertia")) {
                     const Vec3<double> d = parse_vec3(diag_s, "diaginertia");
@@ -665,6 +769,20 @@ namespace articulus::mjcf
                     I_local(2, 0) = f[4];
                     I_local(1, 2) = f[5];
                     I_local(2, 1) = f[5];
+                }
+                if (I_local(0, 0) < 0.0 || I_local(1, 1) < 0.0 || I_local(2, 2) < 0.0) {
+                    throw std::invalid_argument(
+                        "MJCF <inertial> diagonal on body '" + rec.name + "' must be non-negative");
+                }
+                double largest = 0.0;
+                for (int row = 0; row < 3; ++row) {
+                    for (int col = 0; col < 3; ++col) {
+                        largest = std::max(largest, std::abs(I_local(row, col)));
+                    }
+                }
+                if (smallest_eigenvalue(I_local) < -1e-6 * largest) {
+                    throw std::invalid_argument("MJCF <inertial> tensor on body '" + rec.name
+                        + "' must be positive semi-definite");
                 }
                 rec.inertia = transform_inertia(
                     SpatialInertia<double>::from_com(mass, Vec3<double> { 0.0, 0.0, 0.0 }, I_local),
@@ -690,17 +808,35 @@ namespace articulus::mjcf
                     for (int i = 0; i < 6; ++i) {
                         gr.fromto[i] = vals[i];
                     }
+                    const Vec3<double> p1 { vals[0], vals[1], vals[2] };
+                    const Vec3<double> p2 { vals[3], vals[4], vals[5] };
+                    const Vec3<double> diff = p2 - p1;
+                    if (!(vec_norm(diff) > 1e-12)) {
+                        throw std::invalid_argument("MJCF geom fromto endpoints must be distinct");
+                    }
+                    gr.origin = SE3<double>(rotation_from_zaxis(diff), (p1 + p2) * 0.5);
                 } else {
                     gr.origin = parse_pose(g, "geom", defaults, child_class, compiler);
                 }
                 if (const auto sz = resolve_attr(g, "geom", "size", defaults, child_class)) {
                     gr.size = parse_doubles(*sz, "geom/@size");
+                    for (const double s : gr.size) {
+                        if (s < 0.0) {
+                            throw std::invalid_argument("MJCF geom size must be non-negative");
+                        }
+                    }
                 }
                 if (const auto m = resolve_attr(g, "geom", "mass", defaults, child_class)) {
                     gr.mass = parse_double(*m, "geom/@mass");
+                    if (*gr.mass < 0.0) {
+                        throw std::invalid_argument("MJCF geom mass must be non-negative");
+                    }
                 }
                 if (const auto d = resolve_attr(g, "geom", "density", defaults, child_class)) {
                     gr.density = parse_double(*d, "geom/@density");
+                    if (gr.density < 0.0) {
+                        throw std::invalid_argument("MJCF geom density must be non-negative");
+                    }
                 }
                 rec.geoms.push_back(std::move(gr));
             }
@@ -773,15 +909,27 @@ namespace articulus::mjcf
                     if (const auto arm
                         = resolve_attr(c, "joint", "armature", defaults, child_class)) {
                         jr.armature = parse_double(*arm, "joint/@armature");
+                        if (jr.armature < 0.0) {
+                            throw std::invalid_argument(
+                                "MJCF joint '" + jr.name + "' armature must be non-negative");
+                        }
                     }
                     if (const auto d = resolve_attr(c, "joint", "damping", defaults, child_class)) {
                         jr.info.has_damping = true;
                         jr.info.damping = parse_double(*d, "joint/@damping");
+                        if (jr.info.damping < 0.0) {
+                            throw std::invalid_argument(
+                                "MJCF joint '" + jr.name + "' damping must be non-negative");
+                        }
                     }
                     if (const auto fl
                         = resolve_attr(c, "joint", "frictionloss", defaults, child_class)) {
                         jr.info.has_friction = true;
                         jr.info.friction = parse_double(*fl, "joint/@frictionloss");
+                        if (jr.info.friction < 0.0) {
+                            throw std::invalid_argument(
+                                "MJCF joint '" + jr.name + "' frictionloss must be non-negative");
+                        }
                     }
                     const auto range_s = resolve_attr(c, "joint", "range", defaults, child_class);
                     const auto lim_s = resolve_attr(c, "joint", "limited", defaults, child_class);
@@ -807,6 +955,10 @@ namespace articulus::mjcf
                         if (jr.type == "hinge") {
                             lo = angle_to_rad(lo, compiler);
                             hi = angle_to_rad(hi, compiler);
+                        }
+                        if (lo > hi) {
+                            throw std::invalid_argument(
+                                "MJCF joint '" + jr.name + "' lower limit exceeds upper limit");
                         }
                         jr.info.limits.has_position_limits = true;
                         jr.info.limits.position_lower = lo;
@@ -860,8 +1012,9 @@ namespace articulus::mjcf
             return SE3<double>::identity();
         }
 
-        Model<double> parse_impl(
-            std::string_view xml, const std::filesystem::path& base_dir, const MjcfOptions& options)
+        Model<double> parse_impl(std::string_view xml,
+            const std::optional<std::filesystem::path>& base_dir,
+            const std::optional<std::filesystem::path>& root_file, const MjcfOptions& options)
         {
             tinyxml2::XMLDocument doc;
             if (doc.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS) {
@@ -873,7 +1026,10 @@ namespace articulus::mjcf
             }
 
             std::unordered_set<std::string> active_files;
-            resolve_includes(doc, root, base_dir, active_files);
+            if (root_file.has_value()) {
+                active_files.insert(root_file->string());
+            }
+            resolve_includes(doc, root, base_dir, base_dir, active_files);
 
             // 1. <compiler>
             CompilerConfig compiler;
@@ -1034,20 +1190,38 @@ namespace articulus::mjcf
             for (int bi = 0; bi < static_cast<int>(bodies.size()); ++bi) {
                 for (int ji = 0; ji < static_cast<int>(bodies[bi].joints.size()); ++ji) {
                     JointRecord& jr = bodies[bi].joints[ji];
-                    joint_loc[jr.name] = { bi, ji };
+                    if (!joint_loc.emplace(jr.name, std::pair<int, int> { bi, ji }).second) {
+                        throw std::invalid_argument("Duplicate MJCF joint name: " + jr.name);
+                    }
                     if (const auto it = joint_efforts.find(jr.name); it != joint_efforts.end()) {
                         jr.info.limits.has_effort_limit = true;
                         jr.info.limits.effort = it->second;
                     }
                 }
             }
+            auto is_scalar_joint
+                = [](const std::string& type) { return type == "hinge" || type == "slide"; };
             for (const MimicEquality& me : mimics) {
+                if (me.joint1 == me.joint2) {
+                    throw std::invalid_argument(
+                        "MJCF <equality><joint> cannot mimic itself: " + me.joint1);
+                }
                 const auto it1 = joint_loc.find(me.joint1);
                 const auto it2 = joint_loc.find(me.joint2);
                 if (it1 == joint_loc.end() || it2 == joint_loc.end()) {
                     throw std::invalid_argument("MJCF <equality><joint> references unknown joint");
                 }
                 JointRecord& dep = bodies[it1->second.first].joints[it1->second.second];
+                const JointRecord& src = bodies[it2->second.first].joints[it2->second.second];
+                if (!is_scalar_joint(dep.type) || !is_scalar_joint(src.type)) {
+                    throw std::invalid_argument(
+                        "MJCF <equality><joint> mimic requires scalar (hinge or slide) joints: '"
+                        + me.joint1 + "' and '" + me.joint2 + "'");
+                }
+                if (!dep.mimic_source.empty()) {
+                    throw std::invalid_argument(
+                        "Duplicate MJCF <equality><joint> constraint on joint: " + me.joint1);
+                }
                 dep.mimic_source = me.joint2;
                 dep.mimic_multiplier = me.multiplier;
                 dep.mimic_offset = me.offset;
@@ -1127,11 +1301,23 @@ namespace articulus::mjcf
                     if (comp_body[parent_owner] < 0) {
                         continue;
                     }
-                    // Check mimic dependencies for all joints on this body
+                    // Check mimic dependencies for all joints on this body (allow a joint to mimic
+                    // an earlier joint on the same body, which is added before it in the loop).
                     bool mimic_ready = true;
-                    for (const JointRecord& jr : bodies[bi].joints) {
-                        if (!jr.mimic_source.empty()
-                            && joint_to_body.find(jr.mimic_source) == joint_to_body.end()) {
+                    for (std::size_t ji = 0; ji < bodies[bi].joints.size(); ++ji) {
+                        const JointRecord& jr = bodies[bi].joints[ji];
+                        if (jr.mimic_source.empty()
+                            || joint_to_body.find(jr.mimic_source) != joint_to_body.end()) {
+                            continue;
+                        }
+                        bool earlier_on_same_body = false;
+                        for (std::size_t prev = 0; prev < ji; ++prev) {
+                            if (bodies[bi].joints[prev].name == jr.mimic_source) {
+                                earlier_on_same_body = true;
+                                break;
+                            }
+                        }
+                        if (!earlier_on_same_body) {
                             mimic_ready = false;
                             break;
                         }
@@ -1274,6 +1460,15 @@ namespace articulus::mjcf
             }
 
             if (options.check_inertia) {
+                double total_m = 0.0;
+                for (const SpatialInertia<double>& inert : result.inertia()) {
+                    total_m += inert.mass;
+                }
+                if (!(total_m > 0.0)) {
+                    throw std::invalid_argument(
+                        "MJCF model has zero total mass; set check_inertia=false to load a "
+                        "massless kinematics-only model");
+                }
                 check_joint_space_inertia(result);
             }
             return result;
@@ -1283,14 +1478,20 @@ namespace articulus::mjcf
 
     Model<double> parse(std::string_view xml, const MjcfOptions& options)
     {
-        return parse_impl(xml, std::filesystem::current_path(), options);
+        return parse_impl(xml, std::nullopt, std::nullopt, options);
     }
 
     Model<double> load_file(const std::string& path, const MjcfOptions& options)
     {
         const std::filesystem::path file_path(path);
         const std::string contents = read_text_file(file_path);
-        return parse_impl(contents, file_path.parent_path(), options);
+        std::error_code ec;
+        const std::filesystem::path canon_file = std::filesystem::weakly_canonical(file_path, ec);
+        if (ec) {
+            throw std::runtime_error("Could not resolve MJCF file path: " + path);
+        }
+        const std::filesystem::path canon_dir = canon_file.parent_path();
+        return parse_impl(contents, canon_dir, canon_file, options);
     }
 
 } // namespace articulus::mjcf

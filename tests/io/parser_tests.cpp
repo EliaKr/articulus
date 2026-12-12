@@ -253,6 +253,14 @@ namespace articulus_test::urdf_parser
             [&] { articulus::check_joint_space_inertia(model); },
             "check_joint_space_inertia rejects it");
 
+        // Zero total mass is rejected by default (check_inertia=true) even for fixed-only robots.
+        const char* massless_fixed = "<robot name=\"m\"><link name=\"base\"/></robot>";
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)articulus::urdf::parse(massless_fixed); },
+            "zero total mass URDF must fail with check_inertia=true");
+        expect(articulus::urdf::parse(massless_fixed, kinematics_only).num_bodies() == 1,
+            "zero total mass URDF loads with check_inertia=false");
+
         // A massless link between two joints is fine when the child's inertia reaches the first
         // joint (a universal joint).
         const char* universal = R"xml(

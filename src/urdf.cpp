@@ -4,6 +4,7 @@
 #include <tinyxml2.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -745,6 +746,15 @@ namespace articulus::urdf
             }
         }
         if (options.check_inertia) {
+            double total_m = 0.0;
+            for (const SpatialInertia<double>& inert : result.inertia()) {
+                total_m += inert.mass;
+            }
+            if (!(total_m > 0.0)) {
+                throw std::invalid_argument(
+                    "URDF model has zero total mass; set check_inertia=false to load a massless "
+                    "kinematics-only model");
+            }
             check_joint_space_inertia(result);
         }
         return result;
@@ -765,12 +775,21 @@ namespace articulus::urdf
         if (!stream) {
             throw std::runtime_error("Could not open URDF file: " + path);
         }
-        std::ostringstream contents;
-        contents << stream.rdbuf();
+        std::string contents;
+        contents.reserve(static_cast<std::size_t>(size));
+        std::array<char, 65536> buffer { };
+        while (stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))
+            || stream.gcount() > 0) {
+            const auto got = static_cast<std::size_t>(stream.gcount());
+            if (contents.size() + got > max_file_bytes) {
+                throw std::runtime_error("URDF file is too large (over 64 MiB): " + path);
+            }
+            contents.append(buffer.data(), got);
+        }
         if (stream.bad()) {
             throw std::runtime_error("Could not read URDF file: " + path);
         }
-        return parse(contents.str(), options);
+        return parse(contents, options);
     }
 
 } // namespace articulus::urdf
