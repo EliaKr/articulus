@@ -4,7 +4,7 @@ set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
-config_file="${repo_root}/.clangformat"
+config_file="${repo_root}/.clang-format"
 clang_format="${CLANG_FORMAT:-clang-format}"
 
 if [[ ! -f "${config_file}" ]]; then

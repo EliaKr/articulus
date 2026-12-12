@@ -32,6 +32,8 @@ set(ARTICULUS_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH
     "Project-local examples, tests, and benchmark assets")
 set(ARTICULUS_URDF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/urdf" CACHE PATH
     "Directory containing the project-local URDF assets")
+set(ARTICULUS_MJCF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/mjcf" CACHE PATH
+    "Directory containing the project-local MJCF assets")
 option(ARTICULUS_HIDE_IO_DEPENDENCIES
     "Embed TinyXML2 in the static Articulus I/O archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
@@ -163,14 +165,18 @@ if(ARTICULUS_BUILD_DOCS)
     endif()
 
     # The documentation site (zensical.toml): includes the generated C++ reference pages in
-    # docs/reference/cpp/. None of site/, docs/api/, or docs/reference/cpp/ is tracked.
+    # docs/reference/cpp/ and Python reference pages in docs/reference/python/. None of site/,
+    # docs/api/, or docs/reference/cpp/ is tracked.
     find_program(ARTICULUS_ZENSICAL zensical)
-    if(ARTICULUS_ZENSICAL)
+    if(ARTICULUS_ZENSICAL AND ARTICULUS_BUILD_PYTHON)
         add_custom_target(articulus_site
             COMMAND "${ARTICULUS_ZENSICAL}" build --clean --strict
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
             COMMENT "Building the documentation site into site/")
         add_dependencies(articulus_site articulus_docs)
+    elseif(ARTICULUS_ZENSICAL)
+        message(STATUS
+            "ARTICULUS_BUILD_PYTHON is OFF: the articulus_site target requires Python API stubs")
     else()
         message(STATUS "zensical not found (pip install zensical): the articulus_site target is not available")
     endif()
@@ -954,7 +960,12 @@ if(ARTICULUS_BUILD_TESTS)
                 $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
             target_compile_definitions(articulus_cuda_test_backend PRIVATE
                 ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
-            target_link_libraries(articulus_cuda_test_backend PUBLIC articulus CUDA::cudart)
+            if(ARTICULUS_CUDA_STATIC_RUNTIME)
+                target_link_libraries(
+                    articulus_cuda_test_backend PUBLIC articulus CUDA::cudart_static)
+            else()
+                target_link_libraries(articulus_cuda_test_backend PUBLIC articulus CUDA::cudart)
+            endif()
             set(_articulus_cuda_test_target articulus_cuda_test_backend)
         endif()
 
@@ -1035,7 +1046,7 @@ if(ARTICULUS_BUILD_TESTS)
             LINK_LIBRARIES articulus::io
             COMPILE_DEFINITIONS
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
-                ARTICULUS_ASSET_MJCF_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/mjcf"
+                ARTICULUS_ASSET_MJCF_DIR="${ARTICULUS_MJCF_ASSET_DIR}"
             LABELS "io")
 
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")

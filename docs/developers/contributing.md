@@ -50,7 +50,7 @@ scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.
 3. **Follow the conventions.** Write code that reads like the code around it. The developer guide states the
    invariants, layouts and frame conventions an algorithm must keep, and hot paths do not allocate.
 
-4. **Format.** `scripts/format.sh` formats the C, C++ and CUDA sources with the repository's `.clangformat`;
+4. **Format.** `scripts/format.sh` formats the C, C++ and CUDA sources with the repository's `.clang-format`;
    `scripts/format.sh --check` verifies formatting without modifying files.
 
 5. **Update the documentation in the same change.** Update the API comments, the site pages (guides,

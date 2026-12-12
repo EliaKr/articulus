@@ -99,7 +99,7 @@ scripts/format.sh
 scripts/format.sh --check
 ```
 
-This formats C/C++/CUDA source files with the repository's `.clangformat`
+This formats C/C++/CUDA source files with the repository's `.clang-format`
 configuration. It does not touch Markdown, CMake files, dependency caches, or
 build artifacts.
 

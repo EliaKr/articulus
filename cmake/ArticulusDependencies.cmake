@@ -408,7 +408,7 @@ function(_articulus_fetch_tinyxml2)
     if(NOT tinyxml2_POPULATED)
         FetchContent_Populate(tinyxml2)
     endif()
-    if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
+    if(ARTICULUS_BUILD_PINOCCHIO_TESTS OR ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
         add_subdirectory(
             "${tinyxml2_SOURCE_DIR}" "${tinyxml2_BINARY_DIR}" EXCLUDE_FROM_ALL)
         if(NOT TARGET tinyxml2::tinyxml2)
@@ -532,7 +532,15 @@ function(_articulus_find_or_fetch_boost)
 
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-    set(BOOST_INCLUDE_LIBRARIES "filesystem;serialization" CACHE STRING "" FORCE)
+    # Pinocchio's headers use these beyond the two libraries it links; only those two need to be
+    # compiled for it, so the iostreams compression backends stay off.
+    set(BOOST_INCLUDE_LIBRARIES
+        "asio;filesystem;foreach;graph;iostreams;logic;math;property_tree;serialization"
+        CACHE STRING "" FORCE)
+    set(BOOST_IOSTREAMS_ENABLE_BZIP2 OFF CACHE BOOL "" FORCE)
+    set(BOOST_IOSTREAMS_ENABLE_LZMA OFF CACHE BOOL "" FORCE)
+    set(BOOST_IOSTREAMS_ENABLE_ZLIB OFF CACHE BOOL "" FORCE)
+    set(BOOST_IOSTREAMS_ENABLE_ZSTD OFF CACHE BOOL "" FORCE)
     set(BOOST_ENABLE_MPI OFF CACHE BOOL "" FORCE)
     set(BOOST_ENABLE_PYTHON OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
@@ -592,11 +600,13 @@ function(_articulus_fetch_urdf_dependencies)
     if(NOT TARGET urdfdom_headers::urdfdom_headers)
         message(FATAL_ERROR "Fetched urdfdom_headers did not define its expected target")
     endif()
-    set(ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR "${urdfdom_headers_SOURCE_DIR}/include" PARENT_SCOPE)
+    set(ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR "${urdfdom_headers_SOURCE_DIR}/include")
     _articulus_write_wrapper(
         urdfdom_headers ArticulusURDFDOMHeadersConfig.cmake.in
         "${ARTICULUS_URDFDOM_HEADERS_GIT_TAG}")
     set(urdfdom_headers_DIR "${urdfdom_headers_DIR}" CACHE PATH "" FORCE)
+    set(ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR
+        "${ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR}" PARENT_SCOPE)
 
     FetchContent_Declare(
         console_bridge
@@ -651,11 +661,13 @@ function(_articulus_fetch_urdf_dependencies)
     else()
         set(ARTICULUS_CONSOLE_BRIDGE_TARGET console_bridge PARENT_SCOPE)
     endif()
-    set(ARTICULUS_CONSOLE_BRIDGE_INCLUDE_DIR "${console_bridge_SOURCE_DIR}/include" PARENT_SCOPE)
+    set(ARTICULUS_CONSOLE_BRIDGE_INCLUDE_DIR "${console_bridge_SOURCE_DIR}/include")
     _articulus_write_wrapper(
         console_bridge ArticulusConsoleBridgeConfig.cmake.in
         "${ARTICULUS_CONSOLE_BRIDGE_GIT_TAG}")
     set(console_bridge_DIR "${console_bridge_DIR}" CACHE PATH "" FORCE)
+    set(ARTICULUS_CONSOLE_BRIDGE_INCLUDE_DIR
+        "${ARTICULUS_CONSOLE_BRIDGE_INCLUDE_DIR}" PARENT_SCOPE)
 
     FetchContent_Declare(
         urdfdom
@@ -706,10 +718,11 @@ function(_articulus_fetch_urdf_dependencies)
     if(NOT TARGET urdfdom::urdf_parser)
         message(FATAL_ERROR "Fetched urdfdom did not define urdfdom::urdf_parser")
     endif()
-    set(ARTICULUS_URDFDOM_INCLUDE_DIR "${urdfdom_SOURCE_DIR}/urdf_parser/include" PARENT_SCOPE)
+    set(ARTICULUS_URDFDOM_INCLUDE_DIR "${urdfdom_SOURCE_DIR}/urdf_parser/include")
     _articulus_write_wrapper(
         urdfdom ArticulusURDFDOMConfig.cmake.in "${ARTICULUS_URDFDOM_GIT_TAG}")
     set(urdfdom_DIR "${urdfdom_DIR}" CACHE PATH "" FORCE)
+    set(ARTICULUS_URDFDOM_INCLUDE_DIR "${ARTICULUS_URDFDOM_INCLUDE_DIR}" PARENT_SCOPE)
 endfunction()
 
 function(_articulus_fetch_pinocchio)
@@ -751,6 +764,16 @@ function(_articulus_fetch_pinocchio)
         "set(LIBRARY_TYPE STATIC)"
         _pinocchio_cmake "${_pinocchio_cmake}")
     file(WRITE "${pinocchio_SOURCE_DIR}/src/CMakeLists.txt" "${_pinocchio_cmake}")
+    # jrl-cmakemodules forces Boost_USE_STATIC_LIBS OFF, which fails against a static-only Boost.
+    set(_pinocchio_boost_cmake "${pinocchio_SOURCE_DIR}/cmake/boost.cmake")
+    if(EXISTS "${_pinocchio_boost_cmake}")
+        file(READ "${_pinocchio_boost_cmake}" _pinocchio_boost_text)
+        string(REGEX REPLACE
+            "([Ss][Ee][Tt]\\(Boost_USE_STATIC_LIBS) OFF\\)"
+            "\\1 ON)"
+            _pinocchio_boost_text "${_pinocchio_boost_text}")
+        file(WRITE "${_pinocchio_boost_cmake}" "${_pinocchio_boost_text}")
+    endif()
     file(READ "${pinocchio_SOURCE_DIR}/CMakeLists.txt" _pinocchio_root_cmake)
     string(REPLACE
         "add_subdirectory(unittest)"
@@ -850,7 +873,7 @@ function(articulus_setup_dependencies)
         endif()
     endif()
 
-    if(ARTICULUS_BUILD_IO OR ARTICULUS_BUILD_PINOCCHIO_TESTS
+    if(ARTICULUS_BUILD_IO OR ARTICULUS_BUILD_VIEWER OR ARTICULUS_BUILD_PINOCCHIO_TESTS
         OR ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
         if(ARTICULUS_DEPENDENCY_MODE STREQUAL "FETCH")
             _articulus_fetch_tinyxml2()

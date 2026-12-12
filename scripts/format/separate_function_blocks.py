@@ -6,11 +6,11 @@ definition whose body spans several lines gets an empty line before its
 signature and after its closing brace. Only definitions at file, namespace or
 class scope are touched - never lambdas, control flow, or local blocks.
 
-Meant to run together with `SeparateDefinitionBlocks: Leave` in .clangformat:
+Meant to run together with `SeparateDefinitionBlocks: Leave` in .clang-format:
 
     scripts/format/separate_function_blocks.py include/foo.hpp   # rewrite
     scripts/format/separate_function_blocks.py --check include/foo.hpp
-    clang-format --style=file:.clangformat -i include/foo.hpp
+    clang-format --style=file -i include/foo.hpp
 """
 import re
 import sys
