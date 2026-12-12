@@ -200,7 +200,8 @@ namespace articulus::simd
         auto d = detail::constraint_batch(
             model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
         const std::size_t bm = d.B * d.K;
-        const bool recursive_warm = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
+        const bool recursive_warm
+            = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
         T* guess_buf = workspace.constraint_values(3, static_cast<int>(d.K));
         T* delta_buf = workspace.constraint_values(4, static_cast<int>(d.K));
         if (recursive_warm) {
@@ -285,7 +286,8 @@ namespace articulus::simd
         const std::size_t N = static_cast<std::size_t>(model.nv());
         const std::size_t K = static_cast<std::size_t>(set.force_dimension());
         workspace.reserve_constraints(set.size(), static_cast<int>(K));
-        const bool recursive_warm = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
+        const bool recursive_warm
+            = settings.solver == ConstraintSolver::Recursive && settings.warm_start;
         T* guess_buf = workspace.constraint_values(3, static_cast<int>(K));
         T* delta_buf = workspace.constraint_values(4, static_cast<int>(K));
         if (recursive_warm) {
@@ -305,7 +307,7 @@ namespace articulus::simd
             zero[i] = T(0);
         }
         const ContactForces<T> impulses { &set, impulse };
-        rnea_derivatives_impl<false, true>(model, workspace, q, zero, jump,
+        detail::rnea_derivatives_impl<false, true>(model, workspace, q, zero, jump,
             static_cast<const T*>(nullptr), d.Dq, static_cast<T*>(nullptr), &impulses);
         // R2 = J_c (dv_jump + (1 + e) v): the contact accelerations at rest with a = w.
         const ConstraintSettings<T> plain { };

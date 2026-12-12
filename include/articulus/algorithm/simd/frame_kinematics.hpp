@@ -30,6 +30,9 @@ namespace articulus::simd
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
+            if (frame_count < 0) {
+                throw std::invalid_argument("SIMD frame count must be non-negative");
+            }
             for (int index = 0; index < frame_count; ++index) {
                 if (frames == nullptr || frames[index] < 0 || frames[index] >= model.num_frames()) {
                     throw std::out_of_range("SIMD frame index is out of range");
@@ -143,6 +146,11 @@ namespace articulus::simd
             T* velocity, T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
         {
             validate_frame_kinematics(model, workspace, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+#endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
                 frame_kinematics_pass<true>(model, workspace, q, v, a, frames, frame_count, pose,
@@ -156,7 +164,7 @@ namespace articulus::simd
     } // namespace detail
 
     /** @brief See `articulus::frame_kinematics`; every array is per robot, as in the file notes. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_kinematics(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
         T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)

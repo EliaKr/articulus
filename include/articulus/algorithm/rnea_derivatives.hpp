@@ -343,7 +343,12 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
+        const std::size_t nv2 = static_cast<std::size_t>(model.nv) * model.nv;
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
+        detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
         detail::validate_contacts(model, contacts);
 #endif
         detail::rnea_derivatives_entry(model, workspace, derivatives, q, v, a, external_forces,
@@ -359,6 +364,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
 #endif
         rnea_derivatives(model.view(), workspace, derivatives, q, v, a, external_forces, contacts,
             dtau_dq, dtau_dv, mass_matrix);

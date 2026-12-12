@@ -829,7 +829,7 @@ namespace articulus
                     "ParameterTangents: inertial_params and physical (mass/com/inertia_com) "
                     "tangents are mutually exclusive");
             }
-            if (require_friction_scale && tangents.friction != nullptr
+            if (require_friction_scale && model.nv > 0 && tangents.friction != nullptr
                 && model.friction_velocity == nullptr) {
                 throw std::invalid_argument(
                     "ParameterTangents: friction tangent requires friction_velocity on the model");
@@ -846,7 +846,7 @@ namespace articulus
             const ParameterCotangents<T>& cotangents, bool require_friction_scale = true)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            if (require_friction_scale && cotangents.friction != nullptr
+            if (require_friction_scale && model.nv > 0 && cotangents.friction != nullptr
                 && model.friction_velocity == nullptr) {
                 throw std::invalid_argument(
                     "ParameterCotangents: friction cotangent requires friction_velocity on the "

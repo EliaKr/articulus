@@ -205,6 +205,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         return constrained_step_derivatives(model.view(), workspace, derivatives, jvp, set, q, v,
             tau, dt, settings, q_next, v_next, lambda, dq_next_dq, dq_next_dv, dq_next_dtau,

@@ -283,12 +283,21 @@ namespace articulus::simd
      * `q[robot * nq + coordinate]`, into `com[robot * 3 + entry]`.
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void center_of_mass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, T* com, T* com_tangent)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+        if (com != nullptr) {
+            articulus::detail::require_buffer(com, batch * 3, "com output");
+        }
+        if (com_tangent != nullptr) {
+            articulus::detail::require_buffer(dq, batch * model.nv(), "dq input");
+            articulus::detail::require_buffer(com_tangent, batch * 3, "com_tangent output");
+        }
 #endif
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {

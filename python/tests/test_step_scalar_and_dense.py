@@ -148,7 +148,7 @@ def test_scalar_constrained_step_jvp_vjp_and_dense_vs_fd_and_simd(kind, dtype):
     np.testing.assert_allclose(vn_j, vn, atol=tol, rtol=tol)
     np.testing.assert_allclose(lam_j, lam, atol=tol, rtol=tol)
 
-    q_bar, v_bar, tau_bar, lam_v, _ = arti.constrained_step_vjp(
+    lam_v, q_bar, v_bar, tau_bar, _ = arti.constrained_step_vjp(
         model,
         cs,
         q,

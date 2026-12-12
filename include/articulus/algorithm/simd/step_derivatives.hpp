@@ -85,7 +85,7 @@ namespace articulus::simd
             }
             T* da_dtau = dv_next_dtau != nullptr ? dv_next_dtau : (scratch + offset);
 
-            aba_derivatives_impl<true>(
+            detail::aba_derivatives_impl<true>(
                 model, workspace, q, v, tau, external_forces, da_dq, da_dv, da_dtau, a, contacts);
             step_compose_derivatives_batch(model, workspace, q, v, a, dt, da_dq, da_dv, da_dtau,
                 q_next, v_next, dq_next_dq, dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv,

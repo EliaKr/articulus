@@ -34,15 +34,17 @@ namespace articulus::cuda
     }
 
     template <class T>
-    inline void center_of_mass_velocity(const DeviceModel<T>& model, Batch<T>& batch)
+    inline void center_of_mass_velocity(
+        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr)
     {
-        center_of_mass(model, batch, 1, nullptr);
+        center_of_mass(model, batch, 1, stream);
     }
 
     template <class T>
-    inline void center_of_mass_acceleration(const DeviceModel<T>& model, Batch<T>& batch)
+    inline void center_of_mass_acceleration(
+        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr)
     {
-        center_of_mass(model, batch, 2, nullptr);
+        center_of_mass(model, batch, 2, stream);
     }
 
     template <class T>

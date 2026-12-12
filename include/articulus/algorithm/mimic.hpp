@@ -35,6 +35,11 @@ namespace articulus
     // clang-format on
     template <class T> void mimic_positions(const ModelView<T>& model, const T* q, T* out)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(
+            out, static_cast<std::size_t>(model.nmimic), "mimic positions output");
+#endif
         for (int i = 0; i < model.nmimic; ++i) {
             out[i] = detail::mimic_position(model, model.mimic_bodies[i], q);
         }
@@ -45,6 +50,11 @@ namespace articulus
     // clang-format on
     template <class T> void mimic_velocities(const ModelView<T>& model, const T* v, T* out)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(
+            out, static_cast<std::size_t>(model.nmimic), "mimic velocities output");
+#endif
         for (int i = 0; i < model.nmimic; ++i) {
             out[i] = detail::mimic_rate(model, model.mimic_bodies[i], v);
         }
@@ -55,6 +65,11 @@ namespace articulus
     // clang-format on
     template <class T> void mimic_accelerations(const ModelView<T>& model, const T* a, T* out)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(
+            out, static_cast<std::size_t>(model.nmimic), "mimic accelerations output");
+#endif
         for (int i = 0; i < model.nmimic; ++i) {
             out[i] = detail::mimic_rate(model, model.mimic_bodies[i], a);
         }

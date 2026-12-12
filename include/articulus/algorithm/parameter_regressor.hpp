@@ -304,6 +304,11 @@ namespace articulus
     void joint_torque_regressor(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, T* regressor)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(regressor,
+            static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.njoints) * 10,
+            "regressor output");
+#endif
         ParameterRegressorOutputs<T> outputs { };
         outputs.inertial_params = regressor;
         detail::joint_torque_regressor_impl(model, workspace,
@@ -366,6 +371,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
 #endif
         joint_torque_regressor(
             model.view(), workspace, derivatives, q, v, a, outputs, external_forces);

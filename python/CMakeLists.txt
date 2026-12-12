@@ -14,6 +14,8 @@ if(NOT nanobind_DIR)
 endif()
 find_package(nanobind CONFIG REQUIRED)
 
+option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
+
 # The CUDA plugin wheels (`articulus-cuda12`, `articulus-cuda13`, python/cuda*/pyproject.toml) set this to
 # their import package: only `_cuda` is built, and installed there; `articulus` finds it at import time.
 set(ARTICULUS_PYTHON_CUDA_PACKAGE "" CACHE STRING
@@ -24,8 +26,34 @@ if(ARTICULUS_PYTHON_CUDA_PACKAGE)
     endif()
     nanobind_add_module(_cuda NB_STATIC NOMINSIZE src/cuda.cpp)
     target_link_libraries(_cuda PRIVATE articulus_cuda)
+    set_target_properties(_cuda PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cuda_plugin/__init__.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}/__init__.py" COPYONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/articulus/py.typed"
+        "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}/py.typed" COPYONLY)
     install(TARGETS _cuda LIBRARY DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
-    install(FILES cuda_plugin/__init__.py DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+    install(FILES cuda_plugin/__init__.py articulus/py.typed
+        DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+    if(ARTICULUS_PYTHON_STUBS)
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" -c "import articulus"
+            RESULT_VARIABLE _articulus_base_importable
+            OUTPUT_QUIET ERROR_QUIET)
+        if(_articulus_base_importable EQUAL 0)
+            nanobind_add_stub(_cuda_stub
+                MODULE "${ARTICULUS_PYTHON_CUDA_PACKAGE}._cuda"
+                OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}/_cuda.pyi"
+                PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}"
+                DEPENDS _cuda)
+            install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}/_cuda.pyi"
+                DESTINATION "${ARTICULUS_PYTHON_CUDA_PACKAGE}")
+        else()
+            message(STATUS
+                "Skipping _cuda.pyi stub generation for ${ARTICULUS_PYTHON_CUDA_PACKAGE} "
+                "(base `articulus` package is not installed in ${Python_EXECUTABLE})")
+        endif()
+    endif()
     return()
 endif()
 
@@ -99,7 +127,6 @@ endif()
 
 # Type stubs (`_core/` including `batch` and `manifold`, plus `_viz.pyi` and `_cuda.pyi`) for IDEs,
 # type checkers, and the Python API reference.
-option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
 if(ARTICULUS_PYTHON_STUBS)
     nanobind_add_stub(_core_stub
         MODULE articulus._core

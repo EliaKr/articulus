@@ -30,6 +30,12 @@ namespace articulus
     void center_of_mass_vjp(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(com_bar, 3, "com_bar input");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         std::fill(q_bar, q_bar + model.nv, T(0));
@@ -51,6 +57,9 @@ namespace articulus
     void center_of_mass_vjp(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         center_of_mass_vjp(model.view(), workspace, q, com_bar, q_bar);
     }
 
@@ -70,6 +79,13 @@ namespace articulus
     void center_of_mass_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* com_bar, const T* velocity_bar, T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+        detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         std::fill(q_bar, q_bar + model.nv, T(0));
@@ -96,6 +112,9 @@ namespace articulus
     void center_of_mass_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* com_bar, const T* velocity_bar, T* q_bar, T* v_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         center_of_mass_vjp(model.view(), workspace, q, v, com_bar, velocity_bar, q_bar, v_bar);
     }
 
@@ -112,6 +131,16 @@ namespace articulus
         VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const T* com_bar,
         const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+        detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
+        detail::require_buffer(a_bar, static_cast<std::size_t>(model.nv), "a_bar output");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         std::fill(q_bar, q_bar + model.nv, T(0));
@@ -144,6 +173,10 @@ namespace articulus
         const T* q, const T* v, const T* a, const T* com_bar, const T* velocity_bar,
         const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+#endif
         center_of_mass_vjp(model.view(), workspace, vjp, q, v, a, com_bar, velocity_bar,
             acceleration_bar, q_bar, v_bar, a_bar);
     }
@@ -160,6 +193,13 @@ namespace articulus
     void center_of_mass_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* jacobian_bar, T* q_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(
+            jacobian_bar, static_cast<std::size_t>(model.nv) * 3, "jacobian_bar input");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         std::fill(q_bar, q_bar + model.nv, T(0));
@@ -183,6 +223,9 @@ namespace articulus
     void center_of_mass_jacobian_vjp(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* jacobian_bar, T* q_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         center_of_mass_jacobian_vjp(model.view(), workspace, q, jacobian_bar, q_bar);
     }
 

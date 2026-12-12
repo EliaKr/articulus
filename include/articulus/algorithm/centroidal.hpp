@@ -85,6 +85,9 @@ namespace articulus
     void centroidal_momentum(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, T* h)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_momentum(model.view(), workspace, q, v, h);
     }
 
@@ -110,6 +113,9 @@ namespace articulus
     void centroidal_map_matvec(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* x, T* h)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map_matvec(model.view(), workspace, q, x, h);
     }
 
@@ -123,6 +129,9 @@ namespace articulus
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* f, T* y)
     {
         detail::require_coordinate_arrays(model, y);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(f, 6, "f input");
+#endif
         detail::DynamicsProductArguments<T> arguments;
         arguments.f = f;
         arguments.y = y;
@@ -135,6 +144,9 @@ namespace articulus
     void centroidal_map_transpose_matvec(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* f, T* y)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map_transpose_matvec(model.view(), workspace, q, f, y);
     }
 
@@ -162,6 +174,9 @@ namespace articulus
     void centroidal_momentum_time_variation(const Model<T>& model, Workspace<T>& workspace,
         const T* q, const T* v, const T* a, T* h, T* dh)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_momentum_time_variation(model.view(), workspace, q, v, a, h, dh);
     }
 
@@ -188,6 +203,10 @@ namespace articulus
     void centroidal_map_time_variation_matvec(const Model<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const T* q, const T* v, const T* x, T* h)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         centroidal_map_time_variation_matvec(model.view(), workspace, jvp, q, v, x, h);
     }
 
@@ -201,6 +220,9 @@ namespace articulus
         Workspace<T>& workspace, const T* q, const T* v, const T* f, T* y)
     {
         detail::require_coordinate_arrays(model, v, y);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(f, 6, "f input");
+#endif
         detail::DynamicsProductArguments<T> arguments;
         arguments.v = v;
         arguments.f = f;
@@ -214,6 +236,9 @@ namespace articulus
     void centroidal_map_time_variation_transpose_matvec(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* f, T* y)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map_time_variation_transpose_matvec(model.view(), workspace, q, v, f, y);
     }
 
@@ -235,6 +260,9 @@ namespace articulus
     template <class T>
     void centroidal_map(const Model<T>& model, Workspace<T>& workspace, const T* q, T* map)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map(model.view(), workspace, q, map);
     }
 
@@ -261,6 +289,9 @@ namespace articulus
     void centroidal_map(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         T* map, T* inertia, T* momentum)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map(model.view(), workspace, q, v, map, inertia, momentum);
     }
 
@@ -283,6 +314,9 @@ namespace articulus
     void centroidal_map_time_variation(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, T* map_rate)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map_time_variation(model.view(), workspace, q, v, map_rate);
     }
 
@@ -305,6 +339,9 @@ namespace articulus
     void centroidal_map_time_variation(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, T* map, T* map_rate, T* inertia, T* momentum)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         centroidal_map_time_variation(
             model.view(), workspace, q, v, map, map_rate, inertia, momentum);
     }

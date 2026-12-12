@@ -925,6 +925,9 @@ namespace articulus::cuda
             const T* gravity, const int* robots, int count, cudaStream_t stream = { })
         {
             check_device_rows(robots, count);
+            if (count == 0) {
+                return;
+            }
             ensure_gravity_override();
             static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
             detail::scatter_robot_rows(reinterpret_cast<T*>(robot_gravity_.get()), gravity, robots,
@@ -1486,27 +1489,41 @@ namespace articulus::cuda
         // accelerations, as upload_tau does.
         void upload_q(const T* values)
         {
-            detail::copy_to_device(q_, values, static_cast<std::size_t>(model_.nq) * batch_size_);
+            const std::size_t count = static_cast<std::size_t>(model_.nq) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_buffer(values, count, "CUDA q input");
+#endif
+            detail::copy_to_device(q_, values, count);
             invalidate_computed_state();
         }
 
         void upload_v(const T* values)
         {
-            detail::copy_to_device(
-                v_device_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_buffer(values, count, "CUDA v input");
+#endif
+            detail::copy_to_device(v_device_, values, count);
             invalidate_computed_state();
         }
 
         void upload_a(const T* values)
         {
-            detail::copy_to_device(
-                a_device_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_buffer(values, count, "CUDA a input");
+#endif
+            detail::copy_to_device(a_device_, values, count);
             invalidate_computed_state();
         }
 
         void upload_tau(const T* values)
         {
-            detail::copy_to_device(tau_, values, static_cast<std::size_t>(model_.nv) * batch_size_);
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_buffer(values, count, "CUDA tau input");
+#endif
+            detail::copy_to_device(tau_, values, count);
             generalized_accelerations_valid_ = false;
         }
 

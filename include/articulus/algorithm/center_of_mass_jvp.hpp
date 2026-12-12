@@ -29,6 +29,13 @@ namespace articulus
     void center_of_mass_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* dq, T* jacobian, T* jacobian_tangent)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        if (jacobian_tangent != nullptr) {
+            detail::require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+        }
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const std::size_t entries = static_cast<std::size_t>(model.nv) * 3;
@@ -59,6 +66,9 @@ namespace articulus
     void center_of_mass_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* dq, T* jacobian, T* jacobian_tangent)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         center_of_mass_jacobian_jvp(model.view(), workspace, q, dq, jacobian, jacobian_tangent);
     }
 
@@ -70,6 +80,12 @@ namespace articulus
         JvpWorkspace<T>& jvp, const T* q, const T* v, const T* dq, const T* dv, Vec3<T>& com,
         Vec3<T>& com_velocity, Vec3<T>& dcom, Vec3<T>& dcom_velocity)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const auto run = [&](auto mimic) {
@@ -100,6 +116,10 @@ namespace articulus
         const T* q, const T* v, const T* dq, const T* dv, Vec3<T>& com, Vec3<T>& com_velocity,
         Vec3<T>& dcom, Vec3<T>& dcom_velocity)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         center_of_mass_jvp(
             model.view(), workspace, jvp, q, v, dq, dv, com, com_velocity, dcom, dcom_velocity);
     }
@@ -114,6 +134,13 @@ namespace articulus
         const T* da, Vec3<T>& com, Vec3<T>& com_velocity, Vec3<T>& com_acceleration, Vec3<T>& dcom,
         Vec3<T>& dcom_velocity, Vec3<T>& dcom_acceleration)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const auto run = [&](auto mimic) {
@@ -146,6 +173,10 @@ namespace articulus
         Vec3<T>& com_velocity, Vec3<T>& com_acceleration, Vec3<T>& dcom, Vec3<T>& dcom_velocity,
         Vec3<T>& dcom_acceleration)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         center_of_mass_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, com, com_velocity,
             com_acceleration, dcom, dcom_velocity, dcom_acceleration);
     }
@@ -161,6 +192,10 @@ namespace articulus
         const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent)
     {
         detail::require_tangent_count(tangents.count, "center_of_mass_jacobian_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const std::size_t entries = static_cast<std::size_t>(model.nv) * 3;
@@ -197,7 +232,11 @@ namespace articulus
     void center_of_mass_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const TangentGroup<T>& tangents, T* jacobian, T* jacobian_tangent)
     {
-        center_of_mass_jacobian_jvp(model.view(), workspace, q, tangents, jacobian, jacobian_tangent);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        center_of_mass_jacobian_jvp(
+            model.view(), workspace, q, tangents, jacobian, jacobian_tangent);
     }
 
     /**
@@ -211,6 +250,11 @@ namespace articulus
         Vec3<T>* dcom)
     {
         detail::require_tangent_count(tangents.count, "center_of_mass_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const auto run = [&](auto mimic) {
@@ -244,6 +288,10 @@ namespace articulus
     void center_of_mass_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const TangentGroup<T>& tangents, Vec3<T>& com, Vec3<T>* dcom)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         center_of_mass_jvp(model.view(), workspace, jvp, q, tangents, com, dcom);
     }
 
@@ -254,10 +302,16 @@ namespace articulus
      */
     template <class T>
     void center_of_mass_jvp(const ModelView<T>& model, Workspace<T>& workspace,
-        JvpWorkspace<T>& jvp, const T* q, const T* v, const TangentGroup<T>& tangents,
-        Vec3<T>& com, Vec3<T>& com_velocity, Vec3<T>* dcom, Vec3<T>* dcom_velocity)
+        JvpWorkspace<T>& jvp, const T* q, const T* v, const TangentGroup<T>& tangents, Vec3<T>& com,
+        Vec3<T>& com_velocity, Vec3<T>* dcom, Vec3<T>* dcom_velocity)
     {
         detail::require_tangent_count(tangents.count, "center_of_mass_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const auto run = [&](auto mimic) {
@@ -299,6 +353,10 @@ namespace articulus
         const T* q, const T* v, const TangentGroup<T>& tangents, Vec3<T>& com,
         Vec3<T>& com_velocity, Vec3<T>* dcom, Vec3<T>* dcom_velocity)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         center_of_mass_jvp(
             model.view(), workspace, jvp, q, v, tangents, com, com_velocity, dcom, dcom_velocity);
     }
@@ -317,6 +375,13 @@ namespace articulus
         Vec3<T>* dcom_velocity, Vec3<T>* dcom_acceleration)
     {
         detail::require_tangent_count(tangents.count, "center_of_mass_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
         const auto run = [&](auto mimic) {
@@ -364,6 +429,10 @@ namespace articulus
         Vec3<T>& com_velocity, Vec3<T>& com_acceleration, Vec3<T>* dcom, Vec3<T>* dcom_velocity,
         Vec3<T>* dcom_acceleration)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         center_of_mass_jvp(model.view(), workspace, jvp, q, v, a, tangents, com, com_velocity,
             com_acceleration, dcom, dcom_velocity, dcom_acceleration);
     }

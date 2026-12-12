@@ -136,6 +136,10 @@ namespace articulus::simd::detail {
                 throw std::invalid_argument("SIMD thread pool needs at least one thread");
             }
             if (team_.parallel != nullptr) {
+                if (team_.threads < 1) {
+                    throw std::invalid_argument(
+                        "SIMD external thread team needs at least one thread");
+                }
                 return;
             }
             start_workers();

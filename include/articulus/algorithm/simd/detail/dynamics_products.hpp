@@ -95,6 +95,11 @@ namespace articulus::simd::detail
         const typename std::common_type<T>::type* external_forces = nullptr,
         const ContactForces<typename std::common_type<T>::type>* contacts = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        validate_workspace(model, workspace);
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+#endif
         validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {

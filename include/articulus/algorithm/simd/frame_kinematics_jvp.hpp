@@ -200,6 +200,16 @@ namespace articulus::simd
             const T* q, const T* dq, const Target& target, T* jacobian, T* jacobian_tangent,
             ReferenceFrame reference, int tangent_group = 1)
         {
+            articulus::detail::require_tangent_count(tangent_group, "SIMD jacobian_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            if (jacobian_tangent != nullptr) {
+                articulus::detail::require_buffer(
+                    dq, batch * static_cast<std::size_t>(tangent_group) * model.nv(), "dq input");
+            }
+#endif
             workspace.invalidate_body_state();
             const std::size_t entries
                 = static_cast<std::size_t>(model.nv()) * 6 * workspace.batch_size();
@@ -301,7 +311,17 @@ namespace articulus::simd
             const T* q, const T* dq, const int* frames, int frame_count, T* jacobian,
             T* jacobian_tangent, ReferenceFrame reference, int tangent_group = 1)
         {
+            articulus::detail::require_tangent_count(tangent_group, "SIMD frame_jacobian_jvp");
             validate_frame_kinematics(model, workspace, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            if (jacobian_tangent != nullptr) {
+                articulus::detail::require_buffer(
+                    dq, batch * static_cast<std::size_t>(tangent_group) * model.nv(), "dq input");
+            }
+#endif
             workspace.invalidate_body_state();
             const std::size_t entries
                 = static_cast<std::size_t>(frame_count) * model.nv() * 6 * workspace.batch_size();
@@ -405,7 +425,17 @@ namespace articulus::simd
             const T* q, const T* dq, const int* bodies, int body_count, T* jacobian,
             T* jacobian_tangent, ReferenceFrame reference, int tangent_group = 1)
         {
+            articulus::detail::require_tangent_count(tangent_group, "SIMD body_jacobian_jvp");
             validate_body_list(model, workspace, bodies, body_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            if (jacobian_tangent != nullptr) {
+                articulus::detail::require_buffer(
+                    dq, batch * static_cast<std::size_t>(tangent_group) * model.nv(), "dq input");
+            }
+#endif
             workspace.invalidate_body_state();
             const std::size_t entries
                 = static_cast<std::size_t>(body_count) * model.nv() * 6 * workspace.batch_size();
@@ -457,7 +487,13 @@ namespace articulus::simd
             T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
             ReferenceFrame reference, int tangent_group = 1)
         {
+            articulus::detail::require_tangent_count(tangent_group, "SIMD frame_kinematics_jvp");
             validate_frame_kinematics(model, workspace, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+#endif
             workspace.invalidate_body_state();
             if (tangent_group > 1) {
                 if (model.num_mimic_joints() > 0) {
@@ -485,7 +521,7 @@ namespace articulus::simd
     } // namespace detail
 
     /** @brief See `articulus::frame_kinematics_jvp`; every array is per robot. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_kinematics_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* dq, const T* dv, const T* da, const int* frames,
         int frame_count, T* pose_tangent, T* velocity_tangent, T* acceleration_tangent,
@@ -501,7 +537,7 @@ namespace articulus::simd
     /** @brief See `articulus::frame_jacobian_jvp`: layout
      * `array[(robot * nv + column) * 6 + component]`. */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, int frame, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local, int tangent_group = 1)
@@ -512,7 +548,7 @@ namespace articulus::simd
 
     /** @brief Multi-frame `frame_jacobian_jvp`: layout
      * `array[((robot * frame_count + f) * nv + column) * 6 + component]`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local, int tangent_group = 1)
@@ -523,7 +559,7 @@ namespace articulus::simd
 
     /** @brief See `articulus::body_jacobian_jvp`: layout
      * `array[(robot * nv + column) * 6 + component]`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, int body, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local, int tangent_group = 1)
@@ -534,7 +570,7 @@ namespace articulus::simd
 
     /** @brief Multi-body `body_jacobian_jvp`: layout
      * `array[((robot * body_count + b) * nv + column) * 6 + component]`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, const int* bodies, int body_count, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local, int tangent_group = 1)

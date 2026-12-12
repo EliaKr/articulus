@@ -70,38 +70,36 @@ namespace articulus::simd
                 });
         }
 
-    } // namespace detail
-
-    // clang-format off
-    /** @brief Compute forward dynamics for every independent batch environment. */
-    // clang-format on
-    template <bool Validate, class T, int Width>
-    void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const T* external_forces, T* a, const ContactForces<T>* contacts = nullptr)
-    {
+        template <bool Validate, class T, int Width>
+        void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* external_forces, T* a,
+            const ContactForces<T>* contacts = nullptr)
+        {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            articulus::detail::require_buffer(
-                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
-            articulus::detail::require_buffer(
-                v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
-            articulus::detail::require_buffer(
-                tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
-            articulus::detail::require_buffer(
-                a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a output");
-        }
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                articulus::detail::require_buffer(
+                    q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+                articulus::detail::require_buffer(
+                    v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+                articulus::detail::require_buffer(tau,
+                    static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
+                articulus::detail::require_buffer(
+                    a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a output");
+            }
 #else
-        (void)Validate;
+            (void)Validate;
 #endif
-        detail::validate_contacts(model, workspace, contacts);
-        workspace.invalidate_body_state();
-        if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true>(model, workspace, q, v, tau, external_forces, a, contacts);
-        } else {
-            detail::aba_pass<false>(model, workspace, q, v, tau, external_forces, a, contacts);
+            validate_contacts(model, workspace, contacts);
+            workspace.invalidate_body_state();
+            if (model.num_mimic_joints() > 0) {
+                aba_pass<true>(model, workspace, q, v, tau, external_forces, a, contacts);
+            } else {
+                aba_pass<false>(model, workspace, q, v, tau, external_forces, a, contacts);
+            }
         }
-    }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -128,7 +126,7 @@ namespace articulus::simd
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, T* a)
     {
-        aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
+        detail::aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
     }
 
     // clang-format off
@@ -155,8 +153,11 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Batch<T, Width>& batch)
     {
-        aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
-            batch.external_forces_data(), batch.a_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+#endif
+        detail::aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.tau_data(), batch.external_forces_data(), batch.a_data());
         batch.mark_generalized_accelerations();
     }
 
@@ -169,8 +170,11 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, BatchView<T, Width>& batch)
     {
-        aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
-            batch.external_forces_data(), batch.a_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+#endif
+        detail::aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.tau_data(), batch.external_forces_data(), batch.a_data());
     }
 
     // clang-format off
@@ -184,24 +188,25 @@ namespace articulus::simd
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, const ContactForces<T>& contacts, T* a)
     {
-        aba_impl<true>(model, workspace, q, v, tau, external_forces, a, &contacts);
+        detail::aba_impl<true>(model, workspace, q, v, tau, external_forces, a, &contacts);
     }
 
     // With contacts: `contacts.forces[robot * force_dimension + entry]`.
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const ContactForces<T>& contacts, T* a)
     {
-        aba_impl<true>(model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
+        detail::aba_impl<true>(
+            model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
     // and contacts as above; either may be null.
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, const ContactForces<T>* contacts, T* a)
     {
-        aba_impl<true>(model, workspace, q, v, tau, external_forces, a, contacts);
+        detail::aba_impl<true>(model, workspace, q, v, tau, external_forces, a, contacts);
     }
 
 } // namespace articulus::simd

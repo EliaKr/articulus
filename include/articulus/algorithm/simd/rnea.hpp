@@ -51,36 +51,37 @@ namespace articulus::simd
                 });
         }
 
-    } // namespace detail
-
-    template <bool Validate, class T, int Width>
-    void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const T* external_forces, T* tau, const ContactForces<T>* contacts = nullptr)
-    {
+        template <bool Validate, class T, int Width>
+        void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, const T* external_forces, T* tau,
+            const ContactForces<T>* contacts = nullptr)
+        {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            articulus::detail::require_buffer(
-                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
-            articulus::detail::require_buffer(
-                v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
-            articulus::detail::require_buffer(
-                a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a input");
-            articulus::detail::require_buffer(
-                tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau output");
-        }
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                articulus::detail::require_buffer(
+                    q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+                articulus::detail::require_buffer(
+                    v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+                articulus::detail::require_buffer(
+                    a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a input");
+                articulus::detail::require_buffer(tau,
+                    static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau output");
+            }
 #else
-        (void)Validate;
+            (void)Validate;
 #endif
-        detail::validate_contacts(model, workspace, contacts);
-        workspace.invalidate_body_state();
+            validate_contacts(model, workspace, contacts);
+            workspace.invalidate_body_state();
 
-        if (model.num_mimic_joints() > 0) {
-            detail::rnea_pass<true>(model, workspace, q, v, a, external_forces, tau, contacts);
-        } else {
-            detail::rnea_pass<false>(model, workspace, q, v, a, external_forces, tau, contacts);
+            if (model.num_mimic_joints() > 0) {
+                rnea_pass<true>(model, workspace, q, v, a, external_forces, tau, contacts);
+            } else {
+                rnea_pass<false>(model, workspace, q, v, a, external_forces, tau, contacts);
+            }
         }
-    }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -104,7 +105,7 @@ namespace articulus::simd
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* external_forces, T* tau)
     {
-        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
+        detail::rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
     }
 
     // clang-format off
@@ -125,8 +126,11 @@ namespace articulus::simd
     // own packed storage (a Batch's own copy, or a BatchView's caller-owned state; no copy).
     template <class T, class BatchType> void rnea(const Model<T>& model, BatchType& batch)
     {
-        rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
-            batch.external_forces_data(), batch.tau_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, batch.workspace());
+#endif
+        detail::rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.a_data(), batch.external_forces_data(), batch.tau_data());
     }
 
     // clang-format off
@@ -140,24 +144,25 @@ namespace articulus::simd
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* external_forces, const ContactForces<T>& contacts, T* tau)
     {
-        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, &contacts);
+        detail::rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, &contacts);
     }
 
     // With contacts: `contacts.forces[robot * force_dimension + entry]`.
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const ContactForces<T>& contacts, T* tau)
     {
-        rnea_impl<true>(model, workspace, q, v, a, static_cast<const T*>(nullptr), tau, &contacts);
+        detail::rnea_impl<true>(
+            model, workspace, q, v, a, static_cast<const T*>(nullptr), tau, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
     // and contacts as above; either may be null.
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* external_forces, const ContactForces<T>* contacts, T* tau)
     {
-        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, contacts);
+        detail::rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, contacts);
     }
 
 } // namespace articulus::simd

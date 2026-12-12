@@ -39,6 +39,11 @@ namespace articulus
             if (set.num_bodies() != model.njoints) {
                 throw std::invalid_argument("ContactSet was built for another model");
             }
+            for (const Contact& contact : set.contacts()) {
+                if (contact.frame < 0 || contact.frame >= model.nframes) {
+                    throw std::invalid_argument("ContactSet frame index is out of range for model");
+                }
+            }
         }
 
         // `run(context)` with the set attached at q.
@@ -48,6 +53,12 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
+            if (jvp != nullptr) {
+                validate_jvp_workspace(model, *jvp);
+            }
+            if (vjp != nullptr) {
+                validate_vjp_workspace(model, *vjp);
+            }
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             if (contacts.set == nullptr) {
                 throw std::invalid_argument("ContactForces has no contact set");
@@ -83,10 +94,15 @@ namespace articulus
     void contact_jacobian(const ModelView<T>& model, Workspace<T>& workspace,
         const ContactSet<T>& set, const T* q, T* Jc)
     {
-        std::fill(Jc, Jc + static_cast<std::size_t>(set.force_dimension()) * model.nv, T(0));
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(
+            Jc, static_cast<std::size_t>(set.force_dimension()) * model.nv, "Jc output");
+#endif
         detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
             static_cast<VjpWorkspace<T>*>(nullptr), ContactForces<T> { &set }, q,
             [&](auto& context) {
+                std::fill(
+                    Jc, Jc + static_cast<std::size_t>(set.force_dimension()) * model.nv, T(0));
                 articulus::detail::algorithm_core::contact_jacobian(context, Jc);
             });
     }
@@ -113,9 +129,9 @@ namespace articulus
         const ContactForces<T>& contacts, const T* q, T* y)
     {
         detail::require_coordinate_arrays(model, y);
-        std::fill(y, y + model.nv, T(0));
         detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
             static_cast<VjpWorkspace<T>*>(nullptr), contacts, q, [&](auto& context) {
+                std::fill(y, y + model.nv, T(0));
                 detail::algorithm_core::contact_jacobian_transpose_matvec(context, y);
             });
     }
@@ -143,6 +159,9 @@ namespace articulus
         const ContactSet<T>& set, const T* q, const T* v, const T* a, T* r)
     {
         detail::require_coordinate_arrays(model, v, a);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(r, static_cast<std::size_t>(set.force_dimension()), "r output");
+#endif
         detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
             static_cast<VjpWorkspace<T>*>(nullptr), ContactForces<T> { &set }, q,
             [&](auto& context) {

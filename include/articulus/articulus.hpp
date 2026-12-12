@@ -24,10 +24,13 @@
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/energy.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/joint_space_inertia.hpp>
 #include <articulus/algorithm/kinematics.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/mimic.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>
 #include <articulus/algorithm/parameter_derivatives.hpp>
@@ -45,7 +48,10 @@
 #include <articulus/manifold/so2.hpp>
 #include <articulus/manifold/so3.hpp>
 #include <articulus/math/constants.hpp>
+#include <articulus/math/mat3.hpp>
 #include <articulus/math/vec2.hpp>
+#include <articulus/math/vec3.hpp>
+#include <articulus/model/contacts.hpp>
 #include <articulus/model/frame.hpp>
 #include <articulus/model/joint.hpp>
 #include <articulus/model/model.hpp>

@@ -2428,11 +2428,11 @@ namespace articulus_py
                         dp.data()[i] = dcom[i];
                         dpv.data()[i] = dvel[i];
                     }
-                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(dp, 3),
-                        make_vector(dpv, 3));
+                    return nb::make_tuple(nb::make_tuple(make_vector(p, 3), make_vector(pv, 3)),
+                        nb::make_tuple(make_vector(dp, 3), make_vector(dpv, 3)));
                 },
                 "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
-                "(com, vel, dcom, dvel): fused JVP of center_of_mass(q, v).");
+                "((com, vel), (dcom, dvel)): fused JVP of center_of_mass(q, v).");
             m.def(
                 "center_of_mass_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
@@ -2456,12 +2456,14 @@ namespace articulus_py
                         dpv.data()[i] = dvel[i];
                         dpa.data()[i] = dacc[i];
                     }
-                    return nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(pa, 3),
-                        make_vector(dp, 3), make_vector(dpv, 3), make_vector(dpa, 3));
+                    return nb::make_tuple(
+                        nb::make_tuple(make_vector(p, 3), make_vector(pv, 3), make_vector(pa, 3)),
+                        nb::make_tuple(
+                            make_vector(dp, 3), make_vector(dpv, 3), make_vector(dpa, 3)));
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
                 "workspace"_a = none,
-                "(com, vel, acc, dcom, dvel, dacc): fused JVP of center_of_mass(q, v, a).");
+                "((com, vel, acc), (dcom, dvel, dacc)): fused JVP of center_of_mass(q, v, a).");
             m.def(
                 "mass_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
@@ -3714,11 +3716,10 @@ namespace articulus_py
                               lambda_bar ? lambda_bar->data() : nullptr, s, lambda.data, q_bar.data,
                               v_bar.data, tau_bar.data, refs(contacts, references),
                               app ? &app.forces : nullptr, wrenches.data);
-                    nb::object out = app
-                        ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object, lambda.object,
-                              app_bar, PyConstraintResult(result))
-                        : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object, lambda.object,
-                              PyConstraintResult(result));
+                    nb::object out = app ? nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
+                                               tau_bar.object, app_bar, PyConstraintResult(result))
+                                         : nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
+                                               tau_bar.object, PyConstraintResult(result));
                     return pgrads.active() ? append_to_tuple(out, pgrads.result) : out;
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
@@ -3726,7 +3727,7 @@ namespace articulus_py
                 "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
                 "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
                 "param_grads"_a = none, "workspace"_a = none,
-                "(q_bar, v_bar, tau_bar, lambda[, applied_force_bar], result[, param_grads]): "
+                "(lambda, q_bar, v_bar, tau_bar[, applied_force_bar], result[, param_grads]): "
                 "cotangents of constrained_step.");
             m.def(
                 "constrained_step_derivatives",

@@ -83,6 +83,14 @@ namespace articulus::simd
             const T* q, const Target& target, const T* jacobian_bar, T* q_bar,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            articulus::detail::require_buffer(
+                jacobian_bar, batch * model.nv() * 6, "jacobian_bar input");
+            articulus::detail::require_buffer(q_bar, batch * model.nv(), "q_bar output");
+#endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
                 target_jacobian_vjp_pass<true>(
@@ -131,6 +139,15 @@ namespace articulus::simd
             ReferenceFrame reference)
         {
             validate_frame_kinematics(model, workspace, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            articulus::detail::require_buffer(jacobian_bar,
+                batch * static_cast<std::size_t>(frame_count) * model.nv() * 6,
+                "jacobian_bar input");
+            articulus::detail::require_buffer(q_bar, batch * model.nv(), "q_bar output");
+#endif
             workspace.invalidate_body_state();
             if (frame_count == 0) {
                 std::fill_n(
@@ -183,6 +200,15 @@ namespace articulus::simd
             ReferenceFrame reference)
         {
             validate_body_list(model, workspace, bodies, body_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            articulus::detail::require_buffer(jacobian_bar,
+                batch * static_cast<std::size_t>(body_count) * model.nv() * 6,
+                "jacobian_bar input");
+            articulus::detail::require_buffer(q_bar, batch * model.nv(), "q_bar output");
+#endif
             workspace.invalidate_body_state();
             if (body_count == 0) {
                 std::fill_n(
@@ -225,6 +251,12 @@ namespace articulus::simd
             T* a_bar, ReferenceFrame reference)
         {
             validate_frame_kinematics(model, workspace, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+            articulus::detail::require_buffer(q_bar, batch * model.nv(), "q_bar output");
+#endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
                 frame_kinematics_vjp_pass<true>(model, workspace, q, v, a, frames, frame_count,
@@ -238,7 +270,7 @@ namespace articulus::simd
     } // namespace detail
 
     /** @brief See `articulus::frame_kinematics_vjp`; every array is per robot. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_kinematics_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const int* frames, int frame_count, const T* pose_bar,
         const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar,
@@ -249,7 +281,7 @@ namespace articulus::simd
     }
 
     /** @brief See `articulus::frame_jacobian_vjp`, with the same layout. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int frame, const T* jacobian_bar, T* q_bar,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -259,7 +291,7 @@ namespace articulus::simd
 
     /** @brief Multi-frame `frame_jacobian_vjp`: layout
      * `jacobian_bar[((robot * frame_count + f) * nv + column) * 6 + component]`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -269,7 +301,7 @@ namespace articulus::simd
     }
 
     /** @brief See `articulus::body_jacobian_vjp`, with the same layout. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void body_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int body, const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
@@ -278,7 +310,7 @@ namespace articulus::simd
 
     /** @brief Multi-body `body_jacobian_vjp`: layout
      * `jacobian_bar[((robot * body_count + b) * nv + column) * 6 + component]`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void body_jacobian_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
         ReferenceFrame reference = ReferenceFrame::Local)

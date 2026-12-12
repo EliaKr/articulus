@@ -150,117 +150,117 @@ namespace articulus::simd
             }
         }
 
-    } // namespace detail
-
-    // Mimic models: cluster ABA and Minv, tree RNEA derivatives projected onto the independent
-    // coordinates, and da/dx = -Minv dtau/dx.
-    template <class T, int Width>
-    void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a,
-        const ContactForces<T>* contacts = nullptr)
-    {
-        auto& tree = workspace.tree_state();
-        const int batch = workspace.batch_size();
-        const std::size_t n = static_cast<std::size_t>(model.nv());
-        aba_impl<false>(model, workspace, q, v, tau, external_forces, a, contacts);
-        inverse_mass_matrix_impl<false>(model, workspace, q, ddq_dtau);
-        detail::mimic_expand_positions(model, workspace, q, tree.q.data());
-        detail::mimic_expand_rates(model, workspace, v, tree.v.data());
-        detail::mimic_expand_rates(model, workspace, a, tree.a.data());
-        rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
-            tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
-            tree.dense_b.data(), contacts);
-        detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
-        detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
-        detail::mimic_add_passive_slope(model, workspace, v, tree.reduced_b.data());
-        // Row r of da/dx is -sum_k Minv[r][k] D[k][.]; keeping r outer keeps each output row
-        // contiguous and hot across all k while reading Minv[r][k] and D[k][.] unit-stride.
-        workspace.parallel_for(batch, [&](int env_index) {
-            const std::size_t e = static_cast<std::size_t>(env_index);
-            const T* minv = ddq_dtau + e * n * n;
-            const T* d_q = tree.reduced_a.data() + e * n * n;
-            const T* d_v = tree.reduced_b.data() + e * n * n;
-            T* out_q = ddq_dq + e * n * n;
-            T* out_v = ddq_dv + e * n * n;
-            std::fill_n(out_q, n * n, T(0));
-            std::fill_n(out_v, n * n, T(0));
-            for (std::size_t r = 0; r < n; ++r) {
-                T* row_q = out_q + r * n;
-                T* row_v = out_v + r * n;
-                const T* minv_row = minv + r * n;
-                for (std::size_t k = 0; k < n; ++k) {
-                    const T weight = minv_row[k];
-                    const T* dk_q = d_q + k * n;
-                    const T* dk_v = d_v + k * n;
-                    for (std::size_t column = 0; column < n; ++column) {
-                        row_q[column] -= dk_q[column] * weight;
-                        row_v[column] -= dk_v[column] * weight;
+        // Mimic models: cluster ABA and Minv, tree RNEA derivatives projected onto the independent
+        // coordinates, and da/dx = -Minv dtau/dx.
+        template <class T, int Width>
+        void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
+            T* ddq_dtau, T* a, const ContactForces<T>* contacts = nullptr)
+        {
+            auto& tree = workspace.tree_state();
+            const int batch = workspace.batch_size();
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            aba_impl<false>(model, workspace, q, v, tau, external_forces, a, contacts);
+            inverse_mass_matrix_impl<false>(model, workspace, q, ddq_dtau);
+            mimic_expand_positions(model, workspace, q, tree.q.data());
+            mimic_expand_rates(model, workspace, v, tree.v.data());
+            mimic_expand_rates(model, workspace, a, tree.a.data());
+            rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
+                tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
+                tree.dense_b.data(), contacts);
+            mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
+            mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
+            mimic_add_passive_slope(model, workspace, v, tree.reduced_b.data());
+            // Row r of da/dx is -sum_k Minv[r][k] D[k][.]; keeping r outer keeps each output row
+            // contiguous and hot across all k while reading Minv[r][k] and D[k][.] unit-stride.
+            workspace.parallel_for(batch, [&](int env_index) {
+                const std::size_t e = static_cast<std::size_t>(env_index);
+                const T* minv = ddq_dtau + e * n * n;
+                const T* d_q = tree.reduced_a.data() + e * n * n;
+                const T* d_v = tree.reduced_b.data() + e * n * n;
+                T* out_q = ddq_dq + e * n * n;
+                T* out_v = ddq_dv + e * n * n;
+                std::fill_n(out_q, n * n, T(0));
+                std::fill_n(out_v, n * n, T(0));
+                for (std::size_t r = 0; r < n; ++r) {
+                    T* row_q = out_q + r * n;
+                    T* row_v = out_v + r * n;
+                    const T* minv_row = minv + r * n;
+                    for (std::size_t k = 0; k < n; ++k) {
+                        const T weight = minv_row[k];
+                        const T* dk_q = d_q + k * n;
+                        const T* dk_v = d_v + k * n;
+                        for (std::size_t column = 0; column < n; ++column) {
+                            row_q[column] -= dk_q[column] * weight;
+                            row_v[column] -= dk_v[column] * weight;
+                        }
                     }
                 }
-            }
-        });
-    }
-
-    template <bool Validate, class T, int Width>
-    void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a,
-        const ContactForces<T>* contacts = nullptr)
-    {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
-            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
-            articulus::detail::require_buffer(v, batch * model.nv(), "v input");
-            articulus::detail::require_buffer(tau, batch * model.nv(), "tau input");
-            const std::size_t nv2 = batch * model.nv() * model.nv();
-            articulus::detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
-            articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
-            articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
-        }
-#else
-        (void)Validate;
-#endif
-        detail::validate_contacts(model, workspace, contacts);
-        if (workspace.has_mimic()) {
-            if (a == nullptr) {
-                a = workspace.derivative_storage().acceleration.data();
-            }
-            aba_derivatives_mimic(model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv,
-                ddq_dtau, a, contacts);
-            return;
-        }
-        workspace.invalidate_body_state();
-        auto& storage = workspace.derivative_storage();
-        const ContactSetView<T> contact_arrays = detail::contact_view(contacts);
-        if (a == nullptr) {
-            a = storage.acceleration.data();
-        }
-
-        const int nv = model.nv();
-        detail::for_each_block_pack<false>(model, workspace, q,
-            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block) {
-                const T* pack_v = block.input(v, nv);
-                const T* pack_tau = block.input(tau, nv);
-                T* pack_a = block.output(nv);
-                detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v, nullptr,
-                    packed_robot, external_forces, nullptr, pack_tau, pack_a };
-                context.slot = worker;
-                context.storage = &storage;
-                block.attach(context);
-                detail::attach_contacts(context, contacts, contact_arrays);
-                articulus::detail::algorithm_core::aba_derivatives(
-                    context, workspace.root_acceleration(packed_robot), static_cast<T*>(nullptr));
-                detail::negated_sparse_products_in_place(context);
-                context.poison_packed_matrix(context.minv_block());
-                context.poison_packed_matrix(context.dtau_dq_block());
-                context.poison_packed_matrix(context.dtau_dv_block());
-                context.scatter_packed_matrix(context.minv_block(), ddq_dtau, 3);
-                context.scatter_packed_matrix(context.dtau_dq_block(), ddq_dq, 3);
-                context.scatter_packed_matrix(context.dtau_dv_block(), ddq_dv, 3);
-                block.store(pack_a, a, nv);
             });
-    }
+        }
+
+        template <bool Validate, class T, int Width>
+        void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau,
+            T* a, const ContactForces<T>* contacts = nullptr)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+                articulus::detail::require_buffer(v, batch * model.nv(), "v input");
+                articulus::detail::require_buffer(tau, batch * model.nv(), "tau input");
+                const std::size_t nv2 = batch * model.nv() * model.nv();
+                articulus::detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
+                articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
+                articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
+            }
+#else
+            (void)Validate;
+#endif
+            validate_contacts(model, workspace, contacts);
+            if (workspace.has_mimic()) {
+                if (a == nullptr) {
+                    a = workspace.derivative_storage().acceleration.data();
+                }
+                aba_derivatives_mimic(model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv,
+                    ddq_dtau, a, contacts);
+                return;
+            }
+            workspace.invalidate_body_state();
+            auto& storage = workspace.derivative_storage();
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
+            if (a == nullptr) {
+                a = storage.acceleration.data();
+            }
+
+            const int nv = model.nv();
+            for_each_block_pack<false>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    T* pack_a = block.output(nv);
+                    DynamicsPassContext<T, Width> context { model, workspace, pack_v, nullptr,
+                        packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    context.storage = &storage;
+                    block.attach(context);
+                    attach_contacts(context, contacts, contact_arrays);
+                    articulus::detail::algorithm_core::aba_derivatives(context,
+                        workspace.root_acceleration(packed_robot), static_cast<T*>(nullptr));
+                    negated_sparse_products_in_place(context);
+                    context.poison_packed_matrix(context.minv_block());
+                    context.poison_packed_matrix(context.dtau_dq_block());
+                    context.poison_packed_matrix(context.dtau_dv_block());
+                    context.scatter_packed_matrix(context.minv_block(), ddq_dtau, 3);
+                    context.scatter_packed_matrix(context.dtau_dq_block(), ddq_dq, 3);
+                    context.scatter_packed_matrix(context.dtau_dv_block(), ddq_dv, 3);
+                    block.store(pack_a, a, nv);
+                });
+        }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -292,7 +292,7 @@ namespace articulus::simd
         const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau,
         T* a = nullptr)
     {
-        aba_derivatives_impl<true>(
+        detail::aba_derivatives_impl<true>(
             model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
@@ -332,9 +332,9 @@ namespace articulus::simd
         articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
         articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
 #endif
-        aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
-            batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv, ddq_dtau,
-            batch.a_data());
+        detail::aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(),
+            batch.v_data(), batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv,
+            ddq_dtau, batch.a_data());
         batch.mark_generalized_accelerations();
     }
 
@@ -357,9 +357,9 @@ namespace articulus::simd
         articulus::detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
         articulus::detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
 #endif
-        aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
-            batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv, ddq_dtau,
-            batch.a_data());
+        detail::aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(),
+            batch.v_data(), batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv,
+            ddq_dtau, batch.a_data());
     }
 
     // clang-format off
@@ -374,7 +374,7 @@ namespace articulus::simd
         const T* v, const T* tau, const T* external_forces, const ContactForces<T>& contacts,
         T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
     {
-        aba_derivatives_impl<true>(
+        detail::aba_derivatives_impl<true>(
             model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a, &contacts);
     }
 

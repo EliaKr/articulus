@@ -62,7 +62,13 @@ namespace articulus
             int frame_count, T* dv_dq, T* dv_dv, T* da_dq, T* da_dv, T* da_da, T* velocity,
             T* acceleration, ReferenceFrame reference)
         {
-            if (frame_count <= 0) {
+            check_frame_list(model, frames, frame_count);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
+            if (frame_count == 0) {
                 return;
             }
             if (model.nmimic > 0) {

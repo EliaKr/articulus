@@ -44,6 +44,9 @@ namespace articulus
     template <class T>
     void generalized_gravity(const Model<T>& model, Workspace<T>& workspace, const T* q, T* g)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         generalized_gravity(model.view(), workspace, q, g);
     }
 
@@ -72,6 +75,9 @@ namespace articulus
     T potential_energy(
         const Model<T>& model, Workspace<T>& workspace, const T* q, T* q_bar = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return potential_energy(model.view(), workspace, q, q_bar);
     }
 
@@ -105,6 +111,9 @@ namespace articulus
     T kinetic_energy(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         T* q_bar = nullptr, T* v_bar = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         return kinetic_energy(model.view(), workspace, q, v, q_bar, v_bar);
     }
 

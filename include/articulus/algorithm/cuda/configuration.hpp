@@ -76,6 +76,22 @@ namespace articulus::cuda
         zero(model, batch, q, nullptr);
     }
 
+    /** @brief Alias of `zero`, matching scalar `articulus::zero_configuration`. */
+    template <class T>
+    inline void zero_configuration(
+        const DeviceModel<T>& model, Batch<T>& batch, T* q, cudaStream_t stream = nullptr)
+    {
+        zero(model, batch, q, stream);
+    }
+
+    /** @brief Alias of `neutral`, matching scalar `articulus::neutral_configuration`. */
+    template <class T>
+    inline void neutral_configuration(
+        const DeviceModel<T>& model, Batch<T>& batch, T* q, cudaStream_t stream = nullptr)
+    {
+        neutral(model, batch, q, stream);
+    }
+
     template <class T> inline void zero(const DeviceModel<T>& model, Batch<T>& batch)
     {
         zero(model, batch, batch.q_data(), nullptr);

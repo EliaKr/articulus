@@ -22,6 +22,13 @@ namespace articulus
             int frame_count, const T* pose_bar, const T* velocity_bar, const T* acceleration_bar,
             T* q_bar, T* v_bar, T* a_bar, ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_vjp_workspace(model, vjp);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
             const int support
                 = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
@@ -47,6 +54,14 @@ namespace articulus
         void target_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
             const Target& target, const T* jacobian_bar, T* q_bar, ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_buffer(
+                jacobian_bar, static_cast<std::size_t>(model.nv) * 6, "jacobian_bar input");
+            require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
             std::fill(q_bar, q_bar + model.nv, T(0));
             const auto run = [&](auto mimic) {
                 constexpr bool HasMimic = decltype(mimic)::value;
@@ -70,6 +85,14 @@ namespace articulus
             const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_buffer(jacobian_bar, static_cast<std::size_t>(frame_count) * model.nv * 6,
+                "jacobian_bar input");
+            require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
             std::fill(q_bar, q_bar + model.nv, T(0));
             if (frame_count == 0) {
                 return;
@@ -103,6 +126,14 @@ namespace articulus
             const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_buffer(jacobian_bar, static_cast<std::size_t>(body_count) * model.nv * 6,
+                "jacobian_bar input");
+            require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+#endif
             std::fill(q_bar, q_bar + model.nv, T(0));
             if (body_count == 0) {
                 return;
@@ -156,6 +187,9 @@ namespace articulus
     void frame_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
         const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian_vjp(model.view(), workspace, q, frame, jacobian_bar, q_bar, reference);
     }
 
@@ -177,6 +211,9 @@ namespace articulus
         const int* frames, int frame_count, const T* jacobian_bar, T* q_bar,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian_vjp(
             model.view(), workspace, q, frames, frame_count, jacobian_bar, q_bar, reference);
     }
@@ -196,6 +233,9 @@ namespace articulus
     void body_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
         const T* jacobian_bar, T* q_bar, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         body_jacobian_vjp(model.view(), workspace, q, body, jacobian_bar, q_bar, reference);
     }
 
@@ -217,6 +257,9 @@ namespace articulus
         const int* bodies, int body_count, const T* jacobian_bar, T* q_bar,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         body_jacobian_vjp(
             model.view(), workspace, q, bodies, body_count, jacobian_bar, q_bar, reference);
     }
@@ -263,6 +306,10 @@ namespace articulus
         const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar, T* a_bar,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+#endif
         frame_kinematics_vjp(model.view(), workspace, vjp, q, v, a, frames, frame_count, pose_bar,
             velocity_bar, acceleration_bar, q_bar, v_bar, a_bar, reference);
     }

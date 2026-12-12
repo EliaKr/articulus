@@ -189,55 +189,55 @@ namespace articulus::simd
                 });
         }
 
-    } // namespace detail
-
-    template <bool Validate, class T, int Width>
-    void rnea_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
-        const T* external_force_tangents, T* tau, T* dtau,
-        const ContactForces<T>* contacts = nullptr,
-        const ParameterTangents<T>* param_tangents = nullptr)
-    {
+        template <bool Validate, class T, int Width>
+        void rnea_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
+            const T* external_force_tangents, T* tau, T* dtau,
+            const ContactForces<T>* contacts = nullptr,
+            const ParameterTangents<T>* param_tangents = nullptr)
+        {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            const auto n = static_cast<std::size_t>(workspace.batch_size());
-            articulus::detail::require_buffer(q, n * model.nq(), "q input");
-            articulus::detail::require_buffer(v, n * model.nv(), "v input");
-            articulus::detail::require_buffer(a, n * model.nv(), "a input");
-            if (param_tangents == nullptr) {
-                articulus::detail::require_buffer(dq, n * model.nv(), "dq input");
-                articulus::detail::require_buffer(dv, n * model.nv(), "dv input");
-                articulus::detail::require_buffer(da, n * model.nv(), "da input");
-            } else {
-                if (dq != nullptr) {
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                const auto n = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, n * model.nq(), "q input");
+                articulus::detail::require_buffer(v, n * model.nv(), "v input");
+                articulus::detail::require_buffer(a, n * model.nv(), "a input");
+                if (param_tangents == nullptr) {
                     articulus::detail::require_buffer(dq, n * model.nv(), "dq input");
-                }
-                if (dv != nullptr) {
                     articulus::detail::require_buffer(dv, n * model.nv(), "dv input");
-                }
-                if (da != nullptr) {
                     articulus::detail::require_buffer(da, n * model.nv(), "da input");
+                } else {
+                    if (dq != nullptr) {
+                        articulus::detail::require_buffer(dq, n * model.nv(), "dq input");
+                    }
+                    if (dv != nullptr) {
+                        articulus::detail::require_buffer(dv, n * model.nv(), "dv input");
+                    }
+                    if (da != nullptr) {
+                        articulus::detail::require_buffer(da, n * model.nv(), "da input");
+                    }
+                    validate_simd_parameter_tangents(model, workspace, *param_tangents, true);
                 }
-                detail::validate_simd_parameter_tangents(model, workspace, *param_tangents, true);
+                articulus::detail::require_buffer(tau, n * model.nv(), "tau output");
+                articulus::detail::require_buffer(dtau, n * model.nv(), "dtau output");
             }
-            articulus::detail::require_buffer(tau, n * model.nv(), "tau output");
-            articulus::detail::require_buffer(dtau, n * model.nv(), "dtau output");
-        }
 #else
-        (void)Validate;
+            (void)Validate;
 #endif
-        detail::validate_contacts(model, workspace, contacts);
-        workspace.invalidate_body_state();
+            validate_contacts(model, workspace, contacts);
+            workspace.invalidate_body_state();
 
-        if (model.num_mimic_joints() > 0) {
-            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau, contacts, param_tangents);
-        } else {
-            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau, contacts, param_tangents);
+            if (model.num_mimic_joints() > 0) {
+                rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                    external_force_tangents, tau, dtau, contacts, param_tangents);
+            } else {
+                rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                    external_force_tangents, tau, dtau, contacts, param_tangents);
+            }
         }
-    }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -267,7 +267,7 @@ namespace articulus::simd
         const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, T* tau, T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+        detail::rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, tau, dtau);
     }
 
@@ -297,30 +297,30 @@ namespace articulus::simd
         const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, const ContactForces<T>& contacts, T* tau, T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+        detail::rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, tau, dtau, &contacts);
     }
 
     // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
     // `contacts.tangents` in the same layout (or null).
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* dq, const T* dv, const T* da, const ContactForces<T>& contacts, T* tau,
         T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, static_cast<const T*>(nullptr),
-            static_cast<const T*>(nullptr), tau, dtau, &contacts);
+        detail::rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da,
+            static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau, &contacts);
     }
 
     // With body-local wrenches, `external_forces[(robot * num_bodies + body) * 6 + component]`,
     // and contacts as above; `external_force_tangents` in the wrenches' layout. Any of them may
     // be null.
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, const ContactForces<T>* contacts, T* tau, T* dtau)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+        detail::rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, tau, dtau, contacts);
     }
 
@@ -377,7 +377,7 @@ namespace articulus::simd
         const T* external_forces = nullptr, const T* external_force_tangents = nullptr,
         const ContactForces<T>* contacts = nullptr)
     {
-        rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+        detail::rnea_jvp_impl<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
             external_force_tangents, tau, dtau, contacts, &param_tangents);
     }
 

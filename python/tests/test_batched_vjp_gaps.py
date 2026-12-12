@@ -449,4 +449,5 @@ def test_cuda_numpy_vjp_wrappers_parity_with_simd(dtype):
     sm_q0b, sm_q1b, sm_ab = abatch.interpolate_vjp(ws, q, q1, dtype(0.35), qn_bar)
     np.testing.assert_allclose(cu_q0b, sm_q0b, atol=atol, rtol=rtol)
     np.testing.assert_allclose(cu_q1b, sm_q1b, atol=atol, rtol=rtol)
-    np.testing.assert_allclose(cu_ab.ravel(), sm_ab, atol=atol, rtol=rtol)
+    assert cu_ab.shape == sm_ab.shape
+    np.testing.assert_allclose(cu_ab, sm_ab, atol=atol, rtol=rtol)

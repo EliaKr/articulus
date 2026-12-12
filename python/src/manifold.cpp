@@ -1278,7 +1278,7 @@ namespace articulus_py
                     return nb::make_tuple(primal.object, tangent.object);
                 },
                 "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),
-                "d1"_a = nb::none(), "count"_a,
+                "d1"_a = nb::none(), "count"_a = 1,
                 "Fused primal + multi-tangent JVP for manifold operations.");
         }
 

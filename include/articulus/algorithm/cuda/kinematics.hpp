@@ -126,7 +126,8 @@ namespace articulus::cuda
     // clang-format on
     template <class T>
     void body_states(const DeviceModel<T>& model, Batch<T>& batch, T* pose, T* velocity,
-        T* acceleration, ReferenceFrame reference, cudaStream_t stream);
+        T* acceleration, ReferenceFrame reference = ReferenceFrame::Local,
+        cudaStream_t stream = nullptr);
 
     extern template void body_states<float>(const DeviceModel<float>&, Batch<float>&, float*,
         float*, float*, ReferenceFrame, cudaStream_t);

@@ -52,17 +52,13 @@ namespace articulus
             ParameterCotangents<T>* param_cotangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_vjp_workspace(model, vjp);
             require_finite(dt, "step_vjp timestep");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
             require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
-            if (q_bar != nullptr) {
-                require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
-            }
-            if (v_bar != nullptr) {
-                require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
-            }
             require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
             if (param_cotangents != nullptr) {
                 validate_parameter_cotangents(model, *param_cotangents, true);
@@ -98,17 +94,13 @@ namespace articulus
             ParameterCotangents<T>* param_cotangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_vjp_workspace(model, vjp);
             require_finite(dt, "constrained_step_vjp timestep");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
             require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
-            if (q_bar != nullptr) {
-                require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
-            }
-            if (v_bar != nullptr) {
-                require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
-            }
             require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
             if (param_cotangents != nullptr) {
                 validate_parameter_cotangents(model, *param_cotangents, true);
@@ -182,6 +174,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         step_vjp(model.view(), workspace, vjp, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar,
             v_bar, tau_bar);
@@ -206,6 +199,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         step_vjp(model.view(), workspace, vjp, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
             contacts, q_bar, v_bar, tau_bar);
@@ -232,6 +226,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         step_vjp(model.view(), workspace, vjp, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
             external_forces, contacts, q_bar, v_bar, tau_bar);
@@ -259,6 +254,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         step_vjp(model.view(), workspace, vjp, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar,
             v_bar, tau_bar, param_cotangents, external_forces, contacts);
@@ -290,6 +286,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         return constrained_step_vjp(model.view(), workspace, vjp, set, q, v, tau, dt, v_next,
             q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar, references,
@@ -321,6 +318,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         return constrained_step_vjp(model.view(), workspace, vjp, set, q, v, tau, dt, v_next,
             q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,

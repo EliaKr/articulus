@@ -66,10 +66,13 @@ namespace articulus::simd
             int frame_count, T* dv_dq, T* dv_dv, T* da_dq, T* da_dv, T* da_da, T* velocity,
             T* acceleration, ReferenceFrame reference)
         {
+            validate_frame_kinematics(model, workspace, frames, frame_count);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            articulus::detail::validate_workspace(model, workspace);
+            articulus::detail::require_valid_reference_frame(reference);
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
 #endif
-            if (frame_count <= 0 || workspace.batch_size() == 0) {
+            if (frame_count == 0 || workspace.batch_size() == 0) {
                 return;
             }
             if (model.num_mimic_joints() > 0) {
@@ -86,7 +89,7 @@ namespace articulus::simd
     } // namespace detail
 
     /** @brief Packed SIMD dense derivatives of frame spatial velocity in `(q, v)`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_velocity_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, const int* frames, int frame_count, T* dv_dq, T* dv_dv,
         T* velocity = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -98,7 +101,7 @@ namespace articulus::simd
     }
 
     /** @overload @brief Single frame overload. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_velocity_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, int frame, T* dv_dq, T* dv_dv, T* velocity = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -108,7 +111,7 @@ namespace articulus::simd
     }
 
     /** @brief Packed SIMD dense derivatives of frame spatial acceleration in `(q, v, a)`. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_acceleration_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, const T* a, const int* frames, int frame_count, T* da_dq, T* da_dv,
         T* da_da, T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -119,7 +122,7 @@ namespace articulus::simd
     }
 
     /** @overload @brief Single frame overload. */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void frame_acceleration_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, const T* a, int frame, T* da_dq, T* da_dv, T* da_da,
         T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)

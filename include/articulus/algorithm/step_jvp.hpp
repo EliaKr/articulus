@@ -70,6 +70,8 @@ namespace articulus
             const ParameterTangents<T>* param_tangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_jvp_workspace(model, jvp);
             require_finite(dt, "step_jvp timestep");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
@@ -100,6 +102,8 @@ namespace articulus
         {
             require_tangent_count(tangents.count, "step_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_jvp_workspace(model, jvp);
             require_finite(dt, "step_jvp timestep");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
@@ -246,6 +250,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next,
             dv_next);
@@ -271,6 +276,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, dt, contacts, q_next,
             v_next, dq_next, dv_next);
@@ -296,6 +302,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, dt, external_forces,
             external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
@@ -325,6 +332,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, param_tangents, dt, q_next,
             v_next, dq_next, dv_next, external_forces, external_force_tangents, contacts);
@@ -350,6 +358,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, tangents, dt, external_forces, contacts,
             q_next, v_next, dq_next, dv_next);
@@ -374,6 +383,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         step_jvp(model.view(), workspace, jvp, q, v, tau, tangents, dt, q_next, v_next, dq_next,
             dv_next);
@@ -406,6 +416,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         return constrained_step_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau, dt,
             settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,
@@ -439,6 +450,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         return constrained_step_jvp(model.view(), workspace, jvp, set, q, v, tau, dq, dv, dtau,
             param_tangents, dt, settings, q_next, v_next, lambda, dq_next, dv_next, dlambda,
@@ -468,6 +480,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
 #endif
         return constrained_step_jvp(model.view(), workspace, jvp, set, q, v, tau, group, dt,
             settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, references, applied,

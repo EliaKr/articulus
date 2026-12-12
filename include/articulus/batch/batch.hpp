@@ -292,11 +292,9 @@ namespace articulus
     private:
         static int checked_batch_size(int value)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("Batch workspace size cannot be negative");
             }
-#endif
             return value;
         }
     };

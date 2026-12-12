@@ -37,6 +37,20 @@ namespace articulus
             linear += other.linear;
             return *this;
         }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion& operator-=(const SpatialMotion& other)
+        {
+            angular -= other.angular;
+            linear -= other.linear;
+            return *this;
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion& operator*=(T scalar)
+        {
+            angular *= scalar;
+            linear *= scalar;
+            return *this;
+        }
     };
 
     template <class T>

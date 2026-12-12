@@ -24,6 +24,12 @@ namespace articulus
             T* acceleration_tangent, T* pose, T* velocity, T* acceleration,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            validate_jvp_workspace(model, jvp);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
             const int support
                 = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
@@ -43,6 +49,14 @@ namespace articulus
             const T* dq, const Target& target, T* jacobian, T* jacobian_tangent,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (jacobian_tangent != nullptr) {
+                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+            }
+#endif
             const std::size_t entries = static_cast<std::size_t>(model.nv) * 6;
             if (jacobian != nullptr) {
                 std::fill(jacobian, jacobian + entries, T(0));
@@ -71,6 +85,14 @@ namespace articulus
             const T* dq, const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (jacobian_tangent != nullptr) {
+                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+            }
+#endif
             const std::size_t entries = static_cast<std::size_t>(frame_count) * model.nv * 6;
             if (jacobian != nullptr) {
                 std::fill(jacobian, jacobian + entries, T(0));
@@ -110,6 +132,14 @@ namespace articulus
             const T* dq, const int* bodies, int body_count, T* jacobian, T* jacobian_tangent,
             ReferenceFrame reference)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            require_valid_reference_frame(reference);
+            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (jacobian_tangent != nullptr) {
+                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+            }
+#endif
             const std::size_t entries = static_cast<std::size_t>(body_count) * model.nv * 6;
             if (jacobian != nullptr) {
                 std::fill(jacobian, jacobian + entries, T(0));
@@ -172,6 +202,9 @@ namespace articulus
         int frame, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian_jvp(
             model.view(), workspace, q, dq, frame, jacobian, jacobian_tangent, reference);
     }
@@ -194,6 +227,9 @@ namespace articulus
         const int* frames, int frame_count, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian_jvp(model.view(), workspace, q, dq, frames, frame_count, jacobian,
             jacobian_tangent, reference);
     }
@@ -221,6 +257,9 @@ namespace articulus
         int body, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         body_jacobian_jvp(
             model.view(), workspace, q, dq, body, jacobian, jacobian_tangent, reference);
     }
@@ -243,6 +282,9 @@ namespace articulus
         const int* bodies, int body_count, T* jacobian, T* jacobian_tangent,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         body_jacobian_jvp(model.view(), workspace, q, dq, bodies, body_count, jacobian,
             jacobian_tangent, reference);
     }
@@ -290,6 +332,10 @@ namespace articulus
         T* acceleration_tangent, T* pose = nullptr, T* velocity = nullptr,
         T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         frame_kinematics_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, frames, frame_count,
             pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity, acceleration,
             reference);
@@ -303,10 +349,14 @@ namespace articulus
         T* acceleration_tangent, T* pose = nullptr, T* velocity = nullptr,
         T* acceleration = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+        detail::require_tangent_count(tangents.count, "frame_kinematics_jvp");
         detail::check_frame_list(model, frames, frame_count);
-        if (tangents.count <= 0) {
-            return;
-        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_valid_reference_frame(reference);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         const int nv = model.nv;
         const std::size_t frame_stride = static_cast<std::size_t>(frame_count) * 6;
         const bool need_velocity = velocity != nullptr || acceleration != nullptr
@@ -354,6 +404,10 @@ namespace articulus
         T* pose = nullptr, T* velocity = nullptr, T* acceleration = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+#endif
         frame_kinematics_jvp(model.view(), workspace, jvp, q, v, a, tangents, frames, frame_count,
             pose_tangent, velocity_tangent, acceleration_tangent, pose, velocity, acceleration,
             reference);

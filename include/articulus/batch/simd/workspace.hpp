@@ -1141,6 +1141,12 @@ namespace articulus::simd
 
         SpatialMotion<T> joint_jacobian(int body, int column, int robot) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (body < 0 || body >= model_->num_bodies() || column < 0 || column >= model_->nv()
+                || robot < 0 || robot >= batch_size_) {
+                throw std::out_of_range("Invalid SIMD joint Jacobian index");
+            }
+#endif
             return unpack_motion(
                 joint_jacobian_[joint_jacobian_index(body, column, robot / Width)], robot % Width);
         }

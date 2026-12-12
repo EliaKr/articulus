@@ -22,123 +22,132 @@
 namespace articulus::simd
 {
 
-    // Mimic models: the derivatives of the tree layout projected onto the independent coordinates.
-    template <bool AtRest = false, class T, int Width>
-    void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
-        const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr);
-
-    // With `AtRest`, `v` must be zero, gravity is left out and only `dtau_dq` is written
-    // (`dtau_dv` may be null; see core/rnea_derivatives.hpp).
-    template <bool Validate, bool AtRest = false, class T, int Width>
-    void rnea_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
-        const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr)
+    namespace detail
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
-            articulus::detail::require_buffer(q, batch * model.nq(), "q input");
-            articulus::detail::require_buffer(v, batch * model.nv(), "v input");
-            articulus::detail::require_buffer(a, batch * model.nv(), "a input");
-            articulus::detail::require_buffer(
-                dtau_dq, batch * model.nv() * model.nv(), "dtau_dq output");
-            articulus::detail::require_buffer(
-                dtau_dv, batch * model.nv() * model.nv(), "dtau_dv output");
-        }
-#else
-        (void)Validate;
-#endif
-        detail::validate_contacts(model, workspace, contacts);
-        if (workspace.has_mimic()) {
-            rnea_derivatives_mimic<AtRest>(model, workspace, q, v, a, external_forces, dtau_dq,
-                dtau_dv, contacts, mass_matrix);
-            return;
-        }
-        workspace.invalidate_body_state();
-        auto& storage = workspace.derivative_storage();
-        const ContactSetView<T> contact_arrays = detail::contact_view(contacts);
 
-        using P = Pack<T, Width>;
-        const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
-        const int nv = model.nv();
-        if (!AtRest && mass_matrix != nullptr) {
-            const std::array<detail::TileOutput<T>, 1> outputs {
-                { { mass_matrix, entries, detail::TileStart::zero } }
-            };
-            detail::for_each_block_tile<false>(model, workspace, q, outputs,
-                [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block,
-                    const detail::OutputTile<T, 1>& tile) {
+        // Mimic models: the derivatives of the tree layout projected onto the independent
+        // coordinates.
+        template <bool AtRest = false, class T, int Width>
+        void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
+            const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr);
+
+        // With `AtRest`, `v` must be zero, gravity is left out and only `dtau_dq` is written
+        // (`dtau_dv` may be null; see core/rnea_derivatives.hpp).
+        template <bool Validate, bool AtRest = false, class T, int Width>
+        void rnea_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
+            const ContactForces<T>* contacts = nullptr, T* mass_matrix = nullptr)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, batch * model.nq(), "q input");
+                articulus::detail::require_buffer(v, batch * model.nv(), "v input");
+                articulus::detail::require_buffer(a, batch * model.nv(), "a input");
+                articulus::detail::require_buffer(
+                    dtau_dq, batch * model.nv() * model.nv(), "dtau_dq output");
+                articulus::detail::require_buffer(
+                    dtau_dv, batch * model.nv() * model.nv(), "dtau_dv output");
+            }
+#else
+            (void)Validate;
+#endif
+            validate_contacts(model, workspace, contacts);
+            if (workspace.has_mimic()) {
+                rnea_derivatives_mimic<AtRest>(model, workspace, q, v, a, external_forces, dtau_dq,
+                    dtau_dv, contacts, mass_matrix);
+                return;
+            }
+            workspace.invalidate_body_state();
+            auto& storage = workspace.derivative_storage();
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
+
+            using P = Pack<T, Width>;
+            const std::size_t entries = static_cast<std::size_t>(model.nv()) * model.nv();
+            const int nv = model.nv();
+            if (!AtRest && mass_matrix != nullptr) {
+                const std::array<TileOutput<T>, 1> outputs {
+                    { { mass_matrix, entries, TileStart::zero } }
+                };
+                for_each_block_tile<false>(model, workspace, q, outputs,
+                    [&](int packed_robot, int worker, PackBlock<T, Width>& block,
+                        const OutputTile<T, 1>& tile) {
+                        const T* pack_v = block.input(v, nv);
+                        const T* pack_a = block.input(a, nv);
+                        DynamicsPassContext<T, Width> context { model, workspace, pack_v, pack_a,
+                            packed_robot, external_forces, nullptr };
+                        context.slot = worker;
+                        context.storage = &storage;
+                        context.rnea_mass_tile = tile.output(0);
+                        block.attach(context);
+                        tile.attach(context);
+                        attach_contacts(context, contacts, contact_arrays);
+                        std::fill(
+                            context.dtau_dq_block(), context.dtau_dq_block() + entries, P { });
+                        std::fill(
+                            context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
+                        articulus::detail::algorithm_core::rnea_derivatives<false, true>(
+                            context, workspace.root_acceleration(packed_robot));
+                        context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 3);
+                        context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 3);
+                    });
+                return;
+            }
+            for_each_block_pack<false>(
+                model, workspace, q, [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
                     const T* pack_a = block.input(a, nv);
-                    detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v,
-                        pack_a, packed_robot, external_forces, nullptr };
+                    DynamicsPassContext<T, Width> context { model, workspace, pack_v, pack_a,
+                        packed_robot, external_forces, nullptr };
                     context.slot = worker;
                     context.storage = &storage;
-                    context.rnea_mass_tile = tile.output(0);
                     block.attach(context);
-                    tile.attach(context);
-                    detail::attach_contacts(context, contacts, contact_arrays);
+                    attach_contacts(context, contacts, contact_arrays);
+                    // The recursion only writes structurally nonzero entries; the
+                    // outputs are dense.
                     std::fill(context.dtau_dq_block(), context.dtau_dq_block() + entries, P { });
-                    std::fill(context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
-                    articulus::detail::algorithm_core::rnea_derivatives<false, true>(
-                        context, workspace.root_acceleration(packed_robot));
-                    context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 3);
-                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 3);
+                    if constexpr (AtRest) {
+                        articulus::detail::algorithm_core::rnea_derivatives<true>(
+                            context, SpatialMotion<P> { });
+                        context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 1);
+                    } else {
+                        std::fill(
+                            context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
+                        articulus::detail::algorithm_core::rnea_derivatives<false, false>(
+                            context, workspace.root_acceleration(packed_robot));
+                        context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 2);
+                        context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 2);
+                    }
                 });
-            return;
         }
-        detail::for_each_block_pack<false>(model, workspace, q,
-            [&](int packed_robot, int worker, detail::PackBlock<T, Width>& block) {
-                const T* pack_v = block.input(v, nv);
-                const T* pack_a = block.input(a, nv);
-                detail::DynamicsPassContext<T, Width> context { model, workspace, pack_v, pack_a,
-                    packed_robot, external_forces, nullptr };
-                context.slot = worker;
-                context.storage = &storage;
-                block.attach(context);
-                detail::attach_contacts(context, contacts, contact_arrays);
-                // The recursion only writes structurally nonzero entries; the
-                // outputs are dense.
-                std::fill(context.dtau_dq_block(), context.dtau_dq_block() + entries, P { });
-                if constexpr (AtRest) {
-                    articulus::detail::algorithm_core::rnea_derivatives<true>(
-                        context, SpatialMotion<P> { });
-                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 1);
-                } else {
-                    std::fill(context.dtau_dv_block(), context.dtau_dv_block() + entries, P { });
-                    articulus::detail::algorithm_core::rnea_derivatives<false, false>(
-                        context, workspace.root_acceleration(packed_robot));
-                    context.scatter_packed_matrix(context.dtau_dv_block(), dtau_dv, 2);
-                    context.scatter_packed_matrix(context.dtau_dq_block(), dtau_dq, 2);
-                }
-            });
-    }
 
-    template <bool AtRest, class T, int Width>
-    void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
-        const ContactForces<T>* contacts, T* mass_matrix)
-    {
-        auto& tree = workspace.tree_state();
-        detail::mimic_expand_positions(model, workspace, q, tree.q.data());
-        detail::mimic_expand_rates(model, workspace, v, tree.v.data());
-        detail::mimic_expand_rates(model, workspace, a, tree.a.data());
-        rnea_derivatives_impl<false, AtRest>(workspace.tree_model(), workspace.tree_workspace(),
-            tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
-            tree.dense_b.data(), contacts,
-            (!AtRest && mass_matrix != nullptr) ? tree.dense_c.data() : nullptr);
-        detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), dtau_dq);
-        if constexpr (!AtRest) {
-            detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
-            detail::mimic_add_passive_slope(model, workspace, v, dtau_dv);
-            if (mass_matrix != nullptr) {
-                detail::mimic_project_matrix(model, workspace, tree.dense_c.data(), mass_matrix);
-                detail::mimic_add_armature(model, workspace, mass_matrix);
+        template <bool AtRest, class T, int Width>
+        void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
+            const ContactForces<T>* contacts, T* mass_matrix)
+        {
+            auto& tree = workspace.tree_state();
+            mimic_expand_positions(model, workspace, q, tree.q.data());
+            mimic_expand_rates(model, workspace, v, tree.v.data());
+            mimic_expand_rates(model, workspace, a, tree.a.data());
+            rnea_derivatives_impl<false, AtRest>(workspace.tree_model(), workspace.tree_workspace(),
+                tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
+                tree.dense_b.data(), contacts,
+                (!AtRest && mass_matrix != nullptr) ? tree.dense_c.data() : nullptr);
+            mimic_project_matrix(model, workspace, tree.dense_a.data(), dtau_dq);
+            if constexpr (!AtRest) {
+                mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
+                mimic_add_passive_slope(model, workspace, v, dtau_dv);
+                if (mass_matrix != nullptr) {
+                    mimic_project_matrix(model, workspace, tree.dense_c.data(), mass_matrix);
+                    mimic_add_armature(model, workspace, mass_matrix);
+                }
             }
         }
-    }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -174,8 +183,8 @@ namespace articulus::simd
         const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
         T* mass_matrix = nullptr)
     {
-        rnea_derivatives_impl<true>(model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv,
-            static_cast<const ContactForces<T>*>(nullptr), mass_matrix);
+        detail::rnea_derivatives_impl<true>(model, workspace, q, v, a, external_forces, dtau_dq,
+            dtau_dv, static_cast<const ContactForces<T>*>(nullptr), mass_matrix);
     }
 
     // clang-format off
@@ -206,8 +215,8 @@ namespace articulus::simd
         articulus::detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         articulus::detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
 #endif
-        rnea_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
-            batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv,
+        detail::rnea_derivatives_impl<false>(model, batch.workspace(), batch.q_data(),
+            batch.v_data(), batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv,
             static_cast<const ContactForces<T>*>(nullptr), mass_matrix);
     }
 
@@ -223,7 +232,7 @@ namespace articulus::simd
         const T* v, const T* a, const T* external_forces, const ContactForces<T>& contacts,
         T* dtau_dq, T* dtau_dv, T* mass_matrix = nullptr)
     {
-        rnea_derivatives_impl<true>(
+        detail::rnea_derivatives_impl<true>(
             model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv, &contacts, mass_matrix);
     }
 

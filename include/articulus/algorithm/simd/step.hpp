@@ -477,6 +477,14 @@ namespace articulus::simd
             T* v_next, T* dq_next, T* dv_next, const ParameterTangents<T>* param_tangents = nullptr)
         {
             validate_step(dt);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(q_next, batch * model.nq(), "q_next output");
+            articulus::detail::require_buffer(v_next, batch * model.nv(), "v_next output");
+            articulus::detail::require_buffer(dq_next, batch * model.nv(), "dq_next output");
+            articulus::detail::require_buffer(dv_next, batch * model.nv(), "dv_next output");
+#endif
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
             T* da = storage.da.data();
@@ -541,6 +549,16 @@ namespace articulus::simd
         {
             validate_step(dt);
             articulus::detail::require_tangent_count(tangents.count, "SIMD step_jvp");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            const std::size_t group_nv
+                = batch * static_cast<std::size_t>(tangents.count) * model.nv();
+            articulus::detail::require_buffer(q_next, batch * model.nq(), "q_next output");
+            articulus::detail::require_buffer(v_next, batch * model.nv(), "v_next output");
+            articulus::detail::require_buffer(dq_next, group_nv, "dq_next output");
+            articulus::detail::require_buffer(dv_next, group_nv, "dv_next output");
+#endif
             auto& storage = workspace.step_storage();
             T* a = storage.a.data();
             aba_jvp(model, workspace, q, v, tau, tangents, external_forces, a, dv_next, contacts);
@@ -555,10 +573,16 @@ namespace articulus::simd
             T* tau_bar, ParameterCotangents<T>* param_cotangents = nullptr)
         {
             validate_step(dt);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(v_next, batch * model.nv(), "v_next input");
+#endif
             step_reverse_update(model, workspace, dt, v_next, q_next_bar, v_next_bar);
             auto& storage = workspace.step_storage();
-            aba_vjp_impl<true>(model, workspace, q, v, tau, storage.a_bar.data(), external_forces,
-                storage.a.data(), tau_bar, q_bar, v_bar, contacts, param_cotangents);
+            detail::aba_vjp_impl<true>(model, workspace, q, v, tau, storage.a_bar.data(),
+                external_forces, storage.a.data(), tau_bar, q_bar, v_bar, contacts,
+                param_cotangents);
             step_reverse_finish(model, workspace, q_bar, v_bar);
         }
 
@@ -570,6 +594,11 @@ namespace articulus::simd
             if (applied == nullptr) {
                 return tau;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
+            articulus::detail::require_buffer(
+                tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
+#endif
             T* effective = workspace.step_storage().tau.data();
             detail::contact_jacobian_transpose_matvec(model, workspace, *applied, q, effective);
             step_add_robots(model, workspace, tau, effective);
@@ -717,7 +746,7 @@ namespace articulus::simd
      * @param q_next,v_next The next state (they may be `q` and `v`).
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, T* q_next, T* v_next)
     {
@@ -731,7 +760,7 @@ namespace articulus::simd
      * @brief With given contact forces, as `aba`'s (`contacts.forces[env * force_dimension + entry]`).
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const ContactForces<T>& contacts, T* q_next, T* v_next)
     {
@@ -747,7 +776,7 @@ namespace articulus::simd
      * either may be null.
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const T* external_forces, const ContactForces<T>* contacts, T* q_next,
         T* v_next)
@@ -761,7 +790,7 @@ namespace articulus::simd
      * contacts, `contacts.tangents` are the forces' tangents (or null).
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau, T dt, T* q_next, T* v_next,
         T* dq_next, T* dv_next)
@@ -774,7 +803,7 @@ namespace articulus::simd
     // clang-format off
     /** @overload */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
         const ContactForces<T>& contacts, T* q_next, T* v_next, T* dq_next, T* dv_next)
@@ -787,7 +816,7 @@ namespace articulus::simd
     // clang-format off
     /** @overload @brief With body-local wrenches and their tangents (same layout), and contacts; any may be null. */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau, T dt, const T* external_forces,
         const T* external_force_tangents, const ContactForces<T>* contacts, T* q_next, T* v_next,
@@ -837,7 +866,7 @@ namespace articulus::simd
      * contacts, `contacts.cotangents` receives the forces' cotangents.
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar,
         T* v_bar, T* tau_bar)
@@ -850,7 +879,7 @@ namespace articulus::simd
     // clang-format off
     /** @overload */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
         const ContactForces<T>& contacts, T* q_bar, T* v_bar, T* tau_bar)
@@ -866,7 +895,7 @@ namespace articulus::simd
      * @f$v=\bar\tau@f$ (`forward_velocities`).
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar,
         const T* external_forces, const ContactForces<T>* contacts, T* q_bar, T* v_bar, T* tau_bar)
@@ -900,7 +929,7 @@ namespace articulus::simd
      * @param external_forces Optional body-local wrenches, as `aba`'s.
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt,
         const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
@@ -914,7 +943,7 @@ namespace articulus::simd
     // clang-format off
     /** @brief `constrained_step` and its tangent (`applied->tangents`: the applied forces' tangents, or null; `external_force_tangents`: the wrenches'). */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
         const T* dtau, T dt, const ConstraintSettings<T>& settings, T* q_next, T* v_next, T* lambda,
@@ -928,7 +957,7 @@ namespace articulus::simd
     }
 
     /** @overload */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau,
         const TangentGroup<T>& group, T dt, const ConstraintSettings<T>& settings, T* q_next,
@@ -941,7 +970,7 @@ namespace articulus::simd
     }
 
     /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
         const T* dtau, const ParameterTangents<T>& param_tangents, T dt,
@@ -963,7 +992,7 @@ namespace articulus::simd
      * the applied forces' cotangents; the wrenches' cotangent is @f$J_i(q)\bar\tau@f$ per body.
      */
     // clang-format on
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt, const T* v_next,
         const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,
@@ -977,7 +1006,7 @@ namespace articulus::simd
     }
 
     /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
-    template <class T, int Width>
+    template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt, const T* v_next,
         const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,

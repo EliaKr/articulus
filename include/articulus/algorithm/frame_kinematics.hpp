@@ -33,6 +33,9 @@ namespace articulus
         void check_frame_list(const ModelView<T>& model, const int* frames, int frame_count)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (frame_count < 0) {
+                throw std::invalid_argument("Articulus frame count must be non-negative");
+            }
             for (int index = 0; index < frame_count; ++index) {
                 if (frames == nullptr || frames[index] < 0 || frames[index] >= model.nframes) {
                     throw std::out_of_range("Articulus frame index is out of range");
@@ -173,6 +176,17 @@ namespace articulus
         const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
         T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_valid_reference_frame(reference);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        if (velocity != nullptr || acceleration != nullptr) {
+            detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        }
+        if (acceleration != nullptr) {
+            detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        }
+#endif
         detail::check_frame_list(model, frames, frame_count);
         if (model.nmimic > 0) {
             detail::frame_kinematics_impl<true>(model, workspace, q, v, a, frames, frame_count,
@@ -189,6 +203,9 @@ namespace articulus
         const T* a, const int* frames, int frame_count, T* pose, T* velocity, T* acceleration,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         frame_kinematics(model.view(), workspace, q, v, a, frames, frame_count, pose, velocity,
             acceleration, reference);
     }

@@ -64,22 +64,34 @@ namespace articulus
      */
     // clang-format on
     template <class T>
+    void mass_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
+        const T* q, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(x, static_cast<std::size_t>(model.nv), "x input");
+        detail::require_buffer(y_bar, static_cast<std::size_t>(model.nv), "y_bar input");
+        detail::require_buffer(y, static_cast<std::size_t>(model.nv), "y output");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv), "x_bar output");
+#endif
+        detail::rnea_vjp_unchecked(model, workspace, vjp, q, vjp.mass_zero.data(), x, y_bar,
+            static_cast<const SpatialForce<T>*>(nullptr), y, q_bar, vjp.mass_v_bar.data(), x_bar,
+            static_cast<const ContactForces<T>*>(nullptr), false);
+    }
+
+    /** @overload */
+    template <class T>
     void mass_matvec_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_vjp_workspace(model, vjp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
-        detail::require_buffer(x, static_cast<std::size_t>(model.nv()), "x input");
-        detail::require_buffer(y_bar, static_cast<std::size_t>(model.nv()), "y_bar input");
-        detail::require_buffer(y, static_cast<std::size_t>(model.nv()), "y output");
-        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
-        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv()), "x_bar output");
 #endif
-        detail::rnea_vjp_unchecked(model.view(), workspace, vjp, q, vjp.mass_zero.data(), x, y_bar,
-            static_cast<const SpatialForce<T>*>(nullptr), y, q_bar, vjp.mass_v_bar.data(), x_bar,
-            static_cast<const ContactForces<T>*>(nullptr), false);
+        mass_matvec_vjp(model.view(), workspace, vjp, q, x, y_bar, y, q_bar, x_bar);
     }
 
     // clang-format off
@@ -107,29 +119,41 @@ namespace articulus
      */
     // clang-format on
     template <class T>
-    void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T>& workspace,
+    void inverse_mass_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_vjp_workspace(model, vjp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
-        detail::require_buffer(x, static_cast<std::size_t>(model.nv()), "x input");
-        detail::require_buffer(z_bar, static_cast<std::size_t>(model.nv()), "z_bar input");
-        detail::require_buffer(z, static_cast<std::size_t>(model.nv()), "z output");
-        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
-        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv()), "x_bar output");
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(x, static_cast<std::size_t>(model.nv), "x input");
+        detail::require_buffer(z_bar, static_cast<std::size_t>(model.nv), "z_bar input");
+        detail::require_buffer(z, static_cast<std::size_t>(model.nv), "z output");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv), "x_bar output");
 #endif
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        detail::inverse_mass_matvec_unchecked(model.view(), workspace, vjp.mass_solve_force_data(),
+        const std::size_t nv = static_cast<std::size_t>(model.nv);
+        detail::inverse_mass_matvec_unchecked(model, workspace, vjp.mass_solve_force_data(),
             vjp.mass_solve_acceleration_data(), q, x, z);
-        detail::inverse_mass_matvec_unchecked(model.view(), workspace, vjp.mass_solve_force_data(),
+        detail::inverse_mass_matvec_unchecked(model, workspace, vjp.mass_solve_force_data(),
             vjp.mass_solve_acceleration_data(), q, z_bar, x_bar);
         mass_matvec_vjp(
             model, workspace, vjp, q, z, x_bar, vjp.mass_y.data(), q_bar, vjp.mass_x_bar.data());
         for (std::size_t i = 0; i < nv; ++i) {
             q_bar[i] = -q_bar[i];
         }
+    }
+
+    /** @overload */
+    template <class T>
+    void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T>& workspace,
+        VjpWorkspace<T>& vjp, const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+#endif
+        inverse_mass_matvec_vjp(model.view(), workspace, vjp, q, x, z_bar, z, q_bar, x_bar);
     }
 
 } // namespace articulus

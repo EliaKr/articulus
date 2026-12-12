@@ -147,6 +147,20 @@ namespace articulus::simd
         workspace.invalidate_body_state();
     }
 
+    /** @brief Alias of `zero`, matching scalar `articulus::zero_configuration`. */
+    template <class T, int Width = native_width_v<T>>
+    inline void zero_configuration(const Model<T>& model, Workspace<T, Width>& workspace, T* q)
+    {
+        zero(model, workspace, q);
+    }
+
+    /** @brief Alias of `neutral`, matching scalar `articulus::neutral_configuration`. */
+    template <class T, int Width = native_width_v<T>>
+    inline void neutral_configuration(const Model<T>& model, Workspace<T, Width>& workspace, T* q)
+    {
+        neutral(model, workspace, q);
+    }
+
     template <class T, int Width = native_width_v<T>, class Generator>
     void random_configuration(const Model<T>& model, Workspace<T, Width>& workspace,
         Generator& generator, T* q, T unbounded_range = T(1))

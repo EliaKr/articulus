@@ -333,7 +333,13 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_vjp_workspace(model, vjp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_buffer(a_bar, static_cast<std::size_t>(model.nv), "a_bar input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
+        detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
         detail::validate_contacts(model, contacts);
 #endif
         detail::aba_vjp_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces, a,
@@ -348,6 +354,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
 #endif
         aba_vjp(model.view(), workspace, vjp, q, v, tau, a_bar, external_forces, contacts, a,
             tau_bar, q_bar, v_bar);

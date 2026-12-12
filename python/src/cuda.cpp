@@ -9523,7 +9523,7 @@ namespace articulus_py
                     Owned<T> q1b_h = download_device(b, q1_bar, b.robots() * n, release);
                     Owned<T> ab_h = download_device(b, alpha_bar, b.robots(), release);
                     return nb::make_tuple(rows_by_batch(q0b_h, n, b.robots()),
-                        rows_by_batch(q1b_h, n, b.robots()), rows_by_batch(ab_h, 1, b.robots()));
+                        rows_by_batch(q1b_h, n, b.robots()), make_vector(ab_h, b.robots()));
                 },
                 "batch"_a, "q0"_a, "q1"_a, "alpha"_a, "q_bar"_a, nb::kw_only(),
                 "release_gil"_a = true,
@@ -11137,7 +11137,7 @@ namespace articulus_py
                     return nb::make_tuple(primal, tangent);
                 },
                 "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),
-                nb::arg("d1").none(), "count"_a, nb::kw_only(), "stream"_a = 0,
+                "d1"_a = nb::none(), "count"_a = 1, nb::kw_only(), "stream"_a = 0,
                 "Fused primal + multi-tangent JVP for manifold operations on CUDA.");
         }
 

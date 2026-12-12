@@ -106,13 +106,13 @@ def test_scalar_and_simd_new_jvps(mimic):
     qm = articulus.integrate(model, q[0], dq[0], -eps)
 
     # Scalar COM(q, v) and COM(q, v, a) JVP vs finite differences
-    c, vc, dc, dvc = articulus.center_of_mass_jvp(model, q[0], v[0], dq[0], dv[0])
+    (c, vc), (dc, dvc) = articulus.center_of_mass_jvp(model, q[0], v[0], dq[0], dv[0])
     cp, vcp = articulus.center_of_mass(model, qp, v[0] + eps * dv[0])
     cm, vcm = articulus.center_of_mass(model, qm, v[0] - eps * dv[0])
     np.testing.assert_allclose(dc, (cp - cm) / (2 * eps), atol=1e-6, rtol=1e-6)
     np.testing.assert_allclose(dvc, (vcp - vcm) / (2 * eps), atol=1e-6, rtol=1e-6)
 
-    c3, vc3, ac3, dc3, dvc3, dac3 = articulus.center_of_mass_jvp(
+    (c3, vc3, ac3), (dc3, dvc3, dac3) = articulus.center_of_mass_jvp(
         model, q[0], v[0], a[0], dq[0], dv[0], da[0]
     )
     cp3, vcp3, acp3 = articulus.center_of_mass(model, qp, v[0] + eps * dv[0], a[0] + eps * da[0])

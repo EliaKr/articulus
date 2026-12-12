@@ -324,7 +324,7 @@ def test_scalar_parameter_jvp_vjp_and_regressors(floating, mimic):
 
     qnc, vnc, lamc, dqnc, dvnc, dlamc, _ = arti.constrained_step_jvp(
         model, contacts, q, v, tau, dq, dv, dtau, dt, param_tangents=pt)
-    qb, vb, tb, lamc_v, _, pg = arti.constrained_step_vjp(
+    lamc_v, qb, vb, tb, _, pg = arti.constrained_step_vjp(
         model, contacts, q, v, tau, dt, vnc,
         q_next_bar=wq, v_next_bar=wv, lambda_bar=w_lam, param_grads=grad_keys)
     np.testing.assert_allclose(lamc_v, lamc, atol=1e-10)

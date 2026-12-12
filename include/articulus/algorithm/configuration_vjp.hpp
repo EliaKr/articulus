@@ -60,7 +60,6 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_finite(dt, "integration timestep");
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
         detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv()), "v_bar output");

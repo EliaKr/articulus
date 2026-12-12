@@ -56,7 +56,6 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         const std::size_t dense = static_cast<std::size_t>(model.nv()) * model.nv();
         detail::require_finite(dt, "integration timestep");
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
         detail::require_buffer(dq_next_dq, dense, "dq_next_dq output");
         detail::require_buffer(dq_next_dv, dense, "dq_next_dv output");

@@ -531,6 +531,10 @@ namespace articulus
     bool is_configuration_valid(const ModelView<T>& model, const T* q,
         T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_nonnegative(tolerance, "configuration validity tolerance");
+#endif
         if (model.nq > 0 && q == nullptr) {
             return false;
         }

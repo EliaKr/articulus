@@ -64,35 +64,35 @@ namespace articulus::simd
             }
         }
 
-    } // namespace detail
-
-    // Position-only, like the scalar backend: velocity, tau and external
-    // forces never enter Minv.
-    template <bool Validate, class T, int Width>
-    void inverse_mass_matrix_impl(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
-    {
+        // Position-only, like the scalar backend: velocity, tau and external
+        // forces never enter Minv.
+        template <bool Validate, class T, int Width>
+        void inverse_mass_matrix_impl(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
+        {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if constexpr (Validate) {
-            detail::validate_workspace(model, workspace);
-            articulus::detail::require_buffer(
-                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
-            articulus::detail::require_buffer(Minv,
-                static_cast<std::size_t>(workspace.batch_size()) * model.nv() * model.nv(),
-                "Minv output");
-        }
+            if constexpr (Validate) {
+                validate_workspace(model, workspace);
+                articulus::detail::require_buffer(
+                    q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+                articulus::detail::require_buffer(Minv,
+                    static_cast<std::size_t>(workspace.batch_size()) * model.nv() * model.nv(),
+                    "Minv output");
+            }
 #else
-        (void)Validate;
+            (void)Validate;
 #endif
-        workspace.invalidate_body_state();
-        auto& storage = workspace.minv_storage();
+            workspace.invalidate_body_state();
+            auto& storage = workspace.minv_storage();
 
-        if (model.num_mimic_joints() > 0) {
-            detail::inverse_mass_matrix_pass<true>(model, workspace, q, Minv, storage);
-        } else {
-            detail::inverse_mass_matrix_pass<false>(model, workspace, q, Minv, storage);
+            if (model.num_mimic_joints() > 0) {
+                inverse_mass_matrix_pass<true>(model, workspace, q, Minv, storage);
+            } else {
+                inverse_mass_matrix_pass<false>(model, workspace, q, Minv, storage);
+            }
         }
-    }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -120,7 +120,7 @@ namespace articulus::simd
     void inverse_mass_matrix(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
     {
-        inverse_mass_matrix_impl<true>(model, workspace, q, Minv);
+        detail::inverse_mass_matrix_impl<true>(model, workspace, q, Minv);
     }
 
     // Batch and BatchView overloads: q comes from the batch's own packed storage (a Batch's own
@@ -133,7 +133,7 @@ namespace articulus::simd
         articulus::detail::require_buffer(Minv,
             static_cast<std::size_t>(batch.batch_size()) * model.nv() * model.nv(), "Minv output");
 #endif
-        inverse_mass_matrix_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
+        detail::inverse_mass_matrix_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
     }
 
 } // namespace articulus::simd

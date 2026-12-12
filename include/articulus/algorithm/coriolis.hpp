@@ -112,6 +112,10 @@ namespace articulus
     void coriolis_matrix(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, T* C)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+#endif
         coriolis_matrix(model.view(), workspace, derivatives, q, v, C);
     }
 
@@ -138,6 +142,9 @@ namespace articulus
     void coriolis_matvec(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* x, T* y)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         coriolis_matvec(model.view(), workspace, q, v, x, y);
     }
 
@@ -164,6 +171,9 @@ namespace articulus
     void coriolis_transpose_matvec(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* x, T* y)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
         coriolis_transpose_matvec(model.view(), workspace, q, v, x, y);
     }
 
