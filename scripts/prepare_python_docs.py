@@ -5,7 +5,7 @@
 
 Reads the nanobind-generated `.pyi` stubs from `BUILD_PYTHON_DIR/articulus`
 (`_core/__init__.pyi`, `_core/batch.pyi`, `_core/manifold.pyi`, plus optional `_viz.pyi` and
-`_cuda.pyi`) together with `python/articulus/torch.py`:
+`_cuda.pyi`) together with `python/articulus/torch/`:
 
 1. Writes a clean, binary-free `STUB_OUTPUT_DIR/articulus/` package whose modules match the public
    import paths (`articulus`, `articulus.batch`, `articulus.manifold`, `articulus.torch`, and
@@ -328,7 +328,7 @@ def main(argv: list[str]) -> int:
     _transform_stub(core_init, out_pkg / "__init__.py", module_doc=pkg_doc)
     _transform_stub(core_batch, out_pkg / "batch.py")
     _transform_stub(core_manifold, out_pkg / "manifold.py")
-    shutil.copy2(ROOT / "python" / "articulus" / "torch.py", out_pkg / "torch.py")
+    shutil.copytree(ROOT / "python" / "articulus" / "torch", out_pkg / "torch")
 
     viz_stub = src_pkg / "_viz.pyi"
     if viz_stub.is_file():

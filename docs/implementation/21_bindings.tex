@@ -73,8 +73,8 @@ registered \code{torch.ops.articulus.*} operators with fake-tensor shape rules.}
 
 \code{python/src/} holds the nanobind sources of the native modules: \code{articulus} (\code{module.cpp},
 \code{common.hpp}, \code{scalar.cpp}, \code{model.cpp}, \code{urdf.cpp}), \code{articulus.batch} (\code{simd.cpp}),
-\code{articulus.manifold} (\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda.cpp}),
-and the optional viewer (\code{viz.cpp}). \code{python/articulus/torch.py} is pure Python on top of them. The native functions keep the
+\code{articulus.manifold} (\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda\_common.hpp} and \code{cuda\_*.cpp}),
+and the optional viewer (\code{viz.cpp}). \code{python/articulus/torch/} is pure Python on top of them. The native functions keep the
 library's own layouts and workspaces.
 
 \subsection{The autograd carrier}
@@ -105,7 +105,7 @@ place between forward and backward raises PyTorch's own error, and the backward 
 
 With \code{threads=0} (the default), the CPU path runs on PyTorch's OpenMP threads, because a separate thread pool competes
 with those threads while they spin after a parallel PyTorch operation. Because no Python API exposes them and linking
-libtorch would introduce a build dependency, \code{torch.py} resolves \code{GOMP\_parallel} dynamically from libtorch at run time---locating
+libtorch would introduce a build dependency, \code{articulus.torch} resolves \code{GOMP\_parallel} dynamically from libtorch at run time---locating
 the runtime PyTorch uses even if another package loaded a second one---and passes its address to an
 \code{ExternalThreadTeam}. If lookup fails, it warns once and falls back to the internal pool.
 

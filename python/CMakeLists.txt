@@ -92,6 +92,11 @@ foreach(_file IN LISTS _articulus_python_files)
     get_filename_component(_name "${_file}" NAME)
     configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/${_name}" COPYONLY)
 endforeach()
+file(GLOB _articulus_torch_files "${CMAKE_CURRENT_SOURCE_DIR}/articulus/torch/*.py")
+foreach(_file IN LISTS _articulus_torch_files)
+    get_filename_component(_name "${_file}" NAME)
+    configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/torch/${_name}" COPYONLY)
+endforeach()
 
 # The CUDA extension (`articulus._cuda`): built when the CUDA backend is enabled; it links that backend and
 # shares the Model type with `_core` through nanobind's type registry.

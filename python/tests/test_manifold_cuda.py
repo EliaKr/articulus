@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(
 
 # Gradient-correctness note: `torch.autograd.gradcheck` cannot be used directly on `SE3.exp`'s
 # own carrier -- its forward numerical content is deliberately meaningless garbage (see the
-# module docstring in python/articulus/torch.py), so a finite difference of `carrier` itself
+# module docstring in python/articulus/torch/__init__.py), so a finite difference of `carrier` itself
 # would just compare garbage to garbage. Every CPU test of `_ExpImpl` already works around this
 # by gradchecking through a downstream consumer (`log6`, `.act()`, ...) that gives `carrier` a
 # real forward/backward combination. Those consumers are CPU-only in this stage (see the plan:
