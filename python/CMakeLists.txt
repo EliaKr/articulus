@@ -16,6 +16,13 @@ find_package(nanobind CONFIG REQUIRED)
 
 option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
 
+set(_articulus_cuda_python_sources
+    src/cuda_batch.cpp
+    src/cuda_dynamics.cpp
+    src/cuda_contacts.cpp
+    src/cuda_kinematics.cpp
+    src/cuda_manifold.cpp)
+
 # The CUDA plugin wheels (`articulus-cuda12`, `articulus-cuda13`, python/cuda*/pyproject.toml) set this to
 # their import package: only `_cuda` is built, and installed there; `articulus` finds it at import time.
 set(ARTICULUS_PYTHON_CUDA_PACKAGE "" CACHE STRING
@@ -24,7 +31,7 @@ if(ARTICULUS_PYTHON_CUDA_PACKAGE)
     if(NOT TARGET articulus_cuda)
         message(FATAL_ERROR "ARTICULUS_PYTHON_CUDA_PACKAGE needs ARTICULUS_BUILD_CUDA=ON")
     endif()
-    nanobind_add_module(_cuda NB_STATIC NOMINSIZE src/cuda.cpp)
+    nanobind_add_module(_cuda NB_STATIC NOMINSIZE ${_articulus_cuda_python_sources})
     target_link_libraries(_cuda PRIVATE articulus_cuda)
     set_target_properties(_cuda PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}")
@@ -89,7 +96,7 @@ endforeach()
 # The CUDA extension (`articulus._cuda`): built when the CUDA backend is enabled; it links that backend and
 # shares the Model type with `_core` through nanobind's type registry.
 if(ARTICULUS_BUILD_CUDA AND TARGET articulus_cuda)
-    nanobind_add_module(_cuda NB_STATIC NOMINSIZE src/cuda.cpp)
+    nanobind_add_module(_cuda NB_STATIC NOMINSIZE ${_articulus_cuda_python_sources})
     target_link_libraries(_cuda PRIVATE articulus_cuda)
     set_target_properties(_cuda PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")

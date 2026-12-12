@@ -104,7 +104,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: build/ccache
-          key: ccache-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**', 'python/src/cuda.cpp') }}
+          key: ccache-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**', 'python/src/cuda*') }}
           restore-keys: ccache-cuda${{ matrix.cuda }}-
       - name: Build the manylinux CUDA image
         run: >-
