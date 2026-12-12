@@ -32,6 +32,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         if (jacobian_tangent != nullptr) {
             detail::require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
         }
@@ -84,6 +85,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
 #endif
         workspace.invalidate_body_state();
@@ -138,6 +140,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
 #endif
@@ -195,6 +198,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
 #endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
@@ -254,6 +258,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
 #endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
@@ -310,6 +315,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
 #endif
         workspace.invalidate_body_state();
@@ -379,6 +385,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
 #endif

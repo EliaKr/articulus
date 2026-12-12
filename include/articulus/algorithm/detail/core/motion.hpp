@@ -3,8 +3,24 @@
 #include <articulus/config.hpp>
 #include <articulus/spatial/transform.hpp>
 
+#include <type_traits>
+
 namespace articulus::detail::algorithm_core
 {
+
+    // Safe reciprocal for total mass: returns 1 / mass when mass > 0 and 0 otherwise,
+    // avoiding 1/0 -> inf/NaN on zero-mass models or per-robot parameter overrides.
+    template <class Value, class Scalar = Value>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Value safe_inverse_mass(const Value& mass)
+    {
+        if constexpr (std::is_arithmetic_v<Value>) {
+            return mass > Value(0) ? Value(1) / mass : Value(0);
+        } else {
+            const auto positive = mass > Value(0);
+            const Value safe = select(positive, mass, Value(Scalar(1)));
+            return select(positive, Value(Scalar(1)) / safe, Value(Scalar(0)));
+        }
+    }
 
     template <class T>
     ARTICULUS_HD T motion_force_dot(const SpatialMotion<T>& motion, const SpatialForce<T>& force)

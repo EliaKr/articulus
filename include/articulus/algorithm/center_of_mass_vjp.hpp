@@ -33,6 +33,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(com_bar, 3, "com_bar input");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
 #endif
@@ -82,6 +83,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
         detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
@@ -135,6 +137,7 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_vjp_workspace(model, vjp);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
@@ -196,6 +199,7 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_positive_total_mass(model);
         detail::require_buffer(
             jacobian_bar, static_cast<std::size_t>(model.nv) * 3, "jacobian_bar input");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");

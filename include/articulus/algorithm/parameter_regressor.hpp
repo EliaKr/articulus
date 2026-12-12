@@ -204,12 +204,12 @@ namespace articulus
             DerivativeWorkspace<T>* derivatives, const T* q, const T* v, const T* a,
             const ParameterRegressorOutputs<T>& outputs, const SpatialForce<T>* external_forces)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            validate_workspace(model, workspace);
             if (outputs.placements != nullptr && derivatives == nullptr) {
                 throw std::invalid_argument(
                     "joint_torque_regressor: placements Jacobian requires a DerivativeWorkspace");
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            validate_workspace(model, workspace);
             if (derivatives != nullptr) {
                 validate_derivative_workspace(model, *derivatives);
             }

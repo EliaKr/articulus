@@ -154,7 +154,14 @@ namespace articulus
                 X.r.y + E[1] * child.center.x + E[4] * child.center.y + E[7] * child.center.z,
                 X.r.z + E[2] * child.center.x + E[5] * child.center.y + E[8] * child.center.z };
 
-            const T inverse_mass = T(1) / total_mass;
+            T inverse_mass;
+            if constexpr (std::is_arithmetic_v<T>) {
+                inverse_mass = T(1) / total_mass;
+            } else {
+                const auto positive = total_mass > T(0);
+                const T safe_mass = select(positive, total_mass, T(1));
+                inverse_mass = select(positive, T(1) / safe_mass, T(0));
+            }
             const T reduced_mass = mass * child.mass * inverse_mass;
             const T dx = center.x - child_center.x;
             const T dy = center.y - child_center.y;
@@ -206,7 +213,10 @@ namespace articulus
                     inertia_com = origin_inertia;
                 }
             } else {
-                center = first_moment / total_mass;
+                const auto positive = total_mass > T(0);
+                const T safe_mass = select(positive, total_mass, T(1));
+                const T inverse_mass = select(positive, T(1) / safe_mass, T(0));
+                center = first_moment * inverse_mass;
                 const T x = center.x;
                 const T y = center.y;
                 const T z = center.z;

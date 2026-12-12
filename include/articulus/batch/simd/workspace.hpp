@@ -87,6 +87,7 @@ namespace articulus::simd
                 jvp_storage_.tangent_acceleration.resize(bodies * packed);
                 jvp_storage_.tangent_force.resize(bodies * packed);
                 jvp_storage_.tangent_u.resize(joint_dof_offset_.back() * packed);
+                jvp_storage_.aba_failed.resize(static_cast<std::size_t>(packed_batch_size_));
                 jvp_storage_.workers = need;
                 jvp_storage_.ready = true;
             }

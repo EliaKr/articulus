@@ -630,6 +630,21 @@ namespace articulus
             validate_workspace(model.view(), workspace);
         }
 
+        template <class T> void require_positive_total_mass(const ModelView<T>& model)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            T total { };
+            for (int body = 1; body < model.njoints; ++body) {
+                total += model.inertia[body].mass;
+            }
+            if (!(total > T(0))) {
+                throw std::domain_error("Articulus model total mass must be positive");
+            }
+#else
+            (void)model;
+#endif
+        }
+
         template <class T> void require_body_poses(const Workspace<T>& workspace, int nframes)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

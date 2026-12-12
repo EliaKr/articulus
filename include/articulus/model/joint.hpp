@@ -694,8 +694,8 @@ namespace articulus
     private:
         ARTICULUS_HD static Mat3<T> make_basis(const Vec3<T>& normal)
         {
-            const Vec3<T> z
-                = normal.squared_norm() > T(0) ? normal.normalized() : Vec3<T> { T(0), T(0), T(1) };
+            const Vec3<T> z = normal.squared_norm() == T(0) ? Vec3<T> { T(0), T(0), T(1) }
+                                                            : normal.normalized();
             const Vec3<T> reference = z.z < T(0.9) && z.z > T(-0.9) ? Vec3<T> { T(0), T(0), T(1) }
                                                                     : Vec3<T> { T(0), T(1), T(0) };
             const Vec3<T> x = reference.cross(z).normalized();

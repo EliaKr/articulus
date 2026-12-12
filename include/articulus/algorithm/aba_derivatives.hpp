@@ -213,6 +213,9 @@ namespace articulus
             } catch (...) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 const std::size_t nv2 = static_cast<std::size_t>(n) * n;
+                if (a_output != nullptr) {
+                    std::fill(a_output, a_output + n, nan);
+                }
                 std::fill(ddq_dq, ddq_dq + nv2, nan);
                 std::fill(ddq_dv, ddq_dv + nv2, nan);
                 std::fill(ddq_dtau, ddq_dtau + nv2, nan);
@@ -336,6 +339,9 @@ namespace articulus
                 // stale result. (The failure handler throws from inside the core.)
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+                if (a_output != nullptr) {
+                    std::fill(a_output, a_output + nv, nan);
+                }
                 std::fill(ddq_dq, ddq_dq + nv2, nan);
                 std::fill(ddq_dv, ddq_dv + nv2, nan);
                 std::fill(ddq_dtau, ddq_dtau + nv2, nan);

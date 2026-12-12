@@ -737,6 +737,17 @@ namespace articulus
                 throw std::out_of_range("Articulus body index is out of range");
             }
             detail::check_body_inertia(inertia);
+            T old_mass { };
+            for (int index = 1; index < num_bodies(); ++index) {
+                old_mass += inertia_[static_cast<std::size_t>(index)].mass;
+            }
+            if (old_mass > T(0) && body >= 1) {
+                const T new_mass
+                    = old_mass - inertia_[static_cast<std::size_t>(body)].mass + inertia.mass;
+                if (!(new_mass > T(0))) {
+                    throw std::invalid_argument("Articulus model total mass must be positive");
+                }
+            }
             Model<T> result(*this);
             result.inertia_[static_cast<std::size_t>(body)] = inertia;
             result.rebuild_inertia_data();
@@ -758,6 +769,15 @@ namespace articulus
             }
             for (const SpatialInertia<T>& inertia : inertias) {
                 detail::check_body_inertia(inertia);
+            }
+            T old_mass { };
+            T new_mass { };
+            for (int index = 1; index < num_bodies(); ++index) {
+                old_mass += inertia_[static_cast<std::size_t>(index)].mass;
+                new_mass += inertias[static_cast<std::size_t>(index)].mass;
+            }
+            if (old_mass > T(0) && !(new_mass > T(0))) {
+                throw std::invalid_argument("Articulus model total mass must be positive");
             }
             Model<T> result(*this);
             result.inertia_ = inertias;

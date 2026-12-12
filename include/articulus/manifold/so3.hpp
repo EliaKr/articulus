@@ -349,7 +349,7 @@ namespace articulus
                 return axis.normalized() * theta;
             }
 
-            return sine > T(0) ? antisymmetric * (theta / sine) : Vec3<T> { };
+            return sine == T(0) ? Vec3<T> { } : antisymmetric * (theta / sine);
         }
 
         // clang-format off

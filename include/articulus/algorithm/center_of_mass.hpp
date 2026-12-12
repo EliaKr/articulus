@@ -94,6 +94,7 @@ namespace articulus
         template <class T>
         void compute_com_jacobian(const ModelView<T>& model, Workspace<T>& workspace, T* output)
         {
+            require_positive_total_mass(model);
             if (model.nmimic > 0) {
                 com_jacobian_impl<true>(model, workspace, output);
             } else {
@@ -105,6 +106,7 @@ namespace articulus
         void compute_com_jacobian_derivative(
             const ModelView<T>& model, Workspace<T>& workspace, T* output)
         {
+            require_positive_total_mass(model);
             if (model.nmimic > 0) {
                 com_jacobian_derivative_impl<true>(model, workspace, output);
             } else {
@@ -116,6 +118,7 @@ namespace articulus
         void compute_center_of_mass(const ModelView<T>& model, Workspace<T>& workspace,
             Vec3<T>* com, Vec3<T>* velocity, Vec3<T>* acceleration)
         {
+            require_positive_total_mass(model);
             if (model.nmimic > 0) {
                 center_of_mass_state_impl<true, T, WithVelocity, WithAcceleration>(
                     model, workspace, com, velocity, acceleration);

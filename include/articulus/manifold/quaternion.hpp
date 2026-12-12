@@ -123,8 +123,8 @@ namespace articulus
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion normalized() const
         {
             const T length = math::sqrt(squared_norm());
-            return length > T(0) ? Quaternion(w / length, x / length, y / length, z / length)
-                                 : identity();
+            return length == T(0) ? identity()
+                                  : Quaternion(w / length, x / length, y / length, z / length);
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion conjugate() const

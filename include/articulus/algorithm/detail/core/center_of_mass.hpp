@@ -73,7 +73,8 @@ namespace articulus::detail::algorithm_core
             }
         }
 
-        const value_type inverse = value_type(1) / total;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(total);
         com = moment * inverse;
         if constexpr (WithVelocity) {
             *com_velocity = velocity_moment * inverse;
@@ -125,7 +126,8 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
 
-        const value_type inverse = value_type(1) / subtree_moments<false>(context);
+        const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
+            subtree_moments<false>(context));
         context.clear_com_jacobian(output);
         for (int body = 1; body < context.body_count(); ++body) {
             const int dimension = context.joint_dimension(body);
@@ -156,7 +158,8 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
 
-        const value_type inverse = value_type(1) / subtree_moments<true>(context);
+        const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
+            subtree_moments<true>(context));
         context.clear_com_jacobian(output);
         for (int body = 1; body < context.body_count(); ++body) {
             const int dimension = context.joint_dimension(body);
@@ -244,7 +247,8 @@ namespace articulus::detail::algorithm_core
                     + pose.rotation.act(context.tangent_velocity(body).linear);
             }
         }
-        const value_type inverse = value_type(1) / context.force(0).torque.x;
+        const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
+            context.force(0).torque.x);
         const auto root = context.xup(0).to_pose();
         const auto result = root.rotation.act(context.force(0).force) * inverse
             + root.translation * (context.force(0).torque.x * inverse);
@@ -323,8 +327,8 @@ namespace articulus::detail::algorithm_core
             }
         }
 
-        const value_type inverse
-            = value_type(typename Context::scalar_type(1)) / context.articulated_bias(0).torque.x;
+        const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
+            context.articulated_bias(0).torque.x);
         const auto root = context.xup(0).to_pose();
         com = root.rotation.act(context.articulated_bias(0).force) * inverse + root.translation;
         if constexpr (WithVelocity) {
@@ -492,7 +496,8 @@ namespace articulus::detail::algorithm_core
                 context.acceleration(body) = SpatialMotion<value_type> { angular, { } };
             }
         }
-        const value_type inverse = value_type(1) / total;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(total);
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const value_type mass = context.force(body).torque.x;
             const auto moment = context.force(body).force;

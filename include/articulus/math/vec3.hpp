@@ -89,7 +89,7 @@ namespace articulus
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3 normalized() const
         {
             const T n = norm();
-            return n > T(0) ? *this / n : Vec3 { };
+            return n == T(0) ? Vec3 { } : *this / n;
         }
 
         // clang-format off

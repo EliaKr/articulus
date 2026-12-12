@@ -210,7 +210,10 @@ namespace articulus
                 c = { pi[1] / m, pi[2] / m, pi[3] / m };
             }
         } else {
-            c = { pi[1] / m, pi[2] / m, pi[3] / m };
+            const auto zero = m == T(0);
+            const T safe_m = select(zero, T(1), m);
+            const T inv_m = select(zero, T(0), T(1) / safe_m);
+            c = { pi[1] * inv_m, pi[2] * inv_m, pi[3] * inv_m };
         }
         const T cx = c.x;
         const T cy = c.y;

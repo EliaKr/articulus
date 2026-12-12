@@ -282,6 +282,30 @@ namespace articulus_test::scalar_math
         }
     }
 
+    void test_nan_propagation()
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const articulus::Vec3<double> zero_v { 0.0, 0.0, 0.0 };
+        const articulus::Vec3<double> zero_norm = zero_v.normalized();
+        expect(zero_norm.x == 0.0 && zero_norm.y == 0.0 && zero_norm.z == 0.0,
+            "zero Vec3 normalizes to zero");
+        const articulus::Vec3<double> nan_v { nan, 1.0, 0.0 };
+        const articulus::Vec3<double> nan_v_norm = nan_v.normalized();
+        expect(std::isnan(nan_v_norm.x) && std::isnan(nan_v_norm.y) && std::isnan(nan_v_norm.z),
+            "NaN Vec3 propagates NaN on normalize");
+
+        const articulus::Quaternion<double> zero_q { 0.0, 0.0, 0.0, 0.0 };
+        const articulus::Quaternion<double> zero_q_norm = zero_q.normalized();
+        expect(zero_q_norm.w == 1.0 && zero_q_norm.x == 0.0 && zero_q_norm.y == 0.0
+                && zero_q_norm.z == 0.0,
+            "zero Quaternion normalizes to identity");
+        const articulus::Quaternion<double> nan_q { nan, 0.0, 0.0, 0.0 };
+        const articulus::Quaternion<double> nan_q_norm = nan_q.normalized();
+        expect(std::isnan(nan_q_norm.w) && std::isnan(nan_q_norm.x) && std::isnan(nan_q_norm.y)
+                && std::isnan(nan_q_norm.z),
+            "NaN Quaternion propagates NaN on normalize");
+    }
+
     TestCases cases()
     {
         return {
@@ -292,6 +316,7 @@ namespace articulus_test::scalar_math
             { "symmetric_inertia_kernels", [] { test_symmetric_inertia_kernels(); } },
             { "vectors_and_matrices", [] { test_vectors_and_matrices(); } },
             { "spatial_identities", [] { test_spatial_identities(); } },
+            { "nan_propagation", [] { test_nan_propagation(); } },
         };
     }
 

@@ -195,6 +195,8 @@ namespace articulus::simd
                         context.jvp_storage = &jvp_storage;
                         context.tau_output = pack_tmp;
                         articulus::detail::algorithm_core::aba_jvp_prepare_forces(context);
+                        jvp_storage.aba_failed[static_cast<std::size_t>(packed_robot)]
+                            = context.aba_failed;
                     });
                     workspace.parallel_for_tangent_group(
                         num_packs * count, [&](int task, int worker) {
@@ -240,6 +242,8 @@ namespace articulus::simd
                             context.tangent_group_count = count;
                             context.tangent_group_index = j;
                             articulus::detail::algorithm_core::aba_jvp_tangent_from_forces(context);
+                            context.aba_failed
+                                = jvp_storage.aba_failed[static_cast<std::size_t>(packed_robot)];
                             context.poison(pack_da);
                             block.scatter_group(pack_da, da, nv, count, j);
                         });

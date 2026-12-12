@@ -98,7 +98,8 @@ namespace articulus::detail::algorithm_core
             }
             const auto root = context.xup(0).to_pose();
             const value_type mass = context.acceleration(0).linear.x;
-            const value_type inverse = value_type(typename Context::scalar_type(1)) / mass;
+            const value_type inverse
+                = safe_inverse_mass<value_type, typename Context::scalar_type>(mass);
             return { mass, root.rotation.act(context.force(0).force) * inverse + root.translation,
                 root.rotation.act(context.force(0).torque) * inverse };
         }
@@ -119,7 +120,8 @@ namespace articulus::detail::algorithm_core
         }
         const auto root = context.xup(0).to_pose();
         const value_type mass = context.acceleration(0).linear.x;
-        const value_type inverse = value_type(typename Context::scalar_type(1)) / mass;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(mass);
         return { mass, root.rotation.act(context.force(0).force) * inverse + root.translation,
             Vec3<value_type> { } };
     }
@@ -494,7 +496,7 @@ namespace articulus::detail::algorithm_core
             const auto& world = context.minv_world_transform(body);
             moment += (world.r + world.E.transpose() * inertia.center) * inertia.mass;
         }
-        return moment * (value_type(typename Context::scalar_type(1)) / total_mass);
+        return moment * safe_inverse_mass<value_type, typename Context::scalar_type>(total_mass);
     }
 
     // A_G and I_G without rates, from composites in world axes at the shifted reference origin:
@@ -535,7 +537,7 @@ namespace articulus::detail::algorithm_core
         const auto& total = context.crba_composite_inertia(0);
         const value_type mass = total.mass;
         const Vec3<value_type> c
-            = total.center * (value_type(typename Context::scalar_type(1)) / mass);
+            = total.center * safe_inverse_mass<value_type, typename Context::scalar_type>(mass);
         if (map_output != nullptr) {
             set_frame_array_size(context, context.velocity_dimension());
             for (int body = 1; body < context.body_count(); ++body) {

@@ -304,21 +304,15 @@ namespace articulus::simd
         Mask<T, Width> result;
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            const __m256 comparison = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_LT_OQ);
-            std::array<float, Width> values { };
-            _mm256_storeu_ps(values.data(), comparison);
+            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_LT_OQ));
             for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)]
-                    = values[static_cast<std::size_t>(lane)] != 0.0F;
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
             }
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            const __m256d comparison = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_LT_OQ);
-            std::array<double, Width> values { };
-            _mm256_storeu_pd(values.data(), comparison);
+            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_LT_OQ));
             for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)]
-                    = values[static_cast<std::size_t>(lane)] != 0.0;
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
             }
             return result;
         }
@@ -335,21 +329,15 @@ namespace articulus::simd
         Mask<T, Width> result;
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            const __m256 comparison = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_GT_OQ);
-            std::array<float, Width> values { };
-            _mm256_storeu_ps(values.data(), comparison);
+            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_GT_OQ));
             for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)]
-                    = values[static_cast<std::size_t>(lane)] != 0.0F;
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
             }
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            const __m256d comparison = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_GT_OQ);
-            std::array<double, Width> values { };
-            _mm256_storeu_pd(values.data(), comparison);
+            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_GT_OQ));
             for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)]
-                    = values[static_cast<std::size_t>(lane)] != 0.0;
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
             }
             return result;
         }
@@ -358,6 +346,36 @@ namespace articulus::simd
             result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) > rhs.lane(lane);
         }
         return result;
+    }
+
+    template <class T, int Width>
+    Mask<T, Width> operator==(const Pack<T, Width>& lhs, const Pack<T, Width>& rhs)
+    {
+        Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_EQ_OQ));
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
+            }
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_EQ_OQ));
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
+            }
+            return result;
+        }
+#endif
+        for (int lane = 0; lane < Width; ++lane) {
+            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) == rhs.lane(lane);
+        }
+        return result;
+    }
+
+    template <class T, int Width> Mask<T, Width> operator==(const Pack<T, Width>& lhs, T rhs)
+    {
+        return lhs == Pack<T, Width>(rhs);
     }
 
     // True when at least one lane of lhs is not strictly greater than the same

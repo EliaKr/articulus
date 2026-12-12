@@ -53,12 +53,12 @@ namespace articulus::simd::detail
     {
         using P = Packed<T, Width>;
         const P squared_norm = quaternion.squared_norm();
-        const Mask<T, Width> valid = squared_norm > P(T(0));
-        const P safe_norm = math::sqrt(select(valid, squared_norm, P(T(1))));
+        const Mask<T, Width> zero = squared_norm == P(T(0));
+        const P safe_norm = math::sqrt(select(zero, P(T(1)), squared_norm));
         const PackedQuaternion<T, Width> normalized { quaternion.w / safe_norm,
             quaternion.x / safe_norm, quaternion.y / safe_norm, quaternion.z / safe_norm };
         return select_quaternion(
-            valid, normalized, PackedQuaternion<T, Width> { P(T(1)), P(T(0)), P(T(0)), P(T(0)) });
+            zero, PackedQuaternion<T, Width> { P(T(1)), P(T(0)), P(T(0)), P(T(0)) }, normalized);
     }
 
     template <class T, int Width>

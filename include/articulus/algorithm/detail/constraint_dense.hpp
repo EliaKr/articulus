@@ -225,9 +225,16 @@ namespace articulus::detail
                 ++rank;
             }
             for (int pass = 0; pass < 2; ++pass) {
+                int kept = 0;
                 for (int c = 0; c < rank; ++c) {
-                    T* q = basis + c * m;
-                    for (int previous = 0; previous < c; ++previous) {
+                    const T* src = basis + c * m;
+                    T* q = basis + kept * m;
+                    T initial_norm { };
+                    for (int i = 0; i < m; ++i) {
+                        q[i] = src[i];
+                        initial_norm += q[i] * q[i];
+                    }
+                    for (int previous = 0; previous < kept; ++previous) {
                         const T* other = basis + previous * m;
                         T dot { };
                         for (int i = 0; i < m; ++i) {
@@ -241,11 +248,17 @@ namespace articulus::detail
                     for (int i = 0; i < m; ++i) {
                         norm += q[i] * q[i];
                     }
+                    const T min_norm = initial_norm * math::constants<T>::epsilon * T(100);
+                    if (!(norm > min_norm)) {
+                        continue;
+                    }
                     const T inverse = T(1) / math::sqrt(norm);
                     for (int i = 0; i < m; ++i) {
                         q[i] *= inverse;
                     }
+                    ++kept;
                 }
+                rank = kept;
             }
             // H = Q^T G Q, lower and row-major, then its Cholesky factor in place.
             for (int a = 0; a < rank; ++a) {
@@ -268,6 +281,10 @@ namespace articulus::detail
                 T diagonal = work[j * rank + j];
                 for (int k = 0; k < j; ++k) {
                     diagonal -= work[j * rank + k] * work[j * rank + k];
+                }
+                if (!(diagonal > T(0))) {
+                    rank = j;
+                    break;
                 }
                 diagonal = math::sqrt(diagonal);
                 work[j * rank + j] = diagonal;

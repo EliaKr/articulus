@@ -17,7 +17,9 @@ namespace articulus_test::scalar_errors
         model.add_root();
         const int body
             = model.add_body("joint", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-                articulus::SE3<double>::identity());
+                articulus::SE3<double>::identity(),
+                articulus::SpatialInertia<double>::from_com(
+                    1.0, { }, articulus::Mat3<double>::identity()));
         model.add_frame("tool", body);
         return model;
     }
@@ -369,6 +371,24 @@ namespace articulus_test::scalar_errors
         articulus::center_of_mass_jacobian_time_derivative(model, workspace, matrix);
         articulus::body_jacobian_time_derivative(model, workspace, 1, matrix);
         articulus::frame_jacobian_time_derivative(model, workspace, 0, matrix);
+
+        // Replacing inertias must not leave a positive-mass model with zero total mass.
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, articulus::SpatialInertia<T> { }); },
+            "with_inertia allows zeroing out total model mass");
+        std::vector<articulus::SpatialInertia<T>> zero_inertias(
+            static_cast<std::size_t>(model.num_bodies()));
+        expect_throws_as<std::invalid_argument>([&] { (void)model.with_inertias(zero_inertias); },
+            "with_inertias allows zeroing out total model mass");
+
+        articulus::Model<T> massless;
+        massless.add_root();
+        massless.add_body("massless", 0, articulus::JointModel<T>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<T>::identity());
+        articulus::Workspace<T> massless_ws(massless);
+        expect_throws_as<std::domain_error>(
+            [&] { articulus::center_of_mass(massless, massless_ws, q, &com); },
+            "COM accepts a zero-total-mass model");
     }
 
     TestCases cases()

@@ -98,12 +98,20 @@ namespace articulus
             if (has_upper_configuration_limit(upper)) {
                 sampled_upper = std::min(sampled_upper, upper);
             }
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!(sampled_lower <= sampled_upper)) {
-                throw std::invalid_argument(
-                    "Articulus angular configuration limits do not intersect [-pi, pi]");
+                const bool has_lower = has_lower_configuration_limit(lower);
+                const bool has_upper = has_upper_configuration_limit(upper);
+                const T two_pi = T(2) * math::constants<T>::pi;
+                const T lo
+                    = has_lower ? lower : (has_upper ? upper - two_pi : -math::constants<T>::pi);
+                const T hi
+                    = has_upper ? upper : (has_lower ? lower + two_pi : math::constants<T>::pi);
+                if (!(lo <= hi)) {
+                    throw std::invalid_argument(
+                        "Articulus angular configuration limits are invalid");
+                }
+                return SO2<T>::exp(std::uniform_real_distribution<T>(lo, hi)(generator)).log();
             }
-#endif
             return std::uniform_real_distribution<T>(sampled_lower, sampled_upper)(generator);
         }
 

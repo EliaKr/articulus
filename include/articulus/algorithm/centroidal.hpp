@@ -37,6 +37,7 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
+            require_positive_total_mass(model);
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
 #endif
             workspace.invalidate_body_state();

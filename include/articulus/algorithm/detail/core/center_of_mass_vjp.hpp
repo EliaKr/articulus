@@ -20,7 +20,8 @@ namespace articulus::detail::algorithm_core
         for (int body = 1; body < context.body_count(); ++body) {
             total_mass += context.inertia(body).mass;
         }
-        const value_type inverse = value_type(1) / total_mass;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(total_mass);
         const SpatialMotion<value_type> root { { },
             { context.load_vector_entry(com_bar, 0) * inverse,
                 context.load_vector_entry(com_bar, 1) * inverse,
@@ -61,7 +62,8 @@ namespace articulus::detail::algorithm_core
         for (int body = 1; body < context.body_count(); ++body) {
             total_mass += context.inertia(body).mass;
         }
-        const value_type inverse = value_type(typename Context::scalar_type(1)) / total_mass;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(total_mass);
 
         if constexpr (WithAcceleration) {
             if (acc_bar != nullptr) {
@@ -129,7 +131,8 @@ namespace articulus::detail::algorithm_core
             }
             context.acceleration(body) = SpatialMotion<value_type> { gathered, { } };
         }
-        const value_type inverse = value_type(1) / total;
+        const value_type inverse
+            = safe_inverse_mass<value_type, typename Context::scalar_type>(total);
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const value_type mass = context.force(body).torque.x;
             const auto moment = context.force(body).force;
