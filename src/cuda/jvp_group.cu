@@ -186,6 +186,9 @@ namespace articulus::cuda
             context.scratch.f = state_layout.f(state_kept);
 
             articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.reset_aba_joint(body);
+            }
             bool ok = true;
             if constexpr (HasMimic) {
                 articulus::detail::algorithm_core::initialize_mimic_clusters(context);

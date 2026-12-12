@@ -1653,6 +1653,9 @@ namespace articulus::cuda::detail
 
         __device__ void negate_all_parameter_cotangents()
         {
+            if (param_cotangents == nullptr) {
+                return;
+            }
             const std::size_t nb = static_cast<std::size_t>(model.njoints);
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             const std::size_t e = static_cast<std::size_t>(environment);

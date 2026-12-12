@@ -69,7 +69,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
-        if (batch.batch_size() == 0) {
+        if (batch.batch_size() == 0 || model.view().nv == 0) {
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);

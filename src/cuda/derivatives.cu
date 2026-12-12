@@ -12,6 +12,7 @@
 #include "detail/mimic_tree.hpp"
 #include "detail/staged_matrices.hpp"
 
+#include <mutex>
 #include <type_traits>
 
 namespace articulus::cuda
@@ -305,11 +306,15 @@ namespace articulus::cuda
         DeviceCacheInfo current_device_cache_info()
         {
             static constexpr int max_cached_devices = 32;
+            static std::mutex cache_mutex;
             static DeviceCacheInfo cache[max_cached_devices] { };
             int device = 0;
             detail::check(cudaGetDevice(&device), "cudaGetDevice");
-            if (device >= 0 && device < max_cached_devices && cache[device].sm_count > 0) {
-                return cache[device];
+            if (device >= 0 && device < max_cached_devices) {
+                std::lock_guard<std::mutex> lock(cache_mutex);
+                if (cache[device].sm_count > 0) {
+                    return cache[device];
+                }
             }
             DeviceCacheInfo info { };
             detail::check(cudaDeviceGetAttribute(&info.l2_bytes, cudaDevAttrL2CacheSize, device),
@@ -321,6 +326,7 @@ namespace articulus::cuda
                               cudaDevAttrSingleToDoublePrecisionPerfRatio, device),
                 "cudaDeviceGetAttribute FP32/FP64 ratio");
             if (device >= 0 && device < max_cached_devices) {
+                std::lock_guard<std::mutex> lock(cache_mutex);
                 cache[device] = info;
             }
             return info;
@@ -478,7 +484,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
-        if (batch.batch_size() == 0) {
+        if (batch.batch_size() == 0 || model.view().nv == 0) {
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
@@ -582,7 +588,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
-        if (batch.batch_size() == 0) {
+        if (batch.batch_size() == 0 || model.view().nv == 0) {
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);
@@ -634,7 +640,7 @@ namespace articulus::cuda
 #else
         (void)model;
 #endif
-        if (batch.batch_size() == 0) {
+        if (batch.batch_size() == 0 || model.view().nv == 0) {
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_minv_storage(batch);
@@ -677,7 +683,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
-        if (batch.batch_size() == 0) {
+        if (batch.batch_size() == 0 || model.view().nv == 0) {
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_derivative_storage(batch);

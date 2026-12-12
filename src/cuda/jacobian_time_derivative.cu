@@ -205,8 +205,8 @@ namespace articulus::cuda
         }
         articulus::cuda::detail::BatchAccess::ensure_jacobian_storage(batch);
         articulus::cuda::detail::BatchAccess::ensure_jacobian_rate_storage(batch);
-        const int* list
-            = IsFrame ? batch.frame_list_device(targets) : batch.body_list_device(targets);
+        const int* list = IsFrame ? batch.frame_list_device(targets, stream)
+                                  : batch.body_list_device(targets, stream);
         const int count = static_cast<int>(targets.size());
         const bool poses = !batch.has_body_poses();
         const bool velocities

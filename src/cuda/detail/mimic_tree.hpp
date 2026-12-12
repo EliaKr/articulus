@@ -46,11 +46,11 @@ namespace articulus::cuda::detail
 
     // out (n x n) = G^T dense (nt x nt) G for every environment.
     template <class T>
-    __global__ void mimic_project_kernel(
-        ModelView<T> model, MimicLayout<T> layout, int batch, const T* dense, T* out)
+    __global__ void mimic_project_kernel(ModelView<T> model, MimicLayout<T> layout, int batch,
+        const T* dense, T* out, const int* only_if)
     {
         const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-        if (env >= batch) {
+        if (env >= batch || (only_if != nullptr && *only_if == 0)) {
             return;
         }
         const int n = model.nv;
@@ -98,10 +98,11 @@ namespace articulus::cuda::detail
     }
 
     template <class T>
-    __global__ void mimic_armature_kernel(const ModelView<T> model, int batch, T* M)
+    __global__ void mimic_armature_kernel(
+        const ModelView<T> model, int batch, T* M, const int* only_if)
     {
         const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-        if (env >= batch) {
+        if (env >= batch || (only_if != nullptr && *only_if == 0)) {
             return;
         }
         T* robot = M + static_cast<std::size_t>(env) * model.nv * model.nv;
@@ -138,13 +139,14 @@ namespace articulus::cuda::detail
     // The tree layout's model has no armature, damping or friction: they belong to the public
     // coordinates, so the mimic paths add them to the projected matrices.
     template <class T>
-    void add_mimic_armature(const ModelView<T>& model, int batch, T* M, cudaStream_t stream)
+    void add_mimic_armature(const ModelView<T>& model, int batch, T* M, cudaStream_t stream,
+        const int* only_if = nullptr)
     {
         if (model.armature == nullptr) {
             return;
         }
         launch_kernel(batch, mimic_block_size, mimic_armature_kernel<T>, stream,
-            "mimic armature kernel launch", model, batch, M);
+            "mimic armature kernel launch", model, batch, M, only_if);
     }
 
     template <class T>
@@ -160,10 +162,10 @@ namespace articulus::cuda::detail
 
     template <class T>
     void project_mimic_matrix(const ModelView<T>& model, const MimicLayout<T>& layout, int batch,
-        const T* dense, T* out, cudaStream_t stream)
+        const T* dense, T* out, cudaStream_t stream, const int* only_if = nullptr)
     {
         launch_kernel(batch, mimic_block_size, mimic_project_kernel<T>, stream,
-            "mimic projection kernel launch", model, layout, batch, dense, out);
+            "mimic projection kernel launch", model, layout, batch, dense, out, only_if);
     }
 
     template <class T>

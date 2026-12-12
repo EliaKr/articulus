@@ -123,9 +123,11 @@ namespace articulus::cuda::detail
                         constraint_vector_of(workspace, nv, 1), w2,
                         constraint_values_of(workspace, m, 0));
                     for (int i = 0; i < nv; ++i) {
+                        const T base_bar = arguments.a_bar != nullptr
+                            ? context.coordinate(const_cast<T*>(arguments.a_bar), i)
+                            : T(0);
                         context.coordinate(arguments.v_bar, i)
-                            = context.coordinate(const_cast<T*>(arguments.a_bar), i)
-                            + scale * context.coordinate(through, i);
+                            = base_bar + scale * context.coordinate(through, i);
                     }
                 }
                 if (has_eta) {
@@ -396,9 +398,11 @@ namespace articulus::cuda::detail
                         constraint_vector_of(workspace, nv, 1), w2,
                         constraint_values_of(workspace, m, 0));
                     for (int i = 0; i < nv; ++i) {
+                        const T base_bar = arguments.a_bar != nullptr
+                            ? context.coordinate(const_cast<T*>(arguments.a_bar), i)
+                            : T(0);
                         context.coordinate(arguments.v_bar, i)
-                            = context.coordinate(const_cast<T*>(arguments.a_bar), i)
-                            + scale * context.coordinate(through, i);
+                            = base_bar + scale * context.coordinate(through, i);
                     }
                 }
                 if (has_eta) {

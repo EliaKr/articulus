@@ -2,6 +2,8 @@
 
 #include "detail/launch.hpp"
 
+#include <limits>
+
 namespace articulus::cuda
 {
 
@@ -646,6 +648,12 @@ namespace articulus::cuda
         automatic_configuration_neutral_threads_ = 0;
         automatic_configuration_random_threads_ = 0;
         automatic_configuration_valid_threads_ = 0;
+        if (tree_batch_ != nullptr) {
+            tree_batch_->set_launch_config(launch_config_);
+        }
+        if (tangent_batch_ != nullptr) {
+            tangent_batch_->set_launch_config(launch_config_);
+        }
     }
 
     template <class T> Batch<T>& Batch<T>::mimic_tree_batch()
@@ -696,9 +704,14 @@ namespace articulus::cuda
         if (count < 1) {
             throw std::invalid_argument("CUDA tangent batch count must be >= 1");
         }
+        const std::size_t total_rows
+            = static_cast<std::size_t>(batch_size_) * static_cast<std::size_t>(count);
+        if (total_rows > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            throw std::overflow_error("CUDA tangent batch size exceeds int range");
+        }
         if (tangent_batch_ == nullptr || tangent_batch_count_ != count) {
-            tangent_batch_
-                = std::make_unique<Batch>(*model_owner_, batch_size_ * count, launch_config_);
+            tangent_batch_ = std::make_unique<Batch>(
+                *model_owner_, static_cast<int>(total_rows), launch_config_);
             tangent_batch_count_ = count;
         }
         Batch& tangent = *tangent_batch_;
@@ -789,19 +802,25 @@ namespace articulus::cuda
             return;
         }
         release_constraint_storage();
-        constraint_count_ = contact_count_;
-        constraint_dimension_ = contact_dimension_;
+        const int next_count = contact_count_;
+        const int next_dimension = contact_dimension_;
         const std::size_t batch = static_cast<std::size_t>(batch_size_);
-        const std::size_t contacts = static_cast<std::size_t>(constraint_count_) * batch;
-        constraint_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
-        constraint_base_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
-        constraint_offset_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(contacts);
+        const std::size_t contacts = static_cast<std::size_t>(next_count) * batch;
+        auto force = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+        auto base_force = detail::allocate_zeroed_buffer<SpatialForce<T>>(contacts);
+        auto offset = detail::allocate_zeroed_buffer<SpatialMotion<T>>(contacts);
         const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch;
-        constraint_scalars_
-            = detail::allocate_zeroed_buffer<T>((2 + constraint_vector_count) * coordinates
-                + 5 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
+        auto scalars = detail::allocate_zeroed_buffer<T>((2 + constraint_vector_count) * coordinates
+            + 5 * static_cast<std::size_t>(next_dimension) * batch + 2 * batch);
         // One more int: the flag of an unconverged cotangent solve.
-        constraint_iterations_ = detail::allocate_zeroed_buffer<int>(batch + 1);
+        auto iterations = detail::allocate_zeroed_buffer<int>(batch + 1);
+        constraint_force_ = std::move(force);
+        constraint_base_force_ = std::move(base_force);
+        constraint_offset_ = std::move(offset);
+        constraint_scalars_ = std::move(scalars);
+        constraint_iterations_ = std::move(iterations);
+        constraint_count_ = next_count;
+        constraint_dimension_ = next_dimension;
     }
 
     template <class T> void Batch<T>::ensure_constraint_dense_storage(std::size_t size)
@@ -810,18 +829,20 @@ namespace articulus::cuda
             return;
         }
         constraint_dense_.reset();
-        constraint_dense_ = nullptr; // not dangling if the allocation below throws
+        constraint_dense_size_ = 0;
+        auto buffer = detail::allocate_zeroed_buffer<T>(size * batch_size_);
+        constraint_dense_ = std::move(buffer);
         constraint_dense_size_ = size;
-        constraint_dense_ = detail::allocate_zeroed_buffer<T>(size * batch_size_);
     }
 
     template <class T> T* Batch<T>::ensure_constraint_matrices_storage(std::size_t size)
     {
         if (constraint_matrices_ == nullptr || constraint_matrices_size_ < size) {
             constraint_matrices_.reset();
-            constraint_matrices_ = nullptr; // not dangling if the allocation below throws
+            constraint_matrices_size_ = 0;
+            auto buffer = detail::allocate_zeroed_buffer<T>(size);
+            constraint_matrices_ = std::move(buffer);
             constraint_matrices_size_ = size;
-            constraint_matrices_ = detail::allocate_zeroed_buffer<T>(size);
         }
         return constraint_matrices_;
     }
@@ -1000,7 +1021,7 @@ namespace articulus::cuda
                 model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
                 nullptr, batch_size_, batch_size_, static_cast<int>(bodies),
                 tolerance_geometry_.get(), cudaStream_t { });
-            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         } else {
             detail::copy_to_device(
                 robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
@@ -1047,7 +1068,7 @@ namespace articulus::cuda
                 model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
                 device_robots, static_cast<int>(robots.size()), batch_size_,
                 static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
-            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         }
         invalidate_computed_state();
     }
@@ -1072,7 +1093,7 @@ namespace articulus::cuda
                 model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
                 nullptr, batch_size_, batch_size_, static_cast<int>(bodies),
                 tolerance_geometry_.get(), cudaStream_t { });
-            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         }
         invalidate_computed_state();
     }
@@ -1111,7 +1132,7 @@ namespace articulus::cuda
                 model_.compact_inertia, model_.inertia_stride, model_.Xtree, model_.xtree_stride,
                 device_robots, static_cast<int>(robots.size()), batch_size_,
                 static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
-            detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+            detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         }
         invalidate_computed_state();
     }
@@ -1131,13 +1152,13 @@ namespace articulus::cuda
         }
         static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
         T* device_staging = staging_device();
-        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         detail::copy_to_device(device_staging, reinterpret_cast<const T*>(translations.data()),
             translations.size() * 3);
         detail::upload_translation_rows(robot_Xtree_.get(), robot_joint_inertia_tolerance_.get(),
             model_.compact_inertia, model_.inertia_stride, device_staging, nullptr, batch_size_,
             batch_size_, static_cast<int>(bodies), tolerance_geometry_.get(), cudaStream_t { });
-        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         invalidate_computed_state();
     }
 
@@ -1165,14 +1186,14 @@ namespace articulus::cuda
         const std::size_t value_count = robots.size() * words;
         const std::size_t total_words
             = value_count + (robots.size() * sizeof(int) + sizeof(T) - 1) / sizeof(T);
-        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         detail::copy_to_device(device_staging, staging.values(), total_words);
         const int* device_robots = reinterpret_cast<const int*>(device_staging + value_count);
         detail::upload_translation_rows(robot_Xtree_.get(), robot_joint_inertia_tolerance_.get(),
             model_.compact_inertia, model_.inertia_stride, device_staging, device_robots,
             static_cast<int>(robots.size()), batch_size_, static_cast<int>(bodies),
             tolerance_geometry_.get(), cudaStream_t { });
-        detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+        detail::check(cudaStreamSynchronize(nullptr), "cudaStreamSynchronize");
         invalidate_computed_state();
     }
 
@@ -1458,7 +1479,8 @@ namespace articulus::cuda
             vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
     }
 
-    template <class T> const int* Batch<T>::frame_list_device(const std::vector<int>& frames)
+    template <class T>
+    const int* Batch<T>::frame_list_device(const std::vector<int>& frames, cudaStream_t stream)
     {
         auto found = frame_lists_.find(frames);
         if (found == frame_lists_.end()) {
@@ -1491,14 +1513,18 @@ namespace articulus::cuda
             list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
             list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
             detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
-            detail::copy_to_device(device.get(), list.data(), list.size());
+            if (!list.empty()) {
+                detail::check(cudaMemcpyAsync(device.get(), list.data(), list.size() * sizeof(int),
+                                  cudaMemcpyHostToDevice, stream),
+                    "cudaMemcpyAsync frame list H2D");
+            }
             found = frame_lists_.emplace(frames, SupportList { std::move(device), count }).first;
         }
         frame_support_count_ = found->second.count;
         return found->second.device;
     }
 
-    template <class T> const int* Batch<T>::body_support_device(int body)
+    template <class T> const int* Batch<T>::body_support_device(int body, cudaStream_t stream)
     {
         auto found = body_supports_.find(body);
         if (found == body_supports_.end()) {
@@ -1512,14 +1538,19 @@ namespace articulus::cuda
                 &body, 1, model_.njoints, [&](int index) { return view.parent[index]; },
                 [](int index) { return index; }, list.data());
             detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
-            detail::copy_to_device(device.get(), list.data(), list.size());
+            if (!list.empty()) {
+                detail::check(cudaMemcpyAsync(device.get(), list.data(), list.size() * sizeof(int),
+                                  cudaMemcpyHostToDevice, stream),
+                    "cudaMemcpyAsync body support H2D");
+            }
             found = body_supports_.emplace(body, SupportList { std::move(device), count }).first;
         }
         body_support_count_ = found->second.count;
         return found->second.device;
     }
 
-    template <class T> const int* Batch<T>::body_list_device(const std::vector<int>& bodies)
+    template <class T>
+    const int* Batch<T>::body_list_device(const std::vector<int>& bodies, cudaStream_t stream)
     {
         auto found = body_lists_.find(bodies);
         if (found == body_lists_.end()) {
@@ -1549,7 +1580,11 @@ namespace articulus::cuda
             list.insert(list.end(), chain_offsets.begin(), chain_offsets.end());
             list.insert(list.end(), chain_bodies.begin(), chain_bodies.begin() + total_chain);
             detail::DeviceBuffer<int> device = detail::allocate_buffer<int>(list.size());
-            detail::copy_to_device(device.get(), list.data(), list.size());
+            if (!list.empty()) {
+                detail::check(cudaMemcpyAsync(device.get(), list.data(), list.size() * sizeof(int),
+                                  cudaMemcpyHostToDevice, stream),
+                    "cudaMemcpyAsync body list H2D");
+            }
             found = body_lists_.emplace(bodies, SupportList { std::move(device), count }).first;
         }
         body_support_count_ = found->second.count;
@@ -2382,8 +2417,10 @@ namespace articulus::cuda
         frame_accelerations_valid_ = false;
         frame_velocity_target_valid_ = false;
         frame_velocity_target_ = -1;
+        frame_velocity_target_reference_ = ReferenceFrame::Local;
         frame_acceleration_target_valid_ = false;
         frame_acceleration_target_ = -1;
+        frame_acceleration_target_reference_ = ReferenceFrame::Local;
         generalized_accelerations_valid_ = false;
         jacobian_valid_ = false;
         jacobians_valid_ = false;
@@ -2434,8 +2471,10 @@ namespace articulus::cuda
         frame_accelerations_valid_ = false;
         frame_velocity_target_valid_ = false;
         frame_velocity_target_ = -1;
+        frame_velocity_target_reference_ = ReferenceFrame::Local;
         frame_acceleration_target_valid_ = false;
         frame_acceleration_target_ = -1;
+        frame_acceleration_target_reference_ = ReferenceFrame::Local;
         generalized_accelerations_valid_ = false;
         jacobian_valid_ = false;
         jacobians_valid_ = false;
@@ -2457,8 +2496,10 @@ namespace articulus::cuda
         frame_accelerations_valid_ = false;
         frame_velocity_target_valid_ = false;
         frame_velocity_target_ = -1;
+        frame_velocity_target_reference_ = ReferenceFrame::Local;
         frame_acceleration_target_valid_ = false;
         frame_acceleration_target_ = -1;
+        frame_acceleration_target_reference_ = ReferenceFrame::Local;
         generalized_accelerations_valid_ = false;
         jacobian_valid_ = false;
         jacobians_valid_ = false;
@@ -2494,8 +2535,10 @@ namespace articulus::cuda
         frame_accelerations_valid_ = false;
         frame_velocity_target_valid_ = false;
         frame_velocity_target_ = -1;
+        frame_velocity_target_reference_ = ReferenceFrame::Local;
         frame_acceleration_target_valid_ = false;
         frame_acceleration_target_ = -1;
+        frame_acceleration_target_reference_ = ReferenceFrame::Local;
         generalized_accelerations_valid_ = false;
         jacobian_valid_ = false;
         jacobians_valid_ = false;
@@ -2518,8 +2561,10 @@ namespace articulus::cuda
         const std::size_t scalars = 2 * static_cast<std::size_t>(layout.k2) + 2 * slots
             + static_cast<std::size_t>(model_.ncluster) + static_cast<std::size_t>(layout.tmp)
             + static_cast<std::size_t>(layout.e) + static_cast<std::size_t>(layout.y);
-        mimic_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(2 * slots * batch);
-        mimic_scalar_ = detail::allocate_zeroed_buffer<T>(scalars * batch);
+        auto force = detail::allocate_zeroed_buffer<SpatialForce<T>>(2 * slots * batch);
+        auto scalar = detail::allocate_zeroed_buffer<T>(scalars * batch);
+        mimic_force_ = std::move(force);
+        mimic_scalar_ = std::move(scalar);
     }
 
     template <class T> void Batch<T>::ensure_world_transform_storage()
@@ -2544,13 +2589,19 @@ namespace articulus::cuda
         const int subtree_total = model_owner_->subtree_column_total();
         const std::size_t carry_slots
             = static_cast<std::size_t>(model_owner_->minv_carry_slot_count());
-        world_subspace_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
-        subtree_force_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(
+        auto world_subspace = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        auto subtree_force = detail::allocate_zeroed_buffer<SpatialForce<T>>(
             static_cast<std::size_t>(subtree_total) * batch);
-        minv_fcrb_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(carry_slots * nv * batch);
-        minv_u_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
-        minv_udinv_ = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
-        minv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+        auto fcrb = detail::allocate_zeroed_buffer<SpatialForce<T>>(carry_slots * nv * batch);
+        auto u = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+        auto udinv = detail::allocate_zeroed_buffer<SpatialForce<T>>(nv * batch);
+        auto minv = detail::allocate_zeroed_buffer<T>(matrix_count());
+        world_subspace_ = std::move(world_subspace);
+        subtree_force_ = std::move(subtree_force);
+        minv_fcrb_ = std::move(fcrb);
+        minv_u_ = std::move(u);
+        minv_udinv_ = std::move(udinv);
+        minv_ = std::move(minv);
     }
 
     template <class T> void Batch<T>::ensure_dense_derivative_storage()
@@ -2561,10 +2612,13 @@ namespace articulus::cuda
         }
         const std::size_t batch = static_cast<std::size_t>(batch_size_);
         const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
-        tangent_inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
-        tangent_coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
-        dense_frames_ = detail::allocate_zeroed_buffer<T>(
+        auto ti6 = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        auto tc6 = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        auto frames = detail::allocate_zeroed_buffer<T>(
             (static_cast<std::size_t>(model_.nv) * 12 + 36) * batch);
+        tangent_inertia6_ = std::move(ti6);
+        tangent_coriolis6_ = std::move(tc6);
+        dense_frames_ = std::move(frames);
     }
 
     template <class T> void Batch<T>::ensure_derivative_storage()
@@ -2576,17 +2630,28 @@ namespace articulus::cuda
         const std::size_t batch = static_cast<std::size_t>(batch_size_);
         const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
         const std::size_t nv = static_cast<std::size_t>(model_.nv);
-        world_v_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
-        world_a_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
-        inertia6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
-        coriolis6_ = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
-        coord_c0_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
-        coord_dv_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
-        coord_e_ = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
-        dtau_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
-        dtau_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
-        ddq_dq_ = detail::allocate_zeroed_buffer<T>(matrix_count());
-        ddq_dv_ = detail::allocate_zeroed_buffer<T>(matrix_count());
+        auto wv = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+        auto wa = detail::allocate_zeroed_buffer<SpatialMotion<T>>(bodies * batch);
+        auto i6 = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        auto c6 = detail::allocate_zeroed_buffer<SpatialMatrix6<T>>(bodies * batch);
+        auto cc0 = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        auto cdv = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        auto ce = detail::allocate_zeroed_buffer<SpatialMotion<T>>(nv * batch);
+        auto dq = detail::allocate_zeroed_buffer<T>(matrix_count());
+        auto dv = detail::allocate_zeroed_buffer<T>(matrix_count());
+        auto ddq = detail::allocate_zeroed_buffer<T>(matrix_count());
+        auto ddv = detail::allocate_zeroed_buffer<T>(matrix_count());
+        world_v_ = std::move(wv);
+        world_a_ = std::move(wa);
+        inertia6_ = std::move(i6);
+        coriolis6_ = std::move(c6);
+        coord_c0_ = std::move(cc0);
+        coord_dv_ = std::move(cdv);
+        coord_e_ = std::move(ce);
+        dtau_dq_ = std::move(dq);
+        dtau_dv_ = std::move(dv);
+        ddq_dq_ = std::move(ddq);
+        ddq_dv_ = std::move(ddv);
     }
 
     template <class T> T* Batch<T>::ensure_matrix_stage()
@@ -3007,6 +3072,11 @@ namespace articulus::cuda
         (void)acceleration;
 #endif
         const std::size_t count = static_cast<std::size_t>(batch_size_);
+        const ReferenceFrame stored_reference
+            = (acceleration ? frame_accelerations_valid_ : frame_velocities_valid_)
+            ? ReferenceFrame::Local
+            : (acceleration ? frame_acceleration_target_reference_
+                            : frame_velocity_target_reference_);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (output.size() != count) {
             throw std::invalid_argument(std::string(label) + " output has an incorrect size");
@@ -3018,8 +3088,8 @@ namespace articulus::cuda
         if (!all_valid && !target_valid) {
             throw std::logic_error(std::string("No batched ") + label + " has been computed");
         }
-        if (reference != ReferenceFrame::Local && !body_poses_valid_) {
-            throw std::logic_error("Body poses must be computed before world-frame output");
+        if (stored_reference != reference && !body_poses_valid_) {
+            throw std::logic_error("Body poses must be computed before changing motion reference");
         }
 #endif
         if (count == 0) {
@@ -3029,7 +3099,7 @@ namespace articulus::cuda
         detail::check(cudaMemcpy(output.data(), source + offset, count * sizeof(SpatialMotion<T>),
                           cudaMemcpyDeviceToHost),
             "cudaMemcpy target frame motion D2H");
-        if (reference == ReferenceFrame::Local) {
+        if (stored_reference == reference) {
             return;
         }
 
@@ -3038,8 +3108,18 @@ namespace articulus::cuda
         const SE3<T>* body_poses = download_poses(pose_ + body_offset, count);
         const SE3<T> frame_transform = frame_descriptors_[frame].Xframe.to_pose();
         for (std::size_t environment = 0; environment < count; ++environment) {
-            output[environment] = articulus::express_motion(
-                output[environment], body_poses[environment] * frame_transform, reference);
+            const SE3<T> frame_pose = body_poses[environment] * frame_transform;
+            SpatialMotion<T> local_motion = output[environment];
+            if (stored_reference == ReferenceFrame::LocalWorldAligned) {
+                const auto r_inv = frame_pose.rotation.inverse();
+                local_motion = { r_inv.act(local_motion.angular), r_inv.act(local_motion.linear) };
+            } else if (stored_reference == ReferenceFrame::World) {
+                const auto r_inv = frame_pose.rotation.inverse();
+                local_motion = { r_inv.act(local_motion.angular),
+                    r_inv.act(
+                        local_motion.linear - frame_pose.translation.cross(local_motion.angular)) };
+            }
+            output[environment] = articulus::express_motion(local_motion, frame_pose, reference);
         }
     }
 

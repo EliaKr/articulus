@@ -67,9 +67,10 @@ namespace articulus::cuda
                 static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
             crba_if(*model.tree_model(), tree, only_if, stream);
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
-                batch.batch_size(), tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
-            detail::add_mimic_armature(
-                batch.model_view(), batch.batch_size(), batch.mass_matrix_device(), stream);
+                batch.batch_size(), tree.mass_matrix_device(), batch.mass_matrix_device(), stream,
+                only_if);
+            detail::add_mimic_armature(batch.model_view(), batch.batch_size(),
+                batch.mass_matrix_device(), stream, only_if);
         } else if (only_if != nullptr || !detail::stage_matrices(batch)) {
             // In place: a conditional launch may skip the kernel, and a transpose would
             // then overwrite M with a stale stage.

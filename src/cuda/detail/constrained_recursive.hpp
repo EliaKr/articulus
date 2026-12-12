@@ -360,9 +360,11 @@ namespace articulus::cuda::detail
                             cotangent_status.residual_squared, tol_scale, context);
                     }
                     for (int i = 0; i < nv; ++i) {
+                        const T base_bar = arguments.a_bar != nullptr
+                            ? context.coordinate(const_cast<T*>(arguments.a_bar), i)
+                            : T(0);
                         context.coordinate(arguments.v_bar, i)
-                            = context.coordinate(const_cast<T*>(arguments.a_bar), i)
-                            + scale * context.coordinate(through, i);
+                            = base_bar + scale * context.coordinate(through, i);
                     }
                 }
                 if constexpr (Kind != constraint_impulses_vjp_kept

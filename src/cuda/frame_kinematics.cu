@@ -389,7 +389,7 @@ namespace articulus::cuda
         }
         using Target = articulus::detail::algorithm_core::JacobianFrameTarget;
         const std::vector<int> frames { frame };
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_jvp_kernel<T, true, Target>
                                   : target_jacobian_jvp_kernel<T, false, Target>;
@@ -416,7 +416,7 @@ namespace articulus::cuda
         using Target = articulus::detail::algorithm_core::JacobianFrameTarget;
         articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const std::vector<int> frames { frame };
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
         detail::check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync q_bar");
@@ -444,7 +444,7 @@ namespace articulus::cuda
             return;
         }
         using Target = articulus::detail::algorithm_core::JacobianBodyTarget;
-        const int* support = batch.body_support_device(body);
+        const int* support = batch.body_support_device(body, stream);
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_jvp_kernel<T, true, Target>
                                   : target_jacobian_jvp_kernel<T, false, Target>;
@@ -470,7 +470,7 @@ namespace articulus::cuda
         }
         using Target = articulus::detail::algorithm_core::JacobianBodyTarget;
         articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
-        const int* support = batch.body_support_device(body);
+        const int* support = batch.body_support_device(body, stream);
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
         detail::check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync q_bar");
@@ -509,7 +509,7 @@ namespace articulus::cuda
             detail::check(cudaMemsetAsync(jacobian_tangent, 0, entries * sizeof(T), stream),
                 "cudaMemsetAsync bodies jacobian tangent");
         }
-        const int* list = batch.body_list_device(bodies);
+        const int* list = batch.body_list_device(bodies, stream);
         const int support_count = batch.body_support_count();
         const int* support = list + count;
         const int* chain_offsets = support + support_count;
@@ -547,7 +547,7 @@ namespace articulus::cuda
         }
         articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const int count = static_cast<int>(bodies.size());
-        const int* list = batch.body_list_device(bodies);
+        const int* list = batch.body_list_device(bodies, stream);
         const int support_count = batch.body_support_count();
         const int* support = list + count;
         const int* chain_offsets = support + support_count;
@@ -604,7 +604,7 @@ namespace articulus::cuda
             detail::check(cudaMemsetAsync(jacobian_tangent, 0, entries * sizeof(T), stream),
                 "cudaMemsetAsync frames jacobian tangent");
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int support_count = batch.frame_support_count();
         const int* support = list + count;
         const int* chain_offsets = support + support_count;
@@ -642,7 +642,7 @@ namespace articulus::cuda
         }
         articulus::cuda::detail::BatchAccess::ensure_world_transform_storage(batch);
         const int count = static_cast<int>(frames.size());
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int support_count = batch.frame_support_count();
         const int* support = list + count;
         const int* chain_offsets = support + support_count;
@@ -688,7 +688,7 @@ namespace articulus::cuda
         if (batch.batch_size() == 0 || frames.empty()) {
             return;
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int count = static_cast<int>(frames.size());
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
@@ -716,7 +716,7 @@ namespace articulus::cuda
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int count = static_cast<int>(frames.size());
         const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
@@ -745,7 +745,7 @@ namespace articulus::cuda
         if (batch.batch_size() == 0 || frames.empty() || tangents.count <= 0) {
             return;
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int frame_count = static_cast<int>(frames.size());
         const int support_count = batch.frame_support_count();
         const bool need_velocity = velocity != nullptr || acceleration != nullptr
@@ -797,7 +797,7 @@ namespace articulus::cuda
             return;
         }
         articulus::cuda::detail::BatchAccess::ensure_vjp_scratch_storage(batch);
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int count = static_cast<int>(frames.size());
         const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
@@ -850,9 +850,15 @@ namespace articulus::cuda
         }
         using Target = articulus::detail::algorithm_core::JacobianFrameTarget;
         const std::vector<int> frames { frame };
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const bool mimic = batch.model_view().nmimic > 0;
         Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const std::size_t tangent_bytes = static_cast<std::size_t>(tangent.batch_size())
+            * static_cast<std::size_t>(batch.model_view().nv) * 6 * sizeof(T);
+        if (tangent_bytes > 0) {
+            detail::check(cudaMemsetAsync(jacobian_tangent, 0, tangent_bytes, stream),
+                "frame Jacobian JVP tangent group zeroing");
+        }
         const auto kernel = mimic ? target_jacobian_jvp_tangent_group_kernel<T, true, Target>
                                   : target_jacobian_jvp_tangent_group_kernel<T, false, Target>;
         constexpr int block = 128;
@@ -876,13 +882,20 @@ namespace articulus::cuda
         if (jacobian_tangent == nullptr) {
             return;
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int fcount = static_cast<int>(frames.size());
         const int scount = batch.frame_support_count();
         const int* chain_offsets = list + fcount + scount;
         const int* chain_bodies = chain_offsets + fcount + 1;
         const bool mimic = batch.model_view().nmimic > 0;
         Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const std::size_t tangent_bytes = static_cast<std::size_t>(tangent.batch_size())
+            * static_cast<std::size_t>(fcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
+            * sizeof(T);
+        if (tangent_bytes > 0) {
+            detail::check(cudaMemsetAsync(jacobian_tangent, 0, tangent_bytes, stream),
+                "frames Jacobian JVP tangent group zeroing");
+        }
         const auto kernel = mimic ? frames_jacobian_jvp_tangent_group_kernel<T, true>
                                   : frames_jacobian_jvp_tangent_group_kernel<T, false>;
         constexpr int block = 128;
@@ -907,9 +920,15 @@ namespace articulus::cuda
             return;
         }
         using Target = articulus::detail::algorithm_core::JacobianBodyTarget;
-        const int* support = batch.body_support_device(body);
+        const int* support = batch.body_support_device(body, stream);
         const bool mimic = batch.model_view().nmimic > 0;
         Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const std::size_t tangent_bytes = static_cast<std::size_t>(tangent.batch_size())
+            * static_cast<std::size_t>(batch.model_view().nv) * 6 * sizeof(T);
+        if (tangent_bytes > 0) {
+            detail::check(cudaMemsetAsync(jacobian_tangent, 0, tangent_bytes, stream),
+                "body Jacobian JVP tangent group zeroing");
+        }
         const auto kernel = mimic ? target_jacobian_jvp_tangent_group_kernel<T, true, Target>
                                   : target_jacobian_jvp_tangent_group_kernel<T, false, Target>;
         constexpr int block = 128;
@@ -933,13 +952,20 @@ namespace articulus::cuda
         if (jacobian_tangent == nullptr) {
             return;
         }
-        const int* list = batch.body_list_device(bodies);
+        const int* list = batch.body_list_device(bodies, stream);
         const int bcount = static_cast<int>(bodies.size());
         const int scount = batch.body_support_count();
         const int* chain_offsets = list + bcount + scount;
         const int* chain_bodies = chain_offsets + bcount + 1;
         const bool mimic = batch.model_view().nmimic > 0;
         Batch<T>& tangent = batch.tangent_batch(tangents.count);
+        const std::size_t tangent_bytes = static_cast<std::size_t>(tangent.batch_size())
+            * static_cast<std::size_t>(bcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
+            * sizeof(T);
+        if (tangent_bytes > 0) {
+            detail::check(cudaMemsetAsync(jacobian_tangent, 0, tangent_bytes, stream),
+                "bodies Jacobian JVP tangent group zeroing");
+        }
         const auto kernel = mimic ? bodies_jacobian_jvp_tangent_group_kernel<T, true>
                                   : bodies_jacobian_jvp_tangent_group_kernel<T, false>;
         constexpr int block = 128;
@@ -976,7 +1002,12 @@ namespace articulus::cuda
         const std::vector<int>& frames, T* dv_dq, T* dv_dv, T* velocity, ReferenceFrame reference,
         cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_valid_reference_frame(reference);
+#else
         (void)model;
+#endif
         if (batch.batch_size() == 0 || frames.empty()) {
             return;
         }
@@ -984,13 +1015,14 @@ namespace articulus::cuda
         const std::size_t bytes = static_cast<std::size_t>(batch.batch_size())
             * static_cast<std::size_t>(fcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
             * sizeof(T);
-        for (T* out : { dv_dq, dv_dv }) {
-            if (out != nullptr) {
-                detail::check(
-                    cudaMemsetAsync(out, 0, bytes, stream), "frame velocity derivatives zeroing");
+        T* outputs[2] = { dv_dq, dv_dv };
+        for (int index = 0; index < 2; ++index) {
+            if (outputs[index] != nullptr && bytes > 0) {
+                detail::check(cudaMemsetAsync(outputs[index], 0, bytes, stream),
+                    "frame velocity derivatives zeroing");
             }
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int* support = list + fcount;
         const int scount = batch.frame_support_count();
         const bool mimic = batch.model_view().nmimic > 0;
@@ -1004,6 +1036,7 @@ namespace articulus::cuda
             static_cast<T*>(nullptr), static_cast<T*>(nullptr), static_cast<T*>(nullptr), velocity,
             static_cast<T*>(nullptr), reference);
         detail::check(cudaGetLastError(), "frame velocity derivatives kernel launch");
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template <class T>
@@ -1011,7 +1044,12 @@ namespace articulus::cuda
         const std::vector<int>& frames, T* da_dq, T* da_dv, T* da_da, T* acceleration,
         ReferenceFrame reference, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_valid_reference_frame(reference);
+#else
         (void)model;
+#endif
         if (batch.batch_size() == 0 || frames.empty()) {
             return;
         }
@@ -1019,13 +1057,14 @@ namespace articulus::cuda
         const std::size_t bytes = static_cast<std::size_t>(batch.batch_size())
             * static_cast<std::size_t>(fcount) * static_cast<std::size_t>(batch.model_view().nv) * 6
             * sizeof(T);
-        for (T* out : { da_dq, da_dv, da_da }) {
-            if (out != nullptr) {
-                detail::check(cudaMemsetAsync(out, 0, bytes, stream),
+        T* outputs[3] = { da_dq, da_dv, da_da };
+        for (int index = 0; index < 3; ++index) {
+            if (outputs[index] != nullptr && bytes > 0) {
+                detail::check(cudaMemsetAsync(outputs[index], 0, bytes, stream),
                     "frame acceleration derivatives zeroing");
             }
         }
-        const int* list = batch.frame_list_device(frames);
+        const int* list = batch.frame_list_device(frames, stream);
         const int* support = list + fcount;
         const int scount = batch.frame_support_count();
         const bool mimic = batch.model_view().nmimic > 0;
@@ -1039,6 +1078,7 @@ namespace articulus::cuda
             static_cast<T*>(nullptr), static_cast<T*>(nullptr), da_dq, da_dv, da_da,
             static_cast<T*>(nullptr), acceleration, reference);
         detail::check(cudaGetLastError(), "frame acceleration derivatives kernel launch");
+        articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
     }
 
     template void frame_velocity_derivatives<float>(const DeviceModel<float>&, Batch<float>&,

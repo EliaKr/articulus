@@ -167,7 +167,11 @@ namespace articulus::cuda::detail
         int block_limit = 0;
         check(cudaDeviceGetAttribute(&block_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device),
             "cudaDeviceGetAttribute shared memory per block");
-        const std::size_t limit = static_cast<std::size_t>(block_limit);
+        cudaFuncAttributes attrs { };
+        check(cudaFuncGetAttributes(&attrs, kernel), "cudaFuncGetAttributes block scratch");
+        const std::size_t static_shared = attrs.sharedSizeBytes;
+        const std::size_t optin_bytes = static_cast<std::size_t>(block_limit);
+        const std::size_t limit = optin_bytes > static_shared ? optin_bytes - static_shared : 0;
         if (layout.bytes_for_block(model, 1) > limit) {
             return 0;
         }
@@ -181,10 +185,10 @@ namespace articulus::cuda::detail
         }
         robots = std::min(robots, max_fit);
         const std::size_t bytes = layout.bytes_for_block(model, robots);
-        // The device's whole limit, not this block's bytes: the attribute belongs to the kernel,
-        // and other batches (other models) launch it with other sizes.
-        check(
-            cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, block_limit),
+        // The device's whole dynamic limit, not this block's bytes: the attribute belongs to the
+        // kernel, and other batches (other models) launch it with other sizes.
+        check(cudaFuncSetAttribute(
+                  kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(limit)),
             "cudaFuncSetAttribute dynamic shared memory");
         int blocks_per_multiprocessor = 0;
         check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(

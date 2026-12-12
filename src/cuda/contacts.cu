@@ -138,9 +138,8 @@ namespace articulus::cuda
             }
         }
 
-        template <ContactOperation Operation, class T>
-        void run_contact(const DeviceModel<T>& model, Batch<T>& batch,
-            detail::ContactArguments<T> arguments, cudaStream_t stream, const char* name)
+        template <class T>
+        void validate_contact_call(const DeviceModel<T>& model, Batch<T>& batch, const char* name)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
@@ -150,6 +149,13 @@ namespace articulus::cuda
             if (!batch.has_contacts()) {
                 throw std::logic_error(std::string(name) + ": no contact set attached");
             }
+        }
+
+        template <ContactOperation Operation, class T>
+        void run_contact(const DeviceModel<T>& model, Batch<T>& batch,
+            detail::ContactArguments<T> arguments, cudaStream_t stream, const char* name)
+        {
+            validate_contact_call(model, batch, name);
             if (batch.batch_size() == 0) {
                 return;
             }
@@ -286,6 +292,7 @@ namespace articulus::cuda
     template <class T>
     void contact_jacobian(const DeviceModel<T>& model, Batch<T>& batch, T* Jc, cudaStream_t stream)
     {
+        validate_contact_call(model, batch, "CUDA contact_jacobian");
         zero(Jc, coordinates(batch) * batch.contact_force_dimension(), stream);
         detail::ContactArguments<T> arguments;
         arguments.output = Jc;
@@ -297,6 +304,7 @@ namespace articulus::cuda
     void contact_jacobian_transpose_matvec(
         const DeviceModel<T>& model, Batch<T>& batch, T* y, cudaStream_t stream)
     {
+        validate_contact_call(model, batch, "CUDA contact_jacobian_transpose_matvec");
         zero(y, coordinates(batch), stream);
         detail::ContactArguments<T> arguments;
         arguments.output = y;
@@ -328,6 +336,7 @@ namespace articulus::cuda
     void contact_jacobian_transpose_matvec_jvp(const DeviceModel<T>& model, Batch<T>& batch,
         const ParameterTangents<T>& param_tangents, T* y, T* dy, cudaStream_t stream)
     {
+        validate_contact_call(model, batch, "CUDA contact_jacobian_transpose_matvec_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (!param_tangents.empty()) {
             detail::validate_cuda_parameter_tangents(batch.model_view(), param_tangents, false);

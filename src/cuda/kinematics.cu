@@ -168,8 +168,8 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __global__ void frame_velocity_kernel(
-            ModelView<T> model, BatchWorkspaceView<T> workspace, int frame)
+        __global__ void frame_velocity_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            int frame, ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -177,6 +177,15 @@ namespace articulus::cuda
             }
             detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
             articulus::detail::algorithm_core::update_frame_velocity(context, frame);
+            if (reference != ReferenceFrame::Local) {
+                const auto& fd = model.frames[frame];
+                const SE3<T>& parent_pose
+                    = workspace.pose[static_cast<std::size_t>(fd.parent_body) * workspace.batch_size
+                        + env];
+                const SE3<T> frame_pose = parent_pose * fd.Xframe.to_pose();
+                context.frame_velocity(frame) = articulus::express_motion(
+                    context.frame_velocity(frame), frame_pose, reference);
+            }
         }
 
         template <class T>
@@ -192,8 +201,8 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __global__ void frame_acceleration_kernel(
-            ModelView<T> model, BatchWorkspaceView<T> workspace, int frame)
+        __global__ void frame_acceleration_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, int frame, ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -201,6 +210,15 @@ namespace articulus::cuda
             }
             detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
             articulus::detail::algorithm_core::update_frame_acceleration(context, frame);
+            if (reference != ReferenceFrame::Local) {
+                const auto& fd = model.frames[frame];
+                const SE3<T>& parent_pose
+                    = workspace.pose[static_cast<std::size_t>(fd.parent_body) * workspace.batch_size
+                        + env];
+                const SE3<T> frame_pose = parent_pose * fd.Xframe.to_pose();
+                context.frame_acceleration(frame) = articulus::express_motion(
+                    context.frame_acceleration(frame), frame_pose, reference);
+            }
         }
 
     } // namespace
@@ -299,16 +317,15 @@ namespace articulus::cuda
             throw std::out_of_range("Articulus CUDA frame velocity index is out of range");
         }
         articulus::cuda::detail::BatchAccess::require_body_velocities(batch);
-#else
-        (void)reference;
 #endif
         if (batch.batch_size() == 0) {
             return;
         }
         detail::launch_kernel(batch, frame_velocity_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_frame_velocity_threads_(batch), stream,
-            "frame_velocity kernel launch", batch.model_view(), batch.workspace_view(), frame);
-        articulus::cuda::detail::BatchAccess::mark_frame_velocity_target(batch, frame);
+            "frame_velocity kernel launch", batch.model_view(), batch.workspace_view(), frame,
+            reference);
+        articulus::cuda::detail::BatchAccess::mark_frame_velocity_target(batch, frame, reference);
     }
 
     template <class T>
@@ -369,8 +386,6 @@ namespace articulus::cuda
             throw std::out_of_range("Articulus CUDA frame acceleration index is out of range");
         }
         articulus::cuda::detail::BatchAccess::require_body_accelerations(batch);
-#else
-        (void)reference;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -378,8 +393,9 @@ namespace articulus::cuda
         detail::launch_kernel(batch, frame_acceleration_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_frame_acceleration_threads_(batch),
             stream, "frame_acceleration kernel launch", batch.model_view(), batch.workspace_view(),
-            frame);
-        articulus::cuda::detail::BatchAccess::mark_frame_acceleration_target(batch, frame);
+            frame, reference);
+        articulus::cuda::detail::BatchAccess::mark_frame_acceleration_target(
+            batch, frame, reference);
     }
 
     template <class T>

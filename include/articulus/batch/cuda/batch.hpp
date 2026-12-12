@@ -1148,19 +1148,19 @@ namespace articulus::cuda
         // its frames for the placements, then one per Jacobian), and a list built
         // once needs no synchronization, allocation or copy later, which also keeps
         // the calls capturable in a CUDA graph.
-        const int* frame_list_device(const std::vector<int>& frames);
+        const int* frame_list_device(const std::vector<int>& frames, cudaStream_t stream = nullptr);
 
         int frame_support_count() const { return frame_support_count_; }
 
         // A body and its ancestors on the device, every one kept as frame_list_device
         // does.
-        const int* body_support_device(int body);
+        const int* body_support_device(int body, cudaStream_t stream = nullptr);
 
         int body_support_count() const { return body_support_count_; }
 
         // A list of bodies, their union support, and per-body ancestor chains on the
         // device, kept for the batch's lifetime just like frame_list_device.
-        const int* body_list_device(const std::vector<int>& bodies);
+        const int* body_list_device(const std::vector<int>& bodies, cudaStream_t stream = nullptr);
 
         T* vjp_tau_bar_data()
         {
@@ -1934,8 +1934,10 @@ namespace articulus::cuda
         bool frame_accelerations_valid_ { false };
         bool frame_velocity_target_valid_ { false };
         int frame_velocity_target_ { -1 };
+        ReferenceFrame frame_velocity_target_reference_ { ReferenceFrame::Local };
         bool frame_acceleration_target_valid_ { false };
         int frame_acceleration_target_ { -1 };
+        ReferenceFrame frame_acceleration_target_reference_ { ReferenceFrame::Local };
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
         bool jacobians_valid_ { false };
@@ -2120,12 +2122,17 @@ namespace articulus::cuda
             frame_velocities_valid_ = true;
             frame_velocity_target_valid_ = false;
             frame_velocity_target_ = -1;
+            frame_velocity_target_reference_ = ReferenceFrame::Local;
         }
 
-        void mark_frame_velocity_target(int frame)
+        void mark_frame_velocity_target(int frame, ReferenceFrame reference = ReferenceFrame::Local)
         {
+            if (reference != ReferenceFrame::Local) {
+                frame_velocities_valid_ = false;
+            }
             frame_velocity_target_valid_ = true;
             frame_velocity_target_ = frame;
+            frame_velocity_target_reference_ = reference;
         }
 
         void mark_body_accelerations();
@@ -2135,12 +2142,18 @@ namespace articulus::cuda
             frame_accelerations_valid_ = true;
             frame_acceleration_target_valid_ = false;
             frame_acceleration_target_ = -1;
+            frame_acceleration_target_reference_ = ReferenceFrame::Local;
         }
 
-        void mark_frame_acceleration_target(int frame)
+        void mark_frame_acceleration_target(
+            int frame, ReferenceFrame reference = ReferenceFrame::Local)
         {
+            if (reference != ReferenceFrame::Local) {
+                frame_accelerations_valid_ = false;
+            }
             frame_acceleration_target_valid_ = true;
             frame_acceleration_target_ = frame;
+            frame_acceleration_target_reference_ = reference;
         }
 
         void mark_generalized_accelerations() { generalized_accelerations_valid_ = true; }

@@ -223,7 +223,7 @@ namespace articulus::cuda
             && outputs.placements == nullptr && outputs.gravity == nullptr
             && outputs.armature == nullptr && outputs.damping == nullptr
             && outputs.friction == nullptr;
-        if (batch.batch_size() == 0 || empty_outputs) {
+        if (batch.batch_size() == 0 || empty_outputs || model.view().nv == 0) {
             return;
         }
         const auto public_mv = batch.model_view();

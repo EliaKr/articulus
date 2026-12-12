@@ -21,8 +21,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <mutex>
 #include <type_traits>
+#include <unordered_map>
 
 namespace articulus::cuda::detail
 {
@@ -180,7 +183,11 @@ namespace articulus::cuda::detail
         int block_limit = 0;
         check(cudaDeviceGetAttribute(&block_limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device),
             "cudaDeviceGetAttribute shared memory per block");
-        const std::size_t limit = static_cast<std::size_t>(block_limit);
+        cudaFuncAttributes attrs { };
+        check(cudaFuncGetAttributes(&attrs, kernel), "cudaFuncGetAttributes tangent block scratch");
+        const std::size_t static_shared = attrs.sharedSizeBytes;
+        const std::size_t optin_bytes = static_cast<std::size_t>(block_limit);
+        const std::size_t limit = optin_bytes > static_shared ? optin_bytes - static_shared : 0;
         if (layout.bytes_for_block(model, 1) > limit) {
             return 0;
         }
@@ -193,9 +200,23 @@ namespace articulus::cuda::detail
         if (threads < 16 && total_rows >= 64) {
             return 0;
         }
-        check(
-            cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, block_limit),
-            "cudaFuncSetAttribute tangent dynamic shared memory");
+        static std::mutex optin_mutex;
+        static std::unordered_map<const void*, std::uint64_t> configured_devices;
+        const void* key = reinterpret_cast<const void*>(kernel);
+        bool needs_optin = true;
+        if (device >= 0 && device < 64) {
+            std::lock_guard<std::mutex> lock(optin_mutex);
+            needs_optin = (configured_devices[key] & (std::uint64_t(1) << device)) == 0;
+        }
+        if (needs_optin) {
+            check(cudaFuncSetAttribute(
+                      kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(limit)),
+                "cudaFuncSetAttribute tangent dynamic shared memory");
+            if (device >= 0 && device < 64) {
+                std::lock_guard<std::mutex> lock(optin_mutex);
+                configured_devices[key] |= (std::uint64_t(1) << device);
+            }
+        }
         return threads;
     }
 

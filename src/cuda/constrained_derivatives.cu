@@ -235,11 +235,11 @@ namespace articulus::cuda
         const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
         const auto m = detail::prepare_constraint_matrices(model, batch, stream, true);
         // jump = v_plus - v and w = v_plus + e v, then R1 = RNEA at rest without gravity, with the
-        // jump and the impulses.
-        const std::size_t K = static_cast<std::size_t>(batch.contact_force_dimension());
+        // jump and the impulses. Store saved contact forces in constraint_values (capacity 5*K*B)
+        // so jump/w/zero stay in constraint_vectors without ever overlapping when K > 7*N.
         T* vectors = batch.workspace_view().constraint_vectors;
-        T* saved = vectors;
-        T* jump = vectors + 2 * N * B + K * B;
+        T* saved = batch.workspace_view().constraint_values;
+        T* jump = vectors;
         T* w = jump + N * B;
         T* zero = w + N * B;
         combine(jump, v_plus, T(-1), batch.v_data(), N * B, stream);

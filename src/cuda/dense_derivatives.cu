@@ -288,7 +288,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
 #endif
-            if (batch.batch_size() == 0) {
+            if (batch.batch_size() == 0 || model.view().nv == 0) {
                 return;
             }
             using Access = detail::DenseDerivativeAccess<T>;
@@ -352,7 +352,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
 #endif
-            if (batch.batch_size() == 0) {
+            if (batch.batch_size() == 0 || model.view().nv == 0) {
                 return;
             }
             using Access = detail::DenseDerivativeAccess<T>;
@@ -426,8 +426,11 @@ namespace articulus::cuda
                 kernel<<<blocks, block, 0, stream>>>(tree_tangent.model_view(),
                     tree.workspace_view(), tree_tangent.workspace_view(), count,
                     static_cast<const T*>(tree.v_data()),
-                    static_cast<const T*>(tree_tangent.dq_data()),
-                    static_cast<const T*>(tree_tangent.dv_data()), tangent_dC, tangent_drate);
+                    tangents.dq != nullptr ? static_cast<const T*>(tree_tangent.dq_data())
+                                           : nullptr,
+                    tangents.dv != nullptr ? static_cast<const T*>(tree_tangent.dv_data())
+                                           : nullptr,
+                    tangent_dC, tangent_drate);
                 detail::check(cudaGetLastError(), "dense JVP tangent group kernel launch");
                 if (dC != nullptr) {
                     mimic_dense_project(
@@ -453,7 +456,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             batch.validate_model(model);
 #endif
-            if (batch.batch_size() == 0) {
+            if (batch.batch_size() == 0 || model.view().nv == 0) {
                 return;
             }
             using Access = detail::DenseDerivativeAccess<T>;
