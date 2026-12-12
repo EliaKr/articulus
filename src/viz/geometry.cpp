@@ -1,11 +1,10 @@
 #include <articulus/viz/geometry.hpp>
 
+#include "../detail/xml_parser_helpers.hpp"
+
 #include <tinyxml2.h>
 
 #include <cmath>
-#include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <locale>
 #include <sstream>
 #include <stdexcept>
@@ -21,69 +20,20 @@ namespace articulus::viz
         using tinyxml2::XMLElement;
         using MaterialMap = std::unordered_map<std::string, std::array<double, 4>>;
 
-        // Small, deliberate duplicate of the numeric/origin helpers in
-        // src/urdf.cpp: that file's helpers live in an anonymous namespace
-        // and are not exported, and this parser's needs (geometry only, no
-        // inertia/joint-limit validation) are different enough that sharing
-        // code would couple two things that should stay independent (see
-        // articulus/io/urdf.hpp: geometry is deliberately outside the core
-        // model).
-
-        // One number, read in the classic locale (a decimal point whatever the process locale is)
-        // and with nothing after it: "1,5" and "2kg" are rejected, not read as 1 and 2.
-        bool parse_double(const char* text, double& value)
-        {
-            std::istringstream stream(text);
-            stream.imbue(std::locale::classic());
-            std::string extra;
-            return (stream >> value) && !(stream >> extra) && std::isfinite(value);
-        }
-
         bool optional_attribute(const XMLElement* element, const char* name, double& value)
         {
-            if (element == nullptr || element->Attribute(name) == nullptr) {
-                return false;
-            }
-            if (!parse_double(element->Attribute(name), value)) {
-                throw std::invalid_argument(std::string("Malformed URDF numeric attribute: <")
-                    + element->Name() + " " + name + "=\"" + element->Attribute(name) + "\">");
-            }
-            return true;
+            return io_detail::optional_urdf_attribute(element, name, value);
         }
 
         Vec3<double> vector_attribute(
             const XMLElement* element, const char* name, Vec3<double> fallback)
         {
-            if (element == nullptr) {
-                return fallback;
-            }
-            const char* text = element->Attribute(name);
-            if (text == nullptr) {
-                return fallback;
-            }
-            std::istringstream stream(text);
-            stream.imbue(std::locale::classic());
-            Vec3<double> result;
-            std::string extra;
-            if (!(stream >> result.x >> result.y >> result.z) || (stream >> extra)
-                || !std::isfinite(result.x) || !std::isfinite(result.y)
-                || !std::isfinite(result.z)) {
-                throw std::invalid_argument(
-                    std::string("Malformed URDF vector attribute: ") + name);
-            }
-            return result;
+            return io_detail::urdf_vector_attribute(element, name, fallback);
         }
 
         SE3<double> origin_pose(const XMLElement* element)
         {
-            if (element == nullptr) {
-                return SE3<double>::identity();
-            }
-            const Vec3<double> xyz = vector_attribute(element, "xyz", { });
-            const Vec3<double> rpy = vector_attribute(element, "rpy", { });
-            const Mat3<double> rotation = Mat3<double>::rotation_z(rpy.z)
-                * Mat3<double>::rotation_y(rpy.y) * Mat3<double>::rotation_x(rpy.x);
-            return { SO3<double>(rotation), xyz };
+            return io_detail::urdf_origin_pose(element);
         }
 
         std::string directory_of(const std::string& path)
@@ -250,46 +200,11 @@ namespace articulus::viz
             SE3<double> neighbor_to_current;
         };
 
-        std::string read_urdf_file_bounded(const std::string& urdf_path)
-        {
-            constexpr std::uintmax_t max_file_bytes = std::uintmax_t(64) << 20;
-            const std::filesystem::path path(urdf_path);
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(path, ec) || ec) {
-                throw std::invalid_argument("Could not open URDF file: " + urdf_path);
-            }
-            const std::uintmax_t reported_size = std::filesystem::file_size(path, ec);
-            if (!ec && reported_size > max_file_bytes) {
-                throw std::invalid_argument(
-                    "URDF file exceeds maximum supported size (64 MiB): " + urdf_path);
-            }
-            std::ifstream file(urdf_path, std::ios::binary);
-            if (!file) {
-                throw std::invalid_argument("Could not open URDF file: " + urdf_path);
-            }
-            std::string xml;
-            if (!ec && reported_size > 0) {
-                xml.reserve(static_cast<std::size_t>(reported_size));
-            }
-            char chunk[65536];
-            while (file.read(chunk, sizeof(chunk)) || file.gcount() > 0) {
-                const std::size_t got = static_cast<std::size_t>(file.gcount());
-                if (xml.size() + got > max_file_bytes) {
-                    throw std::invalid_argument(
-                        "URDF file exceeds maximum supported size (64 MiB): " + urdf_path);
-                }
-                xml.append(chunk, got);
-            }
-            if (file.bad()) {
-                throw std::invalid_argument("Error reading URDF file: " + urdf_path);
-            }
-            return xml;
-        }
-
         std::vector<BodyVisuals> load_shapes(
             const std::string& urdf_path, const Model<double>& model, const char* element_name)
         {
-            const std::string xml = read_urdf_file_bounded(urdf_path);
+            const std::string xml
+                = io_detail::read_text_file_bounded<std::invalid_argument>(urdf_path, "URDF");
 
             tinyxml2::XMLDocument document;
             if (document.Parse(xml.data(), xml.size()) != tinyxml2::XML_SUCCESS) {

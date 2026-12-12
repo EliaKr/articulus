@@ -1,15 +1,15 @@
 #include <articulus/algorithm/joint_space_inertia.hpp>
 #include <articulus/io/mjcf.hpp>
 
+#include "detail/xml_parser_helpers.hpp"
+
 #include <tinyxml2.h>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
-#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <locale>
 #include <optional>
@@ -25,6 +25,11 @@ namespace articulus::mjcf
 {
     namespace
     {
+
+        using io_detail::combine_inertia;
+        using io_detail::smallest_eigenvalue;
+        using io_detail::transform_inertia;
+        using io_detail::unique_name;
 
         constexpr double kPi = 3.141592653589793238462643383279502884;
         constexpr double kDegToRad = kPi / 180.0;
@@ -233,35 +238,23 @@ namespace articulus::mjcf
             return extrinsic ? (r2 * r1 * r0) : (r0 * r1 * r2);
         }
 
-        double vec_dot(const Vec3<double>& a, const Vec3<double>& b)
-        {
-            return a.x * b.x + a.y * b.y + a.z * b.z;
-        }
-
-        Vec3<double> vec_cross(const Vec3<double>& a, const Vec3<double>& b)
-        {
-            return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
-        }
-
-        double vec_norm(const Vec3<double>& v) { return std::sqrt(vec_dot(v, v)); }
-
         SO3<double> rotation_from_zaxis(const Vec3<double>& z_in)
         {
-            const double n = vec_norm(z_in);
+            const double n = z_in.norm();
             if (!(n > 1e-12)) {
                 throw std::invalid_argument("MJCF zaxis must be non-zero");
             }
             const Vec3<double> z = z_in * (1.0 / n);
             const Vec3<double> ez { 0.0, 0.0, 1.0 };
-            const double d = vec_dot(ez, z);
+            const double d = ez.dot(z);
             if (d > 1.0 - 1e-12) {
                 return SO3<double>::identity();
             }
             if (d < -1.0 + 1e-12) {
                 return SO3<double>::exp(Vec3<double> { kPi, 0.0, 0.0 });
             }
-            const Vec3<double> axis = vec_cross(ez, z);
-            const double axis_norm = vec_norm(axis);
+            const Vec3<double> axis = ez.cross(z);
+            const double axis_norm = axis.norm();
             const double angle = std::atan2(axis_norm, d);
             return SO3<double>::exp(axis * (angle / axis_norm));
         }
@@ -318,7 +311,7 @@ namespace articulus::mjcf
                         "MJCF axisangle must have 4 values (ax ay az angle)");
                 }
                 const Vec3<double> ax { v[0], v[1], v[2] };
-                const double n = vec_norm(ax);
+                const double n = ax.norm();
                 if (!(n > 1e-12)) {
                     throw std::invalid_argument("MJCF axisangle axis must be non-zero");
                 }
@@ -334,18 +327,18 @@ namespace articulus::mjcf
                 }
                 Vec3<double> x { v[0], v[1], v[2] };
                 Vec3<double> y { v[3], v[4], v[5] };
-                const double nx = vec_norm(x);
+                const double nx = x.norm();
                 if (!(nx > 1e-12)) {
                     throw std::invalid_argument("MJCF xyaxes x-axis must be non-zero");
                 }
                 x = x * (1.0 / nx);
-                y = y - x * vec_dot(x, y);
-                const double ny = vec_norm(y);
+                y = y - x * x.dot(y);
+                const double ny = y.norm();
                 if (!(ny > 1e-12)) {
                     throw std::invalid_argument("MJCF xyaxes x and y axes must be independent");
                 }
                 y = y * (1.0 / ny);
-                const Vec3<double> z = vec_cross(x, y);
+                const Vec3<double> z = x.cross(y);
                 Mat3<double> R { };
                 R(0, 0) = x.x;
                 R(1, 0) = x.y;
@@ -377,35 +370,6 @@ namespace articulus::mjcf
             return SE3<double>(rot, pos);
         }
 
-        SpatialInertia<double> transform_inertia(
-            const SpatialInertia<double>& inertia, const SE3<double>& child_to_parent)
-        {
-            const Mat3<double> R = child_to_parent.rotation.matrix();
-            const Vec3<double> center = child_to_parent.act(inertia.center);
-            const Mat3<double> inertia_com = R * inertia.inertia_com * R.transpose();
-            return SpatialInertia<double>::from_com(inertia.mass, center, inertia_com);
-        }
-
-        SpatialInertia<double> combine_inertia(
-            const SpatialInertia<double>& a, const SpatialInertia<double>& b)
-        {
-            const double mass = a.mass + b.mass;
-            if (mass == 0.0) {
-                return SpatialInertia<double>::from_com(
-                    0.0, Vec3<double> { }, a.inertia_com + b.inertia_com);
-            }
-            const Vec3<double> center = (a.center * a.mass + b.center * b.mass) * (1.0 / mass);
-            const Vec3<double> da = a.center - center;
-            const Vec3<double> db = b.center - center;
-            const auto shift = [](double m, const Vec3<double>& d) {
-                const Mat3<double> s = Mat3<double>::skew(d);
-                return (s * s) * (-m);
-            };
-            const Mat3<double> ic
-                = a.inertia_com + shift(a.mass, da) + b.inertia_com + shift(b.mass, db);
-            return SpatialInertia<double>::from_com(mass, center, ic);
-        }
-
         SpatialInertia<double> geom_inertia(const GeomRecord& g)
         {
             if (g.type == "plane") {
@@ -417,7 +381,7 @@ namespace articulus::mjcf
                 const Vec3<double> p1 { g.fromto[0], g.fromto[1], g.fromto[2] };
                 const Vec3<double> p2 { g.fromto[3], g.fromto[4], g.fromto[5] };
                 const Vec3<double> diff = p2 - p1;
-                const double len = vec_norm(diff);
+                const double len = diff.norm();
                 if (!(len > 1e-12)) {
                     throw std::invalid_argument("MJCF geom fromto endpoints must be distinct");
                 }
@@ -531,35 +495,7 @@ namespace articulus::mjcf
 
         std::string read_text_file(const std::filesystem::path& path)
         {
-            constexpr std::uintmax_t max_file_bytes = std::uintmax_t(64) << 20;
-            std::error_code error;
-            if (!std::filesystem::is_regular_file(path, error) || error) {
-                throw std::runtime_error(
-                    "Could not open MJCF file (not a regular file): " + path.string());
-            }
-            const std::uintmax_t size = std::filesystem::file_size(path, error);
-            if (error || size > max_file_bytes) {
-                throw std::runtime_error("MJCF file exceeds size limit: " + path.string());
-            }
-            std::ifstream in(path, std::ios::binary);
-            if (!in) {
-                throw std::runtime_error("Could not open MJCF file: " + path.string());
-            }
-            std::string contents;
-            contents.reserve(static_cast<std::size_t>(size));
-            std::array<char, 65536> buffer { };
-            while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))
-                || in.gcount() > 0) {
-                const auto got = static_cast<std::size_t>(in.gcount());
-                if (contents.size() + got > max_file_bytes) {
-                    throw std::runtime_error("MJCF file exceeds size limit: " + path.string());
-                }
-                contents.append(buffer.data(), got);
-            }
-            if (in.bad()) {
-                throw std::runtime_error("Could not read MJCF file: " + path.string());
-            }
-            return contents;
+            return io_detail::read_text_file_bounded<std::runtime_error>(path, "MJCF");
         }
 
         bool is_path_within(
@@ -573,27 +509,6 @@ namespace articulus::mjcf
                 }
             }
             return true;
-        }
-
-        // The smallest eigenvalue of a symmetric 3x3 matrix (the trigonometric closed form).
-        double smallest_eigenvalue(const Mat3<double>& m)
-        {
-            const double off = m(0, 1) * m(0, 1) + m(0, 2) * m(0, 2) + m(1, 2) * m(1, 2);
-            const double mean = (m(0, 0) + m(1, 1) + m(2, 2)) / 3.0;
-            if (off == 0.0) {
-                return std::min({ m(0, 0), m(1, 1), m(2, 2) });
-            }
-            const double a = m(0, 0) - mean;
-            const double b = m(1, 1) - mean;
-            const double c = m(2, 2) - mean;
-            const double p = std::sqrt((a * a + b * b + c * c + 2.0 * off) / 6.0);
-            const double det = a * (b * c - m(1, 2) * m(1, 2))
-                - m(0, 1) * (m(0, 1) * c - m(1, 2) * m(0, 2))
-                + m(0, 2) * (m(0, 1) * m(1, 2) - b * m(0, 2));
-            const double r = std::clamp(det / (2.0 * p * p * p), -1.0, 1.0);
-            const double phi = std::acos(r) / 3.0;
-            constexpr double two_thirds_pi = 2.0943951023931954923;
-            return mean + 2.0 * p * std::cos(phi + two_thirds_pi);
         }
 
         void resolve_includes(tinyxml2::XMLDocument& doc, tinyxml2::XMLElement* parent,
@@ -699,19 +614,6 @@ namespace articulus::mjcf
             }
         }
 
-        std::string unique_name(const std::string& base, std::unordered_set<std::string>& used)
-        {
-            if (used.insert(base).second) {
-                return base;
-            }
-            for (int i = 1;; ++i) {
-                std::string candidate = base + "#" + std::to_string(i);
-                if (used.insert(candidate).second) {
-                    return candidate;
-                }
-            }
-        }
-
         void parse_body_tree(const tinyxml2::XMLElement* elem, int parent_idx,
             const std::string& inherited_class,
             const std::unordered_map<std::string, DefaultClass>& defaults,
@@ -811,7 +713,7 @@ namespace articulus::mjcf
                     const Vec3<double> p1 { vals[0], vals[1], vals[2] };
                     const Vec3<double> p2 { vals[3], vals[4], vals[5] };
                     const Vec3<double> diff = p2 - p1;
-                    if (!(vec_norm(diff) > 1e-12)) {
+                    if (!(diff.norm() > 1e-12)) {
                         throw std::invalid_argument("MJCF geom fromto endpoints must be distinct");
                     }
                     gr.origin = SE3<double>(rotation_from_zaxis(diff), (p1 + p2) * 0.5);
@@ -895,7 +797,7 @@ namespace articulus::mjcf
                     }
                     if (const auto ax = resolve_attr(c, "joint", "axis", defaults, child_class)) {
                         const Vec3<double> a = parse_vec3(*ax, "joint/@axis");
-                        const double n = vec_norm(a);
+                        const double n = a.norm();
                         if (!(n > 1e-12)) {
                             throw std::invalid_argument(
                                 "MJCF joint '" + jr.name + "' has zero axis");
