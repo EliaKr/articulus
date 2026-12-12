@@ -528,7 +528,7 @@ namespace articulus_py
     {
         nb::object object;
         T* data { };
-        std::unique_ptr<Owned<T>> fresh;
+        std::optional<Array> held_array;
         Py_buffer view { };
         bool holds_view { false };
 
@@ -583,9 +583,8 @@ namespace articulus_py
                     PyErr_Clear();
                 }
             }
-            Array array;
             try {
-                array = nb::cast<Array>(out, false);
+                held_array.emplace(nb::cast<Array>(out, false));
             } catch (const nb::cast_error&) {
                 throw nb::value_error((std::string(name)
                     + " must be a writable, contiguous array of the model's dtype and layout")
@@ -593,12 +592,13 @@ namespace articulus_py
             }
             std::vector<Py_ssize_t> extents(shape.size());
             for (std::size_t axis = 0; axis < shape.size(); ++axis) {
-                extents[axis] = static_cast<Py_ssize_t>(array.shape(axis));
+                extents[axis] = static_cast<Py_ssize_t>(held_array->shape(axis));
             }
             if (!same_shape(extents, shape)) {
+                held_array.reset();
                 throw_shape(extents, shape, name);
             }
-            data = array.data();
+            data = held_array->data();
             object = out;
         }
 

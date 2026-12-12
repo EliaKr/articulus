@@ -69,11 +69,29 @@ namespace articulus_py
             return robots ? reinterpret_cast<const int*>(robots->data()) : nullptr;
         }
 
+        template <class Array>
+        inline void require_cuda_device(const Array& arr, int expected_device, const char* name)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            require(arr.device_id() == expected_device,
+                std::string(name) + " must be on CUDA device " + std::to_string(expected_device)
+                    + ", got device " + std::to_string(arr.device_id()));
+#else
+            (void)arr;
+            (void)expected_device;
+            (void)name;
+#endif
+        }
+
         // The rows of a device-side upload: one per given robot, or the whole batch.
         template <class Bound>
         std::size_t device_rows(const Bound& b, const std::optional<CudaRobots>& robots)
         {
-            return robots ? robots->shape(0) : b.robots();
+            if (robots) {
+                require_cuda_device(*robots, b.model.device_id, "robots");
+                return robots->shape(0);
+            }
+            return b.robots();
         }
 
     } // namespace
@@ -284,6 +302,24 @@ namespace articulus_py
                     batch.invalidate_body_state();
                 }
                 return lock;
+            }
+
+            // Serializes a multi-step host-NumPy wrapper (scratch allocation, upload, launch,
+            // download) on this batch; releases the GIL while waiting to avoid GIL/mutex deadlock.
+            std::unique_lock<std::mutex> lock_scratch_call()
+            {
+                std::unique_lock<std::mutex> lock(scratch_call, std::defer_lock);
+                {
+                    nb::gil_scoped_release release;
+                    lock.lock();
+                }
+                return lock;
+            }
+
+            T* scratch_device_locked(int slot, std::size_t count)
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                return batch.scratch_device(slot, count);
             }
 
             std::size_t robots() const { return static_cast<std::size_t>(batch_size); }
@@ -1103,6 +1139,7 @@ namespace articulus_py
             const T* input(int slot, const CudaIn2<T>& tensor, std::size_t dims,
                 const char* message = "contact cotangents must have shape (batch, dims)")
             {
+                require_cuda_device(tensor, b_.model.device_id, "input");
                 require(tensor.shape(0) == b_.robots() && tensor.shape(1) == dims, message);
                 const T* data = tensor.data();
                 const std::size_t size = b_.robots() * dims;
@@ -1154,6 +1191,7 @@ namespace articulus_py
             {
                 T* data = output(index, slot, rows);
                 if (guess) {
+                    require_cuda_device(*guess, b_.model.device_id, "guess");
                     require(guess->shape(0) == b_.robots() && guess->shape(1) == rows,
                         "contact cotangents must have shape (batch, dims)");
                     settings.warm_start = true;
@@ -1767,6 +1805,9 @@ namespace articulus_py
                         std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
                         const std::size_t bodies = b.bodies();
+                        require_cuda_device(mass, b.model.device_id, "mass");
+                        require_cuda_device(com, b.model.device_id, "com");
+                        require_cuda_device(inertia_com, b.model.device_id, "inertia_com");
                         require(mass.shape(0) == count && mass.shape(1) == bodies
                                 && com.shape(0) == count && com.shape(1) == bodies * 3
                                 && inertia_com.shape(0) == count
@@ -1794,6 +1835,7 @@ namespace articulus_py
                         std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
                         const std::size_t bodies = b.bodies();
+                        require_cuda_device(poses, b.model.device_id, "placements");
                         require(poses.shape(0) == count && poses.shape(1) == bodies * 7,
                             "placements must be a CUDA (count, num_bodies * 7) tensor");
                         const DeviceGuard device_guard(b.model.device_id);
@@ -1811,6 +1853,7 @@ namespace articulus_py
                         const std::optional<CudaRobots>& robots, std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
                         const std::size_t bodies = b.bodies();
+                        require_cuda_device(translations, b.model.device_id, "translations");
                         require(
                             translations.shape(0) == count && translations.shape(1) == bodies * 3,
                             "translations must be a CUDA (count, num_bodies * 3) tensor");
@@ -1828,6 +1871,7 @@ namespace articulus_py
                     [](B& b, const CudaIn2<T>& gravity, const std::optional<CudaRobots>& robots,
                         std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
+                        require_cuda_device(gravity, b.model.device_id, "gravity");
                         require(gravity.shape(0) == count && gravity.shape(1) == 3,
                             "gravity must be a CUDA (count, 3) tensor");
                         const DeviceGuard device_guard(b.model.device_id);
@@ -1843,6 +1887,7 @@ namespace articulus_py
                     [](B& b, const CudaIn2<T>& armature, const std::optional<CudaRobots>& robots,
                         std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
+                        require_cuda_device(armature, b.model.device_id, "armature");
                         require(armature.shape(0) == count && armature.shape(1) == b.nv(),
                             "armature must be a CUDA (count, nv) tensor");
                         const DeviceGuard device_guard(b.model.device_id);
@@ -1858,6 +1903,7 @@ namespace articulus_py
                     [](B& b, const CudaIn2<T>& damping, const std::optional<CudaRobots>& robots,
                         std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
+                        require_cuda_device(damping, b.model.device_id, "damping");
                         require(damping.shape(0) == count && damping.shape(1) == b.nv(),
                             "damping must be a CUDA (count, nv) tensor");
                         const DeviceGuard device_guard(b.model.device_id);
@@ -1873,6 +1919,8 @@ namespace articulus_py
                     [](B& b, const CudaIn2<T>& friction, const CudaIn2<T>& velocity_scale,
                         const std::optional<CudaRobots>& robots, std::uintptr_t stream) {
                         const std::size_t count = device_rows(b, robots);
+                        require_cuda_device(friction, b.model.device_id, "friction");
+                        require_cuda_device(velocity_scale, b.model.device_id, "velocity_scale");
                         require(friction.shape(0) == count && friction.shape(1) == b.nv()
                                 && velocity_scale.shape(0) == count
                                 && velocity_scale.shape(1) == b.nv(),
@@ -1942,6 +1990,7 @@ namespace articulus_py
                         const cudaStream_t cuda_stream = to_stream(stream);
                         const auto check_shape = [&](const CudaIn2<T>& array, std::size_t dims,
                                                      const char* name) {
+                            require_cuda_device(array, b.model.device_id, name);
                             require(array.shape(0) == b.robots() && array.shape(1) == dims,
                                 std::string(name) + " must have shape (batch, " + name + "_dim)");
                         };
@@ -1996,18 +2045,22 @@ namespace articulus_py
                         const std::optional<CudaIn2<T>>& dv, std::uintptr_t stream) {
                         const cudaStream_t cuda_stream = to_stream(stream);
                         if (dq) {
+                            require_cuda_device(*dq, b.model.device_id, "dq");
                             require(dq->shape(0) == b.robots() && dq->shape(1) == b.nv(),
                                 "dq must have shape (batch, nv)");
                         }
                         if (dv) {
+                            require_cuda_device(*dv, b.model.device_id, "dv");
                             require(dv->shape(0) == b.robots() && dv->shape(1) == b.nv(),
                                 "dv must have shape (batch, nv)");
                         }
                         if (da) {
+                            require_cuda_device(*da, b.model.device_id, "da");
                             require(da->shape(0) == b.robots() && da->shape(1) == b.nv(),
                                 "da must have shape (batch, nv)");
                         }
                         if (dtau) {
+                            require_cuda_device(*dtau, b.model.device_id, "dtau");
                             require(dtau->shape(0) == b.robots() && dtau->shape(1) == b.nv(),
                                 "dtau must have shape (batch, nv)");
                         }
@@ -2042,6 +2095,7 @@ namespace articulus_py
                         const std::optional<CudaIn2<T>>& y_bar, std::uintptr_t stream) {
                         const cudaStream_t cuda_stream = to_stream(stream);
                         const auto check_shape = [&](const CudaIn2<T>& array, const char* name) {
+                            require_cuda_device(array, b.model.device_id, name);
                             require(array.shape(0) == b.robots() && array.shape(1) == b.nv(),
                                 std::string(name) + " must have shape (batch, nv)");
                         };
@@ -2095,6 +2149,9 @@ namespace articulus_py
                         const std::optional<CudaIn2<T>>& tangents, std::uintptr_t stream) {
                         const std::size_t dims = b.bodies() * 6;
                         for (const auto* array : { &forces, &tangents }) {
+                            if (*array) {
+                                require_cuda_device(**array, b.model.device_id, "external_forces");
+                            }
                             require(!*array
                                     || ((*array)->shape(0) == b.robots()
                                         && (*array)->shape(1) == dims),
@@ -2210,6 +2267,9 @@ namespace articulus_py
                         require(b.batch.has_contacts(), "upload_contacts first");
                         for (const auto* array :
                             { forces ? &*forces : nullptr, tangents ? &*tangents : nullptr }) {
+                            if (array != nullptr) {
+                                require_cuda_device(*array, b.model.device_id, "contact_forces");
+                            }
                             require(array == nullptr
                                     || (array->shape(0) == b.robots()
                                         && array->shape(1) == dimension),
@@ -2730,11 +2790,12 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "The tangent of the accelerations (batch, nv) of the given q, v, tau, dq, dv, "
                 "dtau and optional param_tangents.");
-            const auto check_group_2d
-                = [](std::size_t rows, std::size_t dims, const auto& array, const char* name) {
-                      require(array.shape(0) == rows && array.shape(1) == dims,
-                          std::string(name) + " must have shape (batch * count, dims)");
-                  };
+            const auto check_group_2d = [](const B& b, std::size_t rows, std::size_t dims,
+                                            const auto& array, const char* name) {
+                require_cuda_device(array, b.model.device_id, name);
+                require(array.shape(0) == rows && array.shape(1) == dims,
+                    std::string(name) + " must have shape (batch * count, dims)");
+            };
             m.def(
                 "rnea_jvp_group_cuda",
                 [=](B& b, int count, const CudaIn2<T>& dq, const CudaIn2<T>& dv,
@@ -2744,18 +2805,18 @@ namespace articulus_py
                     nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), da, "da");
-                    check_group_2d(rows, b.nv(), dtau, "dtau");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), da, "da");
+                    check_group_2d(b, rows, b.nv(), dtau, "dtau");
                     if (external_force_tangents) {
-                        check_group_2d(rows, static_cast<std::size_t>(b.model.bodies) * 6,
+                        check_group_2d(b, rows, static_cast<std::size_t>(b.model.bodies) * 6,
                             *external_force_tangents, "external_force_tangents");
                     }
                     if (contact_force_tangents) {
                         require(b.batch.has_contacts(),
                             "contact_force_tangents requires contacts attached to the batch");
-                        check_group_2d(rows,
+                        check_group_2d(b, rows,
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
@@ -2794,18 +2855,18 @@ namespace articulus_py
                     nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dtau, "dtau");
-                    check_group_2d(rows, b.nv(), da, "da");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dtau, "dtau");
+                    check_group_2d(b, rows, b.nv(), da, "da");
                     if (external_force_tangents) {
-                        check_group_2d(rows, static_cast<std::size_t>(b.model.bodies) * 6,
+                        check_group_2d(b, rows, static_cast<std::size_t>(b.model.bodies) * 6,
                             *external_force_tangents, "external_force_tangents");
                     }
                     if (contact_force_tangents) {
                         require(b.batch.has_contacts(),
                             "contact_force_tangents requires contacts attached to the batch");
-                        check_group_2d(rows,
+                        check_group_2d(b, rows,
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
@@ -2855,10 +2916,11 @@ namespace articulus_py
             m.def(
                 "contact_jacobian",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.nv() * b.robots();
-                    T* Jc = b.batch.scratch_device(0, count);
+                    T* Jc = b.scratch_device_locked(0, count);
                     launch(b, release, [&] { cu::contact_jacobian(b.model.device, b.batch, Jc); });
                     Owned<T> d = download_device(b, Jc, count, release);
                     return column_major_batch(d, rows, b.nv(), b.robots());
@@ -2868,10 +2930,11 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
-                    T* y = b.batch.scratch_device(0, count);
+                    T* y = b.scratch_device_locked(0, count);
                     launch(b, release,
                         [&] { cu::contact_jacobian_transpose_matvec(b.model.device, b.batch, y); });
                     Owned<T> d = download_device(b, y, count, release);
@@ -2882,11 +2945,12 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec_jvp",
                 [=](B& b, nb::handle param_tangents, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
-                    T* y = b.batch.scratch_device(0, count);
-                    T* dy = b.batch.scratch_device(1, count);
+                    T* y = b.scratch_device_locked(0, count);
+                    T* dy = b.scratch_device_locked(1, count);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     launch(b, release, [&] {
@@ -2910,12 +2974,13 @@ namespace articulus_py
             m.def(
                 "contact_jacobian_transpose_matvec_vjp",
                 [=](B& b, const In2<T>& y_bar, nb::handle param_grads, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (batch, nv)");
                     const std::size_t count = b.nv() * b.robots();
-                    T* y = b.batch.scratch_device(0, count);
-                    T* bar = b.batch.scratch_device(1, y_bar.size());
+                    T* y = b.scratch_device_locked(0, count);
+                    T* bar = b.scratch_device_locked(1, y_bar.size());
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
                     launch(b, release, [&] {
@@ -2945,10 +3010,11 @@ namespace articulus_py
             m.def(
                 "contact_acceleration",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.robots();
-                    T* r = b.batch.scratch_device(0, count);
+                    T* r = b.scratch_device_locked(0, count);
                     launch(
                         b, release, [&] { cu::contact_acceleration(b.model.device, b.batch, r); });
                     Owned<T> d = download_device(b, r, count, release);
@@ -2961,11 +3027,12 @@ namespace articulus_py
             m.def(
                 "contact_acceleration_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.robots();
-                    T* r = b.batch.scratch_device(0, count);
-                    T* dr = b.batch.scratch_device(1, count);
+                    T* r = b.scratch_device_locked(0, count);
+                    T* dr = b.scratch_device_locked(1, count);
                     launch(b, release,
                         [&] { cu::contact_acceleration_jvp(b.model.device, b.batch, r, dr); });
                     Owned<T> r_host = download_device(b, r, count, release);
@@ -2978,13 +3045,14 @@ namespace articulus_py
             m.def(
                 "contact_acceleration_vjp",
                 [=](B& b, const In2<T>& r_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b);
                     require(r_bar.size() == rows * b.robots(),
                         "r_bar must be (batch, force_dimension)");
                     const std::size_t count = rows * b.robots();
-                    T* r = b.batch.scratch_device(0, count);
-                    T* bar = b.batch.scratch_device(1, r_bar.size());
+                    T* r = b.scratch_device_locked(0, count);
+                    T* bar = b.scratch_device_locked(1, r_bar.size());
                     launch(b, release, [&] {
                         cu::detail::copy_to_device(bar, r_bar.data(), r_bar.size());
                         cu::contact_acceleration_vjp(b.model.device, b.batch, bar, r);
@@ -3076,9 +3144,10 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     if (contact_force_tangents) {
-                        check_group_2d(rows, m, *contact_force_tangents, "contact_force_tangents");
+                        check_group_2d(
+                            b, rows, m, *contact_force_tangents, "contact_force_tangents");
                     }
                     CudaParameterTangents<T> params(
                         param_tangents, rows, b.bodies(), b.nv(), b.model.device_id);
@@ -3172,9 +3241,9 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), da, "da");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), da, "da");
                     nb::object r
                         = new_cuda_tensor<T>(b.robots(), m, b.model.device_id, cuda_stream);
                     nb::object dr = new_cuda_tensor<T>(rows, m, b.model.device_id, cuda_stream);
@@ -3288,14 +3357,15 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t tangent_rows = b.robots() * static_cast<std::size_t>(count);
                     require(count >= 1, "the tangent count must be >= 1");
-                    check_group_2d(tangent_rows, b.nv(), dq, "dq");
-                    check_group_2d(tangent_rows, b.nv(), dv, "dv");
-                    check_group_2d(tangent_rows, b.nv(), dtau, "dtau");
-                    check_group_2d(tangent_rows, b.nv(), da, "da");
-                    check_group_2d(tangent_rows, rows, dlambda, "dlambda");
+                    check_group_2d(b, tangent_rows, b.nv(), dq, "dq");
+                    check_group_2d(b, tangent_rows, b.nv(), dv, "dv");
+                    check_group_2d(b, tangent_rows, b.nv(), dtau, "dtau");
+                    check_group_2d(b, tangent_rows, b.nv(), da, "da");
+                    check_group_2d(b, tangent_rows, rows, dlambda, "dlambda");
                     if (external_force_tangents) {
-                        check_group_2d(tangent_rows, static_cast<std::size_t>(b.model.bodies) * 6,
-                            *external_force_tangents, "external_force_tangents");
+                        check_group_2d(b, tangent_rows,
+                            static_cast<std::size_t>(b.model.bodies) * 6, *external_force_tangents,
+                            "external_force_tangents");
                     }
                     CudaParameterTangents<T> params(
                         param_tangents, tangent_rows, b.bodies(), b.nv(), b.model.device_id);
@@ -3549,19 +3619,19 @@ namespace articulus_py
                     nb::handle param_tangents, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dtau, "dtau");
-                    check_group_2d(rows, b.nv(), dq_next, "dq_next");
-                    check_group_2d(rows, b.nv(), dv_next, "dv_next");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dtau, "dtau");
+                    check_group_2d(b, rows, b.nv(), dq_next, "dq_next");
+                    check_group_2d(b, rows, b.nv(), dv_next, "dv_next");
                     if (external_force_tangents) {
-                        check_group_2d(rows, static_cast<std::size_t>(b.model.bodies) * 6,
+                        check_group_2d(b, rows, static_cast<std::size_t>(b.model.bodies) * 6,
                             *external_force_tangents, "external_force_tangents");
                     }
                     if (contact_force_tangents) {
                         require(b.batch.has_contacts(),
                             "contact_force_tangents requires contacts attached to the batch");
-                        check_group_2d(rows,
+                        check_group_2d(b, rows,
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
@@ -4646,10 +4716,10 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t tangent_rows = b.robots() * static_cast<std::size_t>(count);
                     require(count >= 1, "the tangent count must be >= 1");
-                    check_group_2d(tangent_rows, b.nv(), dq, "dq");
-                    check_group_2d(tangent_rows, b.nv(), dv, "dv");
-                    check_group_2d(tangent_rows, b.nv(), dv_plus, "dv_plus");
-                    check_group_2d(tangent_rows, rows, dimpulse, "dimpulse");
+                    check_group_2d(b, tangent_rows, b.nv(), dq, "dq");
+                    check_group_2d(b, tangent_rows, b.nv(), dv, "dv");
+                    check_group_2d(b, tangent_rows, b.nv(), dv_plus, "dv_plus");
+                    check_group_2d(b, tangent_rows, rows, dimpulse, "dimpulse");
                     CudaParameterTangents<T> params(
                         param_tangents, tangent_rows, b.bodies(), b.nv(), b.model.device_id);
                     const DeviceGuard device_guard(b.model.device_id);
@@ -4856,12 +4926,12 @@ namespace articulus_py
                     const auto lock = b.lock_call();
                     const std::size_t fcount = frames.size();
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     if (dv) {
-                        check_group_2d(rows, b.nv(), *dv, "dv");
+                        check_group_2d(b, rows, b.nv(), *dv, "dv");
                     }
                     if (da) {
-                        check_group_2d(rows, b.nv(), *da, "da");
+                        check_group_2d(b, rows, b.nv(), *da, "da");
                     }
                     nb::object pose_t
                         = new_cuda_tensor<T>(rows, fcount * 6, b.model.device_id, cuda_stream);
@@ -5456,17 +5526,17 @@ namespace articulus_py
                     nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dtau, "dtau");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dtau, "dtau");
                     if (external_force_tangents) {
-                        check_group_2d(rows, static_cast<std::size_t>(b.model.bodies) * 6,
+                        check_group_2d(b, rows, static_cast<std::size_t>(b.model.bodies) * 6,
                             *external_force_tangents, "external_force_tangents");
                     }
                     if (contact_force_tangents) {
                         require(b.batch.has_contacts(),
                             "contact_force_tangents requires contacts attached to the batch");
-                        check_group_2d(rows,
+                        check_group_2d(b, rows,
                             static_cast<std::size_t>(b.batch.contact_force_dimension()),
                             *contact_force_tangents, "contact_force_tangents");
                     }
@@ -5681,10 +5751,10 @@ namespace articulus_py
                     const CudaIn2<T>& dx, CudaOut2<T> dy, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, b.nv(), dy, "dy");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, b.nv(), dy, "dy");
                     auto group = articulus::TangentGroup<T>(count)
                                      .with_dq(dq.data())
                                      .with_dv(dv.data())
@@ -5704,10 +5774,10 @@ namespace articulus_py
                     const CudaIn2<T>& dx, CudaOut2<T> dy, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, b.nv(), dy, "dy");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, b.nv(), dy, "dy");
                     auto group = articulus::TangentGroup<T>(count)
                                      .with_dq(dq.data())
                                      .with_dv(dv.data())
@@ -6178,9 +6248,9 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, 6, dh, "dh");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, 6, dh, "dh");
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -6201,9 +6271,9 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, 6, dh, "dh");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, 6, dh, "dh");
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -6224,10 +6294,10 @@ namespace articulus_py
                     const CudaIn2<T>& df, CudaOut2<T> dy, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(b.robots(), 6, f, "f");
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, 6, df, "df");
-                    check_group_2d(rows, b.nv(), dy, "dy");
+                    check_group_2d(b, b.robots(), 6, f, "f");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, 6, df, "df");
+                    check_group_2d(b, rows, b.nv(), dy, "dy");
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_df(df.data());
                     return run_given<T>(
@@ -6247,10 +6317,10 @@ namespace articulus_py
                     const CudaIn2<T>& da, CudaOut2<T> ddh, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), da, "da");
-                    check_group_2d(rows, 6, ddh, "ddh");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), da, "da");
+                    check_group_2d(b, rows, 6, ddh, "ddh");
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -6274,10 +6344,10 @@ namespace articulus_py
                     const CudaIn2<T>& dx, CudaOut2<T> dh, std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, 6, dh, "dh");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, 6, dh, "dh");
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -6302,11 +6372,11 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(b.robots(), 6, f, "f");
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
-                    check_group_2d(rows, 6, df, "df");
-                    check_group_2d(rows, b.nv(), dy, "dy");
+                    check_group_2d(b, b.robots(), 6, f, "f");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, 6, df, "df");
+                    check_group_2d(b, rows, b.nv(), dy, "dy");
                     auto group = articulus::TangentGroup<T>(count)
                                      .with_dq(dq.data())
                                      .with_dv(dv.data())
@@ -6949,8 +7019,8 @@ namespace articulus_py
                     nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dg, "dg");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dg, "dg");
                     auto group = articulus::TangentGroup<T>(count).with_dq(dq.data());
                     return run_given<T>(
                         b, { }, { cu::BatchArray::tau },
@@ -7355,7 +7425,7 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object J = new_cuda_tensor<T>(
                         b.robots(), b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object dJ
@@ -7382,7 +7452,7 @@ namespace articulus_py
                     const std::size_t fcount = frames.size();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object J = new_cuda_tensor<T>(
                         b.robots(), fcount * b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object dJ = new_cuda_tensor<T>(
@@ -7408,7 +7478,7 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object J = new_cuda_tensor<T>(
                         b.robots(), b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object dJ
@@ -7435,7 +7505,7 @@ namespace articulus_py
                     const std::size_t bcount = bodies.size();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object J = new_cuda_tensor<T>(
                         b.robots(), bcount * b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object dJ = new_cuda_tensor<T>(
@@ -7460,7 +7530,7 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object J = new_cuda_tensor<T>(
                         b.robots(), b.nv() * 3, b.model.device_id, cuda_stream);
                     nb::object dJ
@@ -7485,8 +7555,8 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
                     nb::object C = new_cuda_tensor<T>(
                         b.robots(), b.nv() * b.nv(), b.model.device_id, cuda_stream);
                     nb::object dC
@@ -7510,8 +7580,8 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dv, "dv");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dv, "dv");
                     nb::object rate = new_cuda_tensor<T>(
                         b.robots(), b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object drate
@@ -7535,7 +7605,7 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     nb::object map = new_cuda_tensor<T>(
                         b.robots(), b.nv() * 6, b.model.device_id, cuda_stream);
                     nb::object dmap
@@ -7550,7 +7620,7 @@ namespace articulus_py
                         return nb::make_tuple(map, dmap);
                     }
                     if (dv) {
-                        check_group_2d(rows, b.nv(), *dv, "dv");
+                        check_group_2d(b, rows, b.nv(), *dv, "dv");
                     }
                     nb::object inertia
                         = new_cuda_tensor<T>(b.robots(), 36, b.model.device_id, cuda_stream);
@@ -7699,12 +7769,12 @@ namespace articulus_py
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
-                    check_group_2d(rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
                     if (dv) {
-                        check_group_2d(rows, b.nv(), *dv, "dv");
+                        check_group_2d(b, rows, b.nv(), *dv, "dv");
                     }
                     if (da) {
-                        check_group_2d(rows, b.nv(), *da, "da");
+                        check_group_2d(b, rows, b.nv(), *da, "da");
                     }
                     articulus::TangentGroup<T> tangents;
                     tangents.count = count;
@@ -8099,9 +8169,9 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, b.nv(), dy, "dy");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, b.nv(), dy, "dy");
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dx(dx.data());
                     return run_given<T>(
@@ -8119,9 +8189,9 @@ namespace articulus_py
                     std::uintptr_t stream, nb::handle out) {
                     require(count >= 1, "the tangent count must be >= 1");
                     const std::size_t rows = b.robots() * static_cast<std::size_t>(count);
-                    check_group_2d(rows, b.nv(), dq, "dq");
-                    check_group_2d(rows, b.nv(), dx, "dx");
-                    check_group_2d(rows, b.nv(), dz, "dz");
+                    check_group_2d(b, rows, b.nv(), dq, "dq");
+                    check_group_2d(b, rows, b.nv(), dx, "dx");
+                    check_group_2d(b, rows, b.nv(), dz, "dz");
                     auto group
                         = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dx(dx.data());
                     return run_given<T>(
@@ -8798,6 +8868,7 @@ namespace articulus_py
                     return nullptr;
                 }
                 require(bar->shape(0) == b.robots() && bar->shape(1) == cols, msg);
+                std::lock_guard<std::mutex> lock(b.mutex);
                 T* dst = b.batch.scratch_device(slot, bar->size());
                 cu::detail::copy_to_device(dst, bar->data(), bar->size());
                 return dst;
@@ -8805,6 +8876,7 @@ namespace articulus_py
             const auto upload_required_bar
                 = [](B& b, int slot, const In2<T>& bar, std::size_t cols, const char* msg) -> T* {
                 require(bar.shape(0) == b.robots() && bar.shape(1) == cols, msg);
+                std::lock_guard<std::mutex> lock(b.mutex);
                 T* dst = b.batch.scratch_device(slot, bar.size());
                 cu::detail::copy_to_device(dst, bar.data(), bar.size());
                 return dst;
@@ -8825,6 +8897,7 @@ namespace articulus_py
             m.def(
                 "center_of_mass_vjp",
                 [=](B& b, const In2<T>& com_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, com_bar, 3, "com_bar must be (batch, 3)");
                     launch(b, release,
@@ -8837,6 +8910,7 @@ namespace articulus_py
                 "center_of_mass_vjp",
                 [=](B& b, const std::optional<In2<T>>& com_bar,
                     const std::optional<In2<T>>& velocity_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* cbar = upload_optional_bar(b, 0, com_bar, 3, "com_bar must be (batch, 3)");
                     T* vbar = upload_optional_bar(
@@ -8856,6 +8930,7 @@ namespace articulus_py
                 [=](B& b, const std::optional<In2<T>>& com_bar,
                     const std::optional<In2<T>>& velocity_bar,
                     const std::optional<In2<T>>& acceleration_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* cbar = upload_optional_bar(b, 0, com_bar, 3, "com_bar must be (batch, 3)");
                     T* vbar = upload_optional_bar(
@@ -8877,10 +8952,11 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian_vjp",
                 [=](B& b, const In3<T>& jacobian_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     auto cols = transpose_jacobian_bar(
                         jacobian_bar, b.robots(), 3, b.nv(), "jacobian_bar must be (batch, 3, nv)");
-                    T* bar = b.batch.scratch_device(0, cols.size());
+                    T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
                     launch(b, release, [&] {
                         cu::center_of_mass_jacobian_vjp(b.model.device, b.batch, bar, nullptr);
@@ -8895,6 +8971,7 @@ namespace articulus_py
                     const std::optional<In3<T>>& velocity_bar,
                     const std::optional<In3<T>>& acceleration_bar, ReferenceFrame reference,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto upload_fbar
                         = [&](int slot, const std::optional<In3<T>>& bar, const char* msg) -> T* {
@@ -8904,7 +8981,7 @@ namespace articulus_py
                         require(bar->shape(0) == b.robots() && bar->shape(1) == frames.size()
                                 && bar->shape(2) == 6,
                             msg);
-                        T* dst = b.batch.scratch_device(slot, bar->size());
+                        T* dst = b.scratch_device_locked(slot, bar->size());
                         cu::detail::copy_to_device(dst, bar->data(), bar->size());
                         return dst;
                     };
@@ -8929,10 +9006,11 @@ namespace articulus_py
                 "frame_jacobian_vjp",
                 [=](B& b, int frame, const In3<T>& jacobian_bar, ReferenceFrame reference,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     auto cols = transpose_jacobian_bar(
                         jacobian_bar, b.robots(), 6, b.nv(), "jacobian_bar must be (batch, 6, nv)");
-                    T* bar = b.batch.scratch_device(0, cols.size());
+                    T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
                     launch(b, release, [&] {
                         cu::frame_jacobian_vjp(
@@ -8947,10 +9025,11 @@ namespace articulus_py
                 "body_jacobian_vjp",
                 [=](B& b, int body, const In3<T>& jacobian_bar, ReferenceFrame reference,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     auto cols = transpose_jacobian_bar(
                         jacobian_bar, b.robots(), 6, b.nv(), "jacobian_bar must be (batch, 6, nv)");
-                    T* bar = b.batch.scratch_device(0, cols.size());
+                    T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
                     launch(b, release, [&] {
                         cu::body_jacobian_vjp(
@@ -8990,12 +9069,13 @@ namespace articulus_py
             m.def(
                 "potential_energy_vjp",
                 [=](B& b, const std::optional<In2<T>>& energy_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     if (energy_bar) {
                         require(energy_bar->shape(0) == b.robots() && energy_bar->shape(1) == 1,
                             "energy_bar must be (batch, 1)");
                     }
-                    T* energy = b.batch.scratch_device(0, b.robots());
+                    T* energy = b.scratch_device_locked(0, b.robots());
                     launch(b, release, [&] {
                         cu::potential_energy(b.model.device, b.batch, energy, true, nullptr);
                     });
@@ -9018,12 +9098,13 @@ namespace articulus_py
             m.def(
                 "kinetic_energy_vjp",
                 [=](B& b, const std::optional<In2<T>>& energy_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     if (energy_bar) {
                         require(energy_bar->shape(0) == b.robots() && energy_bar->shape(1) == 1,
                             "energy_bar must be (batch, 1)");
                     }
-                    T* energy = b.batch.scratch_device(0, b.robots());
+                    T* energy = b.scratch_device_locked(0, b.robots());
                     launch(b, release, [&] {
                         cu::kinetic_energy(b.model.device, b.batch, energy, true, nullptr);
                     });
@@ -9050,11 +9131,12 @@ namespace articulus_py
             m.def(
                 "coriolis_matrix_vjp",
                 [=](B& b, const In3<T>& C_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     require(C_bar.shape(0) == b.robots() && C_bar.shape(1) == b.nv()
                             && C_bar.shape(2) == b.nv(),
                         "C_bar must be (batch, nv, nv)");
-                    T* bar = b.batch.scratch_device(0, C_bar.size());
+                    T* bar = b.scratch_device_locked(0, C_bar.size());
                     cu::detail::copy_to_device(bar, C_bar.data(), C_bar.size());
                     launch(b, release,
                         [&] { cu::coriolis_matrix_vjp(b.model.device, b.batch, bar, nullptr); });
@@ -9097,9 +9179,10 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_vjp",
                 [=](B& b, const In2<T>& h_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
-                    T* h_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* h_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_momentum_vjp(b.model.device, b.batch, bar, h_out, nullptr);
                     });
@@ -9113,9 +9196,10 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_time_variation_vjp",
                 [=](B& b, const In2<T>& dh_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, dh_bar, 6, "dh_bar must be (batch, 6)");
-                    T* dh_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* dh_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_momentum_time_variation_vjp(
                             b.model.device, b.batch, bar, dh_out, nullptr);
@@ -9131,9 +9215,10 @@ namespace articulus_py
             m.def(
                 "centroidal_map_matvec_vjp",
                 [=](B& b, const In2<T>& h_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
-                    T* h_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* h_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_map_matvec_vjp(b.model.device, b.batch, bar, h_out, nullptr);
                     });
@@ -9147,9 +9232,10 @@ namespace articulus_py
             m.def(
                 "centroidal_map_transpose_matvec_vjp",
                 [=](B& b, const In2<T>& f, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* f_dev = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
-                    T* f_bar_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* f_bar_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_map_transpose_matvec_vjp(
                             b.model.device, b.batch, f_dev, f_bar_out, nullptr);
@@ -9164,9 +9250,10 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_matvec_vjp",
                 [=](B& b, const In2<T>& h_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
-                    T* h_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* h_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_map_time_variation_matvec_vjp(
                             b.model.device, b.batch, bar, h_out, nullptr);
@@ -9182,9 +9269,10 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_transpose_matvec_vjp",
                 [=](B& b, const In2<T>& f, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* f_dev = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
-                    T* f_bar_out = b.batch.scratch_device(1, b.robots() * 6);
+                    T* f_bar_out = b.scratch_device_locked(1, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_map_time_variation_transpose_matvec_vjp(
                             b.model.device, b.batch, f_dev, f_bar_out, nullptr);
@@ -9202,12 +9290,13 @@ namespace articulus_py
                 [=](B& b, const std::optional<In3<T>>& map_bar,
                     const std::optional<In3<T>>& inertia_bar,
                     const std::optional<In2<T>>& momentum_bar, bool release) -> nb::object {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* mbar = nullptr;
                     if (map_bar) {
                         auto cols = transpose_jacobian_bar(
                             *map_bar, b.robots(), 6, b.nv(), "map_bar must be (batch, 6, nv)");
-                        mbar = b.batch.scratch_device(0, cols.size());
+                        mbar = b.scratch_device_locked(0, cols.size());
                         cu::detail::copy_to_device(mbar, cols.data(), cols.size());
                     }
                     T* ibar = nullptr;
@@ -9215,7 +9304,7 @@ namespace articulus_py
                         require(inertia_bar->shape(0) == b.robots() && inertia_bar->shape(1) == 6
                                 && inertia_bar->shape(2) == 6,
                             "inertia_bar must be (batch, 6, 6)");
-                        ibar = b.batch.scratch_device(1, inertia_bar->size());
+                        ibar = b.scratch_device_locked(1, inertia_bar->size());
                         cu::detail::copy_to_device(ibar, inertia_bar->data(), inertia_bar->size());
                     }
                     launch(b, release, [&] {
@@ -9228,7 +9317,7 @@ namespace articulus_py
                     }
                     T* hbar = upload_required_bar(
                         b, 2, *momentum_bar, 6, "momentum_bar must be (batch, 6)");
-                    T* h_out = b.batch.scratch_device(3, b.robots() * 6);
+                    T* h_out = b.scratch_device_locked(3, b.robots() * 6);
                     launch(b, release, [&] {
                         cu::centroidal_momentum_vjp(b.model.device, b.batch, hbar, h_out, nullptr);
                     });
@@ -9246,10 +9335,11 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_vjp",
                 [=](B& b, const In3<T>& map_rate_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     auto cols = transpose_jacobian_bar(
                         map_rate_bar, b.robots(), 6, b.nv(), "map_rate_bar must be (batch, 6, nv)");
-                    T* bar = b.batch.scratch_device(0, cols.size());
+                    T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
                     launch(b, release, [&] {
                         cu::centroidal_map_time_variation_vjp(
@@ -9266,6 +9356,7 @@ namespace articulus_py
                     const PyConstraintSettings* settings, const std::optional<In2<T>>& references,
                     const std::optional<In2<T>>& lambda_guess, nb::handle param_grads,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* abar = upload_required_bar(b, 0, a_bar, n, "a_bar must be (batch, nv)");
@@ -9275,8 +9366,8 @@ namespace articulus_py
                         static_cast<std::size_t>(b.batch.contact_count()) * 7,
                         "references must be (batch, 7 * contacts)");
                     auto s = constraint_settings<T>(settings);
-                    T* a = b.batch.scratch_device(3, b.robots() * n);
-                    T* lambda = b.batch.scratch_device(4, b.robots() * rows);
+                    T* a = b.scratch_device_locked(3, b.robots() * n);
+                    T* lambda = b.scratch_device_locked(4, b.robots() * rows);
                     if (lambda_guess) {
                         require(
                             lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
@@ -9285,9 +9376,9 @@ namespace articulus_py
                             lambda, lambda_guess->data(), lambda_guess->size());
                         s.warm_start = true;
                     }
-                    T* q_bar = b.batch.scratch_device(5, b.robots() * n);
-                    T* v_bar = b.batch.scratch_device(6, b.robots() * n);
-                    T* tau_bar = b.batch.scratch_device(7, b.robots() * n);
+                    T* q_bar = b.scratch_device_locked(5, b.robots() * n);
+                    T* v_bar = b.scratch_device_locked(6, b.robots() * n);
+                    T* tau_bar = b.scratch_device_locked(7, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -9320,6 +9411,7 @@ namespace articulus_py
                     T restitution, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& impulse_guess, nb::handle param_grads,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* vbar = upload_required_bar(
@@ -9327,8 +9419,8 @@ namespace articulus_py
                     T* ibar = upload_optional_bar(
                         b, 1, impulse_bar, rows, "impulse_bar must be (batch, force_dimension)");
                     auto s = constraint_settings<T>(settings);
-                    T* v_plus = b.batch.scratch_device(2, b.robots() * n);
-                    T* impulse = b.batch.scratch_device(3, b.robots() * rows);
+                    T* v_plus = b.scratch_device_locked(2, b.robots() * n);
+                    T* impulse = b.scratch_device_locked(3, b.robots() * rows);
                     if (impulse_guess) {
                         require(impulse_guess->shape(0) == b.robots()
                                 && impulse_guess->shape(1) == rows,
@@ -9337,8 +9429,8 @@ namespace articulus_py
                             impulse, impulse_guess->data(), impulse_guess->size());
                         s.warm_start = true;
                     }
-                    T* q_bar = b.batch.scratch_device(4, b.robots() * n);
-                    T* v_bar = b.batch.scratch_device(5, b.robots() * n);
+                    T* q_bar = b.scratch_device_locked(4, b.robots() * n);
+                    T* v_bar = b.scratch_device_locked(5, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -9368,6 +9460,7 @@ namespace articulus_py
                 "step_vjp",
                 [=](B& b, T dt, const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
                     const std::optional<In2<T>>& v_next_bar, nb::handle param_grads, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n = b.nv();
                     T* next = upload_required_bar(b, 0, v_next, n, "v_next must be (batch, nv)");
@@ -9375,9 +9468,9 @@ namespace articulus_py
                         b, 1, q_next_bar, n, "q_next_bar must be (batch, nv)");
                     T* pv = upload_optional_bar(
                         b, 2, v_next_bar, n, "v_next_bar must be (batch, nv)");
-                    T* q_bar = b.batch.scratch_device(3, b.robots() * n);
-                    T* v_bar = b.batch.scratch_device(4, b.robots() * n);
-                    T* tau_bar = b.batch.scratch_device(5, b.robots() * n);
+                    T* q_bar = b.scratch_device_locked(3, b.robots() * n);
+                    T* v_bar = b.scratch_device_locked(4, b.robots() * n);
+                    T* tau_bar = b.scratch_device_locked(5, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -9408,6 +9501,7 @@ namespace articulus_py
                     const std::optional<In2<T>>& references,
                     const std::optional<In2<T>>& lambda_guess, nb::handle param_grads,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
@@ -9421,7 +9515,7 @@ namespace articulus_py
                     T* pl = upload_optional_bar(
                         b, 4, lambda_bar, rows, "lambda_bar must be (batch, force_dimension)");
                     auto s = constraint_settings<T>(settings);
-                    T* lambda = b.batch.scratch_device(5, b.robots() * rows);
+                    T* lambda = b.scratch_device_locked(5, b.robots() * rows);
                     if (lambda_guess) {
                         require(
                             lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
@@ -9430,9 +9524,9 @@ namespace articulus_py
                             lambda, lambda_guess->data(), lambda_guess->size());
                         s.warm_start = true;
                     }
-                    T* q_bar = b.batch.scratch_device(6, b.robots() * n);
-                    T* v_bar = b.batch.scratch_device(7, b.robots() * n);
-                    T* tau_bar = b.batch.scratch_device(8, b.robots() * n);
+                    T* q_bar = b.scratch_device_locked(6, b.robots() * n);
+                    T* v_bar = b.scratch_device_locked(7, b.robots() * n);
+                    T* tau_bar = b.scratch_device_locked(8, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -9463,14 +9557,15 @@ namespace articulus_py
                 "integrate_vjp",
                 [=](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& q_next_bar,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n = b.nv();
                     T* pq = upload_required_bar(b, 0, q, b.nq(), "q must be (batch, nq)");
                     T* pv = upload_required_bar(b, 1, v, n, "v must be (batch, nv)");
                     T* bar = upload_required_bar(
                         b, 2, q_next_bar, n, "q_next_bar must be (batch, nv)");
-                    T* q_bar = b.batch.scratch_device(3, b.robots() * n);
-                    T* v_bar = b.batch.scratch_device(4, b.robots() * n);
+                    T* q_bar = b.scratch_device_locked(3, b.robots() * n);
+                    T* v_bar = b.scratch_device_locked(4, b.robots() * n);
                     launch(b, release, [&] {
                         cu::integrate_vjp(
                             b.model.device, b.batch, pq, pv, dt, bar, q_bar, v_bar, nullptr);
@@ -9485,13 +9580,14 @@ namespace articulus_py
             m.def(
                 "difference_vjp",
                 [=](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& v_bar, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n = b.nv();
                     T* p0 = upload_required_bar(b, 0, q0, b.nq(), "q0 must be (batch, nq)");
                     T* p1 = upload_required_bar(b, 1, q1, b.nq(), "q1 must be (batch, nq)");
                     T* bar = upload_required_bar(b, 2, v_bar, n, "v_bar must be (batch, nv)");
-                    T* q0_bar = b.batch.scratch_device(3, b.robots() * n);
-                    T* q1_bar = b.batch.scratch_device(4, b.robots() * n);
+                    T* q0_bar = b.scratch_device_locked(3, b.robots() * n);
+                    T* q1_bar = b.scratch_device_locked(4, b.robots() * n);
                     launch(b, release, [&] {
                         cu::difference_vjp(
                             b.model.device, b.batch, p0, p1, bar, q0_bar, q1_bar, nullptr);
@@ -9507,14 +9603,15 @@ namespace articulus_py
                 "interpolate_vjp",
                 [=](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& q_bar,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n = b.nv();
                     T* p0 = upload_required_bar(b, 0, q0, b.nq(), "q0 must be (batch, nq)");
                     T* p1 = upload_required_bar(b, 1, q1, b.nq(), "q1 must be (batch, nq)");
                     T* bar = upload_required_bar(b, 2, q_bar, n, "q_bar must be (batch, nv)");
-                    T* q0_bar = b.batch.scratch_device(3, b.robots() * n);
-                    T* q1_bar = b.batch.scratch_device(4, b.robots() * n);
-                    T* alpha_bar = b.batch.scratch_device(5, b.robots());
+                    T* q0_bar = b.scratch_device_locked(3, b.robots() * n);
+                    T* q1_bar = b.scratch_device_locked(4, b.robots() * n);
+                    T* alpha_bar = b.scratch_device_locked(5, b.robots());
                     launch(b, release, [&] {
                         cu::interpolate_vjp(b.model.device, b.batch, p0, p1, alpha, bar, q0_bar,
                             q1_bar, alpha_bar, nullptr);
@@ -9536,6 +9633,7 @@ namespace articulus_py
                     nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { b0, b1, b2 }, d.owner));
             };
             const auto zero_scratch = [](B& b, int slot, std::size_t count) -> T* {
+                std::lock_guard<std::mutex> lock(b.mutex);
                 T* dst = b.batch.scratch_device(slot, count);
                 if (count > 0) {
                     cu::detail::check(cudaMemset(dst, 0, count * sizeof(T)), "cudaMemset scratch");
@@ -9547,6 +9645,7 @@ namespace articulus_py
                 "center_of_mass_jvp",
                 [=](B& b, bool velocity, bool acceleration, bool release) -> nb::object {
                     require(!acceleration || velocity, "the acceleration needs the velocity too");
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     if (!velocity) {
                         launch(b, release,
@@ -9560,12 +9659,12 @@ namespace articulus_py
                     tangents.dv = b.batch.dv_data();
                     tangents.da = acceleration ? b.batch.da_data() : nullptr;
                     const std::size_t n3 = b.robots() * 3;
-                    T* com = b.batch.scratch_device(0, n3);
-                    T* dcom = b.batch.scratch_device(1, n3);
-                    T* vel = b.batch.scratch_device(2, n3);
-                    T* dvel = b.batch.scratch_device(3, n3);
-                    T* acc = acceleration ? b.batch.scratch_device(4, n3) : nullptr;
-                    T* dacc = acceleration ? b.batch.scratch_device(5, n3) : nullptr;
+                    T* com = b.scratch_device_locked(0, n3);
+                    T* dcom = b.scratch_device_locked(1, n3);
+                    T* vel = b.scratch_device_locked(2, n3);
+                    T* dvel = b.scratch_device_locked(3, n3);
+                    T* acc = acceleration ? b.scratch_device_locked(4, n3) : nullptr;
+                    T* dacc = acceleration ? b.scratch_device_locked(5, n3) : nullptr;
                     launch(b, release, [&] {
                         cu::center_of_mass_jvp(b.model.device, b.batch, tangents, com, dcom, vel,
                             dvel, acc, dacc, nullptr);
@@ -9596,6 +9695,7 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t count = b.robots() * b.nv() * 3;
                     T* J = zero_scratch(b, 0, count);
@@ -9614,12 +9714,13 @@ namespace articulus_py
                 "frame_kinematics_jvp",
                 [=](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,
                     ReferenceFrame reference, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nf = frames.size();
                     const std::size_t count = b.robots() * nf * 6;
-                    T* dp = b.batch.scratch_device(0, count);
-                    T* dv = velocity ? b.batch.scratch_device(1, count) : nullptr;
-                    T* da = acceleration ? b.batch.scratch_device(2, count) : nullptr;
+                    T* dp = b.scratch_device_locked(0, count);
+                    T* dv = velocity ? b.scratch_device_locked(1, count) : nullptr;
+                    T* da = acceleration ? b.scratch_device_locked(2, count) : nullptr;
                     launch(b, release, [&] {
                         cu::frame_kinematics_jvp(b.model.device, b.batch, frames, dp, dv, da,
                             static_cast<T*>(nullptr), static_cast<T*>(nullptr),
@@ -9644,6 +9745,7 @@ namespace articulus_py
             m.def(
                 "frame_jacobian_jvp",
                 [=](B& b, int frame, ReferenceFrame reference, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t count = b.robots() * b.nv() * 6;
                     T* J = zero_scratch(b, 0, count);
@@ -9662,6 +9764,7 @@ namespace articulus_py
             m.def(
                 "body_jacobian_jvp",
                 [=](B& b, int body, ReferenceFrame reference, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t count = b.robots() * b.nv() * 6;
                     T* J = zero_scratch(b, 0, count);
@@ -9725,10 +9828,11 @@ namespace articulus_py
             m.def(
                 "potential_energy_jvp",
                 [=](B& b, const In2<T>& dq, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* dq_dev = upload_required_bar(b, 0, dq, b.nv(), "dq must be (batch, nv)");
-                    T* energy = b.batch.scratch_device(1, b.robots());
-                    T* denergy = b.batch.scratch_device(2, b.robots());
+                    T* energy = b.scratch_device_locked(1, b.robots());
+                    T* denergy = b.scratch_device_locked(2, b.robots());
                     articulus::TangentGroup<T> tangents(1);
                     tangents.dq = dq_dev;
                     launch(b, release, [&] {
@@ -9745,11 +9849,12 @@ namespace articulus_py
             m.def(
                 "kinetic_energy_jvp",
                 [=](B& b, const In2<T>& dq, const In2<T>& dv, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* dq_dev = upload_required_bar(b, 0, dq, b.nv(), "dq must be (batch, nv)");
                     T* dv_dev = upload_required_bar(b, 1, dv, b.nv(), "dv must be (batch, nv)");
-                    T* energy = b.batch.scratch_device(2, b.robots());
-                    T* denergy = b.batch.scratch_device(3, b.robots());
+                    T* energy = b.scratch_device_locked(2, b.robots());
+                    T* denergy = b.scratch_device_locked(3, b.robots());
                     articulus::TangentGroup<T> tangents(1);
                     tangents.dq = dq_dev;
                     tangents.dv = dv_dev;
@@ -9767,10 +9872,11 @@ namespace articulus_py
             m.def(
                 "coriolis_matrix_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t count = b.robots() * b.nv() * b.nv();
-                    T* C = b.batch.scratch_device(0, count);
-                    T* dC = b.batch.scratch_device(1, count);
+                    T* C = b.scratch_device_locked(0, count);
+                    T* dC = b.scratch_device_locked(1, count);
                     launch(b, release,
                         [&] { cu::coriolis_matrix_jvp(b.model.device, b.batch, C, dC, nullptr); });
                     Owned<T> c_h = download_device(b, C, count, release);
@@ -9806,10 +9912,11 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n6 = b.robots() * 6;
-                    T* h = b.batch.scratch_device(0, n6);
-                    T* dh = b.batch.scratch_device(1, n6);
+                    T* h = b.scratch_device_locked(0, n6);
+                    T* dh = b.scratch_device_locked(1, n6);
                     launch(b, release, [&] {
                         cu::centroidal_momentum_jvp(b.model.device, b.batch, h, dh, nullptr);
                     });
@@ -9823,10 +9930,11 @@ namespace articulus_py
             m.def(
                 "centroidal_momentum_time_variation_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n6 = b.robots() * 6;
-                    T* dh = b.batch.scratch_device(0, n6);
-                    T* ddh = b.batch.scratch_device(1, n6);
+                    T* dh = b.scratch_device_locked(0, n6);
+                    T* ddh = b.scratch_device_locked(1, n6);
                     launch(b, release, [&] {
                         cu::centroidal_momentum_time_variation_jvp(
                             b.model.device, b.batch, dh, ddh, nullptr);
@@ -9841,10 +9949,11 @@ namespace articulus_py
             m.def(
                 "centroidal_map_jvp",
                 [=](B& b, bool velocity, bool release) -> nb::object {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nm = b.robots() * b.nv() * 6;
-                    T* map = b.batch.scratch_device(0, nm);
-                    T* dmap = b.batch.scratch_device(1, nm);
+                    T* map = b.scratch_device_locked(0, nm);
+                    T* dmap = b.scratch_device_locked(1, nm);
                     if (!velocity) {
                         launch(b, release, [&] {
                             cu::centroidal_map_jvp(b.model.device, b.batch, map, dmap,
@@ -9857,10 +9966,10 @@ namespace articulus_py
                     }
                     const std::size_t n36 = b.robots() * 36;
                     const std::size_t n6 = b.robots() * 6;
-                    T* inertia = b.batch.scratch_device(2, n36);
-                    T* dinertia = b.batch.scratch_device(3, n36);
-                    T* momentum = b.batch.scratch_device(4, n6);
-                    T* dmomentum = b.batch.scratch_device(5, n6);
+                    T* inertia = b.scratch_device_locked(2, n36);
+                    T* dinertia = b.scratch_device_locked(3, n36);
+                    T* momentum = b.scratch_device_locked(4, n6);
+                    T* dmomentum = b.scratch_device_locked(5, n6);
                     launch(b, release, [&] {
                         cu::centroidal_map_jvp(
                             b.model.device, b.batch, map, dmap, inertia, dinertia, nullptr);
@@ -9885,10 +9994,11 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nm = b.robots() * b.nv() * 6;
-                    T* rate = b.batch.scratch_device(0, nm);
-                    T* drate = b.batch.scratch_device(1, nm);
+                    T* rate = b.scratch_device_locked(0, nm);
+                    T* drate = b.scratch_device_locked(1, nm);
                     launch(b, release, [&] {
                         cu::centroidal_map_time_variation_jvp(
                             b.model.device, b.batch, rate, drate, nullptr);
@@ -9903,10 +10013,11 @@ namespace articulus_py
             m.def(
                 "centroidal_map_matvec_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n6 = b.robots() * 6;
-                    T* h = b.batch.scratch_device(0, n6);
-                    T* dh = b.batch.scratch_device(1, n6);
+                    T* h = b.scratch_device_locked(0, n6);
+                    T* dh = b.scratch_device_locked(1, n6);
                     launch(b, release, [&] {
                         cu::centroidal_map_matvec_jvp(b.model.device, b.batch, h, dh, nullptr);
                     });
@@ -9920,6 +10031,7 @@ namespace articulus_py
             m.def(
                 "centroidal_map_transpose_matvec_jvp",
                 [=](B& b, const In2<T>& f, const In2<T>& df, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
@@ -9935,10 +10047,11 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_matvec_jvp",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t n6 = b.robots() * 6;
-                    T* h = b.batch.scratch_device(0, n6);
-                    T* dh = b.batch.scratch_device(1, n6);
+                    T* h = b.scratch_device_locked(0, n6);
+                    T* dh = b.scratch_device_locked(1, n6);
                     launch(b, release, [&] {
                         cu::centroidal_map_time_variation_matvec_jvp(
                             b.model.device, b.batch, h, dh, nullptr);
@@ -9954,6 +10067,7 @@ namespace articulus_py
             m.def(
                 "centroidal_map_time_variation_transpose_matvec_jvp",
                 [=](B& b, const In2<T>& f, const In2<T>& df, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
@@ -9972,14 +10086,15 @@ namespace articulus_py
                     const std::optional<In2<T>>& references,
                     const std::optional<In2<T>>& lambda_guess, nb::handle param_tangents,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
                         static_cast<std::size_t>(b.batch.contact_count()) * 7,
                         "references must be (batch, 7 * contacts)");
                     auto s = constraint_settings<T>(settings);
-                    T* a = b.batch.scratch_device(1, b.robots() * n);
-                    T* lambda = b.batch.scratch_device(2, b.robots() * rows);
+                    T* a = b.scratch_device_locked(1, b.robots() * n);
+                    T* lambda = b.scratch_device_locked(2, b.robots() * rows);
                     if (lambda_guess) {
                         require(
                             lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
@@ -9988,8 +10103,8 @@ namespace articulus_py
                             lambda, lambda_guess->data(), lambda_guess->size());
                         s.warm_start = true;
                     }
-                    T* da = b.batch.scratch_device(3, b.robots() * n);
-                    T* dlambda = b.batch.scratch_device(4, b.robots() * rows);
+                    T* da = b.scratch_device_locked(3, b.robots() * n);
+                    T* dlambda = b.scratch_device_locked(4, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -10017,11 +10132,12 @@ namespace articulus_py
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& impulse_guess, nb::handle param_tangents,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     auto s = constraint_settings<T>(settings);
-                    T* v_plus = b.batch.scratch_device(0, b.robots() * n);
-                    T* impulse = b.batch.scratch_device(1, b.robots() * rows);
+                    T* v_plus = b.scratch_device_locked(0, b.robots() * n);
+                    T* impulse = b.scratch_device_locked(1, b.robots() * rows);
                     if (impulse_guess) {
                         require(impulse_guess->shape(0) == b.robots()
                                 && impulse_guess->shape(1) == rows,
@@ -10030,8 +10146,8 @@ namespace articulus_py
                             impulse, impulse_guess->data(), impulse_guess->size());
                         s.warm_start = true;
                     }
-                    T* dv_plus = b.batch.scratch_device(2, b.robots() * n);
-                    T* dimpulse = b.batch.scratch_device(3, b.robots() * rows);
+                    T* dv_plus = b.scratch_device_locked(2, b.robots() * n);
+                    T* dimpulse = b.scratch_device_locked(3, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
                     launch(b, release, [&] {
@@ -10058,12 +10174,13 @@ namespace articulus_py
             m.def(
                 "step_jvp",
                 [=](B& b, T dt, nb::handle param_tangents, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nq = b.nq(), nv = b.nv();
-                    T* q_next = b.batch.scratch_device(0, b.robots() * nq);
-                    T* v_next = b.batch.scratch_device(1, b.robots() * nv);
-                    T* dq_next = b.batch.scratch_device(2, b.robots() * nv);
-                    T* dv_next = b.batch.scratch_device(3, b.robots() * nv);
+                    T* q_next = b.scratch_device_locked(0, b.robots() * nq);
+                    T* v_next = b.scratch_device_locked(1, b.robots() * nv);
+                    T* dq_next = b.scratch_device_locked(2, b.robots() * nv);
+                    T* dv_next = b.scratch_device_locked(3, b.robots() * nv);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
                     launch(b, release, [&] {
@@ -10089,16 +10206,17 @@ namespace articulus_py
             m.def(
                 "step_derivatives",
                 [=](B& b, T dt, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t robots = b.robots(), nq = b.nq(), nv = b.nv(), nv2 = nv * nv;
-                    T* dq_dq = b.batch.scratch_device(0, robots * nv2);
-                    T* dq_dv = b.batch.scratch_device(1, robots * nv2);
-                    T* dq_dtau = b.batch.scratch_device(2, robots * nv2);
-                    T* dv_dq = b.batch.scratch_device(3, robots * nv2);
-                    T* dv_dv = b.batch.scratch_device(4, robots * nv2);
-                    T* dv_dtau = b.batch.scratch_device(5, robots * nv2);
-                    T* q_next = b.batch.scratch_device(6, robots * nq);
-                    T* v_next = b.batch.scratch_device(7, robots * nv);
+                    T* dq_dq = b.scratch_device_locked(0, robots * nv2);
+                    T* dq_dv = b.scratch_device_locked(1, robots * nv2);
+                    T* dq_dtau = b.scratch_device_locked(2, robots * nv2);
+                    T* dv_dq = b.scratch_device_locked(3, robots * nv2);
+                    T* dv_dv = b.scratch_device_locked(4, robots * nv2);
+                    T* dv_dtau = b.scratch_device_locked(5, robots * nv2);
+                    T* q_next = b.scratch_device_locked(6, robots * nq);
+                    T* v_next = b.scratch_device_locked(7, robots * nv);
                     launch(b, release, [&] {
                         cu::step_derivatives(b.model.device, b.batch, dt, q_next, v_next, dq_dq,
                             dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, nullptr);
@@ -10126,24 +10244,25 @@ namespace articulus_py
                 "constrained_step_derivatives",
                 [=](B& b, T dt, const PyConstraintSettings* settings,
                     const std::optional<In2<T>>& references, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t robots = b.robots(), rows = contact_dimension(b), nq = b.nq(),
                                       nv = b.nv(), nv2 = nv * nv, rnv = rows * nv;
                     T* refs = upload_optional_bar(b, 0, references,
                         static_cast<std::size_t>(b.batch.contact_count()) * 7,
                         "references must be (batch, 7 * contacts)");
-                    T* dq_dq = b.batch.scratch_device(1, robots * nv2);
-                    T* dq_dv = b.batch.scratch_device(2, robots * nv2);
-                    T* dq_dtau = b.batch.scratch_device(3, robots * nv2);
-                    T* dv_dq = b.batch.scratch_device(4, robots * nv2);
-                    T* dv_dv = b.batch.scratch_device(5, robots * nv2);
-                    T* dv_dtau = b.batch.scratch_device(6, robots * nv2);
-                    T* dl_dq = b.batch.scratch_device(7, robots * rnv);
-                    T* dl_dv = b.batch.scratch_device(8, robots * rnv);
-                    T* dl_dtau = b.batch.scratch_device(9, robots * rnv);
-                    T* q_next = b.batch.scratch_device(10, robots * nq);
-                    T* v_next = b.batch.scratch_device(11, robots * nv);
-                    T* lambda = b.batch.scratch_device(12, robots * rows);
+                    T* dq_dq = b.scratch_device_locked(1, robots * nv2);
+                    T* dq_dv = b.scratch_device_locked(2, robots * nv2);
+                    T* dq_dtau = b.scratch_device_locked(3, robots * nv2);
+                    T* dv_dq = b.scratch_device_locked(4, robots * nv2);
+                    T* dv_dv = b.scratch_device_locked(5, robots * nv2);
+                    T* dv_dtau = b.scratch_device_locked(6, robots * nv2);
+                    T* dl_dq = b.scratch_device_locked(7, robots * rnv);
+                    T* dl_dv = b.scratch_device_locked(8, robots * rnv);
+                    T* dl_dtau = b.scratch_device_locked(9, robots * rnv);
+                    T* q_next = b.scratch_device_locked(10, robots * nq);
+                    T* v_next = b.scratch_device_locked(11, robots * nv);
+                    T* lambda = b.scratch_device_locked(12, robots * rows);
                     launch(b, release, [&] {
                         cu::constrained_step_derivatives(b.model.device, b.batch,
                             constraint_settings<T>(settings), dt, q_next, v_next, lambda, dq_dq,
@@ -10182,11 +10301,12 @@ namespace articulus_py
             const auto frame_vel_derivs_host
                 = [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release,
                       bool single) {
+                      const auto call_lock = b.lock_scratch_call();
                       const DeviceGuard device_guard(b.model.device_id);
                       const std::size_t robots = b.robots(), fcount = frames.size(), nv = b.nv(),
                                         dims = fcount * nv * 6;
-                      T* dv_dq = b.batch.scratch_device(0, robots * dims);
-                      T* dv_dv = b.batch.scratch_device(1, robots * dims);
+                      T* dv_dq = b.scratch_device_locked(0, robots * dims);
+                      T* dv_dv = b.scratch_device_locked(1, robots * dims);
                       launch(b, release, [&] {
                           cu::frame_velocity_derivatives(b.model.device, b.batch, frames, dv_dq,
                               dv_dv, static_cast<T*>(nullptr), reference, nullptr);
@@ -10228,12 +10348,13 @@ namespace articulus_py
             const auto frame_acc_derivs_host
                 = [=](B& b, const std::vector<int>& frames, ReferenceFrame reference, bool release,
                       bool single) {
+                      const auto call_lock = b.lock_scratch_call();
                       const DeviceGuard device_guard(b.model.device_id);
                       const std::size_t robots = b.robots(), fcount = frames.size(), nv = b.nv(),
                                         dims = fcount * nv * 6;
-                      T* da_dq = b.batch.scratch_device(0, robots * dims);
-                      T* da_dv = b.batch.scratch_device(1, robots * dims);
-                      T* da_da = b.batch.scratch_device(2, robots * dims);
+                      T* da_dq = b.scratch_device_locked(0, robots * dims);
+                      T* da_dv = b.scratch_device_locked(1, robots * dims);
+                      T* da_da = b.scratch_device_locked(2, robots * dims);
                       launch(b, release, [&] {
                           cu::frame_acceleration_derivatives(b.model.device, b.batch, frames, da_dq,
                               da_dv, da_da, static_cast<T*>(nullptr), reference, nullptr);
@@ -10280,15 +10401,16 @@ namespace articulus_py
                     const std::optional<In2<T>>& references,
                     const std::optional<In2<T>>& lambda_guess, nb::handle param_tangents,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t rows = contact_dimension(b), nq = b.nq(), nv = b.nv();
                     T* refs = upload_optional_bar(b, 0, references,
                         static_cast<std::size_t>(b.batch.contact_count()) * 7,
                         "references must be (batch, 7 * contacts)");
                     auto s = constraint_settings<T>(settings);
-                    T* q_next = b.batch.scratch_device(1, b.robots() * nq);
-                    T* v_next = b.batch.scratch_device(2, b.robots() * nv);
-                    T* lambda = b.batch.scratch_device(3, b.robots() * rows);
+                    T* q_next = b.scratch_device_locked(1, b.robots() * nq);
+                    T* v_next = b.scratch_device_locked(2, b.robots() * nv);
+                    T* lambda = b.scratch_device_locked(3, b.robots() * rows);
                     if (lambda_guess) {
                         require(
                             lambda_guess->shape(0) == b.robots() && lambda_guess->shape(1) == rows,
@@ -10297,9 +10419,9 @@ namespace articulus_py
                             lambda, lambda_guess->data(), lambda_guess->size());
                         s.warm_start = true;
                     }
-                    T* dq_next = b.batch.scratch_device(4, b.robots() * nv);
-                    T* dv_next = b.batch.scratch_device(5, b.robots() * nv);
-                    T* dlambda = b.batch.scratch_device(6, b.robots() * rows);
+                    T* dq_next = b.scratch_device_locked(4, b.robots() * nv);
+                    T* dv_next = b.scratch_device_locked(5, b.robots() * nv);
+                    T* dlambda = b.scratch_device_locked(6, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
                     launch(b, release, [&] {
@@ -10330,14 +10452,15 @@ namespace articulus_py
                 "integrate_jvp",
                 [=](B& b, const In2<T>& q, const In2<T>& v, T dt, const In2<T>& dq,
                     const In2<T>& dv, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nq = b.nq(), nv = b.nv();
                     T* pq = upload_required_bar(b, 0, q, nq, "q must be (batch, nq)");
                     T* pv = upload_required_bar(b, 1, v, nv, "v must be (batch, nv)");
                     T* pdq = upload_required_bar(b, 2, dq, nv, "dq must be (batch, nv)");
                     T* pdv = upload_required_bar(b, 3, dv, nv, "dv must be (batch, nv)");
-                    T* next = b.batch.scratch_device(4, b.robots() * nq);
-                    T* dnext = b.batch.scratch_device(5, b.robots() * nv);
+                    T* next = b.scratch_device_locked(4, b.robots() * nq);
+                    T* dnext = b.scratch_device_locked(5, b.robots() * nv);
                     launch(b, release, [&] {
                         cu::integrate_jvp(
                             b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, nullptr);
@@ -10353,14 +10476,15 @@ namespace articulus_py
                 "difference_jvp",
                 [=](B& b, const In2<T>& q0, const In2<T>& q1, const In2<T>& dq0, const In2<T>& dq1,
                     bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nq = b.nq(), nv = b.nv();
                     T* p0 = upload_required_bar(b, 0, q0, nq, "q0 must be (batch, nq)");
                     T* p1 = upload_required_bar(b, 1, q1, nq, "q1 must be (batch, nq)");
                     T* pd0 = upload_required_bar(b, 2, dq0, nv, "dq0 must be (batch, nv)");
                     T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
-                    T* v_out = b.batch.scratch_device(4, b.robots() * nv);
-                    T* dv_out = b.batch.scratch_device(5, b.robots() * nv);
+                    T* v_out = b.scratch_device_locked(4, b.robots() * nv);
+                    T* dv_out = b.scratch_device_locked(5, b.robots() * nv);
                     launch(b, release, [&] {
                         cu::difference_jvp(
                             b.model.device, b.batch, p0, p1, pd0, pd1, v_out, dv_out, nullptr);
@@ -10376,14 +10500,15 @@ namespace articulus_py
                 "interpolate_jvp",
                 [=](B& b, const In2<T>& q0, const In2<T>& q1, T alpha, const In2<T>& dq0,
                     const In2<T>& dq1, T dalpha, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t nq = b.nq(), nv = b.nv();
                     T* p0 = upload_required_bar(b, 0, q0, nq, "q0 must be (batch, nq)");
                     T* p1 = upload_required_bar(b, 1, q1, nq, "q1 must be (batch, nq)");
                     T* pd0 = upload_required_bar(b, 2, dq0, nv, "dq0 must be (batch, nv)");
                     T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
-                    T* q_out = b.batch.scratch_device(4, b.robots() * nq);
-                    T* dq_out = b.batch.scratch_device(5, b.robots() * nv);
+                    T* q_out = b.scratch_device_locked(4, b.robots() * nq);
+                    T* dq_out = b.scratch_device_locked(5, b.robots() * nv);
                     launch(b, release, [&] {
                         cu::interpolate_jvp(b.model.device, b.batch, p0, p1, alpha, pd0, pd1,
                             dalpha, q_out, dq_out, nullptr);
@@ -10401,6 +10526,7 @@ namespace articulus_py
                 "joint_torque_regressor",
                 [=](B& b, bool placements, bool gravity, bool armature, bool damping, bool friction,
                     bool joint_dynamics, bool release) -> nb::object {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     if (joint_dynamics) {
                         armature = true;
@@ -10410,15 +10536,15 @@ namespace articulus_py
                     const bool multi = placements || gravity || armature || damping || friction;
                     const std::size_t robots = b.robots(), nv = b.nv(), bodies = b.bodies();
                     const std::size_t y_count = robots * nv * bodies * 10;
-                    T* d_y = b.batch.scratch_device(0, y_count);
+                    T* d_y = b.scratch_device_locked(0, y_count);
                     articulus::ParameterRegressorOutputs<T> outs { };
                     outs.inertial_params = d_y;
-                    T* d_p = placements ? b.batch.scratch_device(1, robots * nv * bodies * 6)
+                    T* d_p = placements ? b.scratch_device_locked(1, robots * nv * bodies * 6)
                                         : nullptr;
-                    T* d_g = gravity ? b.batch.scratch_device(2, robots * nv * 3) : nullptr;
-                    T* d_a = armature ? b.batch.scratch_device(3, robots * nv) : nullptr;
-                    T* d_d = damping ? b.batch.scratch_device(4, robots * nv) : nullptr;
-                    T* d_f = friction ? b.batch.scratch_device(5, robots * nv) : nullptr;
+                    T* d_g = gravity ? b.scratch_device_locked(2, robots * nv * 3) : nullptr;
+                    T* d_a = armature ? b.scratch_device_locked(3, robots * nv) : nullptr;
+                    T* d_d = damping ? b.scratch_device_locked(4, robots * nv) : nullptr;
+                    T* d_f = friction ? b.scratch_device_locked(5, robots * nv) : nullptr;
                     outs.placements = d_p;
                     outs.gravity = d_g;
                     outs.armature = d_a;
@@ -10555,9 +10681,10 @@ namespace articulus_py
             m.def(
                 "rnea_gravity_jacobian",
                 [=](B& b, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t robots = b.robots(), nv = b.nv();
-                    T* d_g = b.batch.scratch_device(0, robots * nv * 3);
+                    T* d_g = b.scratch_device_locked(0, robots * nv * 3);
                     launch(b, release,
                         [&] { cu::rnea_gravity_jacobian(b.model.device, b.batch, d_g); });
                     Owned<T> g_h = download_device(b, d_g, robots * nv * 3, release);
@@ -10603,11 +10730,12 @@ namespace articulus_py
             m.def(
                 "rnea_joint_dynamics_jacobian",
                 [=](B& b, bool armature, bool damping, bool friction, bool release) {
+                    const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t robots = b.robots(), nv = b.nv();
-                    T* d_a = armature ? b.batch.scratch_device(0, robots * nv) : nullptr;
-                    T* d_d = damping ? b.batch.scratch_device(1, robots * nv) : nullptr;
-                    T* d_f = friction ? b.batch.scratch_device(2, robots * nv) : nullptr;
+                    T* d_a = armature ? b.scratch_device_locked(0, robots * nv) : nullptr;
+                    T* d_d = damping ? b.scratch_device_locked(1, robots * nv) : nullptr;
+                    T* d_f = friction ? b.scratch_device_locked(2, robots * nv) : nullptr;
                     launch(b, release, [&] {
                         cu::rnea_joint_dynamics_jacobian(b.model.device, b.batch, d_a, d_d, d_f);
                     });
@@ -10720,6 +10848,9 @@ namespace articulus_py
                             }
                             const std::size_t n = arrays[0].shape(0);
                             const int device_id = arrays[0].device_id();
+                            for (std::size_t k = 1; k < inputs.size(); ++k) {
+                                require_cuda_device(arrays[k], device_id, name.c_str());
+                            }
                             const DeviceGuard device_guard(device_id);
                             const Outputs<T> given(
                                 out, outputs.size(), n, device_id, to_stream(stream));
@@ -10784,6 +10915,7 @@ namespace articulus_py
                         "dxi must have shape (batch, 6), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(dxi, device_id, "dxi");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
@@ -10802,6 +10934,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 6), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
@@ -10838,6 +10971,7 @@ namespace articulus_py
                         "dz must have shape (batch, 9), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(dz, device_id, "dz");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
@@ -10857,6 +10991,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 6), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 9);
@@ -10893,6 +11028,7 @@ namespace articulus_py
                         "dxi must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(dxi, device_id, "dxi");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -10911,6 +11047,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -10947,6 +11084,7 @@ namespace articulus_py
                         "dz must have shape (batch, 6), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(dz, device_id, "dz");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -10966,6 +11104,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 6);
@@ -11003,6 +11142,7 @@ namespace articulus_py
                         "dxi must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(dxi, device_id, "dxi");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -11021,6 +11161,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching xi's batch");
                     const std::size_t n = xi.shape(0);
                     const int device_id = xi.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -11057,6 +11198,7 @@ namespace articulus_py
                         "dz must have shape (batch, 4), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(dz, device_id, "dz");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 3);
@@ -11076,6 +11218,7 @@ namespace articulus_py
                         "tau_bar must have shape (batch, 3), matching z's batch");
                     const std::size_t n = z.shape(0);
                     const int device_id = z.device_id();
+                    require_cuda_device(tau_bar, device_id, "tau_bar");
                     const DeviceGuard device_guard(device_id);
                     nb::object result
                         = Outputs<T>(out, 1, n, device_id, to_stream(stream)).tensor(0, 4);
@@ -11101,30 +11244,44 @@ namespace articulus_py
                                       Z = dims[group][3];
                     const std::size_t n = in0.shape(0);
                     const std::size_t rows = n * static_cast<std::size_t>(count);
-                    const auto jop = static_cast<articulus::manifold_detail::JvpGroupOp>(op);
+                    using Op = articulus::manifold_detail::JvpGroupOp;
+                    const auto jop = static_cast<Op>(op);
                     std::size_t out_p_cols = V, out_t_cols = D;
-                    if (jop == articulus::manifold_detail::JvpGroupOp::act) {
+                    if (jop == Op::act) {
                         out_p_cols = P;
                         out_t_cols = P;
-                    } else if (jop == articulus::manifold_detail::JvpGroupOp::log) {
+                    } else if (jop == Op::log) {
                         out_p_cols = D;
                         out_t_cols = D;
                     }
-                    const std::size_t in0_cols = jop == articulus::manifold_detail::JvpGroupOp::exp
-                        ? D
-                        : jop == articulus::manifold_detail::JvpGroupOp::gram_schmidt ? Z
-                                                                                      : V;
+                    const bool binary = jop == Op::compose || jop == Op::act || jop == Op::log
+                        || jop == Op::integrate;
+                    const std::size_t in0_cols = jop == Op::exp ? D
+                        : jop == Op::gram_schmidt               ? Z
+                                                                : V;
+                    const std::size_t in1_cols = jop == Op::act ? P : jop == Op::integrate ? D : V;
+                    const std::size_t d0_cols = jop == Op::gram_schmidt ? Z : D;
+                    const std::size_t d1_cols = jop == Op::act ? P : D;
+                    const int device_id = in0.device_id();
                     require(in0.shape(1) == in0_cols, "in0 has wrong trailing dimension");
-                    if (in1) {
+                    if (binary) {
+                        require(in1.has_value(), "in1 is required for this manifold operation");
+                        require_cuda_device(*in1, device_id, "in1");
                         require(in1->shape(0) == n, "in1 batch size does not match");
+                        require(in1->shape(1) == in1_cols, "in1 has wrong trailing dimension");
+                    } else {
+                        require(d0.has_value(), "d0 is required for this manifold operation");
                     }
                     if (d0) {
+                        require_cuda_device(*d0, device_id, "d0");
                         require(d0->shape(0) == rows, "d0 batch size does not match");
+                        require(d0->shape(1) == d0_cols, "d0 has wrong trailing dimension");
                     }
                     if (d1) {
+                        require_cuda_device(*d1, device_id, "d1");
                         require(d1->shape(0) == rows, "d1 batch size does not match");
+                        require(d1->shape(1) == d1_cols, "d1 has wrong trailing dimension");
                     }
-                    const int device_id = in0.device_id();
                     const DeviceGuard device_guard(device_id);
                     const cudaStream_t cuda_stream = to_stream(stream);
                     nb::object primal = new_cuda_tensor<T>(n, out_p_cols, device_id, cuda_stream);

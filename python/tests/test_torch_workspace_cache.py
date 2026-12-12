@@ -72,3 +72,33 @@ def test_cuda_contact_cache_releases_dropped_contact_sets(go2_path):
     other = arti.ContactSet(model, [("FR_foot", arti.ContactKind.POINT)])
     at.contact_acceleration(model, other, q, q, q)
     assert any(entry[1] is kept for entry in at._CUDA_CONTACT_CACHE.values())
+
+
+def test_param_cpu_cache_releases_dropped_models(go2_path):
+    q = None
+    for _ in range(4):
+        model = arti.load_urdf(go2_path)
+        q = zeros(model, "cpu")
+        mass = torch.ones(16, model.num_bodies, dtype=torch.float64)
+        at.aba(model, q, q, q, mass=mass)
+    assert len(at._PARAM_CPU_CACHE) == 1
+    assert entries(at._PARAM_CPU_CACHE, model) == 1
+    assert all(entry[0] is model for entry in at._NOMINAL_PARAM_CACHE.values())
+
+
+def test_torch_wrappers_and_param_guards(go2_path):
+    import inspect
+
+    for name in ("tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache"):
+        assert "out" not in inspect.signature(getattr(at, name)).parameters
+
+    model = arti.load_urdf(go2_path)
+    q = zeros(model, "cpu")
+    ws = at.make_workspace(model, 16, device="cpu")
+    mass = torch.ones(16, model.num_bodies, dtype=torch.float64)
+    with pytest.raises(ValueError, match="workspace="):
+        at.aba(model, q, q, q, mass=mass, workspace=ws)
+
+    raw_pose7 = torch.zeros(16, model.num_bodies, 7, dtype=torch.float64, requires_grad=True)
+    with pytest.raises(ValueError, match="SE3"):
+        at.aba(model, q, q, q, placements=raw_pose7)

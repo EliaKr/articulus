@@ -272,7 +272,7 @@ namespace articulus_py
 
         inline KeptPool& kept_pool()
         {
-            static KeptPool pool;
+            static KeptPool& pool = *new KeptPool();
             return pool;
         }
 
@@ -2978,6 +2978,9 @@ namespace articulus_py
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         Out a(b, b.nv()), lambda(b, rows_of(contacts));
@@ -2985,9 +2988,8 @@ namespace articulus_py
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result
-                                = simd::constrained_aba(b.model(), b.workspace, contacts, q.data(),
-                                    v.data(), tau.data(), s, a.data(), lambda.data(), r, wrenches);
+                            result = simd::constrained_aba(b.model(), b.workspace, contacts, pq, pv,
+                                ptau, s, a.data(), lambda.data(), r, wrenches);
                         });
                         return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
                     },
@@ -3011,7 +3013,13 @@ namespace articulus_py
                         const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         if (tangent_group == 1) {
+                            const T* pdq = input(b, dq, b.nv(), "dq");
+                            const T* pdv = input(b, dv, b.nv(), "dv");
+                            const T* pdtau = input(b, dtau, b.nv(), "dtau");
                             const T* wrench_tangents = wrench_data(b, external_force_tangents);
                             Out a(b, b.nv()), da(b, b.nv()), lambda(b, rows_of(contacts)),
                                 dlambda(b, rows_of(contacts));
@@ -3023,23 +3031,19 @@ namespace articulus_py
                             run_native(b.mutex, release_gil, [&] {
                                 if (params.active()) {
                                     result = simd::constrained_aba_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
-                                        dv.data(), dtau.data(), params.get(), s, a.data(),
-                                        lambda.data(), da.data(), dlambda.data(), r, wrenches,
-                                        wrench_tangents);
+                                        contacts, pq, pv, ptau, pdq, pdv, pdtau, params.get(), s,
+                                        a.data(), lambda.data(), da.data(), dlambda.data(), r,
+                                        wrenches, wrench_tangents);
                                 } else {
                                     result = simd::constrained_aba_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
-                                        dv.data(), dtau.data(), s, a.data(), lambda.data(),
-                                        da.data(), dlambda.data(), r, wrenches, wrench_tangents);
+                                        contacts, pq, pv, ptau, pdq, pdv, pdtau, s, a.data(),
+                                        lambda.data(), da.data(), dlambda.data(), r, wrenches,
+                                        wrench_tangents);
                                 }
                             });
                             return nb::make_tuple(a.object, lambda.object, da.object,
                                 dlambda.object, PyConstraintResult(result));
                         }
-                        const T* pq = input(b, q, b.nq(), "q");
-                        const T* pv = input(b, v, b.nv(), "v");
-                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
                         const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
                         const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
@@ -3084,6 +3088,10 @@ namespace articulus_py
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces, const nb::object& param_grads,
                         bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         const T* pl = bar_of(b, contacts, lambda_bar,
@@ -3098,14 +3106,13 @@ namespace articulus_py
                         run_native(b.mutex, release_gil, [&] {
                             if (pgrads.active()) {
                                 result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
-                                    q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
-                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
-                                    pgrads.get(), r, wrenches);
+                                    pq, pv, ptau, pa_bar, pl, s, a.data(), lambda.data(),
+                                    q_bar.data(), v_bar.data(), tau_bar.data(), pgrads.get(), r,
+                                    wrenches);
                             } else {
                                 result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
-                                    q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
-                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
-                                    wrenches);
+                                    pq, pv, ptau, pa_bar, pl, s, a.data(), lambda.data(),
+                                    q_bar.data(), v_bar.data(), tau_bar.data(), r, wrenches);
                             }
                         });
                         nb::object out = nb::make_tuple(a.object, lambda.object, q_bar.object,
@@ -3122,10 +3129,13 @@ namespace articulus_py
                 sub.def(
                     "_direct_factors_layout",
                     [](B& b, const articulus::ContactSet<T>& contacts) {
-                        std::lock_guard<std::mutex> lock(b.mutex);
-                        const std::size_t packs
-                            = simd::detail::DirectFactors<T, B::width>::packs_per_group(
+                        std::size_t packs { };
+                        {
+                            nb::gil_scoped_release release;
+                            std::lock_guard<std::mutex> lock(b.mutex);
+                            packs = simd::detail::DirectFactors<T, B::width>::packs_per_group(
                                 b.model(), contacts);
+                        }
                         return nb::make_tuple(packs * B::width, B::width);
                     },
                     "workspace"_a, "contacts"_a);
@@ -3150,6 +3160,9 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces, bool release_gil) {
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         Out a(b, b.nv()), lambda(b, rows_of(contacts));
@@ -3157,11 +3170,10 @@ namespace articulus_py
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         const bool direct = s.solver == articulus::ConstraintSolver::Direct;
                         std::size_t packs { };
-                        {
-                            std::lock_guard<std::mutex> lock(b.mutex);
+                        run_native(b.mutex, release_gil, [&] {
                             packs = direct ? DirectKept::packs(b.model(), contacts, b.workspace)
                                            : Kept::packs(b.model(), b.workspace);
-                        }
+                        });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                         // The capsule is a Python object: made before the GIL is released.
                         auto kept = std::make_unique<KeptBuffer<T>>(entries);
@@ -3172,15 +3184,15 @@ namespace articulus_py
                                     reinterpret_cast<typename DirectKept::pack_type*>(
                                         kept->values));
                                 result = simd::detail::direct_constrained_aba_keep_factors(
-                                    b.model(), b.workspace, contacts, q.data(), v.data(),
-                                    tau.data(), s, factors, a.data(), lambda.data(), r,
+                                    b.model(), b.workspace, contacts, pq, pv, ptau, s, factors,
+                                    a.data(), lambda.data(), r,
                                     simd::detail::ConstraintExternal<T> { wrenches });
                             } else {
                                 Kept factors(b.model(), b.workspace,
                                     reinterpret_cast<typename Kept::pack_type*>(kept->values));
                                 result = simd::detail::constrained_aba_keep_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), tau.data(), s,
-                                    factors, a.data(), lambda.data(), r,
+                                    b.workspace, contacts, pq, pv, ptau, s, factors, a.data(),
+                                    lambda.data(), r,
                                     simd::detail::ConstraintExternal<T> { wrenches });
                             }
                             T* tail = kept->values + packs * B::width;
@@ -3207,6 +3219,9 @@ namespace articulus_py
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         using pack_type = typename Kept::pack_type;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
                         const T* pl = bar_of(b, contacts, lambda_bar,
@@ -3236,16 +3251,14 @@ namespace articulus_py
                                 DirectKept factors(
                                     b.model(), contacts, b.workspace, aligned.packs());
                                 simd::detail::direct_constrained_aba_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), a, plambda,
-                                    a_bar.data(), pl, s, factors, q_bar.data(), v_bar.data(),
-                                    tau_bar.data(), r,
+                                    b.workspace, contacts, pq, pv, a, plambda, pa_bar, pl, s,
+                                    factors, q_bar.data(), v_bar.data(), tau_bar.data(), r,
                                     simd::detail::ConstraintExternal<T> { wrenches });
                             } else {
                                 Kept factors(b.model(), b.workspace, aligned.packs());
                                 simd::detail::constrained_aba_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), a, plambda,
-                                    a_bar.data(), pl, s, factors, q_bar.data(), v_bar.data(),
-                                    tau_bar.data(), r,
+                                    b.workspace, contacts, pq, pv, a, plambda, pa_bar, pl, s,
+                                    factors, q_bar.data(), v_bar.data(), tau_bar.data(), r,
                                     simd::detail::ConstraintExternal<T> { wrenches });
                             }
                         });
@@ -3259,13 +3272,15 @@ namespace articulus_py
                     [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
                         const In2<T>& v, T restitution, const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
                         Out v_plus(b, b.nv()), impulse(b, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::impulse_dynamics(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), restitution, s, v_plus.data(), impulse.data());
+                            result = simd::impulse_dynamics(b.model(), b.workspace, contacts, pq,
+                                pv, restitution, s, v_plus.data(), impulse.data());
                         });
                         return nb::make_tuple(
                             v_plus.object, impulse.object, PyConstraintResult(result));
@@ -3284,7 +3299,11 @@ namespace articulus_py
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& impulse_guess, int tangent_group,
                         const nb::object& param_tangents, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
                         if (tangent_group == 1) {
+                            const T* pdq = input(b, dq, b.nv(), "dq");
+                            const T* pdv = input(b, dv, b.nv(), "dv");
                             Out v_plus(b, b.nv()), dv_plus(b, b.nv()),
                                 impulse(b, rows_of(contacts)), dimpulse(b, rows_of(contacts));
                             const auto s = with_guess(b, contacts, settings, impulse_guess,
@@ -3295,21 +3314,18 @@ namespace articulus_py
                             run_native(b.mutex, release_gil, [&] {
                                 if (params.active()) {
                                     result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), restitution, dq.data(),
-                                        dv.data(), params.get(), s, v_plus.data(), impulse.data(),
-                                        dv_plus.data(), dimpulse.data());
+                                        contacts, pq, pv, restitution, pdq, pdv, params.get(), s,
+                                        v_plus.data(), impulse.data(), dv_plus.data(),
+                                        dimpulse.data());
                                 } else {
                                     result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), restitution, dq.data(),
-                                        dv.data(), s, v_plus.data(), impulse.data(), dv_plus.data(),
-                                        dimpulse.data());
+                                        contacts, pq, pv, restitution, pdq, pdv, s, v_plus.data(),
+                                        impulse.data(), dv_plus.data(), dimpulse.data());
                                 }
                             });
                             return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
                                 dimpulse.object, PyConstraintResult(result));
                         }
-                        const T* pq = input(b, q, b.nq(), "q");
-                        const T* pv = input(b, v, b.nv(), "v");
                         const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
                         const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
                         const std::size_t rows
@@ -3346,6 +3362,9 @@ namespace articulus_py
                         const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& impulse_guess, const nb::object& param_grads,
                         bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* pv_plus_bar = input(b, v_plus_bar, b.nv(), "v_plus_bar");
                         const T* pi = bar_of(b, contacts, impulse_bar,
                             "impulse_bar must hold force_dimension values per robot");
                         Out v_plus(b, b.nv()), impulse(b, rows_of(contacts)), q_bar(b, b.nv()),
@@ -3357,15 +3376,14 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if (pgrads.active()) {
-                                result = simd::impulse_dynamics_vjp(b.model(), b.workspace,
-                                    contacts, q.data(), v.data(), restitution, v_plus_bar.data(),
-                                    pi, s, v_plus.data(), impulse.data(), q_bar.data(),
-                                    v_bar.data(), pgrads.get());
-                            } else {
                                 result
                                     = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
-                                        q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
-                                        v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
+                                        pq, pv, restitution, pv_plus_bar, pi, s, v_plus.data(),
+                                        impulse.data(), q_bar.data(), v_bar.data(), pgrads.get());
+                            } else {
+                                result = simd::impulse_dynamics_vjp(b.model(), b.workspace,
+                                    contacts, pq, pv, restitution, pv_plus_bar, pi, s,
+                                    v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
                             }
                         });
                         nb::object out = nb::make_tuple(v_plus.object, impulse.object, q_bar.object,
@@ -3388,16 +3406,17 @@ namespace articulus_py
                         const std::optional<In2<T>>& impulse_guess, bool release_gil) {
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
                         Out v_plus(b, b.nv()), impulse(b, rows_of(contacts));
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
                         const bool direct = s.solver == articulus::ConstraintSolver::Direct;
                         std::size_t packs { };
-                        {
-                            std::lock_guard<std::mutex> lock(b.mutex);
+                        run_native(b.mutex, release_gil, [&] {
                             packs = direct ? DirectKept::packs(b.model(), contacts, b.workspace)
                                            : Kept::packs(b.model(), b.workspace);
-                        }
+                        });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                         // The capsule is a Python object: made before the GIL is released.
                         auto kept = std::make_unique<KeptBuffer<T>>(entries);
@@ -3409,14 +3428,14 @@ namespace articulus_py
                                     reinterpret_cast<typename DirectKept::pack_type*>(
                                         kept->values));
                                 result = simd::detail::direct_impulse_dynamics_keep_factors(
-                                    b.model(), b.workspace, contacts, q.data(), v.data(),
-                                    restitution, s, factors, v_plus.data(), impulse.data(), tail);
+                                    b.model(), b.workspace, contacts, pq, pv, restitution, s,
+                                    factors, v_plus.data(), impulse.data(), tail);
                             } else {
                                 Kept factors(b.model(), b.workspace,
                                     reinterpret_cast<typename Kept::pack_type*>(kept->values));
                                 result = simd::detail::impulse_dynamics_keep_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), restitution, s,
-                                    factors, v_plus.data(), impulse.data(), tail);
+                                    b.workspace, contacts, pq, pv, restitution, s, factors,
+                                    v_plus.data(), impulse.data(), tail);
                             }
                             const std::uint64_t version = b.parameter_version;
                             std::memcpy(tail + b.robots() * b.nv(), &version, sizeof(version));
@@ -3438,6 +3457,9 @@ namespace articulus_py
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         using pack_type = typename Kept::pack_type;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* pv_plus_bar = input(b, v_plus_bar, b.nv(), "v_plus_bar");
                         const T* pi = bar_of(b, contacts, impulse_bar,
                             "impulse_bar must hold force_dimension values per robot");
                         require(impulse.size()
@@ -3464,14 +3486,14 @@ namespace articulus_py
                                 DirectKept factors(
                                     b.model(), contacts, b.workspace, aligned.packs());
                                 simd::detail::direct_impulse_dynamics_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), jump, impulse.data(),
-                                    restitution, v_plus_bar.data(), pi, s, factors, q_bar.data(),
+                                    b.workspace, contacts, pq, pv, jump, impulse.data(),
+                                    restitution, pv_plus_bar, pi, s, factors, q_bar.data(),
                                     v_bar.data());
                             } else {
                                 Kept factors(b.model(), b.workspace, aligned.packs());
                                 simd::detail::impulse_dynamics_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), jump, impulse.data(),
-                                    restitution, v_plus_bar.data(), pi, s, factors, q_bar.data(),
+                                    b.workspace, contacts, pq, pv, jump, impulse.data(),
+                                    restitution, pv_plus_bar, pi, s, factors, q_bar.data(),
                                     v_bar.data());
                             }
                         });
@@ -3509,14 +3531,17 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         Out q_next(b, b.nq()), v_next(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = contact ? &contact.forces : nullptr;
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step(b.model(), b.workspace, q.data(), v.data(), tau.data(), dt,
-                                wrenches, forces, q_next.data(), v_next.data());
+                            simd::step(b.model(), b.workspace, pq, pv, ptau, dt, wrenches, forces,
+                                q_next.data(), v_next.data());
                         });
                         return nb::make_tuple(q_next.object, v_next.object);
                     },
@@ -3539,7 +3564,13 @@ namespace articulus_py
                         const std::optional<In2<T>>& contact_force_tangents, int tangent_group,
                         const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         if (tangent_group == 1) {
+                            const T* pdq = input(b, dq, b.nv(), "dq");
+                            const T* pdv = input(b, dv, b.nv(), "dv");
+                            const T* pdtau = input(b, dtau, b.nv(), "dtau");
                             const T* wrench_tangents = wrenches_of(
                                 b, external_force_tangents, "external_force_tangents");
                             Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(b, b.nv()),
@@ -3551,23 +3582,19 @@ namespace articulus_py
                                 param_tangents, b.robots(), b.bodies(), b.nv(), true);
                             run_native(b.mutex, release_gil, [&] {
                                 if (params.active()) {
-                                    simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                        tau.data(), dq.data(), dv.data(), dtau.data(), params.get(),
-                                        dt, q_next.data(), v_next.data(), dq_next.data(),
-                                        dv_next.data(), wrenches, wrench_tangents, forces);
+                                    simd::step_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv,
+                                        pdtau, params.get(), dt, q_next.data(), v_next.data(),
+                                        dq_next.data(), dv_next.data(), wrenches, wrench_tangents,
+                                        forces);
                                 } else {
-                                    simd::step_jvp(b.model(), b.workspace, q.data(), v.data(),
-                                        tau.data(), dq.data(), dv.data(), dtau.data(), dt, wrenches,
-                                        wrench_tangents, forces, q_next.data(), v_next.data(),
-                                        dq_next.data(), dv_next.data());
+                                    simd::step_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv,
+                                        pdtau, dt, wrenches, wrench_tangents, forces, q_next.data(),
+                                        v_next.data(), dq_next.data(), dv_next.data());
                                 }
                             });
                             return nb::make_tuple(
                                 q_next.object, v_next.object, dq_next.object, dv_next.object);
                         }
-                        const T* pq = input(b, q, b.nq(), "q");
-                        const T* pv = input(b, v, b.nv(), "v");
-                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
                         const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
                         const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
@@ -3617,6 +3644,10 @@ namespace articulus_py
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
                         bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pv_next = input(b, v_next, b.nv(), "v_next");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* pq_bar
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
@@ -3636,13 +3667,13 @@ namespace articulus_py
                             param_grads, b.robots(), b.bodies(), b.nv(), true);
                         run_native(b.mutex, release_gil, [&] {
                             if (pgrads.active()) {
-                                simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
-                                    tau.data(), dt, v_next.data(), pq_bar, pv_bar, q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), pgrads.get(), wrenches, forces);
+                                simd::step_vjp(b.model(), b.workspace, pq, pv, ptau, dt, pv_next,
+                                    pq_bar, pv_bar, q_bar.data(), v_bar.data(), tau_bar.data(),
+                                    pgrads.get(), wrenches, forces);
                             } else {
-                                simd::step_vjp(b.model(), b.workspace, q.data(), v.data(),
-                                    tau.data(), dt, v_next.data(), pq_bar, pv_bar, wrenches, forces,
-                                    q_bar.data(), v_bar.data(), tau_bar.data());
+                                simd::step_vjp(b.model(), b.workspace, pq, pv, ptau, dt, pv_next,
+                                    pq_bar, pv_bar, wrenches, forces, q_bar.data(), v_bar.data(),
+                                    tau_bar.data());
                             }
                         });
                         nb::object out = contact
@@ -3667,16 +3698,17 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         Out q_next(b, b.nq()), v_next(b, b.nv());
                         ContactArguments<T> contact(
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = contact ? &contact.forces : nullptr;
                         std::size_t packs { };
-                        {
-                            std::lock_guard<std::mutex> lock(b.mutex);
-                            packs = Factors<T>::packs(b.model(), b.workspace);
-                        }
+                        run_native(b.mutex, release_gil,
+                            [&] { packs = Factors<T>::packs(b.model(), b.workspace); });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                         // The capsule is a Python object: made before the GIL is released.
                         auto kept = std::make_unique<KeptBuffer<T>>(entries);
@@ -3684,9 +3716,8 @@ namespace articulus_py
                             Factors<T> factors(b.model(), b.workspace,
                                 reinterpret_cast<typename Factors<T>::pack_type*>(kept->values));
                             T* a = kept->values + packs * B::width;
-                            simd::detail::step_keep_factors(b.model(), b.workspace, factors,
-                                q.data(), v.data(), tau.data(), dt, wrenches, forces, q_next.data(),
-                                v_next.data(), a);
+                            simd::detail::step_keep_factors(b.model(), b.workspace, factors, pq, pv,
+                                ptau, dt, wrenches, forces, q_next.data(), v_next.data(), a);
                             const std::uint64_t version = b.parameter_version;
                             std::memcpy(a + b.robots() * b.nv(), &version, sizeof(version));
                         });
@@ -3707,6 +3738,10 @@ namespace articulus_py
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, bool release_gil) {
                         using pack_type = typename Factors<T>::pack_type;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pv_next = input(b, v_next, b.nv(), "v_next");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* pq_bar
                             = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
@@ -3734,10 +3769,9 @@ namespace articulus_py
                                     "and backward; run backward before uploading new ones");
                             }
                             Factors<T> factors(b.model(), b.workspace, aligned.packs());
-                            simd::detail::step_vjp_from_factors(b.model(), b.workspace, factors,
-                                q.data(), v.data(), tau.data(), a, dt, v_next.data(), pq_bar,
-                                pv_bar, wrenches, forces, q_bar.data(), v_bar.data(),
-                                tau_bar.data());
+                            simd::detail::step_vjp_from_factors(b.model(), b.workspace, factors, pq,
+                                pv, ptau, a, dt, pv_next, pq_bar, pv_bar, wrenches, forces,
+                                q_bar.data(), v_bar.data(), tau_bar.data());
                         });
                         return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
                                              forces_bar->object)
@@ -3757,6 +3791,9 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* applied,
                         const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
@@ -3767,9 +3804,9 @@ namespace articulus_py
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_step(b.model(), b.workspace, contacts,
-                                q.data(), v.data(), tau.data(), dt, s, q_next.data(), v_next.data(),
-                                lambda.data(), r, forces, wrenches);
+                            result = simd::constrained_step(b.model(), b.workspace, contacts, pq,
+                                pv, ptau, dt, s, q_next.data(), v_next.data(), lambda.data(), r,
+                                forces, wrenches);
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                             PyConstraintResult(result));
@@ -3800,7 +3837,13 @@ namespace articulus_py
                         const nb::object& param_tangents, bool release_gil) {
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         if (tangent_group == 1) {
+                            const T* pdq = input(b, dq, b.nv(), "dq");
+                            const T* pdv = input(b, dv, b.nv(), "dv");
+                            const T* pdtau = input(b, dtau, b.nv(), "dtau");
                             const T* wrench_tangents = wrenches_of(
                                 b, external_force_tangents, "external_force_tangents");
                             Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
@@ -3817,26 +3860,22 @@ namespace articulus_py
                             run_native(b.mutex, release_gil, [&] {
                                 if (params.active()) {
                                     result = simd::constrained_step_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
-                                        dv.data(), dtau.data(), params.get(), dt, s, q_next.data(),
-                                        v_next.data(), lambda.data(), dq_next.data(),
-                                        dv_next.data(), dlambda.data(), r, forces, wrenches,
-                                        wrench_tangents);
+                                        contacts, pq, pv, ptau, pdq, pdv, pdtau, params.get(), dt,
+                                        s, q_next.data(), v_next.data(), lambda.data(),
+                                        dq_next.data(), dv_next.data(), dlambda.data(), r, forces,
+                                        wrenches, wrench_tangents);
                                 } else {
                                     result = simd::constrained_step_jvp(b.model(), b.workspace,
-                                        contacts, q.data(), v.data(), tau.data(), dq.data(),
-                                        dv.data(), dtau.data(), dt, s, q_next.data(), v_next.data(),
-                                        lambda.data(), dq_next.data(), dv_next.data(),
-                                        dlambda.data(), r, forces, wrenches, wrench_tangents);
+                                        contacts, pq, pv, ptau, pdq, pdv, pdtau, dt, s,
+                                        q_next.data(), v_next.data(), lambda.data(), dq_next.data(),
+                                        dv_next.data(), dlambda.data(), r, forces, wrenches,
+                                        wrench_tangents);
                                 }
                             });
                             return nb::make_tuple(q_next.object, v_next.object, lambda.object,
                                 dq_next.object, dv_next.object, dlambda.object,
                                 PyConstraintResult(result));
                         }
-                        const T* pq = input(b, q, b.nq(), "q");
-                        const T* pv = input(b, v, b.nv(), "v");
-                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* pdq = group_input(b, tangent_group, dq, b.nv(), "dq");
                         const T* pdv = group_input(b, tangent_group, dv, b.nv(), "dv");
                         const T* pdtau = group_input(b, tangent_group, dtau, b.nv(), "dtau");
@@ -3896,6 +3935,10 @@ namespace articulus_py
                         const articulus::ContactSet<T>* applied,
                         const std::optional<In2<T>>& applied_forces, const nb::object& param_grads,
                         bool release_gil) {
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
+                        const T* pv_next = input(b, v_next, b.nv(), "v_next");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         const T* pq_bar
@@ -3922,16 +3965,15 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if (pgrads.active()) {
-                                result
-                                    = simd::constrained_step_vjp(b.model(), b.workspace, contacts,
-                                        q.data(), v.data(), tau.data(), dt, v_next.data(), pq_bar,
-                                        pv_bar, pl, s, lambda.data(), q_bar.data(), v_bar.data(),
-                                        tau_bar.data(), pgrads.get(), r, forces, wrenches);
+                                result = simd::constrained_step_vjp(b.model(), b.workspace,
+                                    contacts, pq, pv, ptau, dt, pv_next, pq_bar, pv_bar, pl, s,
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
+                                    pgrads.get(), r, forces, wrenches);
                             } else {
                                 result = simd::constrained_step_vjp(b.model(), b.workspace,
-                                    contacts, q.data(), v.data(), tau.data(), dt, v_next.data(),
-                                    pq_bar, pv_bar, pl, s, lambda.data(), q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), r, forces, wrenches);
+                                    contacts, pq, pv, ptau, dt, pv_next, pq_bar, pv_bar, pl, s,
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r,
+                                    forces, wrenches);
                             }
                         });
                         nb::object out = given
@@ -3965,6 +4007,9 @@ namespace articulus_py
                         const std::optional<In2<T>>& applied_forces, bool release_gil) {
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
@@ -3975,11 +4020,10 @@ namespace articulus_py
                             applied, applied_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = given ? &given.forces : nullptr;
                         std::size_t packs { };
-                        {
-                            std::lock_guard<std::mutex> lock(b.mutex);
+                        run_native(b.mutex, release_gil, [&] {
                             packs = direct ? DirectKept::packs(b.model(), contacts, b.workspace)
                                            : Kept::packs(b.model(), b.workspace);
-                        }
+                        });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                         // The capsule is a Python object: made before the GIL is released.
                         auto kept = std::make_unique<KeptBuffer<T>>(entries);
@@ -3990,15 +4034,15 @@ namespace articulus_py
                                     reinterpret_cast<typename DirectKept::pack_type*>(
                                         kept->values));
                                 result = simd::detail::direct_constrained_step_keep_factors(
-                                    b.model(), b.workspace, contacts, q.data(), v.data(),
-                                    tau.data(), dt, s, factors, q_next.data(), v_next.data(),
-                                    lambda.data(), r, forces, wrenches);
+                                    b.model(), b.workspace, contacts, pq, pv, ptau, dt, s, factors,
+                                    q_next.data(), v_next.data(), lambda.data(), r, forces,
+                                    wrenches);
                             } else {
                                 Kept factors(b.model(), b.workspace,
                                     reinterpret_cast<typename Kept::pack_type*>(kept->values));
                                 result = simd::detail::constrained_step_keep_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), tau.data(), dt, s,
-                                    factors, q_next.data(), v_next.data(), lambda.data(), r, forces,
+                                    b.workspace, contacts, pq, pv, ptau, dt, s, factors,
+                                    q_next.data(), v_next.data(), lambda.data(), r, forces,
                                     wrenches);
                             }
                             T* tail = kept->values + packs * B::width;
@@ -4031,6 +4075,9 @@ namespace articulus_py
                         using Kept = simd::detail::ConstrainedFactors<T, B::width>;
                         using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         using pack_type = typename Kept::pack_type;
+                        const T* pq = input(b, q, b.nq(), "q");
+                        const T* pv = input(b, v, b.nv(), "v");
+                        const T* pv_next = input(b, v_next, b.nv(), "v_next");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
                         const T* pq_bar
@@ -4072,15 +4119,15 @@ namespace articulus_py
                                 DirectKept factors(
                                     b.model(), contacts, b.workspace, aligned.packs());
                                 simd::detail::direct_constrained_step_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), a, lambda.data(), dt,
-                                    v_next.data(), pq_bar, pv_bar, pl, s, factors, q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), r, forces, wrenches);
+                                    b.workspace, contacts, pq, pv, a, lambda.data(), dt, pv_next,
+                                    pq_bar, pv_bar, pl, s, factors, q_bar.data(), v_bar.data(),
+                                    tau_bar.data(), r, forces, wrenches);
                             } else {
                                 Kept factors(b.model(), b.workspace, aligned.packs());
                                 simd::detail::constrained_step_vjp_from_factors(b.model(),
-                                    b.workspace, contacts, q.data(), v.data(), a, lambda.data(), dt,
-                                    v_next.data(), pq_bar, pv_bar, pl, s, factors, q_bar.data(),
-                                    v_bar.data(), tau_bar.data(), r, forces, wrenches);
+                                    b.workspace, contacts, pq, pv, a, lambda.data(), dt, pv_next,
+                                    pq_bar, pv_bar, pl, s, factors, q_bar.data(), v_bar.data(),
+                                    tau_bar.data(), r, forces, wrenches);
                             }
                         });
                         return given ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
@@ -4640,10 +4687,14 @@ namespace articulus_py
             sub.def(
                 "_aba_factors_layout",
                 [](B& b) {
-                    std::lock_guard<std::mutex> lock(b.mutex);
-                    const std::size_t groups
-                        = static_cast<std::size_t>(std::max(b.workspace.packed_batch_size(), 1));
-                    const std::size_t packs = Factors<T>::packs(b.model(), b.workspace) / groups;
+                    std::size_t packs { };
+                    {
+                        nb::gil_scoped_release release;
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        const std::size_t groups = static_cast<std::size_t>(
+                            std::max(b.workspace.packed_batch_size(), 1));
+                        packs = Factors<T>::packs(b.model(), b.workspace) / groups;
+                    }
                     return nb::make_tuple(packs * B::width, B::width);
                 },
                 "workspace"_a);
@@ -4663,10 +4714,8 @@ namespace articulus_py
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     VecOut<T> a(b, b.nv());
                     std::size_t packs { };
-                    {
-                        std::lock_guard<std::mutex> lock(b.mutex);
-                        packs = Factors<T>::packs(b.model(), b.workspace);
-                    }
+                    run_native(b.mutex, release_gil,
+                        [&] { packs = Factors<T>::packs(b.model(), b.workspace); });
                     const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                     // The capsule is a Python object: made before the GIL is released.
                     auto kept = std::make_unique<KeptBuffer<T>>(entries);
@@ -4867,10 +4916,8 @@ namespace articulus_py
                     const T* px = input(b, x, b.nv(), "x");
                     VecOut<T> z(b, b.nv());
                     std::size_t packs { };
-                    {
-                        std::lock_guard<std::mutex> lock(b.mutex);
-                        packs = Factors<T>::packs(b.model(), b.workspace);
-                    }
+                    run_native(b.mutex, release_gil,
+                        [&] { packs = Factors<T>::packs(b.model(), b.workspace); });
                     const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
                     // The capsule is a Python object: made before the GIL is released.
                     auto kept = std::make_unique<KeptBuffer<T>>(entries);

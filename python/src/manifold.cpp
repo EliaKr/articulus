@@ -161,9 +161,18 @@ namespace articulus_py
         }
 
         template <class T>
-        void require_same_batch(std::size_t batch, const In2<T>& array, const char* name)
+        void require_matrix(
+            std::size_t batch, std::size_t cols, const In2<T>& array, const char* name)
         {
             require(array.shape(0) == batch, std::string(name) + " batch size does not match");
+            require(array.shape(1) == cols,
+                std::string(name) + " must have shape (batch, " + std::to_string(cols) + ")");
+        }
+
+        template <class Function> void run_manifold(Function&& fn)
+        {
+            nb::gil_scoped_release release;
+            fn();
         }
 
         template <class T> void bind_precision(nb::module_& m)
@@ -174,10 +183,14 @@ namespace articulus_py
                 [](const In2<T>& xi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 6, "xi");
                     auto result = matrix_output<T>(out, n, 7);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_pose(articulus::SE3<T>::exp(unpack_twist(xi.data() + 6 * i)),
-                            result.data + 7 * i);
-                    }
+                    const T* p_xi = xi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_pose(
+                                articulus::SE3<T>::exp(unpack_twist(p_xi + 6 * i)), p_out + 7 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -187,14 +200,17 @@ namespace articulus_py
                 "se3_exp_jvp",
                 [](const In2<T>& xi, const In2<T>& dxi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 6, "xi");
-                    require_same_batch(n, dxi, "dxi");
+                    require_matrix(n, 6, dxi, "dxi");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(
-                            articulus::SE3<T>::exp_right_jacobian_action(
-                                unpack_twist(xi.data() + 6 * i), unpack_twist(dxi.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_dxi = dxi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::exp_right_jacobian_action(
+                                           unpack_twist(p_xi + 6 * i), unpack_twist(p_dxi + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "dxi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -203,14 +219,17 @@ namespace articulus_py
                 "se3_exp_vjp",
                 [](const In2<T>& xi, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 6, "xi");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 6, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(articulus::SE3<T>::exp_right_jacobian_transpose_action(
-                                       unpack_twist(xi.data() + 6 * i),
-                                       unpack_twist(tau_bar.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::exp_right_jacobian_transpose_action(
+                                           unpack_twist(p_xi + 6 * i), unpack_twist(p_bar + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -222,11 +241,15 @@ namespace articulus_py
                 [](const In2<T>& z, const nb::object& out) {
                     const std::size_t n = batch_size(z, 9, "z");
                     auto result = matrix_output<T>(out, n, 7);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_pose(articulus::SE3<T>::from_gram_schmidt(
-                                      unpack_gram_schmidt(z.data() + 9 * i)),
-                            result.data + 7 * i);
-                    }
+                    const T* p_z = z.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_pose(articulus::SE3<T>::from_gram_schmidt(
+                                          unpack_gram_schmidt(p_z + 9 * i)),
+                                p_out + 7 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -238,14 +261,18 @@ namespace articulus_py
                 "se3_gram_schmidt_jvp",
                 [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
                     const std::size_t n = batch_size(z, 9, "z");
-                    require_same_batch(n, dz, "dz");
+                    require_matrix(n, 9, dz, "dz");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(articulus::SE3<T>::from_gram_schmidt_jvp(
-                                       unpack_gram_schmidt(z.data() + 9 * i),
-                                       unpack_gram_schmidt(dz.data() + 9 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_z = z.data(), *p_dz = dz.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::from_gram_schmidt_jvp(
+                                           unpack_gram_schmidt(p_z + 9 * i),
+                                           unpack_gram_schmidt(p_dz + 9 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -254,14 +281,18 @@ namespace articulus_py
                 "se3_gram_schmidt_vjp",
                 [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(z, 9, "z");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 6, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 9);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_gram_schmidt(articulus::SE3<T>::from_gram_schmidt_vjp(
-                                              unpack_gram_schmidt(z.data() + 9 * i),
-                                              unpack_twist(tau_bar.data() + 6 * i)),
-                            result.data + 9 * i);
-                    }
+                    const T *p_z = z.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_gram_schmidt(
+                                articulus::SE3<T>::from_gram_schmidt_vjp(
+                                    unpack_gram_schmidt(p_z + 9 * i), unpack_twist(p_bar + 6 * i)),
+                                p_out + 9 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -273,12 +304,16 @@ namespace articulus_py
                 "se3_compose",
                 [](const In2<T>& a, const In2<T>& b, const nb::object& out) {
                     const std::size_t n = batch_size(a, 7, "a");
-                    require_same_batch(n, b, "b");
+                    require_matrix(n, 7, b, "b");
                     auto result = matrix_output<T>(out, n, 7);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_pose(unpack_pose(a.data() + 7 * i) * unpack_pose(b.data() + 7 * i),
-                            result.data + 7 * i);
-                    }
+                    const T *p_a = a.data(), *p_b = b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_pose(
+                                unpack_pose(p_a + 7 * i) * unpack_pose(p_b + 7 * i), p_out + 7 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "a"_a, "b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -288,15 +323,18 @@ namespace articulus_py
                 [](const In2<T>& b, const In2<T>& delta_a, const In2<T>& delta_b,
                     const nb::object& out) {
                     const std::size_t n = batch_size(b, 7, "b");
-                    require_same_batch(n, delta_a, "delta_a");
-                    require_same_batch(n, delta_b, "delta_b");
+                    require_matrix(n, 6, delta_a, "delta_a");
+                    require_matrix(n, 6, delta_b, "delta_b");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(articulus::SE3<T>::compose_jvp(unpack_pose(b.data() + 7 * i),
-                                       unpack_twist(delta_a.data() + 6 * i),
-                                       unpack_twist(delta_b.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_b = b.data(), *p_da = delta_a.data(), *p_db = delta_b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::compose_jvp(unpack_pose(p_b + 7 * i),
+                                           unpack_twist(p_da + 6 * i), unpack_twist(p_db + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "b"_a, "delta_a"_a, "delta_b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -306,15 +344,19 @@ namespace articulus_py
                 "se3_compose_vjp",
                 [](const In2<T>& b, const In2<T>& cotangent) {
                     const std::size_t n = batch_size(b, 7, "b");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 6, cotangent, "cotangent");
                     auto a_bar = matrix_output<T>(nb::none(), n, 6);
                     auto b_bar = matrix_output<T>(nb::none(), n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [da, db] = articulus::SE3<T>::compose_vjp(
-                            unpack_pose(b.data() + 7 * i), unpack_twist(cotangent.data() + 6 * i));
-                        pack_twist(da, a_bar.data + 6 * i);
-                        pack_twist(db, b_bar.data + 6 * i);
-                    }
+                    const T *p_b = b.data(), *p_cot = cotangent.data();
+                    T *p_ab = a_bar.data, *p_bb = b_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [da, db] = articulus::SE3<T>::compose_vjp(
+                                unpack_pose(p_b + 7 * i), unpack_twist(p_cot + 6 * i));
+                            pack_twist(da, p_ab + 6 * i);
+                            pack_twist(db, p_bb + 6 * i);
+                        }
+                    });
                     return nb::make_tuple(a_bar.object, b_bar.object);
                 },
                 "b"_a, "cotangent"_a,
@@ -327,9 +369,13 @@ namespace articulus_py
                 [](const In2<T>& pose, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
                     auto result = matrix_output<T>(out, n, 7);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_pose(unpack_pose(pose.data() + 7 * i).inverse(), result.data + 7 * i);
-                    }
+                    const T* p_pose = pose.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_pose(unpack_pose(p_pose + 7 * i).inverse(), p_out + 7 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -338,13 +384,17 @@ namespace articulus_py
                 "se3_inverse_jvp",
                 [](const In2<T>& pose, const In2<T>& delta_tau, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, delta_tau, "delta_tau");
+                    require_matrix(n, 6, delta_tau, "delta_tau");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(unpack_pose(pose.data() + 7 * i)
-                                       .inverse_jvp(unpack_twist(delta_tau.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_dtau = delta_tau.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(unpack_pose(p_pose + 7 * i)
+                                           .inverse_jvp(unpack_twist(p_dtau + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "delta_tau"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -353,13 +403,17 @@ namespace articulus_py
                 "se3_inverse_vjp",
                 [](const In2<T>& pose, const In2<T>& y_bar, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 6, y_bar, "y_bar");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(unpack_pose(pose.data() + 7 * i)
-                                       .inverse_vjp(unpack_twist(y_bar.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_bar = y_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(unpack_pose(p_pose + 7 * i)
+                                           .inverse_vjp(unpack_twist(p_bar + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "y_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -371,13 +425,16 @@ namespace articulus_py
                 "se3_act",
                 [](const In2<T>& pose, const In2<T>& point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, point, "point");
+                    require_matrix(n, 3, point, "point");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(
-                            unpack_pose(pose.data() + 7 * i).act(unpack_vec3(point.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(unpack_pose(p_pose + 7 * i).act(unpack_vec3(p_pt + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -387,17 +444,22 @@ namespace articulus_py
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& delta_tau,
                     const In2<T>& delta_point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, delta_tau, "delta_tau");
-                    require_same_batch(n, delta_point, "delta_point");
+                    require_matrix(n, 3, point, "point");
+                    require_matrix(n, 6, delta_tau, "delta_tau");
+                    require_matrix(n, 3, delta_point, "delta_point");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_pose(pose.data() + 7 * i)
-                                      .act_jvp(unpack_vec3(point.data() + 3 * i),
-                                          unpack_twist(delta_tau.data() + 6 * i),
-                                          unpack_vec3(delta_point.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_dtau = delta_tau.data(),
+                            *p_dpt = delta_point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(
+                                unpack_pose(p_pose + 7 * i)
+                                    .act_jvp(unpack_vec3(p_pt + 3 * i),
+                                        unpack_twist(p_dtau + 6 * i), unpack_vec3(p_dpt + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, "delta_tau"_a, "delta_point"_a, nb::kw_only(),
@@ -408,17 +470,21 @@ namespace articulus_py
                 "se3_act_vjp",
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& y_bar) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 3, point, "point");
+                    require_matrix(n, 3, y_bar, "y_bar");
                     auto tau_bar = matrix_output<T>(nb::none(), n, 6);
                     auto point_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dtau, dpoint] = unpack_pose(pose.data() + 7 * i)
-                                                        .act_vjp(unpack_vec3(point.data() + 3 * i),
-                                                            unpack_vec3(y_bar.data() + 3 * i));
-                        pack_twist(dtau, tau_bar.data + 6 * i);
-                        pack_vec3(dpoint, point_bar.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_bar = y_bar.data();
+                    T *p_tb = tau_bar.data, *p_pb = point_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dtau, dpoint] = unpack_pose(p_pose + 7 * i)
+                                                            .act_vjp(unpack_vec3(p_pt + 3 * i),
+                                                                unpack_vec3(p_bar + 3 * i));
+                            pack_twist(dtau, p_tb + 6 * i);
+                            pack_vec3(dpoint, p_pb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(tau_bar.object, point_bar.object);
                 },
                 "pose"_a, "point"_a, "y_bar"_a,
@@ -430,13 +496,17 @@ namespace articulus_py
                 "se3_adjoint",
                 [](const In2<T>& pose, const In2<T>& twist, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, twist, "twist");
+                    require_matrix(n, 6, twist, "twist");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(unpack_pose(pose.data() + 7 * i)
-                                       .adjoint(unpack_twist(twist.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_tw = twist.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(
+                                unpack_pose(p_pose + 7 * i).adjoint(unpack_twist(p_tw + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "twist"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -445,13 +515,17 @@ namespace articulus_py
                 "se3_adjoint_transpose",
                 [](const In2<T>& pose, const In2<T>& cotangent, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 6, cotangent, "cotangent");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(unpack_pose(pose.data() + 7 * i)
-                                       .adjoint_transpose(unpack_twist(cotangent.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_cot = cotangent.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(unpack_pose(p_pose + 7 * i)
+                                           .adjoint_transpose(unpack_twist(p_cot + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -463,19 +537,26 @@ namespace articulus_py
                 "se3_log6",
                 [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 7, "pose");
-                    auto result = matrix_output<T>(out, n, 6);
                     if (other) {
-                        require_same_batch(n, *other, "other");
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_twist(articulus::SE3<T>::log(unpack_pose(pose.data() + 7 * i),
-                                           unpack_pose(other->data() + 7 * i)),
-                                result.data + 6 * i);
-                        }
-                    } else {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_twist(unpack_pose(pose.data() + 7 * i).log(), result.data + 6 * i);
-                        }
+                        require_matrix(n, 7, *other, "other");
                     }
+                    auto result = matrix_output<T>(out, n, 6);
+                    const T* p_pose = pose.data();
+                    const T* p_other = other ? other->data() : nullptr;
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        if (p_other != nullptr) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_twist(articulus::SE3<T>::log(unpack_pose(p_pose + 7 * i),
+                                               unpack_pose(p_other + 7 * i)),
+                                    p_out + 6 * i);
+                            }
+                        } else {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_twist(unpack_pose(p_pose + 7 * i).log(), p_out + 6 * i);
+                            }
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
@@ -486,17 +567,21 @@ namespace articulus_py
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
                     const nb::object& out) {
                     const std::size_t n = batch_size(p, 7, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, delta_p, "delta_p");
-                    require_same_batch(n, delta_q, "delta_q");
+                    require_matrix(n, 7, q, "q");
+                    require_matrix(n, 6, delta_p, "delta_p");
+                    require_matrix(n, 6, delta_q, "delta_q");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(
-                            articulus::SE3<T>::log_jvp(unpack_pose(p.data() + 7 * i),
-                                unpack_pose(q.data() + 7 * i), unpack_twist(delta_p.data() + 6 * i),
-                                unpack_twist(delta_q.data() + 6 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_dp = delta_p.data(),
+                            *p_dq = delta_q.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::log_jvp(unpack_pose(p_p + 7 * i),
+                                           unpack_pose(p_q + 7 * i), unpack_twist(p_dp + 6 * i),
+                                           unpack_twist(p_dq + 6 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -505,17 +590,21 @@ namespace articulus_py
                 "se3_log6_vjp",
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
                     const std::size_t n = batch_size(p, 7, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, r_bar, "r_bar");
+                    require_matrix(n, 7, q, "q");
+                    require_matrix(n, 6, r_bar, "r_bar");
                     auto p_bar = matrix_output<T>(nb::none(), n, 6);
                     auto q_bar = matrix_output<T>(nb::none(), n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dp, dq]
-                            = articulus::SE3<T>::log_vjp(unpack_pose(p.data() + 7 * i),
-                                unpack_pose(q.data() + 7 * i), unpack_twist(r_bar.data() + 6 * i));
-                        pack_twist(dp, p_bar.data + 6 * i);
-                        pack_twist(dq, q_bar.data + 6 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_rb = r_bar.data();
+                    T *p_pb = p_bar.data, *p_qb = q_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dp, dq]
+                                = articulus::SE3<T>::log_vjp(unpack_pose(p_p + 7 * i),
+                                    unpack_pose(p_q + 7 * i), unpack_twist(p_rb + 6 * i));
+                            pack_twist(dp, p_pb + 6 * i);
+                            pack_twist(dq, p_qb + 6 * i);
+                        }
+                    });
                     return nb::make_tuple(p_bar.object, q_bar.object);
                 },
                 "p"_a, "q"_a, "r_bar"_a,
@@ -526,9 +615,13 @@ namespace articulus_py
                 [](const In2<T>& pose) {
                     const std::size_t n = batch_size(pose, 7, "pose");
                     Owned<T> result(n * 36);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        unpack_pose(pose.data() + 7 * i).log_right_jacobian(result.data() + 36 * i);
-                    }
+                    const T* p_pose = pose.data();
+                    T* p_out = result.data();
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            unpack_pose(p_pose + 7 * i).log_right_jacobian(p_out + 36 * i);
+                        }
+                    });
                     return make_tensor(result, n, 6, 6);
                 },
                 "pose"_a,
@@ -543,10 +636,14 @@ namespace articulus_py
                 [](const In2<T>& xi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
                     auto result = matrix_output<T>(out, n, 4);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_so3(articulus::SO3<T>::exp(unpack_vec3(xi.data() + 3 * i)),
-                            result.data + 4 * i);
-                    }
+                    const T* p_xi = xi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_so3(
+                                articulus::SO3<T>::exp(unpack_vec3(p_xi + 3 * i)), p_out + 4 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -555,14 +652,17 @@ namespace articulus_py
                 "so3_exp_jvp",
                 [](const In2<T>& xi, const In2<T>& dxi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
-                    require_same_batch(n, dxi, "dxi");
+                    require_matrix(n, 3, dxi, "dxi");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(
-                            articulus::SO3<T>::exp_right_jacobian_action(
-                                unpack_vec3(xi.data() + 3 * i), unpack_vec3(dxi.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_dxi = dxi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::exp_right_jacobian_action(
+                                          unpack_vec3(p_xi + 3 * i), unpack_vec3(p_dxi + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "dxi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -571,14 +671,17 @@ namespace articulus_py
                 "so3_exp_vjp",
                 [](const In2<T>& xi, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 3, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(articulus::SO3<T>::exp_right_jacobian_transpose_action(
-                                      unpack_vec3(xi.data() + 3 * i),
-                                      unpack_vec3(tau_bar.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::exp_right_jacobian_transpose_action(
+                                          unpack_vec3(p_xi + 3 * i), unpack_vec3(p_bar + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -588,11 +691,15 @@ namespace articulus_py
                 [](const In2<T>& z, const nb::object& out) {
                     const std::size_t n = batch_size(z, 6, "z");
                     auto result = matrix_output<T>(out, n, 4);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_so3(articulus::SO3<T>::from_gram_schmidt(
-                                     unpack_rotation_gram_schmidt(z.data() + 6 * i)),
-                            result.data + 4 * i);
-                    }
+                    const T* p_z = z.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_so3(articulus::SO3<T>::from_gram_schmidt(
+                                         unpack_rotation_gram_schmidt(p_z + 6 * i)),
+                                p_out + 4 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -602,14 +709,18 @@ namespace articulus_py
                 "so3_gram_schmidt_jvp",
                 [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
                     const std::size_t n = batch_size(z, 6, "z");
-                    require_same_batch(n, dz, "dz");
+                    require_matrix(n, 6, dz, "dz");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(articulus::SO3<T>::from_gram_schmidt_jvp(
-                                      unpack_rotation_gram_schmidt(z.data() + 6 * i),
-                                      unpack_rotation_gram_schmidt(dz.data() + 6 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_z = z.data(), *p_dz = dz.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::from_gram_schmidt_jvp(
+                                          unpack_rotation_gram_schmidt(p_z + 6 * i),
+                                          unpack_rotation_gram_schmidt(p_dz + 6 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -618,15 +729,19 @@ namespace articulus_py
                 "so3_gram_schmidt_vjp",
                 [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(z, 6, "z");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 3, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_rotation_gram_schmidt(
-                            articulus::SO3<T>::from_gram_schmidt_vjp(
-                                unpack_rotation_gram_schmidt(z.data() + 6 * i),
-                                unpack_vec3(tau_bar.data() + 3 * i)),
-                            result.data + 6 * i);
-                    }
+                    const T *p_z = z.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_rotation_gram_schmidt(
+                                articulus::SO3<T>::from_gram_schmidt_vjp(
+                                    unpack_rotation_gram_schmidt(p_z + 6 * i),
+                                    unpack_vec3(p_bar + 3 * i)),
+                                p_out + 6 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -636,19 +751,26 @@ namespace articulus_py
                 "so3_log3",
                 [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    auto result = matrix_output<T>(out, n, 3);
                     if (other) {
-                        require_same_batch(n, *other, "other");
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_vec3(articulus::SO3<T>::log(unpack_so3(pose.data() + 4 * i),
-                                          unpack_so3(other->data() + 4 * i)),
-                                result.data + 3 * i);
-                        }
-                    } else {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_vec3(unpack_so3(pose.data() + 4 * i).log(), result.data + 3 * i);
-                        }
+                        require_matrix(n, 4, *other, "other");
                     }
+                    auto result = matrix_output<T>(out, n, 3);
+                    const T* p_pose = pose.data();
+                    const T* p_other = other ? other->data() : nullptr;
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        if (p_other != nullptr) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_vec3(articulus::SO3<T>::log(unpack_so3(p_pose + 4 * i),
+                                              unpack_so3(p_other + 4 * i)),
+                                    p_out + 3 * i);
+                            }
+                        } else {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_vec3(unpack_so3(p_pose + 4 * i).log(), p_out + 3 * i);
+                            }
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
@@ -659,17 +781,21 @@ namespace articulus_py
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
                     const nb::object& out) {
                     const std::size_t n = batch_size(p, 4, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, delta_p, "delta_p");
-                    require_same_batch(n, delta_q, "delta_q");
+                    require_matrix(n, 4, q, "q");
+                    require_matrix(n, 3, delta_p, "delta_p");
+                    require_matrix(n, 3, delta_q, "delta_q");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(
-                            articulus::SO3<T>::log_jvp(unpack_so3(p.data() + 4 * i),
-                                unpack_so3(q.data() + 4 * i), unpack_vec3(delta_p.data() + 3 * i),
-                                unpack_vec3(delta_q.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_dp = delta_p.data(),
+                            *p_dq = delta_q.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::log_jvp(unpack_so3(p_p + 4 * i),
+                                          unpack_so3(p_q + 4 * i), unpack_vec3(p_dp + 3 * i),
+                                          unpack_vec3(p_dq + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -678,17 +804,21 @@ namespace articulus_py
                 "so3_log3_vjp",
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
                     const std::size_t n = batch_size(p, 4, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, r_bar, "r_bar");
+                    require_matrix(n, 4, q, "q");
+                    require_matrix(n, 3, r_bar, "r_bar");
                     auto p_bar = matrix_output<T>(nb::none(), n, 3);
                     auto q_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dp, dq]
-                            = articulus::SO3<T>::log_vjp(unpack_so3(p.data() + 4 * i),
-                                unpack_so3(q.data() + 4 * i), unpack_vec3(r_bar.data() + 3 * i));
-                        pack_vec3(dp, p_bar.data + 3 * i);
-                        pack_vec3(dq, q_bar.data + 3 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_rb = r_bar.data();
+                    T *p_pb = p_bar.data, *p_qb = q_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dp, dq]
+                                = articulus::SO3<T>::log_vjp(unpack_so3(p_p + 4 * i),
+                                    unpack_so3(p_q + 4 * i), unpack_vec3(p_rb + 3 * i));
+                            pack_vec3(dp, p_pb + 3 * i);
+                            pack_vec3(dq, p_qb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(p_bar.object, q_bar.object);
                 },
                 "p"_a, "q"_a, "r_bar"_a,
@@ -698,12 +828,16 @@ namespace articulus_py
                 "so3_compose",
                 [](const In2<T>& a, const In2<T>& b, const nb::object& out) {
                     const std::size_t n = batch_size(a, 4, "a");
-                    require_same_batch(n, b, "b");
+                    require_matrix(n, 4, b, "b");
                     auto result = matrix_output<T>(out, n, 4);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_so3(unpack_so3(a.data() + 4 * i) * unpack_so3(b.data() + 4 * i),
-                            result.data + 4 * i);
-                    }
+                    const T *p_a = a.data(), *p_b = b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_so3(
+                                unpack_so3(p_a + 4 * i) * unpack_so3(p_b + 4 * i), p_out + 4 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "a"_a, "b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -713,15 +847,18 @@ namespace articulus_py
                 [](const In2<T>& b, const In2<T>& delta_a, const In2<T>& delta_b,
                     const nb::object& out) {
                     const std::size_t n = batch_size(b, 4, "b");
-                    require_same_batch(n, delta_a, "delta_a");
-                    require_same_batch(n, delta_b, "delta_b");
+                    require_matrix(n, 3, delta_a, "delta_a");
+                    require_matrix(n, 3, delta_b, "delta_b");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(articulus::SO3<T>::compose_jvp(unpack_so3(b.data() + 4 * i),
-                                      unpack_vec3(delta_a.data() + 3 * i),
-                                      unpack_vec3(delta_b.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_b = b.data(), *p_da = delta_a.data(), *p_db = delta_b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::compose_jvp(unpack_so3(p_b + 4 * i),
+                                          unpack_vec3(p_da + 3 * i), unpack_vec3(p_db + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "b"_a, "delta_a"_a, "delta_b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -731,15 +868,19 @@ namespace articulus_py
                 "so3_compose_vjp",
                 [](const In2<T>& b, const In2<T>& cotangent) {
                     const std::size_t n = batch_size(b, 4, "b");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 3, cotangent, "cotangent");
                     auto a_bar = matrix_output<T>(nb::none(), n, 3);
                     auto b_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [da, db] = articulus::SO3<T>::compose_vjp(
-                            unpack_so3(b.data() + 4 * i), unpack_vec3(cotangent.data() + 3 * i));
-                        pack_vec3(da, a_bar.data + 3 * i);
-                        pack_vec3(db, b_bar.data + 3 * i);
-                    }
+                    const T *p_b = b.data(), *p_cot = cotangent.data();
+                    T *p_ab = a_bar.data, *p_bb = b_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [da, db] = articulus::SO3<T>::compose_vjp(
+                                unpack_so3(p_b + 4 * i), unpack_vec3(p_cot + 3 * i));
+                            pack_vec3(da, p_ab + 3 * i);
+                            pack_vec3(db, p_bb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(a_bar.object, b_bar.object);
                 },
                 "b"_a, "cotangent"_a,
@@ -750,9 +891,13 @@ namespace articulus_py
                 [](const In2<T>& pose, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
                     auto result = matrix_output<T>(out, n, 4);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_so3(unpack_so3(pose.data() + 4 * i).inverse(), result.data + 4 * i);
-                    }
+                    const T* p_pose = pose.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_so3(unpack_so3(p_pose + 4 * i).inverse(), p_out + 4 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -761,13 +906,17 @@ namespace articulus_py
                 "so3_inverse_jvp",
                 [](const In2<T>& pose, const In2<T>& delta_tau, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, delta_tau, "delta_tau");
+                    require_matrix(n, 3, delta_tau, "delta_tau");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_so3(pose.data() + 4 * i)
-                                      .inverse_jvp(unpack_vec3(delta_tau.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_dtau = delta_tau.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(
+                                unpack_so3(p_pose + 4 * i).inverse_jvp(unpack_vec3(p_dtau + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "delta_tau"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -776,13 +925,17 @@ namespace articulus_py
                 "so3_inverse_vjp",
                 [](const In2<T>& pose, const In2<T>& y_bar, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 3, y_bar, "y_bar");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_so3(pose.data() + 4 * i)
-                                      .inverse_vjp(unpack_vec3(y_bar.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_bar = y_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(
+                                unpack_so3(p_pose + 4 * i).inverse_vjp(unpack_vec3(p_bar + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "y_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -791,13 +944,16 @@ namespace articulus_py
                 "so3_act",
                 [](const In2<T>& pose, const In2<T>& point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, point, "point");
+                    require_matrix(n, 3, point, "point");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(
-                            unpack_so3(pose.data() + 4 * i).act(unpack_vec3(point.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(unpack_so3(p_pose + 4 * i).act(unpack_vec3(p_pt + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -807,17 +963,22 @@ namespace articulus_py
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& delta_tau,
                     const In2<T>& delta_point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, delta_tau, "delta_tau");
-                    require_same_batch(n, delta_point, "delta_point");
+                    require_matrix(n, 3, point, "point");
+                    require_matrix(n, 3, delta_tau, "delta_tau");
+                    require_matrix(n, 3, delta_point, "delta_point");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_so3(pose.data() + 4 * i)
-                                      .act_jvp(unpack_vec3(point.data() + 3 * i),
-                                          unpack_vec3(delta_tau.data() + 3 * i),
-                                          unpack_vec3(delta_point.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_dtau = delta_tau.data(),
+                            *p_dpt = delta_point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(
+                                unpack_so3(p_pose + 4 * i)
+                                    .act_jvp(unpack_vec3(p_pt + 3 * i), unpack_vec3(p_dtau + 3 * i),
+                                        unpack_vec3(p_dpt + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, "delta_tau"_a, "delta_point"_a, nb::kw_only(),
@@ -828,17 +989,21 @@ namespace articulus_py
                 "so3_act_vjp",
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& y_bar) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 3, point, "point");
+                    require_matrix(n, 3, y_bar, "y_bar");
                     auto tau_bar = matrix_output<T>(nb::none(), n, 3);
                     auto point_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dtau, dpoint] = unpack_so3(pose.data() + 4 * i)
-                                                        .act_vjp(unpack_vec3(point.data() + 3 * i),
-                                                            unpack_vec3(y_bar.data() + 3 * i));
-                        pack_vec3(dtau, tau_bar.data + 3 * i);
-                        pack_vec3(dpoint, point_bar.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_bar = y_bar.data();
+                    T *p_tb = tau_bar.data, *p_pb = point_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dtau, dpoint] = unpack_so3(p_pose + 4 * i)
+                                                            .act_vjp(unpack_vec3(p_pt + 3 * i),
+                                                                unpack_vec3(p_bar + 3 * i));
+                            pack_vec3(dtau, p_tb + 3 * i);
+                            pack_vec3(dpoint, p_pb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(tau_bar.object, point_bar.object);
                 },
                 "pose"_a, "point"_a, "y_bar"_a,
@@ -848,13 +1013,16 @@ namespace articulus_py
                 "so3_adjoint",
                 [](const In2<T>& pose, const In2<T>& twist, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, twist, "twist");
+                    require_matrix(n, 3, twist, "twist");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_so3(pose.data() + 4 * i)
-                                      .adjoint(unpack_vec3(twist.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_tw = twist.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(unpack_so3(p_pose + 4 * i).adjoint(unpack_vec3(p_tw + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "twist"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -863,13 +1031,17 @@ namespace articulus_py
                 "so3_adjoint_transpose",
                 [](const In2<T>& pose, const In2<T>& cotangent, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 3, cotangent, "cotangent");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec3(unpack_so3(pose.data() + 4 * i)
-                                      .adjoint_transpose(unpack_vec3(cotangent.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_cot = cotangent.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(unpack_so3(p_pose + 4 * i)
+                                          .adjoint_transpose(unpack_vec3(p_cot + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -884,10 +1056,14 @@ namespace articulus_py
                 [](const In2<T>& xi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_se2(articulus::SE2<T>::exp(unpack_twist3(xi.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T* p_xi = xi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_se2(
+                                articulus::SE2<T>::exp(unpack_twist3(p_xi + 3 * i)), p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -897,14 +1073,18 @@ namespace articulus_py
                 "se2_exp_jvp",
                 [](const In2<T>& xi, const In2<T>& dxi, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
-                    require_same_batch(n, dxi, "dxi");
+                    require_matrix(n, 3, dxi, "dxi");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(articulus::SE2<T>::exp_right_jacobian_action(
-                                        unpack_twist3(xi.data() + 3 * i),
-                                        unpack_twist3(dxi.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_dxi = dxi.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(
+                                articulus::SE2<T>::exp_right_jacobian_action(
+                                    unpack_twist3(p_xi + 3 * i), unpack_twist3(p_dxi + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "dxi"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -913,14 +1093,18 @@ namespace articulus_py
                 "se2_exp_vjp",
                 [](const In2<T>& xi, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(xi, 3, "xi");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 3, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(articulus::SE2<T>::exp_right_jacobian_transpose_action(
-                                        unpack_twist3(xi.data() + 3 * i),
-                                        unpack_twist3(tau_bar.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_xi = xi.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(
+                                articulus::SE2<T>::exp_right_jacobian_transpose_action(
+                                    unpack_twist3(p_xi + 3 * i), unpack_twist3(p_bar + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -930,11 +1114,15 @@ namespace articulus_py
                 [](const In2<T>& z, const nb::object& out) {
                     const std::size_t n = batch_size(z, 4, "z");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_se2(articulus::SE2<T>::from_gram_schmidt(
-                                     unpack_planar_gram_schmidt(z.data() + 4 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T* p_z = z.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_se2(articulus::SE2<T>::from_gram_schmidt(
+                                         unpack_planar_gram_schmidt(p_z + 4 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -944,14 +1132,18 @@ namespace articulus_py
                 "se2_gram_schmidt_jvp",
                 [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
                     const std::size_t n = batch_size(z, 4, "z");
-                    require_same_batch(n, dz, "dz");
+                    require_matrix(n, 4, dz, "dz");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(articulus::SE2<T>::from_gram_schmidt_jvp(
-                                        unpack_planar_gram_schmidt(z.data() + 4 * i),
-                                        unpack_planar_gram_schmidt(dz.data() + 4 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_z = z.data(), *p_dz = dz.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(articulus::SE2<T>::from_gram_schmidt_jvp(
+                                            unpack_planar_gram_schmidt(p_z + 4 * i),
+                                            unpack_planar_gram_schmidt(p_dz + 4 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -960,14 +1152,18 @@ namespace articulus_py
                 "se2_gram_schmidt_vjp",
                 [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
                     const std::size_t n = batch_size(z, 4, "z");
-                    require_same_batch(n, tau_bar, "tau_bar");
+                    require_matrix(n, 3, tau_bar, "tau_bar");
                     auto result = matrix_output<T>(out, n, 4);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_planar_gram_schmidt(articulus::SE2<T>::from_gram_schmidt_vjp(
-                                                     unpack_planar_gram_schmidt(z.data() + 4 * i),
-                                                     unpack_twist3(tau_bar.data() + 3 * i)),
-                            result.data + 4 * i);
-                    }
+                    const T *p_z = z.data(), *p_bar = tau_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_planar_gram_schmidt(articulus::SE2<T>::from_gram_schmidt_vjp(
+                                                         unpack_planar_gram_schmidt(p_z + 4 * i),
+                                                         unpack_twist3(p_bar + 3 * i)),
+                                p_out + 4 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -977,19 +1173,26 @@ namespace articulus_py
                 "se2_log",
                 [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    auto result = matrix_output<T>(out, n, 3);
                     if (other) {
-                        require_same_batch(n, *other, "other");
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_twist3(articulus::SE2<T>::log(unpack_se2(pose.data() + 3 * i),
-                                            unpack_se2(other->data() + 3 * i)),
-                                result.data + 3 * i);
-                        }
-                    } else {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            pack_twist3(unpack_se2(pose.data() + 3 * i).log(), result.data + 3 * i);
-                        }
+                        require_matrix(n, 3, *other, "other");
                     }
+                    auto result = matrix_output<T>(out, n, 3);
+                    const T* p_pose = pose.data();
+                    const T* p_other = other ? other->data() : nullptr;
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        if (p_other != nullptr) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_twist3(articulus::SE2<T>::log(unpack_se2(p_pose + 3 * i),
+                                                unpack_se2(p_other + 3 * i)),
+                                    p_out + 3 * i);
+                            }
+                        } else {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                pack_twist3(unpack_se2(p_pose + 3 * i).log(), p_out + 3 * i);
+                            }
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
@@ -1000,17 +1203,21 @@ namespace articulus_py
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
                     const nb::object& out) {
                     const std::size_t n = batch_size(p, 3, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, delta_p, "delta_p");
-                    require_same_batch(n, delta_q, "delta_q");
+                    require_matrix(n, 3, q, "q");
+                    require_matrix(n, 3, delta_p, "delta_p");
+                    require_matrix(n, 3, delta_q, "delta_q");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(
-                            articulus::SE2<T>::log_jvp(unpack_se2(p.data() + 3 * i),
-                                unpack_se2(q.data() + 3 * i), unpack_twist3(delta_p.data() + 3 * i),
-                                unpack_twist3(delta_q.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_dp = delta_p.data(),
+                            *p_dq = delta_q.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(articulus::SE2<T>::log_jvp(unpack_se2(p_p + 3 * i),
+                                            unpack_se2(p_q + 3 * i), unpack_twist3(p_dp + 3 * i),
+                                            unpack_twist3(p_dq + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1019,17 +1226,21 @@ namespace articulus_py
                 "se2_log_vjp",
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
                     const std::size_t n = batch_size(p, 3, "p");
-                    require_same_batch(n, q, "q");
-                    require_same_batch(n, r_bar, "r_bar");
+                    require_matrix(n, 3, q, "q");
+                    require_matrix(n, 3, r_bar, "r_bar");
                     auto p_bar = matrix_output<T>(nb::none(), n, 3);
                     auto q_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dp, dq]
-                            = articulus::SE2<T>::log_vjp(unpack_se2(p.data() + 3 * i),
-                                unpack_se2(q.data() + 3 * i), unpack_twist3(r_bar.data() + 3 * i));
-                        pack_twist3(dp, p_bar.data + 3 * i);
-                        pack_twist3(dq, q_bar.data + 3 * i);
-                    }
+                    const T *p_p = p.data(), *p_q = q.data(), *p_rb = r_bar.data();
+                    T *p_pb = p_bar.data, *p_qb = q_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dp, dq]
+                                = articulus::SE2<T>::log_vjp(unpack_se2(p_p + 3 * i),
+                                    unpack_se2(p_q + 3 * i), unpack_twist3(p_rb + 3 * i));
+                            pack_twist3(dp, p_pb + 3 * i);
+                            pack_twist3(dq, p_qb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(p_bar.object, q_bar.object);
                 },
                 "p"_a, "q"_a, "r_bar"_a,
@@ -1039,12 +1250,16 @@ namespace articulus_py
                 "se2_compose",
                 [](const In2<T>& a, const In2<T>& b, const nb::object& out) {
                     const std::size_t n = batch_size(a, 3, "a");
-                    require_same_batch(n, b, "b");
+                    require_matrix(n, 3, b, "b");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_se2(unpack_se2(a.data() + 3 * i) * unpack_se2(b.data() + 3 * i),
-                            result.data + 3 * i);
-                    }
+                    const T *p_a = a.data(), *p_b = b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_se2(
+                                unpack_se2(p_a + 3 * i) * unpack_se2(p_b + 3 * i), p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "a"_a, "b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1054,15 +1269,19 @@ namespace articulus_py
                 [](const In2<T>& b, const In2<T>& delta_a, const In2<T>& delta_b,
                     const nb::object& out) {
                     const std::size_t n = batch_size(b, 3, "b");
-                    require_same_batch(n, delta_a, "delta_a");
-                    require_same_batch(n, delta_b, "delta_b");
+                    require_matrix(n, 3, delta_a, "delta_a");
+                    require_matrix(n, 3, delta_b, "delta_b");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(articulus::SE2<T>::compose_jvp(unpack_se2(b.data() + 3 * i),
-                                        unpack_twist3(delta_a.data() + 3 * i),
-                                        unpack_twist3(delta_b.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_b = b.data(), *p_da = delta_a.data(), *p_db = delta_b.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(
+                                articulus::SE2<T>::compose_jvp(unpack_se2(p_b + 3 * i),
+                                    unpack_twist3(p_da + 3 * i), unpack_twist3(p_db + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "b"_a, "delta_a"_a, "delta_b"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1072,15 +1291,19 @@ namespace articulus_py
                 "se2_compose_vjp",
                 [](const In2<T>& b, const In2<T>& cotangent) {
                     const std::size_t n = batch_size(b, 3, "b");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 3, cotangent, "cotangent");
                     auto a_bar = matrix_output<T>(nb::none(), n, 3);
                     auto b_bar = matrix_output<T>(nb::none(), n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [da, db] = articulus::SE2<T>::compose_vjp(
-                            unpack_se2(b.data() + 3 * i), unpack_twist3(cotangent.data() + 3 * i));
-                        pack_twist3(da, a_bar.data + 3 * i);
-                        pack_twist3(db, b_bar.data + 3 * i);
-                    }
+                    const T *p_b = b.data(), *p_cot = cotangent.data();
+                    T *p_ab = a_bar.data, *p_bb = b_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [da, db] = articulus::SE2<T>::compose_vjp(
+                                unpack_se2(p_b + 3 * i), unpack_twist3(p_cot + 3 * i));
+                            pack_twist3(da, p_ab + 3 * i);
+                            pack_twist3(db, p_bb + 3 * i);
+                        }
+                    });
                     return nb::make_tuple(a_bar.object, b_bar.object);
                 },
                 "b"_a, "cotangent"_a,
@@ -1091,9 +1314,13 @@ namespace articulus_py
                 [](const In2<T>& pose, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_se2(unpack_se2(pose.data() + 3 * i).inverse(), result.data + 3 * i);
-                    }
+                    const T* p_pose = pose.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_se2(unpack_se2(p_pose + 3 * i).inverse(), p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1102,13 +1329,17 @@ namespace articulus_py
                 "se2_inverse_jvp",
                 [](const In2<T>& pose, const In2<T>& delta_tau, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, delta_tau, "delta_tau");
+                    require_matrix(n, 3, delta_tau, "delta_tau");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(unpack_se2(pose.data() + 3 * i)
-                                        .inverse_jvp(unpack_twist3(delta_tau.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_dtau = delta_tau.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(unpack_se2(p_pose + 3 * i)
+                                            .inverse_jvp(unpack_twist3(p_dtau + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "delta_tau"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1117,13 +1348,17 @@ namespace articulus_py
                 "se2_inverse_vjp",
                 [](const In2<T>& pose, const In2<T>& y_bar, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 3, y_bar, "y_bar");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(unpack_se2(pose.data() + 3 * i)
-                                        .inverse_vjp(unpack_twist3(y_bar.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_bar = y_bar.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(unpack_se2(p_pose + 3 * i)
+                                            .inverse_vjp(unpack_twist3(p_bar + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "y_bar"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1132,13 +1367,16 @@ namespace articulus_py
                 "se2_act",
                 [](const In2<T>& pose, const In2<T>& point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, point, "point");
+                    require_matrix(n, 2, point, "point");
                     auto result = matrix_output<T>(out, n, 2);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec2(
-                            unpack_se2(pose.data() + 3 * i).act(unpack_vec2(point.data() + 2 * i)),
-                            result.data + 2 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec2(unpack_se2(p_pose + 3 * i).act(unpack_vec2(p_pt + 2 * i)),
+                                p_out + 2 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1148,17 +1386,22 @@ namespace articulus_py
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& delta_tau,
                     const In2<T>& delta_point, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, delta_tau, "delta_tau");
-                    require_same_batch(n, delta_point, "delta_point");
+                    require_matrix(n, 2, point, "point");
+                    require_matrix(n, 3, delta_tau, "delta_tau");
+                    require_matrix(n, 2, delta_point, "delta_point");
                     auto result = matrix_output<T>(out, n, 2);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_vec2(unpack_se2(pose.data() + 3 * i)
-                                      .act_jvp(unpack_vec2(point.data() + 2 * i),
-                                          unpack_twist3(delta_tau.data() + 3 * i),
-                                          unpack_vec2(delta_point.data() + 2 * i)),
-                            result.data + 2 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_dtau = delta_tau.data(),
+                            *p_dpt = delta_point.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec2(
+                                unpack_se2(p_pose + 3 * i)
+                                    .act_jvp(unpack_vec2(p_pt + 2 * i),
+                                        unpack_twist3(p_dtau + 3 * i), unpack_vec2(p_dpt + 2 * i)),
+                                p_out + 2 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "point"_a, "delta_tau"_a, "delta_point"_a, nb::kw_only(),
@@ -1169,17 +1412,21 @@ namespace articulus_py
                 "se2_act_vjp",
                 [](const In2<T>& pose, const In2<T>& point, const In2<T>& y_bar) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, point, "point");
-                    require_same_batch(n, y_bar, "y_bar");
+                    require_matrix(n, 2, point, "point");
+                    require_matrix(n, 2, y_bar, "y_bar");
                     auto tau_bar = matrix_output<T>(nb::none(), n, 3);
                     auto point_bar = matrix_output<T>(nb::none(), n, 2);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dtau, dpoint] = unpack_se2(pose.data() + 3 * i)
-                                                        .act_vjp(unpack_vec2(point.data() + 2 * i),
-                                                            unpack_vec2(y_bar.data() + 2 * i));
-                        pack_twist3(dtau, tau_bar.data + 3 * i);
-                        pack_vec2(dpoint, point_bar.data + 2 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_pt = point.data(), *p_bar = y_bar.data();
+                    T *p_tb = tau_bar.data, *p_pb = point_bar.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            const auto [dtau, dpoint] = unpack_se2(p_pose + 3 * i)
+                                                            .act_vjp(unpack_vec2(p_pt + 2 * i),
+                                                                unpack_vec2(p_bar + 2 * i));
+                            pack_twist3(dtau, p_tb + 3 * i);
+                            pack_vec2(dpoint, p_pb + 2 * i);
+                        }
+                    });
                     return nb::make_tuple(tau_bar.object, point_bar.object);
                 },
                 "pose"_a, "point"_a, "y_bar"_a,
@@ -1189,13 +1436,17 @@ namespace articulus_py
                 "se2_adjoint",
                 [](const In2<T>& pose, const In2<T>& twist, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, twist, "twist");
+                    require_matrix(n, 3, twist, "twist");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(unpack_se2(pose.data() + 3 * i)
-                                        .adjoint(unpack_twist3(twist.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_tw = twist.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(
+                                unpack_se2(p_pose + 3 * i).adjoint(unpack_twist3(p_tw + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "twist"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1204,13 +1455,17 @@ namespace articulus_py
                 "se2_adjoint_transpose",
                 [](const In2<T>& pose, const In2<T>& cotangent, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 3, "pose");
-                    require_same_batch(n, cotangent, "cotangent");
+                    require_matrix(n, 3, cotangent, "cotangent");
                     auto result = matrix_output<T>(out, n, 3);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist3(unpack_se2(pose.data() + 3 * i)
-                                        .adjoint_transpose(unpack_twist3(cotangent.data() + 3 * i)),
-                            result.data + 3 * i);
-                    }
+                    const T *p_pose = pose.data(), *p_cot = cotangent.data();
+                    T* p_out = result.data;
+                    run_manifold([&] {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(unpack_se2(p_pose + 3 * i)
+                                            .adjoint_transpose(unpack_twist3(p_cot + 3 * i)),
+                                p_out + 3 * i);
+                        }
+                    });
                     return result.object;
                 },
                 "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
@@ -1238,20 +1493,31 @@ namespace articulus_py
                         out_p_cols = D;
                         out_t_cols = D;
                     }
-                    // Validate input column counts.
-                    const std::size_t in0_cols = jop == articulus::manifold_detail::JvpGroupOp::exp
-                        ? D
-                        : jop == articulus::manifold_detail::JvpGroupOp::gram_schmidt ? Z
-                                                                                      : V;
+                    // Validate required operands and input column counts.
+                    using Op = articulus::manifold_detail::JvpGroupOp;
+                    const bool binary = jop == Op::compose || jop == Op::act || jop == Op::log
+                        || jop == Op::integrate;
+                    const std::size_t in0_cols = jop == Op::exp ? D
+                        : jop == Op::gram_schmidt               ? Z
+                                                                : V;
+                    const std::size_t in1_cols = jop == Op::act ? P : jop == Op::integrate ? D : V;
+                    const std::size_t d0_cols = jop == Op::gram_schmidt ? Z : D;
+                    const std::size_t d1_cols = jop == Op::act ? P : D;
                     require(in0.shape(1) == in0_cols, "in0 has wrong trailing dimension");
-                    if (in1) {
+                    if (binary) {
+                        require(in1.has_value(), "in1 is required for this manifold operation");
                         require(in1->shape(0) == n, "in1 batch size does not match");
+                        require(in1->shape(1) == in1_cols, "in1 has wrong trailing dimension");
+                    } else {
+                        require(d0.has_value(), "d0 is required for this manifold operation");
                     }
                     if (d0) {
                         require(d0->shape(0) == rows, "d0 batch size does not match");
+                        require(d0->shape(1) == d0_cols, "d0 has wrong trailing dimension");
                     }
                     if (d1) {
                         require(d1->shape(0) == rows, "d1 batch size does not match");
+                        require(d1->shape(1) == d1_cols, "d1 has wrong trailing dimension");
                     }
                     auto primal = matrix_output<T>(nb::none(), n, out_p_cols);
                     auto tangent = matrix_output<T>(nb::none(), rows, out_t_cols);
@@ -1259,22 +1525,25 @@ namespace articulus_py
                     const T* p1 = in1 ? in1->data() : nullptr;
                     const T* t0 = d0 ? d0->data() : nullptr;
                     const T* t1 = d1 ? d1->data() : nullptr;
-                    if (group == 0) {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            articulus::manifold_detail::se3_jvp_group_elem(
-                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
+                    T *out_p = primal.data, *out_t = tangent.data;
+                    run_manifold([&] {
+                        if (group == 0) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                articulus::manifold_detail::se3_jvp_group_elem(
+                                    jop, i, count, out_p, out_t, p0, p1, t0, t1);
+                            }
+                        } else if (group == 1) {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                articulus::manifold_detail::so3_jvp_group_elem(
+                                    jop, i, count, out_p, out_t, p0, p1, t0, t1);
+                            }
+                        } else {
+                            for (std::size_t i = 0; i < n; ++i) {
+                                articulus::manifold_detail::se2_jvp_group_elem(
+                                    jop, i, count, out_p, out_t, p0, p1, t0, t1);
+                            }
                         }
-                    } else if (group == 1) {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            articulus::manifold_detail::so3_jvp_group_elem(
-                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
-                        }
-                    } else {
-                        for (std::size_t i = 0; i < n; ++i) {
-                            articulus::manifold_detail::se2_jvp_group_elem(
-                                jop, i, count, primal.data, tangent.data, p0, p1, t0, t1);
-                        }
-                    }
+                    });
                     return nb::make_tuple(primal.object, tangent.object);
                 },
                 "group"_a, "op"_a, "in0"_a, "in1"_a = nb::none(), "d0"_a = nb::none(),

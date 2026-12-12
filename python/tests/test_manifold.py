@@ -216,8 +216,27 @@ def test_adjoint_matches_compose_with_identity_translation():
 
 def test_rejects_wrong_shape():
     rng = np.random.default_rng(9)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         mf.se3_exp(random_xi(rng, 4)[:, :5])
+    # Second argument wrong trailing column count must raise ValueError (no OOB reads).
+    pose = random_pose(rng, 4)
+    with pytest.raises(ValueError):
+        mf.se3_compose(pose, pose[:, :6])
+    with pytest.raises(ValueError):
+        mf.se3_act(pose, np.zeros((4, 2)))
+    with pytest.raises(ValueError):
+        mf.so3_compose(random_rotation(rng, 4), np.zeros((4, 3)))
+    with pytest.raises(ValueError):
+        mf.se2_act(np.zeros((4, 3)), np.zeros((4, 1)))
+    # _jvp_group rejects missing required operands and wrong trailing dimensions.
+    with pytest.raises(ValueError):
+        mf._jvp_group(0, 2, pose)  # compose requires in1
+    with pytest.raises(ValueError):
+        mf._jvp_group(0, 0, random_xi(rng, 4))  # exp requires d0
+    with pytest.raises(ValueError):
+        mf._jvp_group(0, 2, pose, pose[:, :6], np.zeros((4, 6)), np.zeros((4, 6)), 1)
+    with pytest.raises(ValueError):
+        mf._jvp_group(0, 0, random_xi(rng, 4), None, np.zeros((4, 5)), None, 1)
 
 
 # ---- SO(3): same checks as SE(3)'s, trimmed to a (batch, 4) quaternion / (batch, 3) tangent ----

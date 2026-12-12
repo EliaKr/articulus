@@ -461,12 +461,14 @@ def _make_manifold_impl(group: str, operation: str):
             save(ctx, z)
             value = _call(name, z)
             ctx.mark_non_differentiable(value)
-            return value, torch.empty_like(z) if dims == D else z.new_empty(*z.shape[:-1], D)
+            return value, torch.zeros_like(z) if dims == D else z.new_zeros(*z.shape[:-1], D)
 
         def backward(ctx, _grad_value, grad_carrier):
             return _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
 
         def jvp(ctx, dz):
+            if dz is None:
+                return None, None
             return None, _call(f"{name}_jvp", ctx.saved_tensors[0], dz)
     elif operation == "compose":
         def forward(ctx, av, ac, bv, bc):
@@ -477,7 +479,7 @@ def _make_manifold_impl(group: str, operation: str):
             save(ctx, bv)
             value = _call(name, av, bv)
             ctx.mark_non_differentiable(value)
-            return value, torch.empty_like(ac)
+            return value, torch.zeros_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
             da, db = _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
@@ -493,7 +495,7 @@ def _make_manifold_impl(group: str, operation: str):
             save(ctx, value_in)
             value = _call(name, value_in)
             ctx.mark_non_differentiable(value)
-            return value, torch.empty_like(carrier)
+            return value, torch.zeros_like(carrier)
 
         def backward(ctx, _grad_value, grad_carrier):
             return None, _call(f"{name}_vjp", ctx.saved_tensors[0], grad_carrier)
@@ -549,7 +551,7 @@ def _make_manifold_impl(group: str, operation: str):
             save(ctx, xi, step)
             value = _call(compose, av, step)
             ctx.mark_non_differentiable(value)
-            return value, torch.empty_like(ac)
+            return value, torch.zeros_like(ac)
 
         def backward(ctx, _grad_value, grad_carrier):
             xi, step = ctx.saved_tensors
@@ -1146,6 +1148,23 @@ def _check_workspace(workspace: Any, types: tuple, model: Any, batch_size: int,
             f"workspace has {workspace.batch_size} robots, but the tensors have {batch_size}")
 
 
+def _shared_device_model(model: Any, device_index: int) -> Any:
+    """Reuse an existing DeviceModel for `(model, device_index, model._topology)` when one is
+    already cached across the CUDA workspace caches, else build one on `device_index`."""
+    topology = model._topology
+    for key, entry in _CUDA_WORKSPACE_CACHE.items():
+        if key[3] == device_index and entry[0] is model and entry[3] == topology:
+            return entry[1]
+    for key, entry in _CUDA_CONTACT_CACHE.items():
+        if key[4] == device_index and entry[0] is model and entry[4] == topology:
+            return entry[2]
+    for key, entry in _PARAM_CUDA_CACHE.items():
+        if key[4] == device_index and entry[0] is model and entry[5] == topology:
+            return entry[2]
+    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
+    return device_model_type(model)
+
+
 def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_index: int):
     """See `_workspace`: `threads_per_block` may be the caller's own `cu.Batch`."""
     if not isinstance(threads_per_block, int):
@@ -1162,14 +1181,13 @@ def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_
     if cached is not None and cached[0] is model and cached[3] == model._topology:
         return cached[1], cached[2]
     _release_unused_workspaces()
-    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
     batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
     # DeviceModel/Batch each record whatever CUDA's "current device" is at construction time
     # (PyDeviceModel's own device_id, in python/src/cuda.cpp) and allocate there; torch.cuda.device
     # makes that `device_index`, so a cache entry for device N actually lives on device N even on
     # a multi-GPU box, regardless of what the caller's ambient current device happened to be.
     with torch.cuda.device(device_index):
-        device_model = device_model_type(model)
+        device_model = _shared_device_model(model, device_index)
         cuda_batch = batch_type(device_model, model, batch_size, threads_per_block)
     _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch, model._topology)
     return device_model, cuda_batch
@@ -1202,21 +1220,27 @@ def _release_unused_workspaces() -> None:
     workspace, which keeps the model alive. Run on every cache miss, before building the new
     workspace, so a run that alternates between models finds the old ones gone."""
     unused = _unreferenced(itertools.chain(
-        ((entry[0], 2) for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE, _CUDA_CONTACT_CACHE)
+        ((entry[0], 2) for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE, _CUDA_CONTACT_CACHE,
+                                     _PARAM_CPU_CACHE, _PARAM_CUDA_CACHE)
          for entry in cache.values()),
         ((entry[0], 1) for entry in _LAYOUT_CACHE.values()),
+        ((entry[0], 1) for entry in _NOMINAL_PARAM_CACHE.values()),
         ((entry[1], 1) for entry in _CUDA_CONTACT_CACHE.values()),
+        ((entry[1], 1) for entry in _PARAM_CUDA_CACHE.values() if entry[1] is not None),
         ((value, 1) for value in _OBJECTS.values()),
         ((value, 1) for value in _TRACED_OBJECTS.values())))
-    for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE):
+    for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE, _PARAM_CPU_CACHE):
         for key in [key for key in cache if key[0] in unused]:
             del cache[key]
     for key in [key for key in _LAYOUT_CACHE if key in unused]:
         del _LAYOUT_CACHE[key]
+    for key in [key for key in _NOMINAL_PARAM_CACHE if key[0] in unused]:
+        del _NOMINAL_PARAM_CACHE[key]
     for key in [key for key in _OBJECTS if key in unused and key not in _TRACED_OBJECTS]:
         del _OBJECTS[key]
-    for key in [key for key in _CUDA_CONTACT_CACHE if key[0] in unused or key[1] in unused]:
-        del _CUDA_CONTACT_CACHE[key]
+    for cache in (_CUDA_CONTACT_CACHE, _PARAM_CUDA_CACHE):
+        for key in [key for key in cache if key[0] in unused or key[1] in unused]:
+            del cache[key]
 
 
 def _current_stream_handle(torch, device_index: int) -> int:
@@ -2778,7 +2802,7 @@ def _frame_outputs(torch, ctx, outputs, batch, count, pose, velocity, accelerati
     if "se3" in outputs:
         value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
         ctx.mark_non_differentiable(value)
-        results += [value, torch.empty_like(value[..., :6])]
+        results += [value, torch.zeros_like(value[..., :6])]
     if "placement" in outputs:
         # Contiguous, as their tangents are (forward mode needs the layouts to match).
         results += [rotation.contiguous(), translation.contiguous()]
@@ -2963,20 +2987,22 @@ def _frame_kinematics_jvp(q, dq, v, dv, a, da, frames, model, spec):
     if q.is_cuda:
         stream = _stream(q)
         tangents = {"dq": dq}
-        if dv is not None:
-            tangents["dv"] = dv
-        if da is not None:
-            tangents["da"] = da
+        if v is not None:
+            tangents["dv"] = dq.new_zeros(dq.shape) if dv is None else dv
+        if a is not None:
+            tangents["da"] = dq.new_zeros(dq.shape) if da is None else da
         _upload_state(batch, stream, q, tangents=tangents,
                       **{key: value for key, value in (("v", v), ("a", a)) if value is not None})
         pose, velocity, acceleration = _cuda.frame_kinematics_jvp_cuda(
             batch, frames, velocity=v is not None, acceleration=a is not None, stream=stream)
     else:
+        dv_in = dq.new_zeros(dq.shape) if (v is not None and dv is None) else dv
+        da_in = dq.new_zeros(dq.shape) if (a is not None and da is None) else da
         pose, velocity, acceleration = (
             None if array is None else _from_host(array.reshape(array.shape[0], -1), q)
             for array in _batch.frame_kinematics_jvp(
-                batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv),
-                a=_as_array(a), da=_as_array(da)))
+                batch, _host_array(q), frames, _host_array(dq), v=_as_array(v), dv=_as_array(dv_in),
+                a=_as_array(a), da=_as_array(da_in)))
     return pose, _optional(velocity, q), _optional(acceleration, q)
 
 
@@ -3327,7 +3353,7 @@ def _frame_fused_outputs(torch, outputs, batch, count, pose, velocity, accelerat
         twist = pose_tangent.reshape(batch, count, 6)
     if "se3" in outputs:
         value = torch.cat([_rotation_to_quaternion(torch, rotation), translation], dim=-1)
-        results += [value, _forward_ad.make_dual(torch.empty_like(twist), twist)]
+        results += [value, _forward_ad.make_dual(torch.zeros_like(twist), twist)]
     if "placement" in outputs:
         angular, linear = twist[..., :3], twist[..., 3:]
         x, y, z = angular[..., 0], angular[..., 1], angular[..., 2]
@@ -3520,6 +3546,8 @@ class _FrameJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
+        if dq is None:
+            return None
         q_value, = ctx.saved_tensors
         _, tangent = _call("frame_jacobian_jvp", q_value, dq, ctx.frame, False,
                            _handle(ctx.reference), *ctx.native)
@@ -3547,6 +3575,8 @@ class _FramesJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
+        if dq is None:
+            return None
         q_value, = ctx.saved_tensors
         _, tangent = _call("frames_jacobian_jvp", q_value, dq, ctx.frames, False,
                            _handle(ctx.reference), *ctx.native)
@@ -3672,6 +3702,8 @@ class _BodyJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
+        if dq is None:
+            return None
         q_value, = ctx.saved_tensors
         return _call("body_jacobian_jvp", q_value, dq, ctx.body, _handle(ctx.reference),
                      *ctx.native)[1].transpose(1, 2)
@@ -3698,6 +3730,8 @@ class _BodiesJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, *_):
+        if dq is None:
+            return None
         q_value, = ctx.saved_tensors
         _, tangent = _call("bodies_jacobian_jvp", q_value, dq, ctx.bodies, False,
                            _handle(ctx.reference), *ctx.native)
@@ -3819,6 +3853,8 @@ class _CenterOfMassImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _spec):
+        if dq is None:
+            return None
         # J_com dq is the center-of-mass velocity at v = dq.
         q_value, = ctx.saved_tensors
         return _call("center_of_mass_jvp", q_value, dq, *ctx.native)[1]
@@ -3998,6 +4034,8 @@ class _CenterOfMassJacobianImpl:
 
     @staticmethod
     def jvp(ctx, _q_value, dq, _model, _spec):
+        if dq is None:
+            return None
         q_value, = ctx.saved_tensors
         return _call("center_of_mass_jacobian_jvp", q_value, dq, *ctx.native)[1].transpose(1, 2)
 
@@ -4282,10 +4320,9 @@ def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_
             and cached[4] == model._topology):
         return cached[3], True
     _release_unused_workspaces()
-    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
     batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
     with torch.cuda.device(device_index):
-        device_model = device_model_type(model)
+        device_model = _shared_device_model(model, device_index)
         batch = batch_type(device_model, model, batch_size, threads_per_block)
         batch.upload_contacts(contacts)
     _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch, model._topology)
@@ -8094,6 +8131,11 @@ class CudaGraph:
             raise ValueError("cuda_graph: every tensor argument must be on one CUDA device; got "
                              f"{', '.join(sorted(map(str, devices)))}")
         device = devices.pop() if devices else torch.device("cuda", torch.cuda.current_device())
+        self._device = device
+        self._fn = fn
+        self._stream = None
+        self._pinned: tuple = ()
+        self._closed = False
         # The graph's own inputs, which require grad where the arguments do, so that a
         # torch.autograd.grad inside fn can differentiate with respect to them.
         self._static = [leaf.detach().clone().requires_grad_(leaf.requires_grad)
@@ -8110,6 +8152,27 @@ class CudaGraph:
                     fn(*static_args)
             torch.cuda.current_stream().wait_stream(stream)
             self._capture(torch, fn, static_args, stream)
+        # Pin the capture stream and every cached CUDA workspace / DeviceModel created on it so
+        # `_release_unused_workspaces()` cannot free GPU addresses baked into `self.graph` and
+        # CUDA cannot recycle `stream.cuda_stream` while this graph is alive.
+        self._stream = stream
+        stream_handle = stream.cuda_stream
+        self._pinned = tuple(
+            entry
+            for cache in (_CUDA_WORKSPACE_CACHE, _CUDA_CONTACT_CACHE, _PARAM_CUDA_CACHE)
+            for key, entry in cache.items()
+            if key[-1] == stream_handle
+        )
+
+    def close(self) -> None:
+        """Release the captured CUDA graph, its stream, and the pinned cache entries."""
+        self._closed = True
+        self._pinned = ()
+        self._stream = None
+        self._fn = None
+        self._outputs = None
+        self._static = []
+        self.graph = None
 
     def _capture(self, torch, fn, static_args, stream):
         self.graph = torch.cuda.CUDAGraph()
@@ -8128,21 +8191,25 @@ class CudaGraph:
                 f"restart the process before retrying. ({type(error).__name__}: {error})") from error
 
     def __call__(self, *args: Any) -> Any:
+        if self._closed:
+            raise RuntimeError("cuda_graph: cannot replay a closed CudaGraph")
         torch = _require_torch()
         leaves: list = []
         _graph_flatten(torch, tuple(args), leaves)
         if len(leaves) != len(self._static):
             raise ValueError(f"cuda_graph: captured with {len(self._static)} tensors, called with "
                              f"{len(leaves)}")
-        with torch.no_grad():
-            for static, leaf in zip(self._static, leaves):
-                if (leaf.shape != static.shape or leaf.dtype != static.dtype
-                        or leaf.device != static.device):
-                    raise ValueError(f"cuda_graph: captured a {tuple(static.shape)} {static.dtype} "
-                                     f"tensor on {static.device}, called with "
-                                     f"{tuple(leaf.shape)} {leaf.dtype} on {leaf.device}")
-                static.copy_(leaf)
-        self.graph.replay()
+        with torch.cuda.device(self._device):
+            with torch.no_grad():
+                for static, leaf in zip(self._static, leaves):
+                    if (leaf.shape != static.shape or leaf.dtype != static.dtype
+                            or leaf.device != static.device):
+                        raise ValueError(
+                            f"cuda_graph: captured a {tuple(static.shape)} {static.dtype} "
+                            f"tensor on {static.device}, called with "
+                            f"{tuple(leaf.shape)} {leaf.dtype} on {leaf.device}")
+                    static.copy_(leaf)
+            self.graph.replay()
         return self._outputs
 
 
@@ -8297,10 +8364,10 @@ def _param_call_batch(model_handle: int, contacts_handle: int, spec_handle: int,
         if (cached is not None and cached[0] is model and cached[1] is contacts
                 and cached[5] == model._topology):
             return cached[3], None, cached[4]
-        device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
+        _release_unused_workspaces()
         batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
         with torch.cuda.device(device_index):
-            dm = device_model_type(model)
+            dm = _shared_device_model(model, device_index)
             batch = batch_type(dm, model, batch_size, spec)
             if contacts is not None:
                 batch.upload_contacts(contacts)
@@ -8311,6 +8378,7 @@ def _param_call_batch(model_handle: int, contacts_handle: int, spec_handle: int,
     cached = _PARAM_CPU_CACHE.get(key)
     if cached is not None and cached[0] is model and cached[3] == model._topology:
         return cached[1], None, cached[2]
+    _release_unused_workspaces()
     team = _thread_team(torch) if spec == 0 else None
     ws = _new_workspace(model, batch_size, spec, team)
     mask_box = [0]
@@ -8324,6 +8392,7 @@ def _nominal_model_params(torch, model: Any, device: Any, dtype: Any) -> tuple:
     cached = _NOMINAL_PARAM_CACHE.get(key)
     if cached is not None and cached[0] is model and cached[1] == model._topology:
         return cached[2]
+    _release_unused_workspaces()
     nb = model.num_bodies
     inertias = [model.inertia(i) for i in range(nb)]
     nom_mass = torch.tensor([i.mass for i in inertias], dtype=dtype, device=device).unsqueeze(0)
@@ -8529,6 +8598,11 @@ def _prepare_params(torch, model: Any, like: Any, batch_rows: int,
             if placements.shape[-1] == 3:
                 p_trans = _expand_param(torch, placements, "placements", (nb, 3), batch_rows, like)
             elif placements.shape[-1] == 7:
+                if (placements.requires_grad
+                        or _forward_ad.unpack_dual(placements).tangent is not None):
+                    raise ValueError(
+                        "differentiating with respect to 7D pose placements requires an SE3 "
+                        "wrapper; raw (..., 7) tensors are primal-only")
                 p_pose7 = _expand_param(torch, placements, "placements", (nb, 7), batch_rows, like)
             else:
                 raise ValueError(
@@ -8782,6 +8856,10 @@ def _param_dynamics(model, q, v, x, first, external_forces, contacts, contact_fo
                     mass, com, inertia_com, inertial_params, placements, gravity,
                     armature, damping, friction, friction_velocity,
                     threads, threads_per_block, workspace, tangent_group):
+    if workspace is not None:
+        raise ValueError(
+            "cannot pass a caller-owned workspace= together with per-call parameter arguments; "
+            "either upload parameters onto the workspace or omit workspace=")
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(
         torch, model, q, v, x, contacts, threads, threads_per_block, workspace,
@@ -9093,6 +9171,10 @@ def _param_constrained(model, q, v, x, contacts, settings, references, restituti
                        guess, wrenches, mass, com, inertia_com, inertial_params, placements,
                        gravity, armature, damping, friction, friction_velocity,
                        threads, threads_per_block, workspace, tangent_group):
+    if workspace is not None:
+        raise ValueError(
+            "cannot pass a caller-owned workspace= together with per-call parameter arguments; "
+            "either upload parameters onto the workspace or omit workspace=")
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(
         torch, model, q, v, x, contacts, threads, threads_per_block, workspace,
@@ -9386,6 +9468,10 @@ def _param_step(model, q, v, tau, dt, external_forces, contacts, contact_forces,
                 mass, com, inertia_com, inertial_params, placements, gravity,
                 armature, damping, friction, friction_velocity,
                 threads, threads_per_block, workspace, tangent_group):
+    if workspace is not None:
+        raise ValueError(
+            "cannot pass a caller-owned workspace= together with per-call parameter arguments; "
+            "either upload parameters onto the workspace or omit workspace=")
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(
         torch, model, q, v, tau, contacts, threads, threads_per_block, workspace)
@@ -9762,6 +9848,10 @@ def _param_constrained_step(model, contacts, q, v, tau, dt, settings, references
                             mass, com, inertia_com, inertial_params, placements, gravity,
                             armature, damping, friction, friction_velocity,
                             threads, threads_per_block, workspace, tangent_group):
+    if workspace is not None:
+        raise ValueError(
+            "cannot pass a caller-owned workspace= together with per-call parameter arguments; "
+            "either upload parameters onto the workspace or omit workspace=")
     torch = _require_torch()
     q_value, q_carrier, spec = _contact_inputs(
         torch, model, q, v, tau, contacts, threads, threads_per_block, workspace)
@@ -10091,7 +10181,8 @@ _WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_
                 "upload_placements", "upload_gravity", "upload_armature", "upload_damping",
                 "upload_friction", "joint_torque_regressor", "rnea_gravity_jacobian",
                 "rnea_joint_dynamics_jacobian", "log_cholesky_to_inertial_params",
-                "inertial_params_to_log_cholesky", "cuda_graph", "CudaGraph"}
+                "inertial_params_to_log_cholesky", "cuda_graph", "CudaGraph",
+                "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache"}
 for _name in __all__:
     if _name not in _WITHOUT_OUT and callable(globals()[_name]):
         globals()[_name] = _with_out(globals()[_name])
@@ -10100,7 +10191,8 @@ for _name in __all__:
 # Every public op takes its arguments on one device (see _one_device).
 for _name in [name for name in __all__ if name not in {
         "SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias", "upload_placements", "upload_gravity",
-        "upload_armature", "upload_damping", "upload_friction", "cuda_graph", "CudaGraph"}]:
+        "upload_armature", "upload_damping", "upload_friction", "cuda_graph", "CudaGraph",
+        "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache"}]:
     globals()[_name] = _one_device(globals()[_name])
 for _class in (SE3, SO3, SE2):
     for _name in ("compose", "integrate", "act"):
