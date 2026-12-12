@@ -49,15 +49,22 @@ namespace articulus::cuda
                 articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
             }
 
-            static int& aba_threads(Batch<T>& batch, bool shared)
+            static int& aba_keep_threads(Batch<T>& batch, bool shared)
             {
-                return articulus::cuda::detail::BatchAccess::automatic_aba_factor_threads_(
-                    batch)[0][shared ? 1 : 0];
+                return articulus::cuda::detail::BatchAccess::automatic_aba_keep_state_threads_(
+                    batch)[shared ? 1 : 0];
             }
 
-            static int& rnea_threads(Batch<T>& batch)
+            static int& inverse_mass_keep_threads(Batch<T>& batch, bool shared)
             {
-                return articulus::cuda::detail::BatchAccess::automatic_rnea_threads_(batch);
+                return articulus::cuda::detail::BatchAccess::
+                    automatic_inverse_mass_keep_state_threads_(batch)[shared ? 1 : 0];
+            }
+
+            static int& mass_matvec_keep_threads(Batch<T>& batch)
+            {
+                return articulus::cuda::detail::BatchAccess::
+                    automatic_mass_matvec_keep_state_threads_(batch);
             }
 
             static const T* external_forces(const Batch<T>& batch)
@@ -535,7 +542,8 @@ namespace articulus::cuda
             const bool shared = batch.model_view().inertia_stride == 0;
             const bool has_params = param_tangents != nullptr && !param_tangents->empty();
             const ContactSetView<T> cset = batch.workspace_view().contact_set;
-            const bool has_contacts = cset.count > 0;
+            const bool has_contacts
+                = cset.count > 0 && (contact_forces != nullptr || d_contact != nullptr);
             const bool world_contacts = has_contacts;
             if (!has_params && batch.launch_config().block_scratch) {
                 const auto kernel = mimic
@@ -597,7 +605,8 @@ namespace articulus::cuda
             const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
             const bool has_params = param_tangents != nullptr && !param_tangents->empty();
             const ContactSetView<T> cset = batch.workspace_view().contact_set;
-            const bool has_contacts = cset.count > 0;
+            const bool has_contacts
+                = cset.count > 0 && (contact_forces != nullptr || d_contact != nullptr);
             const bool world_contacts = has_contacts;
             const MimicLayout<T> mlayout = batch.workspace_view().mimic_layout;
 
@@ -794,7 +803,7 @@ namespace articulus::cuda
                          : (shared ? aba_keep_factors_and_state_kernel<T, false, true, false>
                                    : aba_keep_factors_and_state_kernel<T, false, false, false>));
         detail::launch_kernel(batch, primal_kernel,
-            detail::TangentGroupAccess<T>::aba_threads(batch, !mimic && shared), stream,
+            detail::TangentGroupAccess<T>::aba_keep_threads(batch, !mimic && shared), stream,
             "CUDA aba_jvp primal keep kernel launch", batch.model_view(), batch.workspace_view(),
             factor_layout, factor_kept, state_layout, state_kept, batch.q_data(), batch.v_data(),
             batch.tau_data(), detail::TangentGroupAccess<T>::external_forces(batch), batch.a_data(),
@@ -830,7 +839,8 @@ namespace articulus::cuda
             const bool mimic = batch.model_view().nmimic > 0;
             const auto primal_kernel = mimic ? mass_matvec_keep_state_kernel<T, true>
                                              : mass_matvec_keep_state_kernel<T, false>;
-            launch_kernel(batch, primal_kernel, TangentGroupAccess<T>::rnea_threads(batch), stream,
+            launch_kernel(batch, primal_kernel,
+                TangentGroupAccess<T>::mass_matvec_keep_threads(batch), stream,
                 "CUDA mass_matvec_jvp primal keep launch", batch.model_view(),
                 batch.workspace_view(), layout, state_kept, batch.q_data(), batch.a_data(),
                 batch.tau_data());
@@ -873,7 +883,7 @@ namespace articulus::cuda
                              : (shared ? inverse_mass_matvec_keep_kernel<T, false, true, false>
                                        : inverse_mass_matvec_keep_kernel<T, false, false, false>));
             launch_kernel(batch, primal_kernel,
-                TangentGroupAccess<T>::aba_threads(batch, !mimic && shared), stream,
+                TangentGroupAccess<T>::inverse_mass_keep_threads(batch, !mimic && shared), stream,
                 "CUDA inverse_mass_matvec_jvp primal keep launch", batch.model_view(),
                 batch.workspace_view(), factor_layout, factor_kept, state_layout, state_kept,
                 batch.q_data(), batch.tau_data(), batch.a_data(), batch.aba_jvp_da_device());

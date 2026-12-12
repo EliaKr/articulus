@@ -25,6 +25,8 @@ namespace articulus::cuda
             acceleration,
             acceleration_jvp,
             acceleration_vjp,
+            transpose_matvec_primal,
+            acceleration_primal,
         };
 
         // Reaches the Batch's private caches and scratch.
@@ -396,8 +398,8 @@ namespace articulus::cuda
         const auto primal_kernel = mimic ? contact_transpose_primal_kernel<T, true>
                                          : contact_transpose_primal_kernel<T, false>;
         detail::launch_kernel(batch, primal_kernel,
-            detail::ContactAccess<T>::threads(batch, ContactOperation::transpose_matvec), stream,
-            "CUDA contact_jacobian_transpose_matvec_jvp primal", batch.model_view(),
+            detail::ContactAccess<T>::threads(batch, ContactOperation::transpose_matvec_primal),
+            stream, "CUDA contact_jacobian_transpose_matvec_jvp primal", batch.model_view(),
             batch.workspace_view(), batch.q_data(), y);
 
         Batch<T>& tangent = batch.tangent_batch(count);
@@ -436,7 +438,7 @@ namespace articulus::cuda
         const auto primal_kernel = mimic ? contact_acceleration_primal_kernel<T, true>
                                          : contact_acceleration_primal_kernel<T, false>;
         detail::launch_kernel(batch, primal_kernel,
-            detail::ContactAccess<T>::threads(batch, ContactOperation::acceleration), stream,
+            detail::ContactAccess<T>::threads(batch, ContactOperation::acceleration_primal), stream,
             "CUDA contact_acceleration_jvp primal", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), r);
 

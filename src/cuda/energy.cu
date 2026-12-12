@@ -4,7 +4,8 @@
 
 #include "detail/dynamics_products.hpp"
 
-namespace articulus::cuda {
+namespace articulus::cuda
+{
 
     using articulus::detail::algorithm_core::DynamicsProduct;
     template <class T>
@@ -80,7 +81,8 @@ namespace articulus::cuda {
             batch, arguments, static_cast<const T*>(nullptr), stream);
     }
 
-    namespace detail {
+    namespace detail
+    {
 
         template <class T, bool HasMimic>
         __global__ void potential_energy_jvp_kernel(ModelView<T> model,
@@ -91,14 +93,14 @@ namespace articulus::cuda {
             if (env >= workspace.batch_size) {
                 return;
             }
-            KinematicsContext<T, HasMimic> kinematics{model, workspace, q, env};
+            KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics);
-            DynamicsContext<T, HasMimic> context{model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr};
+            DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env, nullptr,
+                nullptr };
             context.frame_blocks = 1;
             const Vec3<T> gravity = model.gravity_of(env);
             articulus::detail::algorithm_core::potential_energy_jvp(context,
-                SpatialMotion<T>{{}, {-gravity.x, -gravity.y, -gravity.z}}, dq, energy,
+                SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } }, dq, energy,
                 denergy, q_bar_scratch, count);
         }
 
@@ -111,10 +113,10 @@ namespace articulus::cuda {
             if (env >= workspace.batch_size) {
                 return;
             }
-            KinematicsContext<T, HasMimic> kinematics{model, workspace, q, env};
+            KinematicsContext<T, HasMimic> kinematics { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics);
-            DynamicsContext<T, HasMimic> context{model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr};
+            DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env, nullptr,
+                nullptr };
             context.frame_blocks = 1;
             articulus::detail::algorithm_core::kinetic_energy_jvp(
                 context, v, dq, dv, energy, denergy, q_bar_scratch, v_bar_scratch, count);
@@ -143,10 +145,10 @@ namespace articulus::cuda {
         const auto kernel = mimic ? detail::potential_energy_jvp_kernel<T, true>
                                   : detail::potential_energy_jvp_kernel<T, false>;
         detail::launch_kernel(batch, kernel,
-            Access::template threads<DynamicsProduct::potential_energy>(batch), stream,
-            "potential_energy_jvp kernel launch", batch.model_view(), batch.workspace_view(),
-            static_cast<const T*>(batch.q_data()), tangents.dq, tangents.count, energy, denergy,
-            q_bar);
+            articulus::cuda::detail::BatchAccess::automatic_potential_energy_jvp_threads_(batch),
+            stream, "potential_energy_jvp kernel launch", batch.model_view(),
+            batch.workspace_view(), static_cast<const T*>(batch.q_data()), tangents.dq,
+            tangents.count, energy, denergy, q_bar);
         Access::invalidate(batch);
     }
 
@@ -183,8 +185,8 @@ namespace articulus::cuda {
         const auto kernel = mimic ? detail::kinetic_energy_jvp_kernel<T, true>
                                   : detail::kinetic_energy_jvp_kernel<T, false>;
         detail::launch_kernel(batch, kernel,
-            Access::template threads<DynamicsProduct::kinetic_energy>(batch), stream,
-            "kinetic_energy_jvp kernel launch", batch.model_view(), batch.workspace_view(),
+            articulus::cuda::detail::BatchAccess::automatic_kinetic_energy_jvp_threads_(batch),
+            stream, "kinetic_energy_jvp kernel launch", batch.model_view(), batch.workspace_view(),
             static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
             tangents.dq, tangents.dv, tangents.count, energy, denergy, q_bar, v_bar);
         Access::invalidate(batch);

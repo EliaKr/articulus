@@ -1611,14 +1611,16 @@ namespace articulus::cuda
         int automatic_center_of_mass_threads_ { };
         int automatic_center_of_mass_jacobian_threads_ { };
         int automatic_center_of_mass_vjp_threads_ { };
+        int automatic_center_of_mass_velocity_vjp_threads_ { };
+        int automatic_center_of_mass_acceleration_vjp_threads_ { };
         int automatic_center_of_mass_jacobian_jvp_threads_ { };
         int automatic_center_of_mass_jacobian_vjp_threads_ { };
         int automatic_nonlinear_effects_threads_ { };
         int automatic_nonlinear_effects_jvp_threads_ { };
         int automatic_nonlinear_effects_vjp_threads_ { };
         // contact_jacobian, J_c^T lambda and the contact accelerations, with their
-        // JVPs and VJPs.
-        int automatic_contact_threads_[7] { };
+        // JVPs, VJPs, and multi-tangent primal kernels.
+        int automatic_contact_threads_[9] { };
         int automatic_dynamics_product_extra_threads_[16] { };
         int automatic_coriolis_matvec_threads_ { };
         int automatic_coriolis_transpose_matvec_threads_ { };
@@ -1649,8 +1651,12 @@ namespace articulus::cuda
         int automatic_generalized_gravity_jvp_threads_ { };
         int automatic_generalized_gravity_vjp_threads_ { };
         int automatic_potential_energy_threads_ { };
+        int automatic_potential_energy_jvp_threads_ { };
         int automatic_kinetic_energy_threads_ { };
+        int automatic_kinetic_energy_jvp_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
+        int automatic_body_jacobians_time_derivative_threads_ { };
+        int automatic_frame_jacobians_time_derivative_threads_ { };
         int automatic_velocity_derivatives_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
@@ -1680,6 +1686,9 @@ namespace articulus::cuda
         // and their block-scratch robots per block (as block_scratch_aba_robots_,
         // [kernel][shared]).
         int automatic_aba_factor_threads_[2][2] { }; // [forward, VJP][per-robot, shared]
+        int automatic_aba_keep_state_threads_[2] { }; // [per-robot, shared]
+        int automatic_inverse_mass_keep_state_threads_[2] { }; // [per-robot, shared]
+        int automatic_mass_matvec_keep_state_threads_ { };
         int block_scratch_aba_factor_robots_[2][2] { { -1, -1 }, { -1, -1 } };
         // The kept-state RNEA and its VJP (algorithm/cuda/detail/rnea_state.hpp).
         int automatic_rnea_state_threads_[8] { };

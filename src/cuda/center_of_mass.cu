@@ -538,7 +538,7 @@ namespace articulus::cuda
         const auto kernel = mimic ? center_of_mass_motion_vjp_kernel<T, true, true, false>
                                   : center_of_mass_motion_vjp_kernel<T, false, true, false>;
         detail::launch_kernel(batch, kernel,
-            detail::DynamicsProductAccess<T>::com_vjp_threads(batch), stream,
+            detail::DynamicsProductAccess<T>::com_velocity_vjp_threads(batch), stream,
             "center of mass velocity VJP kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), static_cast<const T*>(nullptr), com_bar, velocity_bar,
             static_cast<const T*>(nullptr), q_bar, v_bar, static_cast<T*>(nullptr));
@@ -570,7 +570,7 @@ namespace articulus::cuda
         const auto kernel = mimic ? center_of_mass_motion_vjp_kernel<T, true, true, true>
                                   : center_of_mass_motion_vjp_kernel<T, false, true, true>;
         detail::launch_kernel(batch, kernel,
-            detail::DynamicsProductAccess<T>::com_vjp_threads(batch), stream,
+            detail::DynamicsProductAccess<T>::com_acceleration_vjp_threads(batch), stream,
             "center of mass acceleration VJP kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), com_bar,
             velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);

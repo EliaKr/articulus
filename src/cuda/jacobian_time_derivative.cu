@@ -216,10 +216,13 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? targets_jacobian_derivative_kernel<T, true, IsFrame>
                                   : targets_jacobian_derivative_kernel<T, false, IsFrame>;
-        detail::launch_kernel(batch, kernel,
-            articulus::cuda::detail::BatchAccess::automatic_jacobian_time_derivative_threads_(
-                batch),
-            stream, "multi-target Jacobian time derivative kernel launch", batch.model_view(),
+        int& automatic_threads = IsFrame
+            ? articulus::cuda::detail::BatchAccess::
+                  automatic_frame_jacobians_time_derivative_threads_(batch)
+            : articulus::cuda::detail::BatchAccess::
+                  automatic_body_jacobians_time_derivative_threads_(batch);
+        detail::launch_kernel(batch, kernel, automatic_threads, stream,
+            "multi-target Jacobian time derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), list, count, reference, poses,
             velocities, had_jacobians, had_rates, output);
         if (velocities) {

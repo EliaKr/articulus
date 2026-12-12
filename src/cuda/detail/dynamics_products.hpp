@@ -155,10 +155,16 @@ namespace articulus::cuda::detail
                 batch)[slot];
         }
 
-        static int& com_vjp_threads(Batch<T>& batch)
+        static int& com_velocity_vjp_threads(Batch<T>& batch)
         {
-            return articulus::cuda::detail::BatchAccess::automatic_center_of_mass_vjp_threads_(
-                batch);
+            return articulus::cuda::detail::BatchAccess::
+                automatic_center_of_mass_velocity_vjp_threads_(batch);
+        }
+
+        static int& com_acceleration_vjp_threads(Batch<T>& batch)
+        {
+            return articulus::cuda::detail::BatchAccess::
+                automatic_center_of_mass_acceleration_vjp_threads_(batch);
         }
 
         static const T* external_forces(Batch<T>& batch)

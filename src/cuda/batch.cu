@@ -554,6 +554,8 @@ namespace articulus::cuda
         automatic_center_of_mass_threads_ = 0;
         automatic_center_of_mass_jacobian_threads_ = 0;
         automatic_center_of_mass_vjp_threads_ = 0;
+        automatic_center_of_mass_velocity_vjp_threads_ = 0;
+        automatic_center_of_mass_acceleration_vjp_threads_ = 0;
         automatic_center_of_mass_jacobian_jvp_threads_ = 0;
         automatic_center_of_mass_jacobian_vjp_threads_ = 0;
         automatic_nonlinear_effects_threads_ = 0;
@@ -592,8 +594,12 @@ namespace articulus::cuda
         automatic_generalized_gravity_jvp_threads_ = 0;
         automatic_generalized_gravity_vjp_threads_ = 0;
         automatic_potential_energy_threads_ = 0;
+        automatic_potential_energy_jvp_threads_ = 0;
         automatic_kinetic_energy_threads_ = 0;
+        automatic_kinetic_energy_jvp_threads_ = 0;
         automatic_jacobian_time_derivative_threads_ = 0;
+        automatic_body_jacobians_time_derivative_threads_ = 0;
+        automatic_frame_jacobians_time_derivative_threads_ = 0;
         automatic_velocity_derivatives_threads_ = 0;
         automatic_rnea_threads_ = 0;
         automatic_forward_velocities_threads_ = 0;
@@ -629,6 +635,13 @@ namespace articulus::cuda
                 threads = 0;
             }
         }
+        for (int& threads : automatic_aba_keep_state_threads_) {
+            threads = 0;
+        }
+        for (int& threads : automatic_inverse_mass_keep_state_threads_) {
+            threads = 0;
+        }
+        automatic_mass_matvec_keep_state_threads_ = 0;
         for (int& threads : automatic_rnea_state_threads_) {
             threads = 0;
         }
