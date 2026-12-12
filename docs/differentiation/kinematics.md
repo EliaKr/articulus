@@ -2,8 +2,8 @@
 
 `frame_kinematics` computes the world poses, velocities and accelerations of a list of frames in one pass, the motions
 in the frames' own axes or, with a last `reference` argument, `LocalWorldAligned` or `World` (as `express_motion`), and
-`frame_kinematics_jvp` and `frame_kinematics_vjp` the closed-form tangents and cotangents of the local ones, without
-assembling a Jacobian. `center_of_mass_jvp` and `center_of_mass_vjp` compute the tangents and cotangents of the
+`frame_kinematics_jvp` and `frame_kinematics_vjp` compute the closed-form tangents and cotangents in the requested
+`reference` frame (defaulting to `Local`), without assembling a Jacobian. `center_of_mass_jvp` and `center_of_mass_vjp` compute the tangents and cotangents of the
 center-of-mass position, velocity, and acceleration (with position-only `(q)`, fused `(q, v)`, and fused `(q, v, a)`
 overloads); for position only, the VJP is $\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})^{\mathsf T}\bar{\boldsymbol{c}}$ and the JVP is the center-of-mass velocity at `v = dq`.
 
@@ -33,13 +33,14 @@ overloads); for position only, the VJP is $\boldsymbol{J}_{\mathrm{com}}(\boldsy
 
 | Operation | Direction / cotangent | Result |
 |---|---|---|
-| `frame_kinematics_jvp` / `_vjp` | `(dq, dv, da)` or `(pose_bar, velocity_bar, acceleration_bar)` | local frame tangents or `(q_bar, v_bar, a_bar)` |
-| `frame_jacobian_jvp` / `_vjp`, `body_jacobian_jvp` / `_vjp` | `dq` or `jacobian_bar` | `(J, dJ)` or `q_bar` (visits target ancestors only) |
+| `frame_kinematics_jvp` / `_vjp` | `(dq, dv, da)` or `(pose_bar, velocity_bar, acceleration_bar)` | frame tangents (`Local`, `LocalWorldAligned`, or `World`) or `(q_bar, v_bar, a_bar)` |
+| `frame_jacobian_jvp` / `_vjp`, `body_jacobian_jvp` / `_vjp` | `dq` or `jacobian_bar` | `(J, dJ)` or `q_bar` in the requested `reference` frame (visits target ancestors only) |
 | `center_of_mass_jvp` / `_vjp` | `(dq[, dv[, da]])` or `(com_bar[, com_vel_bar[, com_acc_bar]])` | COM position/velocity/acceleration tangents, or `(q_bar[, v_bar[, a_bar]])` |
 | `center_of_mass_jacobian_jvp` / `_vjp` | `dq` or `jacobian_bar` | $\dot{\boldsymbol{J}}_{\mathrm{com}}$ at $\boldsymbol{v}=\delta\boldsymbol{q}$, or `q_bar` |
 
-`frame_jacobian_jvp` and `frame_jacobian_vjp` give the tangent and cotangent of a frame's local Jacobian with no
-second-order tensor, and `body_jacobian_jvp` and `body_jacobian_vjp` those of a body's. Only the target's ancestors are
+`frame_jacobian_jvp` and `frame_jacobian_vjp` give the tangent and cotangent of a frame's Jacobian (in `Local`,
+`LocalWorldAligned`, or `World`, defaulting to `Local`) with no second-order tensor, and `body_jacobian_jvp` and
+`body_jacobian_vjp` those of a body's. Only the target's ancestors are
 visited. `center_of_mass_jacobian_jvp` and
 `center_of_mass_jacobian_vjp` do the same for $\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})$, over the whole tree: the tangent is
 `center_of_mass_jacobian_time_derivative` at `v = dq`, and the cotangent is one pass from the root and one back.

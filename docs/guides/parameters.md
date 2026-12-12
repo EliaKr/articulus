@@ -157,7 +157,7 @@ overhead when omitted:
     pt.mass = dm.data();
     pt.placements = deta.data();
     pt.gravity = dg.data();
-    articulus::aba_jvp(model, ws, q, v, tau, dq, dv, dtau, a, da, pt);
+    articulus::aba_jvp(model, ws, jvp_ws, q, v, tau, dq, dv, dtau, pt, a, da);
 
     articulus::ParameterCotangents<double> pc { };
     pc.inertial_params = pi_bar.data();

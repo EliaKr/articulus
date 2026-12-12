@@ -107,8 +107,8 @@ namespace articulus::cuda::detail
         return kind >= constraint_dynamics_keep ? 16 + (kind - constraint_dynamics_keep) : kind;
     }
 
-    // A direct kernel's occupancy cache: slots 9..14 for the base ops, 20..25 for
-    // solution/kept.
+    // A direct kernel's occupancy cache: slots 9..14 for the base ops, 20..29 for
+    // solution/kept variants (bounded by Batch::automatic_constraint_threads_ size 32).
     constexpr int direct_constraint_slot(ConstraintOperation kind)
     {
         return kind >= constraint_dynamics_vjp_solution

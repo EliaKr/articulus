@@ -1,6 +1,6 @@
 # Test layout
 
-For a function-by-function description of the suite, see
+For a family-by-family description of the suite, see
 [`test_suites.md`](test_suites.md).
 
 The test suite is organized by backend and dependency boundary. Each directory
@@ -46,9 +46,11 @@ The backend directories use the same family names, so the same algorithm family 
 | `contacts` | ✓ | ✓ | ✓ | ✓ | contact sets, contact Jacobians, accelerations, forces in RNEA/ABA, and derivatives |
 | `constrained_dynamics` | ✓ | ✓ | ✓ | ✓ | constrained ABA, impulse dynamics, Delassus matrix, and derivatives |
 | `derivatives` / `jvp` / `vjp` | ✓ | ✓ | ✓ | | analytical, directional, and cotangent derivatives |
+| `parameter_derivatives` | ✓ | | | | parameter JVPs/VJPs, dense regressors, and Log-Cholesky conversions |
 | `parameters` | | ✓ | ✓ | | per-robot inertias, gravity, armature, damping, and friction overrides |
 | `step` | | ✓ | | | semi-implicit Euler `step`, `constrained_step`, and their JVPs/VJPs |
 | `thread_team` | | ✓ | | | SIMD worker pool scheduling and concurrency |
+| `umbrella_header` | | ✓ | | | `<articulus/algorithm/simd.hpp>` umbrella header compilation |
 | `mimic` | ✓ | | | | mimic-joint semantics; SIMD and CUDA run each algorithm family on a mimic model (`mimic<...>` cases) |
 | `batch` | | ✓ | ✓ | | batch facade/views and batch-size boundaries |
 | `allocation` | ✓ | ✓ | | | algorithm calls do not allocate |
@@ -67,6 +69,7 @@ The backend directories use the same family names, so the same algorithm family 
   `pinocchio_manifold_joints.hpp`, ...).
 - `cuda/` contains the CUDA batch tests, compared with the scalar results.
 - `io/` contains the URDF and MJCF parser and model/metadata/frame tests.
+- `viz/` contains the optional browser viewer and WebSocket/HTTP server tests (`articulus_viz_tests`).
 - `assets/` contains the scalar tests on the project URDF assets (the SIMD, CUDA and
   Pinocchio asset tests are each backend's `asset` family).
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
@@ -92,5 +95,7 @@ ctest --test-dir build -L cpu
 ctest --test-dir build -L simd
 ctest --test-dir build -L cuda
 ctest --test-dir build -L pinocchio
+ctest --test-dir build -L io
+ctest --test-dir build -L viz
 ctest --test-dir build -L structural
 ```

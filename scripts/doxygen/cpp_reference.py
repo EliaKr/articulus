@@ -59,7 +59,8 @@ SIGNATURE_WIDTH = 90
 
 # Algorithm header stems grouped by topic (shared across scalar, SIMD, and CUDA backends)
 KINEMATICS_STEMS = {
-    "kinematics", "frame_kinematics", "frame_kinematics_jvp", "frame_kinematics_vjp",
+    "kinematics", "frame_kinematics", "frame_kinematics_derivatives",
+    "frame_kinematics_jvp", "frame_kinematics_vjp",
     "jacobian", "jacobian_time_derivative",
     "center_of_mass", "center_of_mass_jvp", "center_of_mass_vjp",
 }
@@ -72,11 +73,12 @@ DYNAMICS_STEMS = {
 DYNAMICS_DERIV_STEMS = {
     "rnea_derivatives", "rnea_jvp", "rnea_vjp",
     "aba_derivatives", "aba_jvp", "aba_vjp",
+    "step_derivatives", "step_jvp", "step_vjp",
     "coriolis_jvp", "coriolis_vjp",
     "nonlinear_effects_jvp", "nonlinear_effects_vjp",
     "energy_jvp", "energy_vjp",
     "centroidal_derivatives", "centroidal_jvp", "centroidal_vjp",
-    "mass_matvec_vjp", "inverse_mass_matvec_vjp",
+    "mass_matvec_vjp",
     "parameter_derivatives", "parameter_regressor",
 }
 
@@ -92,7 +94,7 @@ CONFIGURATION_STEMS = {
 
 WORKSPACE_STEMS = {
     "workspace", "derivative_workspace", "jvp_workspace", "vjp_workspace",
-    "joint_space_inertia", "mimic",
+    "tangent_group", "joint_space_inertia", "mimic",
 }
 
 # Ordered page specifications: (page_path, page_title, display_name, intro)

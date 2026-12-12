@@ -46,7 +46,7 @@ so each joint behaves like a critically damped second-order oscillator disturbed
 | `model.effort_limits()` | Per-DoF actuator torque limits parsed from URDF `<limit effort="..."/>`, used to clamp commanded torques. |
 | `forward_kinematics(model, ws, q, poses_out)` | Computes every body's world pose ${}^W\boldsymbol{T}_B = ({}^W\boldsymbol{R}_B, {}^W\boldsymbol{p}_B)$. |
 | `SpatialForce<T>` | 6-D spatial wrench `{ moment, force }` expressed in the **body's local frame**. A world gravity force $m\boldsymbol{g}_W$ is rotated into the carrier frame via ${}^W\boldsymbol{R}_c^{\mathsf T}(m\boldsymbol{g}_W)$. |
-| `aba(model, ws, q, v, tau, a_out, f_ext)` | Articulated Body Algorithm (called inside `step_dynamics`); computes forward accelerations $\dot{\boldsymbol{v}}$ including the body-frame external wrench array `f_ext`. |
+| `aba(model, ws, q, v, tau, f_ext, a_out)` | Articulated Body Algorithm (called inside `step_dynamics`); computes forward accelerations $\dot{\boldsymbol{v}}$ including the body-frame external wrench array `f_ext`. |
 | Separate `Workspace<T>` instances | `controller_workspace`, `plant_workspace`, and `poses_workspace` keep the controller and simulator completely decoupled with zero heap allocation per step. |
 
 ### Control & simulation step

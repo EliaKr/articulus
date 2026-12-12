@@ -19,7 +19,7 @@ side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md
 | [Nonlinear effects, Coriolis and centroidal dynamics](centroidal.md) | $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, $\boldsymbol{g}(\boldsymbol{q})$, the Coriolis matrix, energies, centroidal momentum and maps |
 | [Contacts](contacts.md) | contact sets, contact forces in RNEA and ABA, the contact Jacobian and acceleration |
 | [Constrained dynamics](constrained-dynamics.md) | forward dynamics under contacts, impulses, the Delassus matrix, the solvers |
-| [Simulation steps](simulation.md) | semi-implicit Euler steps and their derivatives, on batches |
+| [Simulation steps](simulation.md) | semi-implicit Euler steps and their derivatives (scalar and batched) |
 | [Armature, damping and friction](joint-dynamics.md) | joint effects on the model or per robot |
 | [Per-robot parameters](parameters.md) | domain randomization & parameter differentiation: inertias, body placements, gravity, joint effects, Log-Cholesky |
 

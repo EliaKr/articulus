@@ -228,7 +228,7 @@ Key implementation notes for whole problems:
     same pinned physical core as `SIMD 1T` (matched single-core turbo and uncontended L3).
   - C++ SIMD & threaded loops: **5 separate processes**, run alone on the machine.
   - C++ CUDA: **2 separate processes** (run-to-run spread is ~0.2–0.3%).
-  - Python overhead: **5 CPU processes** and **3 CUDA processes**.
+  - Python overhead: **5 CPU processes** and **5 CUDA processes**.
   - Cross-library & whole-problem sweeps: **1 process** per `(library, device, precision, threads)`
     (each cell is still the median of 5 timed samples after warmup).
 - **Host environment:** `scaling_governor=performance` with turbo enabled on the Core Ultra 9 285K

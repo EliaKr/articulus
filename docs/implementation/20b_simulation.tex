@@ -4,13 +4,13 @@
 \begin{ataglance}
 \textbf{Math reference.} Math.~Section~\ref{math:sec:simulation-learning}.
 
-\textbf{Headers and sources.} \code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp},
-\code{src/cuda/step.cu}, and kept-factor PyTorch helpers in
-\code{algorithm/simd/detail/step\_factors.hpp}.
+\textbf{Headers and sources.} \code{algorithm/step*.hpp}, \code{algorithm/detail/core/step\_derivatives.hpp},
+\code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp}, \code{src/cuda/step.cu}, and
+kept-factor PyTorch helpers in \code{algorithm/simd/detail/step\_factors.hpp}.
 
 \textbf{Role.} Composes forward dynamics (\code{aba} or \code{constrained\_aba}) with semi-implicit
-Euler velocity update and manifold configuration integration in one batched entry point, together
-with its exact analytical JVP and VJP.
+Euler velocity update and manifold configuration integration in one entry point (scalar CPU, SIMD,
+and CUDA), together with its exact analytical dense derivatives, JVP, and VJP.
 \end{ataglance}
 
 \subsection{Contract and call paths}

@@ -132,10 +132,10 @@ CPU batch sizes, while on the GPU frax's dense matrix products can lead on small
 
 \subsection{Benchmark controls}
 
-The host benchmark executables share the same command-line controls:
-\code{--precision float|double} selects the scalar type (double is the
-default), and \code{--threads N} selects SIMD host workers, with zero meaning
-one per physical core. The RNEA, ABA, and derivative benchmarks also
-use that worker count for their explicit scalar-parallel rows. CUDA uses
-\code{--threads-per-block N} for launch geometry; \code{--threads N} remains a
-backward-compatible alias there and does not mean host worker threads.
+The benchmark executables share the same core command-line controls:
+\code{--precision float|double|both} selects the scalar type (double is the
+default), and on host executables \code{--threads N} selects host worker threads
+(zero meaning one per physical core), running the multi-threaded batched host rows
+(\code{SIMD-<N>T}, \code{CPU-<N>T}, and \code{Pinocchio-<N>T}) when $N\neq 1$.
+CUDA uses \code{--threads-per-block N} for launch geometry and rejects
+\code{--threads}, which applies to host worker threads only.

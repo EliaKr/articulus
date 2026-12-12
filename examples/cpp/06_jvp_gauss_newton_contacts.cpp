@@ -1,4 +1,4 @@
-// 24. Forward-mode Gauss-Newton / Levenberg-Marquardt through contacts (constant memory).
+// 06. Forward-mode Gauss-Newton / Levenberg-Marquardt through contacts (constant memory).
 //
 // Tunes a standing balance controller on a floating-base Go2 with four point contacts under a
 // lateral external push using `articulus::TangentGroup<double>` and `constrained_step_jvp`. All k

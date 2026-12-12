@@ -1287,7 +1287,7 @@ namespace articulus_py
     void bind_manifold(nb::module_& m)
     {
         auto manifold = m.def_submodule("manifold",
-            "Model-free, batched SE(3) pose algebra: primal operations and their "
+            "Model-free, batched SE(3), SO(3), and SE(2) pose algebra: primal operations and their "
             "analytic, matrix-free JVPs/VJPs, for building differentiable "
             "pose-valued layers (see articulus.torch).");
         bind_precision<double>(manifold);

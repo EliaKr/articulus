@@ -45,7 +45,7 @@ $$
 \end{bmatrix}, \qquad d = 1, \dots, k.
 $$
 
-Because the KKT matrix on the left-hand side depends only on the primal state $(\boldsymbol{q}_t, \boldsymbol{v}_t)$, **all $k$ tangents share a single Delassus / PV-OSIM factorization per robot per step** via `TangentGroup` / `tangent_group=k` / `at.tangent_group(k)`!
+Because the KKT matrix on the left-hand side depends only on the primal state $(\boldsymbol{q}_t, \boldsymbol{v}_t)$, **all $k$ tangents share a single Delassus / constrained-dynamics factorization per robot per step** via `TangentGroup` / `tangent_group=k` / `at.tangent_group(k)`!
 
 From the per-step residual Jacobian $\boldsymbol{J}_{b,t} = \frac{\partial \boldsymbol{r}_{b,t}}{\partial \boldsymbol{\theta}} \in \mathbb{R}^{m \times k}$, we accumulate the Gauss–Newton normal equations **on the fly** and immediately discard $(\boldsymbol{r}_{b,t}, \boldsymbol{J}_{b,t})$:
 

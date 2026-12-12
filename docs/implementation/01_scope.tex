@@ -33,8 +33,9 @@ failure behavior, tests, and notable pitfalls.
 
 The third-party code Articulus depends on is deliberately small. SLEEF~\cite{shibata2020,sleef}
 supplies the vectorized sine and cosine of the AVX2 backend, TinyXML2~\cite{tinyxml2}
-is embedded in the URDF loader (which reads the format specified
-in~\cite{urdfspec}), and the CUDA backend uses the CUDA toolkit~\cite{cudaguide}. Pinocchio
+is embedded in the optional URDF and MJCF loaders (which read the URDF format specified
+in~\cite{urdfspec} and MuJoCo XML) and in the optional browser viewer (whose embedded
+frontend bundles Three.js), and the CUDA backend uses the CUDA toolkit~\cite{cudaguide}. Pinocchio
 and its dependencies (Eigen~\cite{eigen}, Boost~\cite{boost}, urdfdom~\cite{urdfdom},
 and console\_bridge~\cite{consolebridge}) are needed only to build the comparison tests
 and benchmarks. The tests and benchmarks use URDF descriptions of the

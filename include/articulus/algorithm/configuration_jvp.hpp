@@ -172,9 +172,10 @@ namespace articulus
     }
 
     /**
-     * @brief Multi-tangent `integrate_jvp` sharing one primal evaluation.
+     * @brief Multi-tangent `integrate_jvp` over `tangents.count` directions.
      *
-     * `dq_next` has `tangents.count * nv` entries; `q_next` has `nq` entries (nullable).
+     * `dq_next` has `tangents.count * nv` entries; `q_next` has `nq` entries (nullable, written
+     * once).
      */
     template <class T>
     void integrate_jvp(const ModelView<T>& model, const T* q, const T* v, T dt,
@@ -207,7 +208,7 @@ namespace articulus
     }
 
     /**
-     * @brief Multi-tangent `difference_jvp` sharing one primal evaluation.
+     * @brief Multi-tangent `difference_jvp` over `tangents.count` directions.
      *
      * Uses `tangents.dq_from` and `tangents.dq_to`; `dv` has `tangents.count * nv` entries.
      */
@@ -244,7 +245,7 @@ namespace articulus
     }
 
     /**
-     * @brief Multi-tangent `interpolate_jvp` sharing one primal evaluation.
+     * @brief Multi-tangent `interpolate_jvp` over `tangents.count` directions.
      *
      * Uses `tangents.dq_from`, `tangents.dq_to`, and `tangents.dalpha`; `dq` has
      * `tangents.count * nv` entries.

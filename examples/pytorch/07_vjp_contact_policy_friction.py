@@ -2,7 +2,7 @@
 
 Trains a closed-loop MLP torque policy on a domain-randomized batch of floating-base Unitree G1
 humanoids (29 DoF, 23 actuated joints) balancing on their left foot (6-D WRENCH contact at
-`left_sole`) with per-robot `upload_inertias` and `upload_gravity`. Differentiates simultaneously
+`left_sole`) with per-robot `upload_gravity`. Differentiates simultaneously
 through `at.Configuration`, `at.constrained_step` (including exact 6-D contact-wrench gradients
 dL/dlambda for Coulomb friction-cone + foot-moment penalties), and `at.center_of_mass`.
 """

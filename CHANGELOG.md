@@ -59,9 +59,9 @@ robots on the GPU (CUDA).
 
 - Closed-form first-order derivatives of all of the above, as dense matrices, forward-mode JVPs and reverse-mode
   VJPs (matrix-free where possible), on scalar CPU, SIMD and CUDA — including fused `(q, v)` and `(q, v, a)`
-  center-of-mass JVPs/VJPs, public `mass_matvec_jvp` / `inverse_mass_matvec_jvp` / `potential_energy_jvp` /
-  `kinetic_energy_jvp` (including native device-resident CUDA energy JVPs and `mass_matvec_jvp_cuda`), and full
-  host-NumPy JVP/VJP wrapper parity in `articulus.cuda`.
+  center-of-mass JVPs/VJPs, `mass_matvec_jvp` / `inverse_mass_matvec_jvp` / `potential_energy_jvp` /
+  `kinetic_energy_jvp` in Python and PyTorch (plus native device-resident CUDA C++ energy JVPs and
+  `mass_matvec_jvp_cuda`), and full host-NumPy JVP/VJP wrapper parity in `articulus.cuda`.
 - Analytical model, inertial and placement parameter derivatives (matrix-free JVP, multi-tangent `TangentGroup`
   JVP, and VJP) on `rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step` and `constrained_step` across
   scalar CPU, SIMD, CUDA, Python (`param_tangents=` / `param_grads=`) and `articulus.torch` — covering physical
@@ -72,8 +72,9 @@ robots on the GPU (CUDA).
   `rnea_gravity_jacobian` and $O(n_v)$ `rnea_joint_dynamics_jacobian` on scalar CPU, SIMD, CUDA, Python and
   PyTorch.
 - Native Log-Cholesky SPD pseudo-inertia parameterization ($\mathcal{S}_{++}^4 \leftrightarrow \mathbb{R}^{10}$):
-  `log_cholesky_to_inertial_params`, `inertial_params_to_log_cholesky` (plus `_jvp`, `_vjp`, and `SpatialInertia`
-  converters) in C++, Python and differentiable PyTorch for strictly physically consistent inertia optimization.
+  `log_cholesky_to_inertial_params` (plus analytical `_jvp` and `_vjp`), `inertial_params_to_log_cholesky`, and
+  `SpatialInertia` converters in C++, Python and differentiable PyTorch for strictly physically consistent inertia
+  optimization.
 - Multi-tangent (grouped) JVPs (`TangentGroup` in C++, `tangent_group=k` in Python, and the
   `with articulus.torch.tangent_group(k):` context manager in `articulus.torch`) across all articulated-body,
   center-of-mass, configuration, and `SE3` / `SO3` / `SE2` manifold operations, sharing one primal pass and

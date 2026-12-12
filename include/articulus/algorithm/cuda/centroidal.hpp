@@ -21,8 +21,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief The centroidal momentum @f$h=A_G(q)v@f$, 6 values, angular first.
-     * The state is read from the batch. Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q` and `v` from the batch and writes the 6-vector result to `h`.
      */
     // clang-format on
     template <class T>
@@ -32,8 +31,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief @f$h=A_G(q)x@f$ without forming @f$A_G@f$: the momentum of @f$x@f$.
-     * The state is read from the batch (`a` holds `x`, and `da` holds `dx`). Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q` and `x` (stored in `a`) from the batch and writes the 6-vector result to `h`.
      */
     // clang-format on
     template <class T>
@@ -43,8 +41,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief @f$y=A_G(q)^{\mathsf T}f@f$ for a 6-value @f$f@f$, without forming @f$A_G@f$.
-     * The state is read from the batch. Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q` from the batch and `f` from the caller's device array, and writes `y` to `tau_data`.
      */
     // clang-format on
     template <class T>
@@ -54,8 +51,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief The momentum @f$h@f$ and its time variation @f$\dot h=A_Ga+\dot A_Gv@f$, 6 values each, with no gravity.
-     * The state is read from the batch. Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q`, `v`, and `a` from the batch and writes the 6-vector results to `h` and `dh`.
      */
     // clang-format on
     template <class T>
@@ -65,8 +61,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief @f$h=\dot A_G(q,v)x@f$ without forming @f$\dot A_G@f$: the tangent in @f$q@f$ of the momentum of @f$x@f$ along @f$v@f$.
-     * The state is read from the batch (`a` holds `x`, and `da` holds `dx`). Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q`, `v`, and `x` (stored in `a`) from the batch and writes the 6-vector result to `h`.
      */
     // clang-format on
     template <class T>
@@ -76,8 +71,7 @@ namespace articulus::cuda
     // clang-format off
     /**
      * @brief @f$y=\dot A_G(q,v)^{\mathsf T}f@f$ without forming @f$\dot A_G@f$.
-     * The state is read from the batch. Coordinate
-     * results go to `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`.
+     * Reads `q` and `v` from the batch and `f` from the caller's device array, and writes `y` to `tau_data`.
      */
     // clang-format on
     template <class T>

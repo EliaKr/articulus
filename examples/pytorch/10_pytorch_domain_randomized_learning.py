@@ -257,7 +257,7 @@ def main():
     return report.finish()
 
 
-# See example 11 for why everything lives inside main().
+# Keep tensors and workspaces scoped to main() so CUDA/PyTorch resources are released before exit.
 status = main()
 gc.collect()
 sys.exit(status)

@@ -374,15 +374,6 @@ namespace articulus::cuda
 
     } // namespace detail
 
-    // clang-format off
-    /**
-     * @brief Device-owned copy of static model topology and numerical metadata.
-     *
-     * Constructing a device model performs the host-to-device copy. Keep the
-     * owning host `Model` alive while using its views and construct one device
-     * model per scalar type/model needed by CUDA batches.
-     */
-    // clang-format on
     namespace detail
     {
 
@@ -399,6 +390,15 @@ namespace articulus::cuda
 
     } // namespace detail
 
+    // clang-format off
+    /**
+     * @brief Device-owned copy of static model topology and numerical metadata.
+     *
+     * Constructing a device model performs the host-to-device copy. Keep the
+     * owning host `Model` alive while using its views and construct one device
+     * model per scalar type/model needed by CUDA batches.
+     */
+    // clang-format on
     template <class T> class DeviceModel
     {
     public:

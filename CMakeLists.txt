@@ -658,7 +658,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                         SKIP_RETURN_CODE 77)
                 endif()
             endif()
-            # The multi-threaded SIMD rows (SIMD-<N>T; the other host rows are skipped).
+            # Multi-threaded host rows (SIMD-<N>T, CPU-<N>T, Pinocchio-<N>T).
             if(NOT ARG_CUDA)
                 add_test(NAME ${target}.${_family}_threads
                     COMMAND ${target} --family ${_family} --model ${_model} --precision both

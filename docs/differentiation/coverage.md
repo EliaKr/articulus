@@ -17,10 +17,10 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | **Dynamics** | | | | | |
 | `rnea` (inverse dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `a` is the mass matrix |
 | `aba` (forward dynamics) | ✓ | ✓ | ✓ | ✓ | the derivative in `tau` is `inverse_mass_matrix` |
-| `mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$) | | ✓ | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba` |
-| `inverse_mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$) | | ✓ | ✓ | ✓ | dense: `inverse_mass_matrix` |
+| `mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{x}$) | | ✓ | ✓ | ✓ | itself the JVP of `rnea` in `a`; dense: `crba`; JVP is public in Python/PyTorch (`detail::` helper in C++) |
+| `inverse_mass_matvec` ($\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{x}$) | | ✓ | ✓ | ✓ | dense: `inverse_mass_matrix`; JVP is public in Python/PyTorch (`detail::` helper in C++) |
 | `nonlinear_effects`, `generalized_gravity` | | ✓ | ✓ | ✓ | dense: `rnea_derivatives` at `a = 0` |
-| `potential_energy`, `kinetic_energy` | | ✓ | ✓ | ✓ | gradients are optional outputs of the functions themselves; JVPs also exposed in Python |
+| `potential_energy`, `kinetic_energy` | | ✓ | ✓ | ✓ | gradients are optional outputs of the functions themselves; standalone JVPs are public in Python, PyTorch, and C++ `articulus::cuda` |
 | `coriolis_matrix` | | ✓ | ✓ | ✓ | |
 | `coriolis_matvec`, `coriolis_transpose_matvec` | | ✓ | ✓ | ✓ | |
 | **Centroidal dynamics** | | | | | |
@@ -40,8 +40,9 @@ function is a differentiable PyTorch operation supporting both reverse mode (via
 | `integrate`, `difference`, `interpolate` | ✓ | ✓ | ✓ | ✓ | block-diagonal over the joints; no workspace |
 | **Model, inertial & placement parameters** | | | | | |
 | `rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step` w.r.t. parameters | | ✓ | ✓ | ✓ | physical `(mass, com, inertia_com)` or standard `inertial_params`, 6D `placements` / 3D link offsets, `gravity`, `armature`, `damping`, `friction`; supports `tangent_group` |
-| `joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian` | ✓ | | | ✓ | $O(N_b\bar{d})$ dense $\partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}$, plus optional placement, gravity, and joint-dynamics Jacobians |
-| `log_cholesky_to_inertial_params`, `inertial_params_to_log_cholesky` | | ✓ | ✓ | ✓ | smooth $\mathbb{R}^{10} \leftrightarrow \mathcal{S}_{++}^4$ diffeomorphism ([Log-Cholesky](../concepts/log-cholesky.md)) |
+| `joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian` | ✓ | | | ✓ | $O(N_b\bar{d})$ dense $\partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}$, plus optional placement, gravity, and joint-dynamics Jacobians; in PyTorch these return dense Jacobian tensors directly (detached from autograd) |
+| `log_cholesky_to_inertial_params` | | ✓ | ✓ | ✓ | smooth $\mathbb{R}^{10} \to \mathcal{S}_{++}^4$ map with analytical `_jvp`/`_vjp` across C++, Python, and PyTorch ([Log-Cholesky](../concepts/log-cholesky.md)) |
+| `inertial_params_to_log_cholesky` | | | | ✓ | inverse map $\mathcal{S}_{++}^4 \to \mathbb{R}^{10}$; differentiable in PyTorch via Cholesky autograd (no standalone C++/Python `_jvp`/`_vjp`) |
 
 The dynamics derivatives include [mimic joints](../concepts/mimic.md),
 [armature, damping and friction](../guides/joint-dynamics.md), external forces, and

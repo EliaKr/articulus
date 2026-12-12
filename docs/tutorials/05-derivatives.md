@@ -160,8 +160,9 @@ $$
     --8<-- "docs/tutorials/code/05_derivatives.cpp:linearize"
     ```
 
-The tutorial programs check $\boldsymbol{A}$ and $\boldsymbol{B}$ against a finite difference of the whole step. For batches,
-the derivatives of the step are built in ([Simulation steps](../guides/simulation.md)).
+The tutorial programs check $\boldsymbol{A}$ and $\boldsymbol{B}$ against a finite difference of the whole step. The
+derivatives of the step are also built in directly, on both single robots and batches
+([Simulation steps](../guides/simulation.md)).
 
 ## When not to build the matrices
 

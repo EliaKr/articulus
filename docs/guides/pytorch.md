@@ -227,7 +227,8 @@ Jcom = at.center_of_mass_jacobian(model, q)                     # (batch, 3, nv)
 - **`frame_placement`** returns plain tensors, the simplest choice for a position or orientation loss.
 - **Gradients never form a Jacobian** and visit only the frames' ancestors. `frame_jacobian`'s own
   derivative uses a closed form, with no second-order tensor.
-- **`body_jacobian`** is in the body's own axes. For another reference, add a frame on the body.
+- **`body_jacobian`** defaults to the body's own axes and also accepts `reference=` (`LOCAL`,
+  `LOCAL_WORLD_ALIGNED`, or `WORLD`), just like `frame_jacobian`.
 
 ## Forward mode
 

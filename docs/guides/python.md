@@ -7,7 +7,7 @@ threads, and what a call costs. The other guides show the Python API of each top
 
 | Module | Holds | Arrays |
 |---|---|---|
-| `articulus` | models, URDF loading, workspaces, every single-robot algorithm | NumPy, `(dims,)` |
+| `articulus` | models, URDF and MJCF loading, workspaces, every single-robot algorithm | NumPy, `(dims,)` |
 | `articulus.batch` | the SIMD batch algorithms on a `BatchWorkspace` | NumPy, `(robots, dims)` |
 | `articulus.cuda` | the CUDA batch: `DeviceModel`, `Batch`, and the `*_cuda` functions on tensors | NumPy or CUDA tensors |
 | `articulus.manifold` | the model-free SE(3), SO(3) and SE(2) pose algebra, with JVPs and VJPs | NumPy |
@@ -19,8 +19,9 @@ threads, and what a call costs. The other guides show the Python API of each top
   `model32.to_float64()` if needed).
 - **CUDA** is present when a CUDA plugin (`articulus[cuda12]`, `articulus[cuda13]`) is installed or the
   package was built with CUDA. Otherwise `articulus.cuda` is `None`.
-- **URDF:** `load_urdf(path, ...)` from a file, `parse_urdf(text, ...)` from a string (`arti.has_urdf`
-  reports whether the build includes URDF support).
+- **URDF and MJCF:** `load_urdf(path, ...)` / `parse_urdf(text, ...)` and `load_mjcf(path, ...)` /
+  `parse_mjcf(text, ...)` (`arti.has_urdf` and `arti.has_mjcf` report whether the build includes parser
+  support).
 
 ## Conventions
 
@@ -78,10 +79,10 @@ Every call has an **input side** (is the array read where it is, or converted fi
 - **New arrays** are allocated on every call that has no `out=` (about 0.12 µs for a small one).
 - **`out=`** writes into your array and returns it. It must have the exact dtype, shape and layout (a
   wrong one raises `ValueError`, in every build). In the one-robot module, `out=` is taken by `rnea`, `aba`,
-  `crba`, `inverse_mass_matrix`, `mass_matvec`, `inverse_mass_matvec`, the body and frame Jacobians and their
-  time derivatives, the center-of-mass Jacobian and its time derivative, `forward_kinematics`,
-  `forward_velocities`, `forward_accelerations`, `integrate`, `difference`, `interpolate`, `neutral`, `zero`
-  and `random_configuration`.
+  `crba`, `inverse_mass_matrix`, `mass_matvec`, `inverse_mass_matvec`, `joint_torque_regressor`,
+  `rnea_gravity_jacobian`, the body and frame Jacobians and their time derivatives, the center-of-mass
+  Jacobian and its time derivative, `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
+  `integrate`, `difference`, `interpolate`, `neutral`, `zero` and `random_configuration`.
 - **Jacobians** come back as `(6, nv)` views of the library's column-major memory: no transpose copy.
   Batched ones are `(robots, 6, nv)` views the same way.
 - **Poses** are converted from the library's pose structs to `(..., 4, 4)` matrices, which is a copy (and

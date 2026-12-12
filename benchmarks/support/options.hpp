@@ -59,8 +59,8 @@ namespace articulus::benchmarks
         // Armature, damping and friction on the scalar joints (see with_benchmark_joint_dynamics).
         // Pinocchio's algorithms do not apply them, so its rows are skipped in this mode.
         bool joint_dynamics { false };
-        // Host worker threads of the SIMD backend (0 = hardware concurrency). With more than one,
-        // only the SIMD rows run, labelled SIMD-<N>T.
+        // Host worker threads (0 = hardware concurrency). With N != 1, runs the multi-threaded
+        // host rows enabled by --backends: SIMD-<N>T, CPU-<N>T, and Pinocchio-<N>T.
         int threads { 1 };
         // Host backends to run (empty = all): cpu (one robot, scalar), simd, pinocchio.
         std::vector<std::string> backends;
@@ -193,8 +193,9 @@ namespace articulus::benchmarks
                "floating-gravity-comp\n"
                "  --simulation-steps N           (steps per timed rollout)\n";
         if (executable == Executable::Host) {
-            std::cout << "  --threads N                    SIMD worker threads (0 = automatic); "
-                         "N != 1 runs only the SIMD rows, as SIMD-<N>T\n"
+            std::cout << "  --threads N                    host worker threads (0 = automatic); "
+                         "N != 1 runs the multi-threaded host rows (SIMD-<N>T, CPU-<N>T, "
+                         "Pinocchio-<N>T)\n"
                          "  --backends cpu,simd,pinocchio  host backends to run (default all)\n";
         } else {
             std::cout << "  --threads-per-block N          CUDA block size (0 = automatic)\n";

@@ -1,7 +1,7 @@
 \section{Verification}
 \label{sec:impl-verification}
 
-\code{tests/test\_suites.md} describes the suite function by function. The scalar backend is the numerical reference for
+\code{tests/test\_suites.md} describes the suite family by family. The scalar backend is the numerical reference for
 the other backends, so it relies on independent oracles: hand-worked values, finite differences, algebraic identities,
 and equivalence between algorithms.
 
@@ -17,9 +17,11 @@ Identities & Scalar (\code{tests/core/}) & Pinocchio (\code{tests/pinocchio/})\\
 \midrule
 manifolds and their Jacobians & \code{lie\_tests.cpp}, \code{configuration\_tests.cpp} & \code{lie\_tests.cpp}, \code{configuration\_tests.cpp}\\
 spatial algebra and duality & \code{math\_tests.cpp} & \\
-kinematics and Jacobians & \code{kinematics\_tests.cpp}, \code{jacobian\_tests.cpp} & \code{kinematics\_tests.cpp}\\
-RNEA, ABA, CRBA & \code{rnea\_tests.cpp}, \code{aba\_tests.cpp}, \code{crba\_tests.cpp} & \code{dynamics\_tests.cpp}\\
-$\boldsymbol{M}^{-1}$ and derivatives & \code{derivatives\_tests.cpp}, \code{jvp\_tests.cpp}, \code{vjp\_tests.cpp} & \\
+kinematics and Jacobians & \code{kinematics\_tests.cpp}, \code{frame\_kinematics\_tests.cpp}, \code{jacobian\_tests.cpp} & \code{kinematics\_tests.cpp}\\
+RNEA, ABA, CRBA, joint dynamics, energies & \code{rnea\_tests.cpp}, \code{aba\_tests.cpp}, \code{crba\_tests.cpp}, \code{joint\_dynamics\_tests.cpp}, \code{energy\_tests.cpp} & \code{dynamics\_tests.cpp}\\
+Coriolis and centroidal dynamics & \code{coriolis\_tests.cpp}, \code{centroidal\_tests.cpp} & \code{coriolis\_centroidal\_tests.cpp}\\
+contacts and constrained dynamics & \code{contacts\_tests.cpp}, \code{constrained\_dynamics\_tests.cpp} & \code{contacts\_tests.cpp}, \code{constrained\_dynamics\_tests.cpp}\\
+$\boldsymbol{M}^{-1}$, derivatives, and parameters & \code{derivatives\_tests.cpp}, \code{jvp\_tests.cpp}, \code{vjp\_tests.cpp}, \code{parameter\_derivatives\_tests.cpp} & \\
 mimic joints & \code{mimic\_tests.cpp} & \code{asset\_tests.cpp}\\
 center of mass and $\dot{\boldsymbol{J}}$ & \code{center\_of\_mass\_tests.cpp}, \code{jacobian\_tests.cpp} & \code{center\_of\_mass\_tests.cpp}\\
 merging fixed joints & \code{tests/assets/asset\_tests.cpp} & \code{asset\_tests.cpp}\\
@@ -36,8 +38,9 @@ Section~\ref{sec:impl-mimic}. Allocation is tested separately (\code{tests/core/
 Pinocchio~\cite{carpentier2019,pinocchio} is the external reference, in an optional test executable. The tests remap its
 linear-then-angular layout, quaternion order, and free-flyer tangent order. The $\SE(3)$ and $\SO(3)$ right Jacobians of
 $\Exp$ and $\log$ are compared with \code{Jexp6}/\code{Jlog6} and \code{Jexp3}/\code{Jlog3} as well as with finite
-differences. Pinocchio has no mimic constraint, so a constrained model is compared with $\boldsymbol{J}_{\mathrm{red}}=\boldsymbol{J}_{\mathrm{full}}\boldsymbol{G}$
-at the expanded state. Models are loaded with merged fixed joints for the center-of-mass comparison, because Pinocchio
+differences. For mimic joints, constrained models are compared both against $\boldsymbol{J}_{\mathrm{red}}=\boldsymbol{J}_{\mathrm{full}}\boldsymbol{G}$
+at the expanded state and against Pinocchio's native DOF-folding mimic support (Pinocchio~v4.1) on Panda and synthetic
+branching models. Models are loaded with merged fixed joints for the center-of-mass comparison, because Pinocchio
 lumps mass welded to the universe into the universe.
 
 \subsection{Backend parity}

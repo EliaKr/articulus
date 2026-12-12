@@ -111,8 +111,10 @@ in the same reference frame.
 In C++ the Jacobian is column-major, `J[6 * column + row]`: each column is one coordinate's motion.
 In Python you can also pass a list of frame (or body) indices — e.g.
 `arti.frame_jacobian(model, q, feet, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)` — to get all
-`(len(feet), 6, nv)` Jacobians in a single shared traversal (and the same works for `articulus.batch`,
-`articulus.cuda`, and `articulus.torch`).
+`(len(feet), 6, nv)` Jacobians in a single shared traversal (and the same works for `articulus.batch`
+and `articulus.torch`, as well as `articulus.cuda.frame_jacobian_cuda` / `body_jacobian_cuda`, which
+return a flat `(robots, len(feet) * nv * 6)` CUDA tensor; the host-NumPy `articulus.cuda.frame_jacobian`
+wrapper takes a single frame index).
 `tutorial::times_columns` and `tutorial::allclose` are small helpers of the tutorial programs
 ([`tutorial.hpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/tutorial.hpp)),
 not part of Articulus.

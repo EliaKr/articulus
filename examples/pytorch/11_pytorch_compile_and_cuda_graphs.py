@@ -1,11 +1,13 @@
-"""`at.cuda_graph`: a loop of many small `articulus.torch` CUDA calls captured once as a CUDA graph
-and replayed, without Python or dispatch cost. On the GPU a rollout of a few robots costs what
-launching its kernels costs, not what running them does; replaying the graph removes the launches'
-host side. Checked on a floating-base robot through `at.Configuration`: a PD-controlled rollout,
-a whole backpropagation-through-time step (`torch.autograd.grad` inside the graph), and RNEA with
-a frame Jacobian each give exactly what the same code gives eagerly; then the rollout is timed both
-ways. Python-only, and doubly optional: it prints a message and exits 0 if PyTorch is not
-installed, or if there is no CUDA build/device for either articulus or PyTorch."""
+"""`at.cuda_graph` and `torch.compile(..., fullgraph=True)`: a loop of many small `articulus.torch`
+CUDA calls captured once as a CUDA graph or compiled without graph breaks, removing Python and
+dispatch overhead. On the GPU a rollout of a few robots costs what launching its kernels costs, not
+what running them does; replaying the graph removes the launches' host side. Checked on a
+floating-base robot through `at.Configuration`: a PD-controlled rollout, a whole
+backpropagation-through-time step (`torch.autograd.grad` inside the graph), RNEA with a frame
+Jacobian, and a `torch.compile(..., fullgraph=True)` rollout + backward pass each match eager mode,
+then the rollout is timed across eager, compiled, and graph execution. Python-only, and doubly
+optional: it prints a message and exits 0 if PyTorch is not installed, or if there is no CUDA
+build/device for either articulus or PyTorch."""
 import sys
 
 from common import Report, default_frame, load_robot, parse_args, seconds_per_call

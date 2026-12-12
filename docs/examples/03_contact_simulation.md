@@ -42,7 +42,7 @@ $$
 - **Baumgarte stabilization** ($K_p, K_d$): damps contact-velocity drift ($\boldsymbol{J}_c \boldsymbol{v}$) and position drift ($\boldsymbol{e}_c$) so feet remain pinned to the ground over long horizons.
 - **Two exact solvers** selectable via `ConstraintSettings.solver`:
   - `Direct`: forms the Delassus operator $\boldsymbol{G} = \boldsymbol{J}_c \boldsymbol{M}^{-1} \boldsymbol{J}_c^{\mathsf T}$ (via `crba` / `aba`) and solves $\boldsymbol{G}\boldsymbol{\lambda} = \boldsymbol{b}$ via Cholesky.
-  - `Recursive`: PV-OSIM / Featherstone $O(n + m^2)$ recursive operational-space inertia factorization without forming $\boldsymbol{M}$.
+  - `Recursive`: proximal iteration whose inner solve is an $O(N_b)$ ABA pass with contact inertias added to the bodies, without forming $\boldsymbol{M}$.
 - **Static equilibrium sanity check**: during quiet standing ($\dot{\boldsymbol{v}} \approx \boldsymbol{0}$), the vertical ground reaction forces must sum to total robot weight: $\sum_{i=1}^{4} \lambda_{i,z} \approx m_{\text{total}} g$.
 
 ## Library walkthrough
@@ -106,7 +106,7 @@ $$
 ## Options
 
 - `--robot go2|a1` — quadruped model (C++ / Python)
-- `--solver direct|recursive` — Delassus Cholesky vs recursive PV-OSIM solver
+- `--solver direct|recursive` — Delassus Cholesky vs recursive proximal ABA solver
 - `--seconds T`, `--dt DT` — rollout duration and timestep
 - `--batch B`, `--device auto|cpu|cuda` — parallel batch size and device (PyTorch)
 - `--viewer` — watch the quadruped stand, crouch, and absorb the push in a browser (C++ / Python)

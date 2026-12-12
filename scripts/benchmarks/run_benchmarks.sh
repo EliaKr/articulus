@@ -11,7 +11,7 @@
 #
 # A repetition is a fresh set of processes: what one process cannot average out is its own
 # placement in memory (code alignment, cache sets), so the medians are taken over repetitions.
-# Every repetition runs two phases:
+# Every repetition runs up to four phases:
 #   1. The single-robot rows (scalar CPU and Pinocchio) of articulus_benchmarks, the families
 #      split into six groups run sequentially, alone on the machine and pinned to the first
 #      --cores core (matching SIMD 1T's single-core turbo and uncontended L3). In the first

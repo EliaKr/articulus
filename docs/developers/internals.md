@@ -100,6 +100,6 @@ both precisions by one template), `simd.cpp` (`articulus.batch`) and `manifold.c
 model-free SE(3) pose algebra behind `articulus.torch`). To expose a new algorithm, add it to
 `bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and `bind_cuda_precision<T>` in
 `cuda.cpp` when the algorithm has a CUDA backend), then add a test that checks an
-identity or a finite difference in `python/tests`. The type stubs `_core.pyi` are generated at build time (nanobind
-does not generate stubs for a submodule's own members, so `batch`'s and `manifold`'s functions are
-untyped there).
+identity or a finite difference in `python/tests`. Type stubs are generated recursively at build time via
+`nanobind_add_stub` into the `_core/` stub package (`_core/__init__.pyi`, `_core/batch.pyi`,
+`_core/manifold.pyi`), plus `_viz.pyi` and `_cuda.pyi` when those extensions are built.

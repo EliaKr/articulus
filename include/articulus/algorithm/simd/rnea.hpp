@@ -25,9 +25,6 @@
 namespace articulus::simd
 {
 
-    // clang-format off
-    /** @brief Compute inverse dynamics for every independent batch environment. */
-    // clang-format on
     namespace detail
     {
 

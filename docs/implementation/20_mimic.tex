@@ -18,12 +18,12 @@ Everything structural is computed once, when a mimic body is added
 (\code{register\_mimic\_cluster}, \code{rebuild\_alive\_lists}); the algorithm only reads flat tables.
 \begin{enumerate}[leftmargin=*,itemsep=1pt]
   \item \emph{Clusters.} Resolve every mimic chain to its leader, so each mimic body has
-  $(\text{leader},\kappa,\beta)$ with $\kappa$ the product along the chain. Cluster $\boldsymbol{c}$ is the leader plus all bodies
-  resolving to it; \code{body\_cluster[b]} is $\boldsymbol{c}$ for a cluster body and $-1$ otherwise, and
+  $(\text{leader},\kappa,\beta)$ with $\kappa$ the product along the chain. Cluster $c$ is the leader plus all bodies
+  resolving to it; \code{body\_cluster[b]} is $c$ for a cluster body and $-1$ otherwise, and
   \code{body\_cluster\_coeff[b]} is $\kappa_b$ ($1$ for the leader).
-  \item \emph{LCA.} \code{cluster\_lca[c]} is the lowest common ancestor of all bodies of $\boldsymbol{c}$. The leader
+  \item \emph{LCA.} \code{cluster\_lca[c]} is the lowest common ancestor of all bodies of $c$. The leader
   need not be an ancestor of its followers, so the LCA can be a body that belongs to no cluster.
-  \item \emph{Alive lists.} For every cluster body walk up to the LCA and add $\boldsymbol{c}$ to the list of each body
+  \item \emph{Alive lists.} For every cluster body walk up to the LCA and add $c$ to the list of each body
   passed (LCA included). \code{alive(b)} is therefore the set of clusters that have a column body in $\mathrm{subtree}(b)$
   and are not yet eliminated when the recursion arrives at $b$ from below. Each list is sorted with the
   variables eliminated at $b$ (\code{cluster\_lca}${}=b$) first, then by cluster index; \code{alive\_offset}
@@ -45,7 +45,7 @@ is what \code{cholesky\_leading} does.
 \toprule
 & scalar CPU & SIMD & CUDA\\
 \midrule
-mimic branches & \code{HasMimic} on the contexts, chosen once per call by an \code{\_impl} function & the same, so non-mimic models run code that never tests for them & run-time \code{nmimic} test in the shared kernels; separate mimic ABA/Minv kernels; kernels unused by mimic models compile it out\\
+mimic branches & \code{HasMimic} on the contexts, chosen once per call by an \code{\_impl} function & the same, so non-mimic models run code that never tests for them & compile-time \code{HasMimic} kernel instantiations dispatched at launch time, plus separate mimic ABA/Minv kernels\\
 cluster scratch & \code{Workspace::mimic\_aba}, \code{mimic\_minv} & per worker slot (\code{mimic\_storage()}) & one contiguous region per environment (\code{ensure\_mimic\allowbreak\_cluster\_storage})\\
 CRBA, derivatives & tree layout, pairs accumulated in place & nested tree workspace, dense result projected & nested tree batch, one thread per environment\\
 failure & throws (validation on) & failed lanes poisoned & failed robot poisoned\\
@@ -60,8 +60,8 @@ measurable cost on the small target queries.
 \subsection{Measured cost}
 \label{sec:guide-mimic-costs}
 
-The measurements in \code{docs/benchmarks/index.md} use the \code{--mimic} modes
-\code{independent} and \code{constrain}. Enforcing the mimic relation adds little overhead to the plain algorithms. The embedded algorithms
+The measurements in \code{docs/benchmarks/index.md} compare the independent models (\code{--model panda},
+\code{talos}) against their constrained mimic variants (\code{--model panda-mimic}, \code{talos-mimic}). Enforcing the mimic relation adds little overhead to the plain algorithms. The embedded algorithms
 replaced two earlier variants---ABA via unit multipliers and $\boldsymbol{M}^{-1}$ via the tree inverse plus an $O(n_v^2n_{\mathrm{mimic}})$ correction---that were both
 several times slower. Models without mimic joints are unaffected, because their code paths do not contain the mimic
 branches.

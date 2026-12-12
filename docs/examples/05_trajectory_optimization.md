@@ -61,7 +61,7 @@ In C++ and Python, `step_derivatives` computes all six $n_v \times n_v$ Jacobian
 | `DerivativeWorkspace<T>(model)` | Reusable C++ scratch buffer for analytical dense derivatives (`aba_derivatives`, `rnea_derivatives`, `step_derivatives`). |
 | `step(model, ws, q, v, tau, dt, q_next, v_next)` | Fused semi-implicit Euler step (ABA + manifold integration). |
 | `step_derivatives(model, ws, dws, q, v, tau, dt, q_next, v_next, dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau)` | Computes the step and all six $n_v \times n_v$ row-major Jacobians in one call. In Python, returns the 8-tuple `(dq_dq, dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, q_next, v_next)`. |
-| `rnea(model, ws, q0, 0, 0)` | Gravity-compensation torques $\boldsymbol{g}(\boldsymbol{q}_0)$ used to warm-start $\boldsymbol{U}$ so the arm does not fall on iteration 0. |
+| `rnea(model, ws, q0, 0, 0, tau_out)` | Gravity-compensation torques $\boldsymbol{g}(\boldsymbol{q}_0)$ used to warm-start $\boldsymbol{U}$ so the arm does not fall on iteration 0. |
 
 ### Forward rollout
 
@@ -94,14 +94,14 @@ In C++ and Python, `step_derivatives` computes all six $n_v \times n_v$ Jacobian
 ## Checks
 
 - Analytical shooting gradient matches central finite differences with relative error $< 10^{-4}$.
-- Terminal end-effector position error converges below $1\,\text{cm}$ ($10^{-2}\,\text{m}$).
-- Total trajectory cost drops by more than $75\%$ ($J_{\text{final}} < 0.25\,J_0$).
+- Mean sinusoidal end-effector position tracking error converges below $1.5\,\text{cm}$ ($1.5\times 10^{-2}\,\text{m}$).
+- Total trajectory cost drops by more than $95\%$ ($J_{\text{final}} < 0.05\,J_0$).
 
 ## Options
 
-- `--steps T` — horizon length (default `25`)
-- `--iters K` — Adam iterations (default `100`)
-- `--dt DT` — timestep in seconds (default `0.02`)
+- `--steps T` — horizon length (default `50`)
+- `--iters K` — Adam iterations (default `250`)
+- `--dt DT` — timestep in seconds (default `0.025`)
 - `--viewer` — replay the optimized reaching motion in a browser
 
 ## Try it

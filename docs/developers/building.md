@@ -25,7 +25,7 @@ backend and loader below is opt-in through a CMake option.
 | --- | --- |
 | `docs` | `scripts/check_docs.py` |
 | `linux` | GCC and Clang with every CPU option on, plus a portable configuration without SLEEF, AVX2, or the viewer: builds, then runs `ctest` |
-| `sanitizers` | Debug GCC with AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`), AVX2 SIMD included: runs the CPU tests (core, SIMD, structural, URDF) |
+| `sanitizers` | Debug GCC with AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`), AVX2 SIMD included: runs the CPU tests (core, SIMD, structural, I/O URDF/MJCF, assets) |
 | `pinocchio` | the comparison tests, against a cached dependency prefix |
 | `cuda` | compiles the CUDA backend and its tests; hosted runners have no GPU, so the CUDA tests report as skipped |
 | `python` | builds the package and runs `python/tests`, with CPU PyTorch |
@@ -43,6 +43,10 @@ add-on `.deb` packages for the same Ubuntu releases, and `scripts/build_archive.
 `scripts/build_cuda_archive.sh` produce relocatable `manylinux_2_28` `.tar.gz` archives (CPU and CUDA 12/13).
 Each package is installed or unpacked and verified against `tests/install`; on `v*` tags the workflow publishes
 all assets to the GitHub Release.
+
+`.github/workflows/wheels.yml` builds and tests the Python wheels (`articulus` CPU wheels plus the
+`articulus-cuda12` and `articulus-cuda13` CUDA plugin wheels) across supported Python versions and publishes
+them on releases.
 
 ## Developer presets
 
@@ -117,9 +121,10 @@ Add `-DARTICULUS_BUILD_CUDA=ON` for the CUDA examples and
 URDFs that omit a simulator-provided floating base can opt into one with
 `free_floating_base` (the guided examples pass it for floating robots), or
 directly through `UrdfOptions::free_floating_base`. Programmatic models use
-`Model::add_free_floating_base(...)`. The repository-local URDF fixtures are
-under [assets/urdf](https://github.com/upatras-lar/articulus/blob/master/assets/urdf); only the URDF text is bundled, meshes are
-intentionally left for applications to resolve separately.
+`Model::add_free_floating_base(...)`. The repository-local URDF and MJCF fixtures are
+under [assets/urdf](https://github.com/upatras-lar/articulus/blob/master/assets/urdf) and
+[assets/mjcf](https://github.com/upatras-lar/articulus/blob/master/assets/mjcf) (the URDF directories
+also include visual/collision meshes for the browser viewer; only the Python sdist omits the meshes).
 
 ## CUDA backend
 

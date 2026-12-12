@@ -1,4 +1,4 @@
-"""24. Forward-mode Gauss-Newton / Levenberg-Marquardt through contacts (constant memory).
+"""06. Forward-mode Gauss-Newton / Levenberg-Marquardt through contacts (constant memory).
 
 Tunes a standing balance controller on a floating-base Go2 with four point contacts under periodic
 external pushes using `torch.autograd.forward_ad` and `articulus.torch.tangent_group(k)`. All k
@@ -23,7 +23,7 @@ try:
     import torch.autograd.forward_ad as fwad
     import articulus.torch as at
 except ImportError:
-    print("PyTorch is not installed; skipping example 24.")
+    print("PyTorch is not installed; skipping example 06.")
     sys.exit(0)
 
 

@@ -85,12 +85,14 @@ dynamics, and forward dynamics in one cycle, a sensible sequence is:
 \begin{lstlisting}
 // q, v, a, tau are caller-owned generalized arrays.
 forward_kinematics(model, workspace, q, body_pose);
-frame_pose(model, workspace, tool_frame, tool_pose); // target-only if available
+update_frames(model, workspace);
+const SE3<double> tool_pose = workspace.frame_pose[tool_frame];
 
-forward_velocities(model, workspace, q, v, nullptr, Local);
-frame_velocity(model, workspace, tool_frame, tool_v, Local);
+forward_velocities(model, workspace, q, v, nullptr, ReferenceFrame::Local);
+const SpatialMotion<double> tool_v
+    = frame_velocity(model, workspace, tool_frame, ReferenceFrame::Local);
 
-body_jacobian(model, workspace, tool_body, J, Local);
+body_jacobian(model, workspace, tool_body, J, ReferenceFrame::Local);
 // Check: tool_v == J * v after applying the frame fixed transform.
 
 rnea(model, workspace, q, v, a, external, tau_required);

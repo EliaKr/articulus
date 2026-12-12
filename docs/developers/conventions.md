@@ -361,8 +361,8 @@ by applying the world-to-target spatial transform to the target body's
 world-origin velocity; it is not merely a rotation of the linear component.
 All three conventions satisfy $d(\boldsymbol{J}\boldsymbol{v})/dt = \boldsymbol{J}\boldsymbol{a}+\dot{\boldsymbol{J}}\boldsymbol{v}$.
 
-The derivations are in Mathematics and Algorithms, Section "Center of mass and
-Jacobian time derivatives". The workspace overloads require valid poses for
+The derivations are in Mathematics and Algorithms, Sections "Center of mass" and
+"Jacobian time derivatives". The workspace overloads require valid poses for
 the COM Jacobian and valid poses plus velocities for every derivative; a
 valid joint-Jacobian cache is reused, and
 `compute_jacobians_time_derivative` additionally caches $\dot{\boldsymbol{\mathcal{S}}}_k$.

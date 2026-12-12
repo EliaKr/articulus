@@ -9,7 +9,7 @@
 # - Libraries with both C++ and Python/PyTorch APIs are measured on BOTH surfaces:
 #     * Articulus: C++ (run_benchmarks.sh) + native Python (`articulus`: Python-SIMD*, Python-CUDA-*)
 #                  + PyTorch (`articulus-torch`: torch-CPU*, torch-CUDA-*). Measured once here and
-#                  reused in both cross-library tables and docs/benchmarks/python.md (pair with
+#                  reused in both cross-library tables and docs/benchmarks/overhead.md (pair with
 #                  `run_benchmarks.sh --overhead-extra-only` to avoid duplicate runs).
 #     * Pinocchio: C++ (run_benchmarks.sh) + Python (`pinocchio`: Pinocchio-Python*, CPU double only).
 #     * GRiD:      pure C++/CUDA (`grid-cpp` via run_grid_cpp.py: GRiD-C++-CUDA-*) + PyTorch (`grid`:

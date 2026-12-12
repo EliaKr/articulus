@@ -3,8 +3,9 @@
 The derivatives of RNEA and ABA as dense $n_v \times n_v$ matrices, and the inverse mass matrix. Use them when you need the whole Jacobian, for a linearization (MPC, iLQR, DDP) or a small model; for products with a vector, the [JVPs](jvp.md) and [VJPs](vjp.md) are much cheaper. [Tutorial 5](../tutorials/05-derivatives.md) is a gentler start.
 
 Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live in Python on the main
-`articulus` module (and `articulus.batch` / `articulus.cuda`), and in C++ in three headers that are not
-pulled in by `articulus.hpp`:
+`articulus` module (and `articulus.batch` / `articulus.cuda`), and in C++ in dedicated headers
+(`rnea_derivatives.hpp` and `aba_derivatives.hpp` are not pulled in by `articulus.hpp`; include
+`inverse_mass_matrix.hpp` explicitly as well when using `inverse_mass_matrix`):
 
 === "Python"
 

@@ -30,19 +30,6 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief Planar rigid transform composed of SO(2) rotation and translation.
-     *
-     * Exponential and logarithm include the rotation/translation Jacobian
-     * coupling rather than treating the two parts independently.
-     *
-     * @math @f$\mathrm{Exp}(\omega,\rho)=(R(\omega),\,J(\omega)\rho)@f$ with @f$J(\theta)=aI+bK_2@f$,
-     * @f$a=\tfrac{\sin\theta}{\theta}@f$, @f$b=\tfrac{1-\cos\theta}{\theta}@f$ (so @f$J=\int_0^1R(s\theta)ds@f$) and
-     * @f$J^{-1}=\tfrac{aI-bK_2}{a^2+b^2}@f$ because @f$K_2^2=-I@f$. The coefficients use Taylor series near
-     * zero and the half-angle form of @f$b@f$ elsewhere.
-     */
-    // clang-format on
-    // clang-format off
-    /**
      * @brief Raw coordinates @f$z=(a,t)@f$ of the planar Gram-Schmidt decoder (see
      * `SE2::from_gram_schmidt`): a direction @f$a\in\R^2@f$ and a translation @f$t\in\R^2@f$.
      * Two-dimensional rotation needs only one direction (unlike @f$\SO(3)@f$'s two,
@@ -55,6 +42,19 @@ namespace articulus
         Vec2<T> t { };
     };
 
+    // clang-format off
+    /**
+     * @brief Planar rigid transform composed of SO(2) rotation and translation.
+     *
+     * Exponential and logarithm include the rotation/translation Jacobian
+     * coupling rather than treating the two parts independently.
+     *
+     * @math @f$\mathrm{Exp}(\omega,\rho)=(R(\omega),\,J(\omega)\rho)@f$ with @f$J(\theta)=aI+bK_2@f$,
+     * @f$a=\tfrac{\sin\theta}{\theta}@f$, @f$b=\tfrac{1-\cos\theta}{\theta}@f$ (so @f$J=\int_0^1R(s\theta)ds@f$) and
+     * @f$J^{-1}=\tfrac{aI-bK_2}{a^2+b^2}@f$ because @f$K_2^2=-I@f$. The coefficients use Taylor series near
+     * zero and the half-angle form of @f$b@f$ elsewhere.
+     */
+    // clang-format on
     template <class T> struct SE2
     {
         SO2<T> rotation { };

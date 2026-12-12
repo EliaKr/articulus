@@ -2,10 +2,13 @@
 
 ## The benchmark executables
 
-Configure with `ARTICULUS_BUILD_BENCHMARKS=ON` to build two executables:
-`articulus_benchmarks` (the host backends: one scalar robot, SIMD, and
-Pinocchio when built with it) and, with CUDA, `articulus_cuda_benchmarks`. Both
-run the same benchmark *families* and accept the same options:
+Configure with `ARTICULUS_BUILD_BENCHMARKS=ON` to build the benchmark executables:
+`articulus_benchmarks` (the host backends: one scalar robot, SIMD, and Pinocchio when
+built with it), `articulus_problem_benchmarks` (C++ whole-problem harness),
+`articulus_parameter_cost` (per-robot parameter overhead), and—with CUDA enabled—their
+GPU counterparts `articulus_cuda_benchmarks`, `articulus_cuda_problem_benchmarks`, and
+`articulus_cuda_parameter_cost`. `articulus_benchmarks` and `articulus_cuda_benchmarks`
+run the same benchmark *families* and accept the same core options:
 
 ```sh
 cmake -S . -B build-bench \
@@ -56,7 +59,7 @@ Every row names a backend, the robots it ran, the algorithm and a mode:
   `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`;
 * `SIMD` (one worker thread) and `SIMD-<N>T` (`--threads N`): the batched host
   backend;
-* `CPU-<N>T` and `Pinocchio-<N>T` (`--threads N`, dynamics and derivatives
+* `CPU-<N>T` and `Pinocchio-<N>T` (`--threads N`, across the batched host
   families): the scalar implementation or Pinocchio over the whole batch on `N`
   workers, one robot per call, each robot's result copied to a batch array;
 * `CUDA-f64`, `CUDA-f32`: the device backend in double and single precision.
@@ -124,9 +127,10 @@ random velocities, accelerations and torques. `--precision
 float|double|both` selects the scalar type; host rows of a float run carry the
 same backend names, with `float` in the section header and CSV.
 
-Host SIMD execution is serial by default for reproducible baseline timings.
-`--threads N` (zero selects one per physical core) sets the SIMD batch
-workers; any value other than 1 runs only the SIMD rows, named `SIMD-<N>T`:
+Host execution is serial by default for reproducible baseline timings.
+`--threads N` (zero selects one per physical core) sets the host worker count;
+any value other than 1 runs the multi-threaded batched host rows enabled by
+`--backends` (`SIMD-<N>T`, `CPU-<N>T`, and `Pinocchio-<N>T`):
 
 ```sh
 ./build-bench/articulus_benchmarks --family dynamics --model go2 --robots 256 --threads 0
@@ -204,10 +208,11 @@ benchmark fails the test suite.
 
 ## Cross-library script
 
-`scripts/benchmarks/cross_library.py` times frax, Bard and GRiD on the published algorithm
-rows (see the capability table in [Methodology](methodology.md)), one library, device,
-precision and thread count per process; `scripts/benchmarks/run_cross_library.sh` runs the
-published set, each process pinned like the matching C++ set (CPU double on 1, 8 and 16
+`scripts/benchmarks/cross_library.py` (paired with `run_grid_cpp.py` for pure C++/CUDA GRiD)
+times the cross-library algorithm rows (see the capability table in [Methodology](methodology.md)),
+one library, device, precision and thread count per process; `scripts/benchmarks/run_cross_library.sh`
+runs the published dual-surface set (`articulus`, `articulus-torch`, `pinocchio`, `frax`, `bard`,
+`grid`, and `grid-cpp`), each process pinned like the matching C++ set (CPU double on 1, 8 and 16
 threads; CUDA in float and double):
 
 ```sh
@@ -238,11 +243,13 @@ minutes).
 
 ## Problem benchmark script
 
-`scripts/benchmarks/problem_benchmark.py` times the whole problems (sim, sim_contacts, sim_dr,
-trajopt_fd, trajopt_id, bptt, ik; `scripts/benchmarks/problems/spec.py` holds every constant)
-on Panda, Go2, G1 and Talos, one library, device, precision and thread count per process.
-`scripts/benchmarks/run_problems.sh` runs the published set, each process pinned like the
-matching C++ set, and checks the outputs:
+`scripts/benchmarks/problem_benchmark.py` (paired with `run_cpp_problems.py` and
+`run_grid_cpp_problems.py` when `--build-dir` is passed) times the whole problems
+(sim, sim_contacts, sim_dr, trajopt_fd, trajopt_id, bptt, ik; `scripts/benchmarks/problems/spec.py`
+holds every constant) on Panda, Go2, G1 and Talos, one library, device, precision and thread count
+per process. `scripts/benchmarks/run_problems.sh` runs the published set (both the Python/PyTorch/JAX
+surfaces and the pure C++/CUDA problem harnesses), each process pinned like the matching C++ set,
+and checks the outputs:
 
 ```sh
 scripts/benchmarks/run_problems.sh --python VENV/bin/python \
@@ -275,17 +282,13 @@ untimed, then the median of `--samples` samples of about `--sample-ms`; a call s
 out of device memory (a mode `oom` row). A problem a library cannot run prints a `SKIP` line
 with the reason.
 
-Articulus's CPU problems are Python around the library's batch calls: the library computes the
-dynamics, kinematics, Jacobians and their VJPs, and NumPy does the rest, batched over the
-robots on one thread. For the simulations and BPTT that rest is a few vector operations per
-step. For IK it is the damped least-squares linear algebra (the world-aligned Jacobians,
-`J J^T`, two solves and the backward pass through them), which takes about 90% of the time
-(G1, 512 robots: 350 ms, of which the Articulus calls take 30-40 ms). So the IK's
-`SIMD-<N>T` and `CPU-<N>T` rows are no faster than one thread: they time NumPy. Written in C++
-next to the library calls, for example one robot per thread as in the loop scheme, that
-algebra would scale with the threads like the rest; that is not difficult with Articulus's
-C++ API, but the published rows keep NumPy, since every other library's glue is its own
-framework's too.
+Articulus's Python CPU problems wrap the library's batch calls: the library computes the
+dynamics, kinematics, Jacobians and their VJPs, and NumPy does the rest. For simulations and BPTT
+that glue is a few vector operations per step; for IK, the damped least-squares linear algebra
+(`J J^T`, solves, and backward pass) dominates, so the Python IK harness chunks NumPy solves across a
+`ThreadPoolExecutor` when `robots * rows >= 4096` (and the pure C++ harness `articulus_problem_benchmarks`
+runs the whole IK loop in native C++ threads; see [Whole problems](problems.md) and
+[Methodology](methodology.md)).
 
 Every process writes `<library>-<device>-<precision>-<threads>t[-loop].csv` in the C++ CSV
 schema (family `problems`, the problem as scenario and algorithm), and the outputs of the
@@ -352,8 +355,10 @@ options set what runs (`--profile publish`, the default: the published families,
 models over 1, 16, 64, 128, 200, 512, 1024, 2000 and 4096 robots; `--profile all`: every
 family, row and model, the regression sweep), the repetitions (`--reps`, `--single-reps`,
 `--cuda-reps`), the cores
-(`--cores`, `--simd-sets`), the batch sizes (`--robots`) and the timing (`--samples`,
-`--sample-ms`, `--warmup-ms`); `--help` lists them. It refuses nothing about the machine's
+(`--cores`, `--simd-sets`), the batch sizes (`--robots`), the timing (`--samples`,
+`--sample-ms`, `--threaded-sample-ms`, `--warmup-ms`), Python/parameter controls
+(`--python`, `--python-path`, `--overhead-extra-only`, `--skip-parameters`), and
+resumption (`--resume`); `--help` lists them. It refuses nothing about the machine's
 state, so check `meta.txt`: an idle machine, a fixed frequency governor and stable GPU
 clocks matter more than the number of repetitions. A full run takes about 3 hours and peaks
 at about 1.3 GB of host memory (a SIMD process at 4096 robots).

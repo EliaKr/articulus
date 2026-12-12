@@ -18,6 +18,18 @@ namespace articulus
 
     // clang-format off
     /**
+     * @brief Raw coordinates @f$z=(a,b)@f$ of the 6D-rotation Gram-Schmidt decoder (see
+     * `SO3::from_gram_schmidt`): one `Vec3<T>` per raw coordinate.
+     */
+    // clang-format on
+    template <class T> struct RotationGramSchmidtTangent
+    {
+        Vec3<T> a { };
+        Vec3<T> b { };
+    };
+
+    // clang-format off
+    /**
      * @brief SO(3) value stored as a 3-by-3 rotation matrix.
      *
      * Quaternion conversion is available at configuration boundaries. The
@@ -47,18 +59,6 @@ namespace articulus
      * @guide{math,Section "The SO(3) exponential and its Jacobians"}
      */
     // clang-format on
-    // clang-format off
-    /**
-     * @brief Raw coordinates @f$z=(a,b)@f$ of the 6D-rotation Gram-Schmidt decoder (see
-     * `SO3::from_gram_schmidt`): one `Vec3<T>` per raw coordinate.
-     */
-    // clang-format on
-    template <class T> struct RotationGramSchmidtTangent
-    {
-        Vec3<T> a { };
-        Vec3<T> b { };
-    };
-
     template <class T> struct SO3
     {
         Mat3<T> rotation = Mat3<T>::identity();

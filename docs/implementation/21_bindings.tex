@@ -71,10 +71,10 @@ registered \code{torch.ops.articulus.*} operators with fake-tensor shape rules.}
 
 \subsection{Layers}
 
-\code{python/src/} holds the nanobind sources of the native modules: \code{articulus} (\code{scalar.cpp},
-\code{model.cpp}, \code{urdf.cpp}), \code{articulus.batch} (\code{simd.cpp}), \code{articulus.manifold}
-(\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda.cpp}), and the optional viewer
-(\code{viz.cpp}). \code{python/articulus/torch.py} is pure Python on top of them. The native functions keep the
+\code{python/src/} holds the nanobind sources of the native modules: \code{articulus} (\code{module.cpp},
+\code{common.hpp}, \code{scalar.cpp}, \code{model.cpp}, \code{urdf.cpp}), \code{articulus.batch} (\code{simd.cpp}),
+\code{articulus.manifold} (\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda.cpp}),
+and the optional viewer (\code{viz.cpp}). \code{python/articulus/torch.py} is pure Python on top of them. The native functions keep the
 library's own layouts and workspaces.
 
 \subsection{The autograd carrier}
@@ -90,15 +90,17 @@ six-dimensional cotangents propagate end to end through PyTorch's native backwar
 
 \subsection{Differentiable dynamics}
 
-\code{aba}, \code{rnea}, \code{mass\_matvec}, and \code{inverse\_mass\_matvec} in \code{articulus.torch} are the batched
-dynamics with their VJPs attached. A plain tensor has the wrong shape for the gradient of $\boldsymbol{q}$ whenever
+\code{aba}, \code{rnea}, \code{mass\_matvec}, \code{inverse\_mass\_matvec}, \code{nonlinear\_effects},
+\code{generalized\_gravity}, \code{coriolis\_*}, \code{centroidal\_*}, energies, \code{constrained\_aba},
+\code{impulse\_dynamics}, \code{step}, and \code{constrained\_step} in \code{articulus.torch} are the batched
+dynamics with their VJPs and JVPs attached. A plain tensor has the wrong shape for the gradient of $\boldsymbol{q}$ whenever
 $n_q\ne n_v$ for a joint, so \code{Configuration} provides a carrier-aware $\boldsymbol{q}$: it inspects each body's joint kind, wraps each
 \code{se3}, \code{so3}, or \code{se2} block in the matching manifold type, and leaves every other block as a plain tensor.
 For a model without such joints, a plain tensor works directly.
 
-PyTorch's $(\text{batch},\text{dims})$ convention matches the library's robot-major layout. On the CPU, these
-operations read input tensors in place (Section~\ref{sec:simd-pack-blocks}); on CUDA, they copy them into the batch's
-buffers on the caller's stream. Tensors are retained for the backward pass via \code{save\_for\_backward}, so modifying one in
+PyTorch's $(\text{batch},\text{dims})$ convention matches the library's robot-major layout. On both CPU and CUDA,
+these operations read contiguous input tensors in place (Section~\ref{sec:simd-pack-blocks} and the CUDA
+section below), copying only when inputs alias or need conversion. Tensors are retained for the backward pass via \code{save\_for\_backward}, so modifying one in
 place between forward and backward raises PyTorch's own error, and the backward pass returns only the gradients PyTorch requires.
 
 With \code{threads=0} (the default), the CPU path runs on PyTorch's OpenMP threads, because a separate thread pool competes

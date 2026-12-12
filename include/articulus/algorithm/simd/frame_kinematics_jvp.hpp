@@ -498,8 +498,9 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @brief See `articulus::frame_jacobian_jvp`: `array[(column * 6 + component) * batch +
-     * robot]`. */
+    /** @brief See `articulus::frame_jacobian_jvp`: layout
+     * `array[(robot * nv + column) * 6 + component]`. */
+    // clang-format on
     template <class T, int Width>
     void frame_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, int frame, T* jacobian, T* jacobian_tangent,
@@ -520,8 +521,8 @@ namespace articulus::simd
             jacobian_tangent, reference, tangent_group);
     }
 
-    /** @brief See `articulus::body_jacobian_jvp`: `array[(column * 6 + component) * batch +
-     * robot]`. */
+    /** @brief See `articulus::body_jacobian_jvp`: layout
+     * `array[(robot * nv + column) * 6 + component]`. */
     template <class T, int Width>
     void body_jacobian_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* dq, int body, T* jacobian, T* jacobian_tangent,
@@ -599,6 +600,5 @@ namespace articulus::simd
         detail::bodies_jacobian_jvp_impl(model, workspace, q, tangents.dq, bodies, body_count,
             jacobian, jacobian_tangent, reference, tangents.count);
     }
-
 
 } // namespace articulus::simd

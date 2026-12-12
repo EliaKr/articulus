@@ -124,8 +124,8 @@ ABA and `integrate` are all a simulator needs. With no torques and nothing to st
     ```
 
 The semi-implicit Euler step updates the velocity first and moves with the new one, which keeps
-energy much better than the explicit order. Articulus has this step built in for batches, with its
-derivatives ([Simulation steps](../guides/simulation.md)).
+energy much better than the explicit order. Articulus has this step built in for both single robots
+and batches, with its derivatives ([Simulation steps](../guides/simulation.md)).
 
 ## Next
 

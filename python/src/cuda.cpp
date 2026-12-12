@@ -1986,7 +1986,7 @@ namespace articulus_py
                     "q"_a = none, "v"_a = none, "a"_a = none, "tau"_a = none, nb::kw_only(),
                     "stream"_a = 0,
                     "Upload CUDA-resident (batch, dims) tensors directly into the batch's own "
-                    "device buffers (device-to-device transpose, no host round trip), enqueued "
+                    "device buffers (device-to-device copy, no host round trip), enqueued "
                     "on `stream` (a raw cudaStream_t, e.g. "
                     "torch.cuda.current_stream().cuda_stream; 0 = the null/legacy stream).")
                 .def(
@@ -5529,7 +5529,7 @@ namespace articulus_py
             };
             m.def("nonlinear_effects_vjp_cuda", nonlinear_effects_vjp_impl, "batch"_a,
                 nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "h and the cotangents of bar y in (q,v).");
+                "h and the cotangents of y_bar in (q, v).");
             m.def(
                 "nonlinear_effects_vjp_cuda",
                 [=](DM& model, nb::handle q, nb::handle v, nb::handle y_bar,
@@ -5547,7 +5547,7 @@ namespace articulus_py
                 "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(),
                 nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "h and the cotangents of bar y in (q,v). "
+                "h and the cotangents of y_bar in (q, v). "
                 "Given a DeviceModel and the tensors q, v, y_bar (read in place), with no copy in "
                 "or out; computed in a batch the DeviceModel keeps per batch size. "
                 "external_forces, (batch, num_bodies * 6) or (batch, num_bodies, 6) body-local "
@@ -5737,7 +5737,7 @@ namespace articulus_py
             };
             m.def("coriolis_matvec_vjp_cuda", coriolis_matvec_vjp_impl, "batch"_a, nb::kw_only(),
                 "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y.");
+                "y = C x and the cotangents of y_bar in (q, v, x); x_bar = C^T y_bar.");
             m.def(
                 "coriolis_matvec_vjp_cuda",
                 [=](DM& model, nb::handle q, nb::handle v, nb::handle x, nb::handle y_bar,
@@ -5754,7 +5754,7 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y. "
+                "y = C x and the cotangents of y_bar in (q, v, x); x_bar = C^T y_bar. "
                 "Given a DeviceModel and the tensors q, v, x, y_bar (read in place), with no copy "
                 "in or out; computed in a batch the DeviceModel keeps per batch size.");
             const auto coriolis_transpose_matvec_vjp_impl = [](B& b, std::uintptr_t stream,
@@ -5774,9 +5774,8 @@ namespace articulus_py
             };
             m.def("coriolis_transpose_matvec_vjp_cuda", coriolis_transpose_matvec_vjp_impl,
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
-                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
-                "x=Cbar y.");
+                "y = C^T x and the cotangents of y_bar: since y_bar . (C^T x) = x . (C y_bar), "
+                "this is coriolis_matvec_vjp with x and y_bar swapped, and x_bar = C y_bar.");
             m.def(
                 "coriolis_transpose_matvec_vjp_cuda",
                 [=](DM& model, nb::handle q, nb::handle v, nb::handle x, nb::handle y_bar,
@@ -5793,9 +5792,8 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
-                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
-                "x=Cbar y. "
+                "y = C^T x and the cotangents of y_bar: since y_bar . (C^T x) = x . (C y_bar), "
+                "this is coriolis_matvec_vjp with x and y_bar swapped, and x_bar = C y_bar. "
                 "Given a DeviceModel and the tensors q, v, x, y_bar (read in place), with no copy "
                 "in or out; computed in a batch the DeviceModel keeps per batch size.");
             m.def(
@@ -5875,8 +5873,7 @@ namespace articulus_py
                     return nb::make_tuple(h_out, dh_out);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
-                "q)x+A_Gdelta x.");
+                "h = A_G x and its tangent along (dq, dx): dA_G(q, dq) x + A_G dx.");
             m.def(
                 "centroidal_momentum_vjp_cuda",
                 [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream, nb::handle out) {
@@ -5895,8 +5892,7 @@ namespace articulus_py
                 },
                 "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
-                "v=A_G^{T}bar h.");
+                "h = A_G v and the cotangents of h_bar (6 values): q_bar and v_bar = A_G^T h_bar.");
             // Private (articulus.torch): centroidal_momentum_cuda also writing the center of mass
             // and its velocity into a caller-owned device array (batch x 6), and
             // centroidal_momentum_vjp_cuda's q_bar and v_bar from it.
@@ -5992,7 +5988,7 @@ namespace articulus_py
                 },
                 "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "h=A_Gx and the cotangents of bar h: bar q, and bar x=A_G^{T}bar h.");
+                "h = A_G x and the cotangents of h_bar: q_bar and x_bar = A_G^T h_bar.");
             m.def(
                 "centroidal_map_transpose_matvec_jvp_cuda",
                 [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream,
@@ -6030,8 +6026,7 @@ namespace articulus_py
                     return nb::make_tuple(arrays.result(0), arrays.result(1), f_bar_out);
                 },
                 "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "y=A_G^{T}f and the cotangents of bar y: bar q, and bar f=A_Gbar y (6 "
-                "values).");
+                "y = A_G^T f and the cotangents of y_bar: q_bar and f_bar = A_G y_bar (6 values).");
             m.def(
                 "centroidal_momentum_time_variation_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -6086,7 +6081,7 @@ namespace articulus_py
                 },
                 "batch"_a, "dh_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "dot h and the cotangents of bar{dot h} (6 values) in (q,v,a).");
+                "dh and the cotangents of dh_bar (6 values) in (q, v, a).");
             m.def(
                 "centroidal_map_time_variation_matvec_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {
@@ -6156,8 +6151,8 @@ namespace articulus_py
                 },
                 "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
-                "h=dot A_G(q,v)x and the cotangents of bar h (6 values) in (q,v,x); bar "
-                "x=dot A_G^{T}bar h.");
+                "h = dA_G(q, v) x and the cotangents of h_bar (6 values) in (q, v, x); "
+                "x_bar = dA_G^T h_bar.");
             m.def(
                 "centroidal_map_time_variation_transpose_matvec_jvp_cuda",
                 [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream,
@@ -6346,9 +6341,9 @@ namespace articulus_py
                         arrays.result(0), arrays.result(1), arrays.result(2), f_bar_out);
                 },
                 "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
-                "y=dot A_G^{T}f and the cotangents of bar y: "
-                "centroidal_map_time_variation_matvec_vjp with f and bar y swapped, and "
-                "bar f=dot A_Gbar y (6 values).");
+                "y = dA_G^T f and the cotangents of y_bar: "
+                "centroidal_map_time_variation_matvec_vjp with f and y_bar swapped, and "
+                "f_bar = dA_G y_bar (6 values).");
             m.def(
                 "coriolis_matrix_cuda",
                 [](B& b, std::uintptr_t stream, nb::handle out) {

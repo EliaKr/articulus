@@ -31,10 +31,10 @@ $$
 \boldsymbol{q}_{b,t+1} = \boldsymbol{q}_{b,t} + \Delta t\,\boldsymbol{v}_{b,t+1},
 $$
 
-we minimize terminal end-effector position and spatial velocity error across all $B$ randomized robots:
+we minimize a running sinusoidal end-effector trajectory-tracking and gripper-closing loss plus terminal spatial velocity and torque regularization across all $B$ randomized robots:
 
 $$
-\mathcal{L}(\boldsymbol{u}) = \frac{1}{B}\sum_{b=1}^{B} \left( \|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{b,T}) - \boldsymbol{p}_b^\star\|_2^2 + 0.01\,\|\boldsymbol{\nu}_{\text{ee}}(\boldsymbol{q}_{b,T}, \boldsymbol{v}_{b,T})\|_2^2 \right).
+\mathcal{L}(\boldsymbol{u}) = \frac{1}{B}\sum_{b=1}^{B} \left( \frac{1}{T}\sum_{t=0}^{T-1}\left(\|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{b,t+1}) - \boldsymbol{p}_{b,t}^\star\|_2^2 + 0.4\,\|\boldsymbol{q}_{b,t+1}^{\text{grip}} - \boldsymbol{q}_t^{\text{grip}\star}\|_2^2\right) + 10^{-3}\,\|\boldsymbol{\nu}_{\text{ee}}(\boldsymbol{q}_{b,T}, \boldsymbol{v}_{b,T})\|_2^2 \right) + 10^{-6}\,\overline{\|\boldsymbol{u}\|^2}.
 $$
 
 For floating-base robots (demonstrated on Go2 in the second half of the script), the base pose lives on $\mathrm{SE}(3)$ rather than $\mathbb{R}^7$: parameterizing the base via $\boldsymbol{T}_b = \exp_{\mathrm{SE}(3)}(\boldsymbol{\xi})$ ($\boldsymbol{\xi} \in \mathbb{R}^6$) and computing residuals via $\log_{\mathrm{SE}(3)}(\boldsymbol{T}_{\text{foot}}, \boldsymbol{T}^\star)$ yields exact Lie-algebra gradients $\nabla_{\boldsymbol{\xi}} \mathcal{L}$ with no quaternion normalization drift.
@@ -80,7 +80,7 @@ for both `at.aba` and floating-base `at.center_of_mass` through `at.Configuratio
 ## Checks
 
 - Full-rollout analytical BPTT gradient matches a directional finite difference to $< 10^{-5}$.
-- Adam reduces the domain-randomized reaching loss by more than $20\times$.
+- Adam reduces the domain-randomized tracking loss by more than $10\times$.
 - Calling `backward()` after overwriting workspace parameters via `robots=[...]` raises a `RuntimeError` ("parameters changed").
 - `at.rnea` inverts `at.aba` to $< 10^{-9}$ with shared model armature/damping/friction.
 - Forward-mode JVP and reverse-mode VJP agree to $< 10^{-8}$ on both `at.aba` and floating-base `at.center_of_mass`.

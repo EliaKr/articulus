@@ -83,10 +83,11 @@ A model never changes once it is in use. Each `with_*` method returns a **new mo
 |---|---|
 | `with_gravity(g)` | the gravity vector |
 | `with_inertia(body, inertia)`, `with_inertias(inertias)` | one body's or every body's mass, center of mass and inertia |
+| `with_placement(body, placement)`, `with_placements(placements)` | one body's or every body's parent-to-joint placement |
 | `with_armature(values)` | rotor inertia per coordinate (`nv` values) |
 | `with_damping(values)` | viscous damping per coordinate |
 | `with_friction(values, velocity_scale)` | Coulomb friction per coordinate |
-| `with_joint_info_dynamics()` | applies the damping and friction stored in URDF `<dynamics>` or MJCF `<joint>` tags |
+| `with_joint_info_dynamics(velocity_scale)` | applies the damping and friction stored in URDF `<dynamics>` or MJCF `<joint>` tags |
 
 === "Python"
 

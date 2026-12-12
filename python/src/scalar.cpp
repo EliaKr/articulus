@@ -1542,7 +1542,7 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
-                "articulus::nonlinear_effects for every robot: RNEA at a=0.");
+                "articulus::nonlinear_effects: RNEA at a=0.");
             m.def(
                 "nonlinear_effects_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
@@ -1639,7 +1639,7 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
-                "h and the cotangents of bar y in (q,v), and lambda_bar last with contacts=.");
+                "h and the cotangents of y_bar in (q, v), and lambda_bar last with contacts=.");
             m.def(
                 "coriolis_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
@@ -1723,7 +1723,7 @@ namespace articulus_py
                         make_vector(v_bar_out, nv(h)), make_vector(x_bar_out, nv(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y.");
+                "y = C x and the cotangents of y_bar in (q, v, x); x_bar = C^T y_bar.");
             m.def(
                 "coriolis_transpose_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
@@ -1743,9 +1743,8 @@ namespace articulus_py
                         make_vector(v_bar_out, nv(h)), make_vector(x_bar_out, nv(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
-                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
-                "x=Cbar y.");
+                "y = C^T x and the cotangents of y_bar: since y_bar . (C^T x) = x . (C y_bar), "
+                "this is coriolis_matvec_vjp with x and y_bar swapped, and x_bar = C y_bar.");
             m.def(
                 "centroidal_momentum",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
@@ -1815,8 +1814,7 @@ namespace articulus_py
                     return nb::make_tuple(make_vector(h_out, 6), make_vector(dh_out, 6));
                 },
                 "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
-                "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
-                "q)x+A_Gdelta x.");
+                "h = A_G x and its tangent along (dq, dx): dA_G(q, dq) x + A_G dx.");
             m.def(
                 "centroidal_momentum_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& h_bar, W* workspace) {
@@ -1833,8 +1831,7 @@ namespace articulus_py
                         make_vector(v_bar_out, nv(h)), make_vector(h_out, 6));
                 },
                 "model"_a, "q"_a, "v"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
-                "v=A_G^{T}bar h.");
+                "h = A_G v and the cotangents of h_bar (6 values): q_bar and v_bar = A_G^T h_bar.");
             m.def(
                 "centroidal_map_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& h_bar, W* workspace) {
@@ -1851,7 +1848,7 @@ namespace articulus_py
                         make_vector(x_bar_out, nv(h)), make_vector(h_out, 6));
                 },
                 "model"_a, "q"_a, "x"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "h=A_Gx and the cotangents of bar h: bar q, and bar x=A_G^{T}bar h.");
+                "h = A_G x and the cotangents of h_bar: q_bar and x_bar = A_G^T h_bar.");
             m.def(
                 "centroidal_map_transpose_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, const In1<T>& f, const In1<T>& df,
@@ -1868,8 +1865,7 @@ namespace articulus_py
                     return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
                 },
                 "model"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "workspace"_a = none,
-                "y=A_G^{T}f and its tangent along (delta q,delta f): dot A_G(q,delta "
-                "q)^{T}f+A_G^{T}delta f.");
+                "y = A_G^T f and its tangent along (dq, df): dA_G(q, dq)^T f + A_G^T df.");
             m.def(
                 "centroidal_map_transpose_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& y_bar, const In1<T>& f, W* workspace) {
@@ -1886,8 +1882,7 @@ namespace articulus_py
                         make_vector(f_bar_out, 6));
                 },
                 "model"_a, "q"_a, "y_bar"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
-                "y=A_G^{T}f and the cotangents of bar y: bar q, and bar f=A_Gbar y (6 "
-                "values).");
+                "y = A_G^T f and the cotangents of y_bar: q_bar and f_bar = A_G y_bar (6 values).");
             m.def(
                 "centroidal_momentum_time_variation",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, W* workspace) {
@@ -1946,7 +1941,7 @@ namespace articulus_py
                         make_vector(dh_out, 6));
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "dh_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "dot h and the cotangents of bar{dot h} (6 values) in (q,v,a).");
+                "dh and the cotangents of dh_bar (6 values) in (q, v, a).");
             m.def(
                 "centroidal_map_time_variation_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
@@ -2017,8 +2012,8 @@ namespace articulus_py
                         make_vector(h_out, 6));
                 },
                 "model"_a, "q"_a, "v"_a, "x"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "h=dot A_G(q,v)x and the cotangents of bar h (6 values) in (q,v,x); bar "
-                "x=dot A_G^{T}bar h.");
+                "h = dA_G(q, v) x and the cotangents of h_bar (6 values) in (q, v, x); "
+                "x_bar = dA_G^T h_bar.");
             m.def(
                 "centroidal_map_time_variation_transpose_matvec_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
@@ -2059,9 +2054,9 @@ namespace articulus_py
                         make_vector(v_bar_out, nv(h)), make_vector(f_bar_out, 6));
                 },
                 "model"_a, "q"_a, "v"_a, "y_bar"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
-                "y=dot A_G^{T}f and the cotangents of bar y: "
-                "centroidal_map_time_variation_matvec_vjp with f and bar y swapped, and "
-                "bar f=dot A_Gbar y (6 values).");
+                "y = dA_G^T f and the cotangents of y_bar: "
+                "centroidal_map_time_variation_matvec_vjp with f and y_bar swapped, and "
+                "f_bar = dA_G y_bar (6 values).");
             m.def(
                 "coriolis_matrix",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {

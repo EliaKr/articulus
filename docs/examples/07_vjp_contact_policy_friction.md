@@ -85,7 +85,7 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 | `VjpWorkspace<T>(model)` | Reusable C++ scratch buffer for reverse-mode constrained dynamics (`constrained_step_vjp`). |
 | `constrained_step_vjp(..., q_next_bar, v_next_bar, lambda_bar, ..., q_bar, v_bar, tau_bar)` | Matrix-free reverse-mode pullback through the KKT saddle-point contact step, accepting exact contact-wrench cotangents `lambda_bar`. |
 | `center_of_mass_vjp(model, ws, q, com_bar, q_bar)` | Analytical reverse-mode pullback of the whole-body center of mass $\boldsymbol{c}(\boldsymbol{q}) \in \mathbb{R}^3$. |
-| `at.upload_inertias` / `at.upload_gravity` | Per-robot domain randomization on GPU/CPU inside the PyTorch batch workspace. |
+| `at.upload_gravity` | Per-robot gravity domain randomization on GPU/CPU inside the PyTorch batch workspace. |
 
 ### G1 single-leg contact setup
 

@@ -292,6 +292,7 @@ and uniform `HasMimic` compile-time dispatch.
 | Contacts (`J_c`, `a_c`, `J_c^T f` + JVP/VJP) | `contacts*.hpp`, `contact_kinematics*.hpp` | Local (`Xup`) (world derivs via `contacts_derivatives.hpp`) | Shared context | Shared context | Shared context (`contacts.cu`) |
 | Constrained ABA & impulses (`Recursive` & `Direct`, + JVP/VJP/derivs) | `constrained_aba*.hpp` (Recursive), `detail/constraint_dense.hpp` (Direct) | Local (`Xup`) + contact frames | Shared `Recursive` & `Direct` | Shared `Recursive` in packs; `Direct` unpacks per robot for scalar `ConstraintDirect` | Shared `Recursive` & `Direct` inside `recursive_kernel` / `direct_kernel` with device stall/projection flags |
 | Semi-implicit Euler `step` & `constrained_step` (+ JVP/VJP/derivs) | `step*.hpp`, `aba*.hpp`, `constrained_aba*.hpp`, joint `integrate*` | Local (`Xup`) | Dedicated scalar `step*` / `constrained_step*` (ABA / constrained ABA + manifold `integrate`) | **Fused pack loop**: ABA + vectorized `step_integrate_pack` in one `PackBlock` pass | **Multi-kernel**: ABA / constrained-ABA kernel + lightweight `step_update*` kernels |
+| Parameter regressor & parameter derivatives (`Y`, `d tau/d psi`, Log-Cholesky) | `parameter_regressor.hpp`, `parameter_hooks.hpp` | Local (`Xup`) / World (`world_frame` for placements) | Shared context (`parameter_regressor.hpp`, `parameter_derivatives.hpp`) | Shared context (`simd/parameter_regressor.hpp` + `OutputTile`) | Shared context (`cuda/parameter_regressor.hpp`, `parameter_regressor.cu`) |
 
 ### Rationale behind each specialization
 

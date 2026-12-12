@@ -44,7 +44,7 @@ def main():
     q_low = torch.tensor(model.lower_q_limits, device=device, dtype=dtype)
     q_high = torch.tensor(model.upper_q_limits, device=device, dtype=dtype)
 
-    # Generate reachable SE(3) targets via interpolate(neutral, random, 0.7), starting from neutral (matches C++/Python)
+    # Generate reachable SE(3) targets via interpolate(neutral, random, 0.7) and start halfway to each target
     q_neutral = np.asarray(arti.neutral(model), dtype=np.float64)
     q_star = np.stack([
         np.asarray(arti.interpolate(model, q_neutral, arti.random_configuration(model, seed=args.seed * 1000 + i), 0.7), dtype=np.float64)

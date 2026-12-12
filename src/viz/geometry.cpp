@@ -90,13 +90,9 @@ namespace articulus::viz
             return slash == std::string::npos ? std::string(".") : path.substr(0, slash);
         }
 
-        // Best-effort: only handles paths relative to the URDF file's own
-        // directory, which is what every Articulus URDF fixture uses.
-        // package:// URIs are returned unresolved (their content simply will
-        // not be found on disk; the caller downgrades that shape to a
-        // placeholder).
         // package:// and model:// URIs stay as they are (resolved later); a file:// URI is
-        // its path; an absolute path is used as it is, a relative one is relative to the URDF.
+        // converted to its path; an absolute path is used as-is; a relative path is resolved
+        // relative to the URDF directory.
         std::string resolve_mesh_path(const std::string& urdf_directory, std::string filename)
         {
             if (filename.rfind("package://", 0) == 0 || filename.rfind("model://", 0) == 0) {
@@ -327,7 +323,7 @@ namespace articulus::viz
                     { parent_it->second, origin.inverse() });
             }
 
-            // BFS outward from every directly-resolved (anchor) link through
+            // Traverse outward (DFS) from every directly-resolved (anchor) link through
             // fixed joints only, accumulating each reached link's transform
             // into its anchor's body frame.
             std::vector<int> resolved_body(link_names.size(), -1);

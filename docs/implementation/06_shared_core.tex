@@ -77,7 +77,7 @@ entry order (row-major dense matrices, column-major Jacobians). The state arrays
 and likewise $\boldsymbol{v}$, $\boldsymbol{a}$, and $\boldsymbol{\tau}$ with $n_v$. External wrenches use
 \begin{equation}
   \boldsymbol{\mathcal{F}}_{\mathrm{ext}}[(\text{robot}\times n_b+\text{body})\times 6+\text{component}],
-  \qquad \text{component}=\text{torque }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},\text{ then force }\boldsymbol{x},\boldsymbol{y},\boldsymbol{z},
+  \qquad \text{component}=\text{torque }x,y,z,\text{ then force }x,y,z,
   \label{eq:batch-external-force-layout}
 \end{equation}
 the memory of one body-local \code{SpatialForce<T>} per body and robot. This is the

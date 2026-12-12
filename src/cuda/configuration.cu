@@ -34,18 +34,10 @@ namespace articulus::cuda
     namespace
     {
 
-        // Only this file's entry points take caller-owned device pointers (q, v,
-        // q_next, ...) as separate arguments alongside Batch; every other CUDA entry
-        // point (aba.cu, rnea.cu, crba.cu, kinematics.cu, jacobian.cu,
-        // center_of_mass.cu, jacobian_time_derivative.cu, derivatives.cu) only ever
-        // reads/writes Batch's own internally-allocated storage, which is valid by
-        // construction, so there is no caller pointer there to check. That's why the
-        // null-checks below are local to this file rather than a gap in the others.
-        //
-        // Gated by ARTICULUS_ENABLE_RUNTIME_VALIDATION like the rest of the library:
-        // off (the default for a release build) this compiles away to nothing, trusting
-        // the caller for speed; on, it turns a null/undersized device pointer into a
-        // clear exception instead of an out-of-bounds device read/write.
+        // Entry points in this file take caller-owned device pointers (q, v, q_next, ...)
+        // directly alongside Batch, so we validate those buffers under
+        // ARTICULUS_ENABLE_RUNTIME_VALIDATION (off by default in release builds, turning a
+        // null/undersized device pointer into a clear exception when enabled).
         template <class T>
         void require_device_buffer(const T* pointer, std::size_t count, const char* name)
         {

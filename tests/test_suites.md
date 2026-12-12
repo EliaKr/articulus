@@ -67,6 +67,7 @@ equivalence between algorithms.
 | `derivatives` | `rnea_derivatives` (chain, branching tree with a dirtied workspace and stale outputs, Euler homogeneity, external forces), the `inverse_mass_matrix` inverse mass matrix (chain, branching tree, fixed body mid-chain), and `aba_derivatives` (chain, branching tree, a wide `float` chain crossing the AVX2/FMA block boundary), against finite differences and exact identities. |
 | `jvp` | `rnea_jvp`, `mass_matvec`, `aba_jvp` and `inverse_mass_matvec` against the dense analytical Jacobians, finite differences and exact identities, with and without mimic joints. |
 | `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp` and `inverse_mass_matvec_vjp` against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
+| `parameter_derivatives` | Analytical parameter JVPs/VJPs (`rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step`), dense RNEA parameter regressors (`joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian`), and Log-Cholesky conversions and derivatives against finite differences. |
 | `mimic` | Mimic-joint semantics: no public coordinates and resolved chains; kinematics, RNEA ($G^T\mathrm{RNEA}_{\mathrm{full}}$), Jacobians ($J_{\mathrm{full}}G$), ABA and $M^{-1}$ against the reduced dynamics of the independent-joint model; complex clusters and random trees through CRBA, the derivatives and the JVPs; casting keeps the mimic table. |
 | `allocation` | No algorithm call allocates, in `float` and `double`, including the inverse mass matrix, the derivatives, the JVPs and VJPs, and the mass-matrix products, with and without mimic joints. |
 | `error` | Null and non-finite inputs, workspace/state ownership and indices, predicates and model metadata, and the center-of-mass and derivative argument checks, with runtime validation on. |
@@ -83,6 +84,7 @@ threads, fixed and floating base).
 | `pack` | Packed arithmetic, the lane test behind ABA's validity check, and packed transcendental functions. |
 | `configuration` | Batched integrate and interpolate (up to the quaternion sign), difference and distance, zero and neutral, and random configurations with validity, including branch-cut lanes; packed quaternion exponential and small-rotation accuracy; integration against a reference; the random sequence against the scalar sampler. |
 | `kinematics` | Body/frame FK; velocities and accelerations through the workspace API and the `Batch` facade (combined, split, single target frame, Local and LocalWorldAligned); the `World` convention; screw, cylindrical and translation joints; the exact-axis specialisation. |
+| `frame_kinematics` | Dedicated multi-frame kinematics, velocity, acceleration, dense derivative, JVP, and VJP checks across all reference frames against scalar. |
 | `jacobian` | Body and frame Jacobians (fixed and floating base) and through batch views; Jacobian time derivatives on random trees. |
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative (including the joint-rate cache) and the reduced-output overloads on random trees. |
 | `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal function per robot against scalar: both layouts and precisions, odd batches, mimic, floating base, massive root, per-robot parameters, external forces. |
@@ -92,6 +94,7 @@ threads, fixed and floating base).
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
 | `parameters` | Every dynamics algorithm with different inertias, gravity, armature, damping, and friction per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
 | `batch` / `thread_team` | The owning `Batch` facade, non-owning views, zero/short/exact-width/tail batch sizes, and `ExternalThreadTeam` dispatch. |
+| `umbrella_header` | Verifies that `<articulus/algorithm/simd.hpp>` compiles standalone and exposes the SIMD algorithm family. |
 | `allocation` | No call allocates, across thread counts. |
 | `error` | Null buffers and invalid parameters, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
@@ -110,10 +113,12 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `model` | Position/velocity/effort limits, damping/friction metadata, expanded coordinate limits and unbounded values, replicated to the `float` and `double` device model views. |
 | `configuration` | Integrate and interpolate, difference and distance, zero and neutral, random configurations and validity; small-rotation accuracy; integration against a reference. |
 | `kinematics` | State round trip; body/frame FK, velocities and accelerations (combined, split, target frame, Local and LocalWorldAligned); the `World` convention under an explicit launch configuration; the exact-axis specialisation. |
+| `frame_kinematics` | Dedicated multi-frame kinematics, velocity, acceleration, dense derivative, JVP, and VJP checks across all reference frames against scalar. |
 | `jacobian` | Body and frame Jacobians and the Jacobian cache; Jacobian time derivatives on random trees. |
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on random trees. |
 | `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal kernel per robot against scalar: both layouts of the 6-vector arrays and both precisions, odd batches, mimic, floating base, massive root, per-robot parameters. |
 | `rnea` / `aba` / `crba` | RNEA with external forces and independence from the launch configuration; ABA paths (one- and multi-DoF, free-floating base), positive-definite edges, scale-aware tolerances, per-robot failure, external forces; the mass matrix. |
+| `contacts` / `constrained_dynamics` | Point/wrench contacts, contact Jacobians and accelerations, Delassus matrix, recursive and direct constrained ABA, impulse dynamics, and their derivatives/JVPs/VJPs against scalar. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
 | `parameters` | The same per-robot parameter checks as the SIMD family, on the device. |
 | `batch` | Zero, short and launch-boundary batch sizes. |
@@ -126,6 +131,11 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | --- | --- |
 | `parser` | Rejection of malformed XML, missing or duplicate links, invalid roots and cycles, unsupported joints, invalid axes, limits, vectors and inertials, and missing files; mimic joints declared before their source. |
 | `model` | URDF topology and FK, explicit and synthesized free-floating bases, joint-family selection, limits and dynamics metadata, casting, fixed-joint merging (and opting out), link/visual/collision/inertial frames, and the anchor of a merged fixed-joint component. |
+| `mjcf` | MuJoCo XML (MJCF) parsing, `<default>` inheritance, `<include>` resolution, `inertiafromgeom`, `<equality><joint>` mimic constraints, actuators/limits, and parity against the bundled URDF robots. |
+
+## Browser viewer (`articulus_viz_tests`, [`viz/`](viz))
+
+Built when `ARTICULUS_BUILD_VIEWER=ON` (CTest label `viz`). [`viz/viewer_tests.cpp`](viz/viewer_tests.cpp) checks the embedded HTTP/WebSocket server, URDF visual/collision geometry loading, mesh-root path containment, multi-robot scene broadcasts, and pose updates.
 
 ## Repository robots (`articulus_asset_tests`, [`assets/`](assets))
 
@@ -183,6 +193,7 @@ Pinocchio's linear-then-angular layout, quaternion order and free-flyer tangent 
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on the random chain and Go2. |
 | `coriolis_centroidal` | `nonLinearEffects`, `computeCoriolisMatrix`, the centroidal momentum, map and time variations, `ccrba`, `dccrba` and the centroidal derivatives, on the random chain, Go2, spherical and free joints, and an expanded mimic model. |
 | `dynamics` | RNEA and ABA on the random chain, the spherical/free model, and Go2 (with external forces). |
+| `contacts` / `constrained_dynamics` | Point/wrench contact Jacobians, accelerations, Delassus matrices, constrained forward dynamics, and impulse dynamics against Pinocchio. |
 | `asset` | The five repository robots, fixed and free-floating: FK, RNEA, ABA, COM quantities and Jacobian derivatives (mimic joints through the expanded model), and Pinocchio's DOF-folding mimic model on Panda and a synthetic branching topology. |
 
 ## Guided examples
