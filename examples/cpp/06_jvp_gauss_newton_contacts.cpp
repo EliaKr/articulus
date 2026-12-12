@@ -49,46 +49,6 @@ namespace
         return q;
     }
 
-    // Solve symmetric positive-definite A x = b via Cholesky decomposition (in-place on copy).
-    bool solve_spd(
-        const std::vector<double>& A, const std::vector<double>& b, int n, std::vector<double>& x)
-    {
-        std::vector<double> L(n * n, 0.0);
-        for (int i = 0; i < n; ++i) {
-            for (int j = 0; j <= i; ++j) {
-                double sum = A[i * n + j];
-                for (int p = 0; p < j; ++p) {
-                    sum -= L[i * n + p] * L[j * n + p];
-                }
-                if (i == j) {
-                    if (sum <= 1e-18 || !std::isfinite(sum)) {
-                        return false;
-                    }
-                    L[i * n + j] = std::sqrt(sum);
-                } else {
-                    L[i * n + j] = sum / L[j * n + j];
-                }
-            }
-        }
-        std::vector<double> y(n, 0.0);
-        for (int i = 0; i < n; ++i) {
-            double sum = b[i];
-            for (int p = 0; p < i; ++p) {
-                sum -= L[i * n + p] * y[p];
-            }
-            y[i] = sum / L[i * n + i];
-        }
-        x.assign(n, 0.0);
-        for (int i = n - 1; i >= 0; --i) {
-            double sum = y[i];
-            for (int p = i + 1; p < n; ++p) {
-                sum -= L[p * n + i] * x[p];
-            }
-            x[i] = sum / L[i * n + i];
-        }
-        return true;
-    }
-
     // Minimum-norm static-equilibrium torques tau_eq = g_j - Jc_j^T lam0, where Jc_b^T lam0 = g_b.
     Vec static_equilibrium_torques(
         const Model<double>& model, const Vec& q, const std::vector<int>& foot_frames)
@@ -118,7 +78,9 @@ namespace
                 G[i * 6 + j] = s;
             }
         }
-        solve_spd(G, gb, 6, y);
+        if (!try_solve_spd(G, gb, 6, y)) {
+            throw std::runtime_error("static-equilibrium Gram matrix is not positive definite");
+        }
         Vec lam0(nc, 0.0);
         for (int r = 0; r < nc; ++r) {
             for (int i = 0; i < 6; ++i) {
@@ -547,7 +509,7 @@ int main(int argc, char** argv)
                 rhs[i] = -gn.JTr[i];
             }
             std::vector<double> step;
-            bool ok = solve_spd(A, rhs, k, step);
+            bool ok = try_solve_spd(A, rhs, k, step);
             Vec cand = params;
             if (ok) {
                 for (int i = 0; i < k; ++i) {

@@ -18,8 +18,10 @@
 #include <articulus/spatial/motion.hpp>
 #include <articulus/spatial/transform.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <type_traits>
 
 namespace articulus
 {

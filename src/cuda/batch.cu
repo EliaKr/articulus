@@ -2971,11 +2971,13 @@ namespace articulus::cuda
 
     template <class T>
     void Batch<T>::download_body_motions(const SpatialMotion<T>* source,
-        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label) const
+        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, bool valid,
+        const char* label) const
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         articulus::detail::require_valid_reference_frame(reference);
 #else
+        (void)valid;
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
@@ -2988,8 +2990,6 @@ namespace articulus::cuda
             return;
         }
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        const bool valid = std::string(label) == "body velocities" ? body_velocities_valid_
-                                                                   : body_accelerations_valid_;
         if (!valid) {
             throw std::logic_error(std::string("No batched ") + label + " have been computed");
         }
@@ -3023,11 +3023,13 @@ namespace articulus::cuda
 
     template <class T>
     void Batch<T>::download_frame_motions(const SpatialMotion<T>* source,
-        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label) const
+        std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, bool valid,
+        const char* label) const
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         articulus::detail::require_valid_reference_frame(reference);
 #else
+        (void)valid;
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
@@ -3040,8 +3042,6 @@ namespace articulus::cuda
             return;
         }
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        const bool valid = std::string(label) == "frame velocities" ? frame_velocities_valid_
-                                                                    : frame_accelerations_valid_;
         if (!valid) {
             throw std::logic_error(std::string("No batched ") + label + " have been computed");
         }

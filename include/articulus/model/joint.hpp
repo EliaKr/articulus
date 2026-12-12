@@ -1327,7 +1327,11 @@ namespace articulus
         JointModel() = default;
         explicit JointModel(variant_type model_) : model(std::move(model_)) { }
 
-        template <class Joint> explicit JointModel(Joint joint) : model(std::move(joint)) { }
+        template <class Joint,
+            class = std::enable_if_t<!std::is_same_v<std::decay_t<Joint>, JointModel>
+                && std::is_constructible_v<variant_type, Joint&&>>>
+        explicit JointModel(Joint&& joint) : model(std::forward<Joint>(joint))
+        { }
 
         static JointModel fixed() { return JointModel { FixedJoint<T> { } }; }
 

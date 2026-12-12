@@ -1552,26 +1552,29 @@ namespace articulus::cuda
         void download_body_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
-            download_body_motions(v_, output, reference, "body velocities");
+            download_body_motions(v_, output, reference, body_velocities_valid_, "body velocities");
         }
 
         void download_body_accelerations(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
-            download_body_motions(a_, output, reference, "body accelerations");
+            download_body_motions(
+                a_, output, reference, body_accelerations_valid_, "body accelerations");
         }
 
         // Host output is robot-major: values[environment * num_frames + frame].
         void download_frame_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
-            download_frame_motions(frame_v_, output, reference, "frame velocities");
+            download_frame_motions(
+                frame_v_, output, reference, frame_velocities_valid_, "frame velocities");
         }
 
         void download_frame_accelerations(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
-            download_frame_motions(frame_a_, output, reference, "frame accelerations");
+            download_frame_motions(
+                frame_a_, output, reference, frame_accelerations_valid_, "frame accelerations");
         }
 
         // Host output contains the selected frame for each environment.
@@ -2248,7 +2251,7 @@ namespace articulus::cuda
         static void to_robot_major(std::vector<U>& values, std::size_t items, std::size_t robots);
 
         void download_body_motions(const SpatialMotion<T>* source,
-            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, bool valid,
             const char* label) const;
 
         // Host staging for a world-frame conversion: sized once, on the first such
@@ -2256,7 +2259,7 @@ namespace articulus::cuda
         const SE3<T>* download_poses(const SE3<T>* source, std::size_t count) const;
 
         void download_frame_motions(const SpatialMotion<T>* source,
-            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, bool valid,
             const char* label) const;
 
         void download_target_frame_motion(const SpatialMotion<T>* source, int frame,

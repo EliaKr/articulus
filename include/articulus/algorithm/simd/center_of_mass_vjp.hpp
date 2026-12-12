@@ -145,6 +145,7 @@ namespace articulus::simd
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief See `articulus::center_of_mass_vjp`: `com_bar[robot * force_dimension + entry]`, and
      * `q_bar` in the layout of `v`.

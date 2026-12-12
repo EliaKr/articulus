@@ -69,7 +69,7 @@ namespace
         neutral(model, q.data());
         std::map<std::string, int> jmap;
         for (int b = 2; b < model.num_bodies(); ++b) {
-            jmap[model.joint_info(b).name] = 7 + (b - 2);
+            jmap[model.joint_info(b).name] = model.q_index()[b];
         }
         q[6] = 0.75;
         q[jmap["left_hip_pitch_joint"]] = -0.32;

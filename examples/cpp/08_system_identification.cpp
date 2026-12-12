@@ -31,44 +31,6 @@ using namespace articulus::examples;
 namespace
 {
 
-    bool solve_spd(const Vec& A, const Vec& b, int n, Vec& x)
-    {
-        Vec L(n * n, 0.0);
-        for (int i = 0; i < n; ++i) {
-            for (int j = 0; j <= i; ++j) {
-                double s = A[i * n + j];
-                for (int p = 0; p < j; ++p) {
-                    s -= L[i * n + p] * L[j * n + p];
-                }
-                if (i == j) {
-                    if (s <= 1e-18 || !std::isfinite(s)) {
-                        return false;
-                    }
-                    L[i * n + j] = std::sqrt(s);
-                } else {
-                    L[i * n + j] = s / L[j * n + j];
-                }
-            }
-        }
-        Vec y(n, 0.0);
-        for (int i = 0; i < n; ++i) {
-            double s = b[i];
-            for (int p = 0; p < i; ++p) {
-                s -= L[i * n + p] * y[p];
-            }
-            y[i] = s / L[i * n + i];
-        }
-        x.assign(n, 0.0);
-        for (int i = n - 1; i >= 0; --i) {
-            double s = y[i];
-            for (int p = i + 1; p < n; ++p) {
-                s -= L[p * n + i] * x[p];
-            }
-            x[i] = s / L[i * n + i];
-        }
-        return true;
-    }
-
     // Standard barycentric parameters of a unit point mass at offset r in a body's local frame:
     // pi_unit = [1, rx, ry, rz, ry^2+rz^2, -rx*ry, rx^2+rz^2, -rx*rz, -ry*rz, rx^2+ry^2].
     std::array<double, 10> unit_point_mass_pi(const Vec3<double>& r)
@@ -219,7 +181,7 @@ int main(int argc, char** argv)
             rhs[i] = -JTr[i];
         }
         Vec theta(k, 0.0);
-        const bool ok = solve_spd(JTJ, rhs, k, theta);
+        const bool ok = try_solve_spd(JTJ, rhs, k, theta);
         // --8<-- [end:identify]
         const double elapsed_lin_ms
             = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0)
@@ -343,7 +305,7 @@ int main(int argc, char** argv)
             }
 
             Vec step(k_full, 0.0);
-            if (!solve_spd(H_gn, neg_grad, k_full, step)) {
+            if (!try_solve_spd(H_gn, neg_grad, k_full, step)) {
                 lambda *= 10.0;
                 continue;
             }

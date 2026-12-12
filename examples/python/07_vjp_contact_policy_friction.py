@@ -19,7 +19,7 @@ import common
 
 def g1_single_leg_stance(model, sole_frame):
     q = np.asarray(arti.neutral(model), dtype=np.float64).copy()
-    jmap = {model.joint_name(b): 7 + (b - 2) for b in range(2, model.num_bodies)}
+    jmap = {model.joint_name(b): int(model.q_index[b]) for b in range(2, model.num_bodies)}
     q[6] = 0.75
     q[jmap["left_hip_pitch_joint"]] = -0.32
     q[jmap["left_knee_joint"]] = 0.64

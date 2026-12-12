@@ -28,7 +28,7 @@ int main(int argc, char** argv)
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
         const int carrier
-            = model.num_bodies() - (name == "panda" ? 3 : 1); // panda_link7: holds the payload
+            = name == "panda" ? model.body_index("panda_link7") : model.num_bodies() - 1;
 
         // Reference: every joint follows a sinusoid around the neutral configuration (all of the
         // panda's joints are scalar, so q and v are the same size and q_ref = q0 + offset).

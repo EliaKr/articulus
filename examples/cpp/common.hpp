@@ -333,6 +333,48 @@ namespace articulus::examples
         return b;
     }
 
+    // Non-throwing Cholesky solver for symmetric positive definite A x = b (A is n x n, row-major).
+    // Returns false if A fails the positive-definiteness check.
+    inline bool try_solve_spd(const std::vector<double>& A, const Vec& b, int n, Vec& x)
+    {
+        std::vector<double> L(static_cast<std::size_t>(n) * n, 0.0);
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j <= i; ++j) {
+                double sum = A[static_cast<std::size_t>(i) * n + j];
+                for (int p = 0; p < j; ++p) {
+                    sum -= L[static_cast<std::size_t>(i) * n + p]
+                        * L[static_cast<std::size_t>(j) * n + p];
+                }
+                if (i == j) {
+                    if (sum <= 1e-18 || !std::isfinite(sum)) {
+                        return false;
+                    }
+                    L[static_cast<std::size_t>(i) * n + j] = std::sqrt(sum);
+                } else {
+                    L[static_cast<std::size_t>(i) * n + j]
+                        = sum / L[static_cast<std::size_t>(j) * n + j];
+                }
+            }
+        }
+        Vec y(static_cast<std::size_t>(n), 0.0);
+        for (int i = 0; i < n; ++i) {
+            double sum = b[i];
+            for (int p = 0; p < i; ++p) {
+                sum -= L[static_cast<std::size_t>(i) * n + p] * y[p];
+            }
+            y[i] = sum / L[static_cast<std::size_t>(i) * n + i];
+        }
+        x.assign(static_cast<std::size_t>(n), 0.0);
+        for (int i = n - 1; i >= 0; --i) {
+            double sum = y[i];
+            for (int p = i + 1; p < n; ++p) {
+                sum -= L[static_cast<std::size_t>(p) * n + i] * x[p];
+            }
+            x[i] = sum / L[static_cast<std::size_t>(i) * n + i];
+        }
+        return true;
+    }
+
     // One semi-implicit Euler step of the forward dynamics: a = ABA(q, v, tau), v += dt a, q += dt
     // v. `external` (one wrench per body, or nullptr) is applied on top of tau.
     inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q,

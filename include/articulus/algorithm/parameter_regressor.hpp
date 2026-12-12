@@ -59,15 +59,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (d_armature != nullptr) {
                 require_buffer(a, static_cast<std::size_t>(nv), "a input");
-                require_buffer(d_armature, static_cast<std::size_t>(nv), "d_tau_d_armature output");
             }
-            if (d_damping != nullptr) {
+            if (d_damping != nullptr || d_friction != nullptr) {
                 require_buffer(v, static_cast<std::size_t>(nv), "v input");
-                require_buffer(d_damping, static_cast<std::size_t>(nv), "d_tau_d_damping output");
-            }
-            if (d_friction != nullptr) {
-                require_buffer(v, static_cast<std::size_t>(nv), "v input");
-                require_buffer(d_friction, static_cast<std::size_t>(nv), "d_tau_d_friction output");
             }
 #endif
             if (d_friction != nullptr && nv > 0 && model.friction_velocity == nullptr) {
@@ -223,22 +217,6 @@ namespace articulus
             if (need_va) {
                 require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
                 require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
-            }
-            if (outputs.inertial_params != nullptr) {
-                require_buffer(outputs.inertial_params,
-                    static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.njoints)
-                        * 10,
-                    "inertial_params regressor output");
-            }
-            if (outputs.placements != nullptr) {
-                require_buffer(outputs.placements,
-                    static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.njoints)
-                        * 6,
-                    "placements Jacobian output");
-            }
-            if (outputs.gravity != nullptr) {
-                require_buffer(outputs.gravity, static_cast<std::size_t>(model.nv) * 3,
-                    "gravity Jacobian output");
             }
 #endif
             fill_joint_dynamics_jacobian_scalar(

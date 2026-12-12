@@ -206,7 +206,6 @@ namespace articulus::simd
             Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-            Xtree_(static_cast<std::size_t>(model.num_bodies())),
             Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
             frame_transform_(static_cast<std::size_t>(model.num_frames())),
             compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
@@ -254,7 +253,6 @@ namespace articulus::simd
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
-                Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
                 Xtree_transform_[static_cast<std::size_t>(body)]
                     = pack_transform(model.Xtree()[body]);
                 compact_inertia_[static_cast<std::size_t>(body)]
@@ -520,7 +518,6 @@ namespace articulus::simd
         const packed_pose_type* pose_data() const { return pose_.data(); }
         packed_pose_type* frame_pose_data() { return frame_pose_.data(); }
         const packed_pose_type* frame_pose_data() const { return frame_pose_.data(); }
-        const packed_pose_type* Xtree_data() const { return Xtree_.data(); }
 
         const packed_transform_type* Xtree_transform_data() const
         {
@@ -2016,7 +2013,6 @@ namespace articulus::simd
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;
-        std::vector<packed_pose_type> Xtree_;
         std::vector<packed_transform_type> Xtree_transform_;
         std::vector<packed_pose_type> frame_transform_;
         std::vector<CompactInertia<pack_type>> compact_inertia_;

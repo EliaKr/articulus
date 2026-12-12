@@ -19,7 +19,7 @@ display = Display(robot, args)
 model, dt, kp = robot.model, args.dt, args.kp
 kd = 2.0 * np.sqrt(kp)   # critical damping
 nq, nv = model.nq, model.nv
-carrier = model.num_bodies - (3 if args.robot == "panda" else 1)   # panda_link7: holds the payload
+carrier = model.body_index("panda_link7") if args.robot == "panda" else model.num_bodies - 1
 effort = np.asarray(model.effort_limits)
 
 # Reference: every joint follows a sinusoid around the neutral configuration (all of the panda's

@@ -117,6 +117,7 @@ namespace articulus
         bool compatible { true };
     };
 
+    // clang-format off
     /**
      * @brief Plain arrays of a contact set, for the algorithm cores (host or device memory).
      */

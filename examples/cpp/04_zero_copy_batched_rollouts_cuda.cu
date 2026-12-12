@@ -38,6 +38,30 @@ namespace
         }
     }
 
+    template <class T> struct DeviceBuffer
+    {
+        T* data { nullptr };
+
+        explicit DeviceBuffer(std::size_t count)
+        {
+            if (count > 0) {
+                check(cudaMalloc(&data, sizeof(T) * count));
+            }
+        }
+
+        DeviceBuffer(const DeviceBuffer&) = delete;
+        DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+
+        ~DeviceBuffer()
+        {
+            if (data != nullptr) {
+                cudaFree(data);
+            }
+        }
+
+        T* get() const { return data; }
+    };
+
     double largest_difference(const Vec& x, const Vec& y)
     {
         double worst = 0.0;
@@ -104,19 +128,16 @@ int main(int argc, char** argv)
         // --8<-- [start:zero_copy]
         // ---- 3. The state in device arrays of the application (a simulator's, say), bound to the
         // batch: it reads and writes them in place.
-        double *q_device = nullptr, *v_device = nullptr, *tau_device = nullptr;
-        check(cudaMalloc(&q_device, sizeof(double) * nq_all));
-        check(cudaMalloc(&v_device, sizeof(double) * nv_all));
-        check(cudaMalloc(&tau_device, sizeof(double) * nv_all));
+        DeviceBuffer<double> q_device(nq_all), v_device(nv_all), tau_device(nv_all);
         cuda::Batch<double> bound(device_model, robots, cuda::LaunchConfig::automatic_config());
-        bound.bind(cuda::BatchArray::q, q_device);
-        bound.bind(cuda::BatchArray::v, v_device);
-        bound.bind(cuda::BatchArray::tau, tau_device);
+        bound.bind(cuda::BatchArray::q, q_device.get());
+        bound.bind(cuda::BatchArray::v, v_device.get());
+        bound.bind(cuda::BatchArray::tau, tau_device.get());
         const auto bound_arrays = [&] {
             for (int step = 0; step < steps; ++step) {
-                launch_controller(v_device, tau_device, nv_all, kd);
+                launch_controller(v_device.get(), tau_device.get(), nv_all, kd);
                 bound.invalidate_body_state(); // the batch cannot see writes made by your kernels
-                cuda::step(device_model, bound, dt, q_device, v_device);
+                cuda::step(device_model, bound, dt, q_device.get(), v_device.get());
             }
             check(cudaDeviceSynchronize());
         };
@@ -128,9 +149,9 @@ int main(int argc, char** argv)
             app = start;
             resident.upload_state(start); // the initial state: not part of the loop
             check(cudaMemcpy(
-                q_device, start.q.data(), sizeof(double) * nq_all, cudaMemcpyHostToDevice));
+                q_device.get(), start.q.data(), sizeof(double) * nq_all, cudaMemcpyHostToDevice));
             check(cudaMemcpy(
-                v_device, start.v.data(), sizeof(double) * nv_all, cudaMemcpyHostToDevice));
+                v_device.get(), start.v.data(), sizeof(double) * nv_all, cudaMemcpyHostToDevice));
         };
         reset();
         round_trips();
@@ -139,10 +160,10 @@ int main(int argc, char** argv)
         BatchState<double> from_resident(model, robots);
         resident.download_state(from_resident);
         Vec q_bound(nq_all), v_bound(nv_all);
-        check(
-            cudaMemcpy(q_bound.data(), q_device, sizeof(double) * nq_all, cudaMemcpyDeviceToHost));
-        check(
-            cudaMemcpy(v_bound.data(), v_device, sizeof(double) * nv_all, cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(
+            q_bound.data(), q_device.get(), sizeof(double) * nq_all, cudaMemcpyDeviceToHost));
+        check(cudaMemcpy(
+            v_bound.data(), v_device.get(), sizeof(double) * nv_all, cudaMemcpyDeviceToHost));
         Report report;
         report.small(std::max(largest_difference(app.q, from_resident.q),
                          largest_difference(app.v, from_resident.v)),
@@ -163,9 +184,6 @@ int main(int argc, char** argv)
         std::printf("  2. the batch's device arrays  %9.1f us  (no copy)\n", on_device_us);
         std::printf("  3. your device arrays, bound  %9.1f us  (no copy)\n", bound_us);
         bound.unbind_all();
-        for (double* array : { q_device, v_device, tau_device }) {
-            cudaFree(array);
-        }
         return report.finish();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

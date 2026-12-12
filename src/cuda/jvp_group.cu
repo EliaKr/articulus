@@ -427,49 +427,12 @@ namespace articulus::cuda
                 }
             };
 
-            // Mirrors add_world_rate_transpose(context, dq, root, dg) using
-            // scratch.{tangent_v, tangent_a, tangent_f} for T_i, m_i, and (W_i + dP_i) /
-            // P_i. First pass: T_i in tangent_v, m_i in tangent_a, P_i in tangent_f
-            // (computed on fly). Wait: add_world_rate_transpose needs both P_i and W_i!
-            // We have tangent_v (T_i), tangent_a (m_i -> overwritten with P_i after
-            // forward? No, m_i only read in forward!). So during forward: m_i is
-            // transported top-down into tangent_a(body), and we can compute p = I_i m_i
-            // and store P_i in tangent_a(body) right after reading m_parent? Careful:
-            // child reads parent's m_parent! So keep m_i in tangent_a until forward ends,
-            // OR compute g_lin = X.E * parent_g (only 3 scalars -> fits in
-            // tangent_f.force, while P_i isn't needed until backward!). Even simpler:
-            // root is pure linear (-gravity), so m_i = (0, g_i) -> 3 scalars! Let's use
-            // the exact pure-translation identity:
-            //   g_i = X_i.E * (parent >= 0 ? g_parent : root.linear)
-            //   p_i = (c_i x (m_i g_i), m_i g_i)
-            //   W_i = T_i x* p_i - I_i (T_i x (0, g_i))
-            // Wait: we can store P_i in tangent_a (as motion) and W_i in tangent_f, while
-            // keeping g_i in tangent_v? No, T_i is in tangent_v (6 scalars). Let's store
-            // g_i in tangent_a(body).linear during forward, then in backward recompute?
-            // No, P_i is accumulated bottom-up! Let's just use tangent_a for P_i in
-            // backward: Pass 1 (forward): tangent_v(body) = T_i, tangent_a(body).linear =
-            // g_i,
-            //                   tangent_f(body) = W_i (local).
-            // Wait: P_i is only needed in Pass 2 (backward) starting from local p_i = I_i
-            // (0, g_i)! In Pass 2 (bottom-up), a parent's g_parent is NO LONGER NEEDED
-            // once its children are processed, so reading g_i from tangent_a(body).linear
-            // and then accumulating P_i into tangent_a(parent) works ONLY if parent's
-            // local p_parent is initialized before its children add to it! So simply
-            // initialize tangent_a(body) = as_motion(p_i) in a tiny second pass (or
-            // reverse order? No, forward pass only needs parent's g_i which is 3 scalars
-            // — store g_i in tangent_f(body).force during Pass 1, wait no!). Simplest &
-            // zero extra memory: Pass 1 computes T_i in tangent_v(body) and g_i in
-            // tangent_a(body).linear; Pass 2 (bottom-up) computes local p_i from g_i,
-            // stores W_i = T_i x* p_i - I_i (T_i x (0, g_i)) in tangent_f(body) and p_i
-            // in tangent_a(body) (wait: bottom-up visits children BEFORE parent, so
-            // parent's tangent_a(parent).linear would get clobbered!). Fix: Pass 1
-            // (top-down) computes T_i in tangent_v(body) and g_i in tangent_f(body).force
-            // (3 scalars), Pass 1b (bottom-up? No, top-down!) — wait: Pass 1 computes T_i
-            // in tangent_v(body) and g_i in tangent_a(body).linear. Pass 2 (top-down,
-            // body 0..n-1) reads g_i from tangent_a(body).linear, computes p_i and W_i,
-            // and writes p_i into tangent_a(body) and W_i into tangent_f(body)! Pass 3
-            // (bottom-up, body n-1..1) accumulates P and W and projects onto dg! Zero
-            // aliasing bugs, 100% exact, pure L1/shared-memory!
+            // Mirrors add_world_rate_transpose(context, dq, root, dg) for a pure-linear root
+            // acceleration (0, -g) using three scratch-only passes with zero aliasing:
+            //   1. Top-down: T_i in tangent_v, local gravity g_i = X_i.E * g_parent in
+            //   tangent_a.linear.
+            //   2. Top-down: local p_i = I_i (0, g_i) in tangent_a and W_i in tangent_f.
+            //   3. Bottom-up: accumulate subtree P and W and project onto dg.
             for (int body = 0; body < model.njoints; ++body) {
                 const int parent = model.parent[body];
                 const auto& X = xup_of(body);

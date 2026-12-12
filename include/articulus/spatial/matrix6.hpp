@@ -274,6 +274,7 @@ namespace articulus
             return result;
         }
 
+    private:
 #if defined(ARTICULUS_SPATIAL_MATRIX6_AVX2)
         // Same math as the scalar path, with each 3x3 matrix held as three
         // 4-lane row registers (lane 3 is always zero/ignored): the three
@@ -406,7 +407,6 @@ namespace articulus
         }
 #endif
 
-    private:
         ARTICULUS_HD Mat3<T> block(int row, int column) const
         {
             return { (*this)(row, column), (*this)(row, column + 1), (*this)(row, column + 2),

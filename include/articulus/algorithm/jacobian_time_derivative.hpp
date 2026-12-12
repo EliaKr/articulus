@@ -634,12 +634,6 @@ namespace articulus
             throw std::out_of_range("Articulus body index is out of range");
         }
         detail::require_body_velocities(workspace, 1);
-        if (dv_dq != nullptr) {
-            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
-        }
-        if (dv_dv != nullptr) {
-            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
-        }
 #endif
         detail::compute_target_velocity_derivatives(
             model, workspace, body, -1, dv_dq, dv_dv, reference);
@@ -657,12 +651,6 @@ namespace articulus
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         if (body < 0 || body >= model.njoints) {
             throw std::out_of_range("Articulus body index is out of range");
-        }
-        if (dv_dq != nullptr) {
-            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
-        }
-        if (dv_dv != nullptr) {
-            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
         }
 #endif
         detail::compute_kinematics(model, q, workspace);
@@ -692,12 +680,6 @@ namespace articulus
             throw std::out_of_range("Articulus frame index is out of range");
         }
         detail::require_body_velocities(workspace, 1);
-        if (dv_dq != nullptr) {
-            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
-        }
-        if (dv_dv != nullptr) {
-            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
-        }
 #endif
         detail::compute_target_velocity_derivatives(
             model, workspace, -1, frame, dv_dq, dv_dv, reference);
@@ -715,12 +697,6 @@ namespace articulus
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         if (frame < 0 || frame >= model.nframes) {
             throw std::out_of_range("Articulus frame index is out of range");
-        }
-        if (dv_dq != nullptr) {
-            detail::require_buffer(dv_dq, static_cast<std::size_t>(6) * model.nv, "dv_dq output");
-        }
-        if (dv_dv != nullptr) {
-            detail::require_buffer(dv_dv, static_cast<std::size_t>(6) * model.nv, "dv_dv output");
         }
 #endif
         detail::compute_kinematics(model, q, workspace);
