@@ -445,9 +445,27 @@ namespace articulus::simd
 
     template <class T, int Width> T reduce_sum(const Pack<T, Width>& value)
     {
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            const __m128 low = _mm256_castps256_ps128(value.value);
+            const __m128 high = _mm256_extractf128_ps(value.value, 1);
+            __m128 sum = _mm_add_ps(low, high);
+            sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
+            sum = _mm_add_ss(sum, _mm_shuffle_ps(sum, sum, 1));
+            return _mm_cvtss_f32(sum);
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            const __m128d low = _mm256_castpd256_pd128(value.value);
+            const __m128d high = _mm256_extractf128_pd(value.value, 1);
+            __m128d sum = _mm_add_pd(low, high);
+            sum = _mm_add_sd(sum, _mm_unpackhi_pd(sum, sum));
+            return _mm_cvtsd_f64(sum);
+        }
+#endif
+        std::array<T, Width> lanes { };
+        value.store(lanes.data());
         T result { };
         for (int lane = 0; lane < Width; ++lane) {
-            result += value.lane(lane);
+            result += lanes[static_cast<std::size_t>(lane)];
         }
         return result;
     }

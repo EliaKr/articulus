@@ -292,14 +292,13 @@ namespace articulus
         {
             const Vec3<T> w = rotation.log();
             const T theta2 = w.squared_norm();
-            diagonal = SO3<T>::right_jacobian_inverse(w);
-            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
-            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            const auto coeffs = SO3<T>::inverse_jacobian_full_coefficients(theta2);
+            diagonal = SO3<T>::right_jacobian_inverse_from_beta(w, coeffs.beta);
             for (int column = 0; column < 3; ++column) {
                 const Vec3<T> jcol { diagonal(0, column), diagonal(1, column),
                     diagonal(2, column) };
-                const Vec3<T> c
-                    = jacobian_correction_action(w, translation, beta, beta_dot, theta2, jcol);
+                const Vec3<T> c = jacobian_correction_action(
+                    w, translation, coeffs.beta, coeffs.beta_dot_over_theta, theta2, jcol);
                 coupling(0, column) = c.x;
                 coupling(1, column) = c.y;
                 coupling(2, column) = c.z;
@@ -349,13 +348,12 @@ namespace articulus
         {
             const Vec3<T> w = rotation.log();
             const T theta2 = w.squared_norm();
-            const Mat3<T> jlog = SO3<T>::right_jacobian_inverse(w);
-            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
-            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            const auto coeffs = SO3<T>::inverse_jacobian_full_coefficients(theta2);
+            const Mat3<T> jlog = SO3<T>::right_jacobian_inverse_from_beta(w, coeffs.beta);
 
             const Vec3<T> angular_out = jlog * direction.angular;
-            const Vec3<T> correction
-                = jacobian_correction_action(w, translation, beta, beta_dot, theta2, angular_out);
+            const Vec3<T> correction = jacobian_correction_action(
+                w, translation, coeffs.beta, coeffs.beta_dot_over_theta, theta2, angular_out);
 
             return { angular_out, jlog * direction.linear + correction };
         }
@@ -372,14 +370,13 @@ namespace articulus
             const Vec3<T> w = rotation.log();
             const T theta2 = w.squared_norm();
             // right_jacobian_inverse(w)^T == left_jacobian_inverse(w).
-            const Mat3<T> jlog_transpose = SO3<T>::left_jacobian_inverse(w);
-            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
-            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+            const auto coeffs = SO3<T>::inverse_jacobian_full_coefficients(theta2);
+            const Mat3<T> jlog_transpose = SO3<T>::left_jacobian_inverse_from_beta(w, coeffs.beta);
 
             const Vec3<T>& dphi_bar = cotangent.angular;
             const Vec3<T>& drho_bar = cotangent.linear;
             const Vec3<T> correction = jacobian_correction_transpose_action(
-                w, translation, beta, beta_dot, theta2, drho_bar);
+                w, translation, coeffs.beta, coeffs.beta_dot_over_theta, theta2, drho_bar);
 
             return { jlog_transpose * (dphi_bar + correction), jlog_transpose * drho_bar };
         }

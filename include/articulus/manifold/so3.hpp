@@ -405,23 +405,17 @@ namespace articulus
             T beta;
         };
 
+        struct InverseJacobianFullCoefficients
+        {
+            T alpha;
+            T beta;
+            T beta_dot_over_theta;
+        };
+
         ARTICULUS_HD static InverseJacobianCoefficients inverse_jacobian_coefficients(T theta2)
         {
             if (theta2 < T(1)) {
-                T beta = T(0);
-                if constexpr (std::numeric_limits<T>::digits > 24) {
-                    beta = T(2.1748686985580619e-16);
-                    beta = T(8.5860620562778446e-15) + theta2 * beta;
-                    beta = T(3.3896802963225829e-13) + theta2 * beta;
-                    beta = T(1.3382536530684679e-11) + theta2 * beta;
-                    beta = T(5.2841901386874932e-10) + theta2 * beta;
-                }
-                beta = T(2.0876756987868099e-8) + theta2 * beta;
-                beta = T(8.2671957671957672e-7) + theta2 * beta;
-                beta = T(3.3068783068783069e-5) + theta2 * beta;
-                beta = T(1.3888888888888889e-3) + theta2 * beta;
-                beta = T(8.3333333333333333e-2) + theta2 * beta;
-                return { T(1) - theta2 * beta, beta };
+                return inverse_jacobian_taylor(theta2);
             }
             const T half_angle = math::sqrt(theta2) * T(0.5);
             T half_sine;
@@ -431,18 +425,54 @@ namespace articulus
             return { alpha, (T(1) - alpha) / theta2 };
         }
 
+        // Shared evaluation of (alpha, beta, beta_dot / theta) with at most one sqrt + sincos.
+        ARTICULUS_HD static InverseJacobianFullCoefficients inverse_jacobian_full_coefficients(
+            T theta2)
+        {
+            if (theta2 < T(1)) {
+                const auto coeffs = inverse_jacobian_taylor(theta2);
+                return { coeffs.alpha, coeffs.beta, beta_dot_over_theta_taylor(theta2) };
+            }
+            const T theta = math::sqrt(theta2);
+            const T half_angle = theta * T(0.5);
+            T half_sine;
+            T half_cosine;
+            math::sincos(half_angle, half_sine, half_cosine);
+            const T alpha = half_angle * half_cosine / half_sine;
+            const T beta = (T(1) - alpha) / theta2;
+            if (theta2 < T(4)) {
+                return { alpha, beta, beta_dot_over_theta_taylor(theta2) };
+            }
+            const T sine = T(2) * half_sine * half_cosine;
+            const T one_minus_cosine = T(2) * half_sine * half_sine;
+            const T theta4 = theta2 * theta2;
+            const T beta_dot_over_theta
+                = T(-2) / theta4 + (T(1) + sine / theta) / (T(2) * theta2 * one_minus_cosine);
+            return { alpha, beta, beta_dot_over_theta };
+        }
+
+        ARTICULUS_HD static Mat3<T> left_jacobian_inverse_from_beta(const Vec3<T>& tangent, T beta)
+        {
+            const Mat3<T> K = Mat3<T>::skew(tangent);
+            const Mat3<T> K2 = K * K;
+            Mat3<T> result = Mat3<T>::identity();
+            result -= K * T(0.5);
+            result += K2 * beta;
+            return result;
+        }
+
+        ARTICULUS_HD static Mat3<T> right_jacobian_inverse_from_beta(const Vec3<T>& tangent, T beta)
+        {
+            return left_jacobian_inverse_from_beta(-tangent, beta);
+        }
+
         // clang-format off
         /** @brief @f$J_l(\phi)^{-1}=I-\tfrac12K+DK^2@f$ (also the translation map of the SE(3) logarithm). */
         // clang-format on
         ARTICULUS_HD static Mat3<T> left_jacobian_inverse(const Vec3<T>& tangent)
         {
-            const Mat3<T> K = Mat3<T>::skew(tangent);
-            const Mat3<T> K2 = K * K;
-            const T a = inverse_jacobian_coefficients(tangent.squared_norm()).beta;
-            Mat3<T> result = Mat3<T>::identity();
-            result -= K * T(0.5);
-            result += K2 * a;
-            return result;
+            return left_jacobian_inverse_from_beta(
+                tangent, inverse_jacobian_coefficients(tangent.squared_norm()).beta);
         }
 
         // clang-format off
@@ -470,28 +500,7 @@ namespace articulus
             // 18 (double) truncate below eps there; above it the closed form is within about
             // 20 eps.
             if (theta2 < T(4)) {
-                T series = T(0);
-                if constexpr (std::numeric_limits<T>::digits > 24) {
-                    series = T(3.3612243325542161e-29);
-                    series = T(1.2532382798262055e-27) + theta2 * series;
-                    series = T(4.6565519219675677e-26) + theta2 * series;
-                    series = T(1.7234372006616607e-24) + theta2 * series;
-                    series = T(6.3502668665455126e-23) + theta2 * series;
-                    series = T(2.3279145310297622e-21) + theta2 * series;
-                    series = T(8.4832968951107219e-20) + theta2 * series;
-                    series = T(3.0699822308787551e-18) + theta2 * series;
-                    series = T(1.1018005656720459e-16) + theta2 * series;
-                }
-                series = T(3.9147636574045114e-15) + theta2 * series;
-                series = T(1.3737699290044551e-13) + theta2 * series;
-                series = T(4.745552414851616e-12) + theta2 * series;
-                series = T(1.6059043836821615e-10) + theta2 * series;
-                series = T(5.2841901386874932e-9) + theta2 * series;
-                series = T(1.6701405590294479e-7) + theta2 * series;
-                series = T(4.9603174603174603e-6) + theta2 * series;
-                series = T(1.3227513227513228e-4) + theta2 * series;
-                series = T(2.7777777777777778e-3) + theta2 * series;
-                return series;
+                return beta_dot_over_theta_taylor(theta2);
             }
             const T theta = math::sqrt(theta2);
             T half_sine;
@@ -503,6 +512,52 @@ namespace articulus
             return T(-2) / theta4 + (T(1) + sine / theta) / (T(2) * theta2 * one_minus_cosine);
         }
 
+    private:
+        ARTICULUS_HD static InverseJacobianCoefficients inverse_jacobian_taylor(T theta2)
+        {
+            T beta = T(0);
+            if constexpr (std::numeric_limits<T>::digits > 24) {
+                beta = T(2.1748686985580619e-16);
+                beta = T(8.5860620562778446e-15) + theta2 * beta;
+                beta = T(3.3896802963225829e-13) + theta2 * beta;
+                beta = T(1.3382536530684679e-11) + theta2 * beta;
+                beta = T(5.2841901386874932e-10) + theta2 * beta;
+            }
+            beta = T(2.0876756987868099e-8) + theta2 * beta;
+            beta = T(8.2671957671957672e-7) + theta2 * beta;
+            beta = T(3.3068783068783069e-5) + theta2 * beta;
+            beta = T(1.3888888888888889e-3) + theta2 * beta;
+            beta = T(8.3333333333333333e-2) + theta2 * beta;
+            return { T(1) - theta2 * beta, beta };
+        }
+
+        ARTICULUS_HD static T beta_dot_over_theta_taylor(T theta2)
+        {
+            T series = T(0);
+            if constexpr (std::numeric_limits<T>::digits > 24) {
+                series = T(3.3612243325542161e-29);
+                series = T(1.2532382798262055e-27) + theta2 * series;
+                series = T(4.6565519219675677e-26) + theta2 * series;
+                series = T(1.7234372006616607e-24) + theta2 * series;
+                series = T(6.3502668665455126e-23) + theta2 * series;
+                series = T(2.3279145310297622e-21) + theta2 * series;
+                series = T(8.4832968951107219e-20) + theta2 * series;
+                series = T(3.0699822308787551e-18) + theta2 * series;
+                series = T(1.1018005656720459e-16) + theta2 * series;
+            }
+            series = T(3.9147636574045114e-15) + theta2 * series;
+            series = T(1.3737699290044551e-13) + theta2 * series;
+            series = T(4.745552414851616e-12) + theta2 * series;
+            series = T(1.6059043836821615e-10) + theta2 * series;
+            series = T(5.2841901386874932e-9) + theta2 * series;
+            series = T(1.6701405590294479e-7) + theta2 * series;
+            series = T(4.9603174603174603e-6) + theta2 * series;
+            series = T(1.3227513227513228e-4) + theta2 * series;
+            series = T(2.7777777777777778e-3) + theta2 * series;
+            return series;
+        }
+
+    public:
         // clang-format off
         /** @brief Adjoint action on a tangent vector: @f$\mathrm{Ad}_R(\omega)=R\omega@f$ (SO(3) is unimodular). */
         // clang-format on

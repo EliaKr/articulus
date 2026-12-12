@@ -38,9 +38,9 @@ namespace articulus
     {
 
         template <bool HasMimic, class T>
-        void inverse_mass_matvec_impl(const ModelView<T>& model, Workspace<T>& workspace,
-            SpatialForce<T>* tangent_force, SpatialMotion<T>* tangent_acceleration, const T* x,
-            T* z)
+        DynamicsContext<T, HasMimic> make_inverse_mass_context(const ModelView<T>& model,
+            Workspace<T>& workspace, SpatialForce<T>* tangent_force,
+            SpatialMotion<T>* tangent_acceleration)
         {
             DynamicsContext<T, HasMimic> context { model, nullptr, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -54,8 +54,6 @@ namespace articulus
             context.articulated_u_data = workspace.articulated_u.data();
             context.tangent_force_data = tangent_force;
             context.tangent_acceleration_data = tangent_acceleration;
-
-            bool succeeded;
             if constexpr (HasMimic) {
                 auto& scratch = workspace.mimic_aba;
                 context.mimic_ub_data = scratch.ub.data();
@@ -67,6 +65,15 @@ namespace articulus
                 context.mimic_value_data = scratch.value.data();
                 context.mimic_tmp_data = scratch.tmp.data();
                 context.mimic_sq_offset_data = scratch.sq_offset.data();
+            }
+            return context;
+        }
+
+        template <bool HasMimic, class T>
+        void factor_inverse_mass_aba(DynamicsContext<T, HasMimic>& context)
+        {
+            bool succeeded;
+            if constexpr (HasMimic) {
                 algorithm_core::initialize_aba_position_only(context);
                 algorithm_core::initialize_mimic_clusters(context);
                 succeeded = algorithm_core::backward_aba_clustered<false>(context);
@@ -77,13 +84,17 @@ namespace articulus
             if (!succeeded) {
                 context.handle_aba_failure(0);
             }
+        }
 
+        template <bool HasMimic, class T>
+        void solve_inverse_mass_from_factors(
+            DynamicsContext<T, HasMimic>& context, int nv, const T* x, T* z)
+        {
             // The residual that aba_jvp's solve would eliminate, dtau - g, is
             // exactly x here (dq = dv = 0 makes g identically zero): copy it
             // into z and alias dtau_output/ddq_output to the same buffer,
             // the same "answer buffer doubles as scratch" trick aba_jvp uses
             // (every later write only follows reads already done with it).
-            const int nv = model.nv;
             for (int i = 0; i < nv; ++i) {
                 z[i] = x[i];
             }
@@ -97,6 +108,17 @@ namespace articulus
             } else {
                 algorithm_core::solve_mass_from_aba_factors(context);
             }
+        }
+
+        template <bool HasMimic, class T>
+        void inverse_mass_matvec_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            SpatialForce<T>* tangent_force, SpatialMotion<T>* tangent_acceleration, const T* x,
+            T* z)
+        {
+            auto context = make_inverse_mass_context<HasMimic>(
+                model, workspace, tangent_force, tangent_acceleration);
+            factor_inverse_mass_aba<HasMimic>(context);
+            solve_inverse_mass_from_factors<HasMimic>(context, model.nv, x, z);
         }
 
         template <class T>

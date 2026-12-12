@@ -109,10 +109,11 @@ namespace articulus
      * @param q_bar Output cotangent on `q` (same tangent layout as `v`), length `nv`.
      * @param x_bar Output cotangent on `x`, length `nv`.
      *
-     * @impl Two `inverse_mass_matvec` calls (for `z` and for @f$\bar w=M(q)^{-1}\bar z@f$, which is
-     * also `x_bar` directly) plus one `mass_matvec_vjp` call reusing `z` as its own `x`
-     * argument and @f$\bar w@f$ as its own output cotangent, negated; see the file-level
-     * @math note. @f$O(N_b)@f$, no `inverse_mass_matrix`/dense @f$M^{-1}@f$ ever assembled.
+     * @impl One forward kinematics pass and one position-only ABA factorization reused across both
+     * linear solves (`z` and @f$\bar w=M(q)^{-1}\bar z@f$, which is also `x_bar` directly),
+     * followed by one gravity-free `rnea_vjp` pass reusing the same kinematics with `z` as `a` and
+     * @f$\bar w@f$ as output cotangent, negated; see the file-level @math note. @f$O(N_b)@f$, no
+     * `inverse_mass_matrix`/dense @f$M^{-1}@f$ ever assembled.
      *
      * @see inverse_mass_matvec, mass_matvec_vjp, aba_vjp
      * @guide{math,Section "Mass-matrix products"}
@@ -133,12 +134,32 @@ namespace articulus
         detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv), "x_bar output");
 #endif
         const std::size_t nv = static_cast<std::size_t>(model.nv);
-        detail::inverse_mass_matvec_unchecked(model, workspace, vjp.mass_solve_force_data(),
-            vjp.mass_solve_acceleration_data(), q, x, z);
-        detail::inverse_mass_matvec_unchecked(model, workspace, vjp.mass_solve_force_data(),
-            vjp.mass_solve_acceleration_data(), q, z_bar, x_bar);
-        mass_matvec_vjp(
-            model, workspace, vjp, q, z, x_bar, vjp.mass_y.data(), q_bar, vjp.mass_x_bar.data());
+        workspace.invalidate_body_state();
+        detail::compute_dynamics_kinematics(model, q, workspace);
+        const auto run = [&](auto mimic) {
+            constexpr bool HasMimic = decltype(mimic)::value;
+            try {
+                auto context = detail::make_inverse_mass_context<HasMimic>(model, workspace,
+                    vjp.mass_solve_force_data(), vjp.mass_solve_acceleration_data());
+                detail::factor_inverse_mass_aba<HasMimic>(context);
+                detail::solve_inverse_mass_from_factors<HasMimic>(context, model.nv, x, z);
+                detail::solve_inverse_mass_from_factors<HasMimic>(context, model.nv, z_bar, x_bar);
+            } catch (...) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                std::fill(z, z + nv, nan);
+                std::fill(x_bar, x_bar + nv, nan);
+                throw;
+            }
+            detail::rnea_vjp_impl<HasMimic>(model, workspace, vjp, vjp.mass_zero.data(), z, x_bar,
+                static_cast<const SpatialForce<T>*>(nullptr), vjp.mass_y.data(), q_bar,
+                vjp.mass_v_bar.data(), vjp.mass_x_bar.data(),
+                static_cast<const ContactForces<T>*>(nullptr), false);
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
         for (std::size_t i = 0; i < nv; ++i) {
             q_bar[i] = -q_bar[i];
         }

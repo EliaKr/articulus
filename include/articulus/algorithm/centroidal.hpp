@@ -62,6 +62,22 @@ namespace articulus
             }
         }
 
+        template <class T>
+        void centroidal_momentum_from_map(
+            const ModelView<T>& model, const T* map, const T* v, T* momentum)
+        {
+            if (momentum == nullptr) {
+                return;
+            }
+            for (int entry = 0; entry < 6; ++entry) {
+                T sum = T(0);
+                for (int column = 0; column < model.nv; ++column) {
+                    sum += map[static_cast<std::size_t>(column) * 6 + entry] * v[column];
+                }
+                momentum[entry] = sum;
+            }
+        }
+
     } // namespace detail
 
     // clang-format off
@@ -282,7 +298,7 @@ namespace articulus
         detail::require_coordinate_arrays(model, v, map);
         detail::centroidal_map_run(model, workspace, q, static_cast<const T*>(nullptr), map,
             static_cast<T*>(nullptr), inertia);
-        centroidal_momentum(model, workspace, q, v, momentum);
+        detail::centroidal_momentum_from_map(model, map, v, momentum);
     }
 
     /** @overload */
@@ -332,7 +348,7 @@ namespace articulus
     {
         detail::require_coordinate_arrays(model, v, map, map_rate);
         detail::centroidal_map_run(model, workspace, q, v, map, map_rate, inertia);
-        centroidal_momentum(model, workspace, q, v, momentum);
+        detail::centroidal_momentum_from_map(model, map, v, momentum);
     }
 
     /** @overload */

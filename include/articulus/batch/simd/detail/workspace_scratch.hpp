@@ -74,6 +74,7 @@ namespace articulus::simd::detail
         std::vector<SpatialForce<pack_type>> tangent_force;
         std::vector<pack_type> tangent_u;
         std::vector<Mask<T, Width>> aba_failed;
+        std::vector<T> frame_tangent_scratch;
         int workers { 0 };
         bool ready { false };
     };
@@ -112,6 +113,8 @@ namespace articulus::simd::detail
         std::vector<T> a_bar;
         std::vector<T> q_bar;
         std::vector<T> v_bar;
+        std::vector<T> group_dtau;
+        std::vector<T> group_da;
         bool ready { false };
     };
 

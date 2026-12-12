@@ -66,6 +66,16 @@ namespace articulus::simd
             const bool need_acceleration
                 = acceleration != nullptr || acceleration_tangent != nullptr;
             const int f6 = frame_count * 6;
+            const std::size_t pack_frame_size = static_cast<std::size_t>(f6) * Width;
+            const int needed_slots = (pose_tangent != nullptr ? 1 : 0)
+                + (velocity_tangent != nullptr ? 1 : 0) + (acceleration_tangent != nullptr ? 1 : 0);
+            const std::size_t worker_stride
+                = pack_frame_size * static_cast<std::size_t>(needed_slots);
+            const std::size_t total_scratch
+                = worker_stride * static_cast<std::size_t>(jvp_storage.workers);
+            if (jvp_storage.frame_tangent_scratch.size() < total_scratch) {
+                jvp_storage.frame_tangent_scratch.resize(total_scratch);
+            }
             for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
                 [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     const T* pack_v = block.input(v, nv);
@@ -80,11 +90,17 @@ namespace articulus::simd
                         frames, frame_count, support, support_count, need_velocity,
                         need_acceleration, pose, velocity, acceleration, reference);
 
-                    std::vector<T> pack_pt(pose_tangent ? static_cast<std::size_t>(f6) * Width : 0);
-                    std::vector<T> pack_vt(
-                        velocity_tangent ? static_cast<std::size_t>(f6) * Width : 0);
-                    std::vector<T> pack_at(
-                        acceleration_tangent ? static_cast<std::size_t>(f6) * Width : 0);
+                    T* worker_buf = jvp_storage.frame_tangent_scratch.data()
+                        + static_cast<std::size_t>(worker) * worker_stride;
+                    T* pack_pt = pose_tangent != nullptr ? worker_buf : nullptr;
+                    if (pose_tangent != nullptr) {
+                        worker_buf += pack_frame_size;
+                    }
+                    T* pack_vt = velocity_tangent != nullptr ? worker_buf : nullptr;
+                    if (velocity_tangent != nullptr) {
+                        worker_buf += pack_frame_size;
+                    }
+                    T* pack_at = acceleration_tangent != nullptr ? worker_buf : nullptr;
 
                     T* pack_dq = dq ? block.output_uninitialized(nv) : nullptr;
                     T* pack_dv = dv ? block.output_uninitialized(nv) : nullptr;
@@ -111,18 +127,16 @@ namespace articulus::simd
                             block.gather_group(da, nv, count, j, pack_da);
                         }
                         articulus::detail::algorithm_core::frame_kinematics_jvp_tangent(tan_ctx,
-                            frames, frame_count, support, support_count,
-                            pose_tangent ? pack_pt.data() : nullptr,
-                            velocity_tangent ? pack_vt.data() : nullptr,
-                            acceleration_tangent ? pack_at.data() : nullptr, reference);
+                            frames, frame_count, support, support_count, pack_pt, pack_vt, pack_at,
+                            reference);
                         if (pose_tangent != nullptr) {
-                            block.scatter_group(pack_pt.data(), pose_tangent, f6, count, j);
+                            block.scatter_group(pack_pt, pose_tangent, f6, count, j);
                         }
                         if (velocity_tangent != nullptr) {
-                            block.scatter_group(pack_vt.data(), velocity_tangent, f6, count, j);
+                            block.scatter_group(pack_vt, velocity_tangent, f6, count, j);
                         }
                         if (acceleration_tangent != nullptr) {
-                            block.scatter_group(pack_at.data(), acceleration_tangent, f6, count, j);
+                            block.scatter_group(pack_at, acceleration_tangent, f6, count, j);
                         }
                     }
                 });

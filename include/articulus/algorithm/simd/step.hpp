@@ -672,35 +672,39 @@ namespace articulus::simd
             const std::size_t bk_nv = B * static_cast<std::size_t>(count) * nv;
             auto& storage = workspace.step_storage();
             const T* effective = tau;
-            std::vector<T> deffective_buf;
             TangentGroup<T> aba_group = group;
             if (applied != nullptr) {
                 T* y = storage.tau.data();
-                deffective_buf.resize(bk_nv);
+                if (storage.group_dtau.size() < bk_nv) {
+                    storage.group_dtau.resize(bk_nv);
+                }
+                T* deffective = storage.group_dtau.data();
                 ContactForces<T> applied_eff = *applied;
                 if (group.d_contact_forces != nullptr) {
                     applied_eff.tangents = group.d_contact_forces;
                 }
                 detail::contact_jacobian_transpose_matvec_jvp(model, workspace, applied_eff, q,
-                    group.dq, y, deffective_buf.data(), count,
+                    group.dq, y, deffective, count,
                     !group.parameters.empty() ? &group.parameters : nullptr);
                 if (group.dtau != nullptr) {
                     for (std::size_t idx = 0; idx < bk_nv; ++idx) {
-                        deffective_buf[idx] += group.dtau[idx];
+                        deffective[idx] += group.dtau[idx];
                     }
                 }
                 step_add_robots(model, workspace, tau, y);
                 effective = y;
-                aba_group.dtau = deffective_buf.data();
+                aba_group.dtau = deffective;
             }
             T* a = storage.a.data();
-            std::vector<T> da_buf(bk_nv);
-            const ConstraintResult<T> result
-                = simd::detail::constrained_aba_jvp_group(model, workspace, set, q, v, effective,
-                    aba_group, settings, a, lambda, da_buf.data(), dlambda, references,
-                    ConstraintExternal<T> { external_forces, group.d_external_forces });
-            step_advance_jvp_group(model, workspace, q, v, a, group, da_buf.data(), dt, q_next,
-                v_next, dq_next, dv_next);
+            if (storage.group_da.size() < bk_nv) {
+                storage.group_da.resize(bk_nv);
+            }
+            T* da_buf = storage.group_da.data();
+            const ConstraintResult<T> result = simd::detail::constrained_aba_jvp_group(model,
+                workspace, set, q, v, effective, aba_group, settings, a, lambda, da_buf, dlambda,
+                references, ConstraintExternal<T> { external_forces, group.d_external_forces });
+            step_advance_jvp_group(
+                model, workspace, q, v, a, group, da_buf, dt, q_next, v_next, dq_next, dv_next);
             return result;
         }
 
