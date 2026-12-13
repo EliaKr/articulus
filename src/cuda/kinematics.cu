@@ -247,6 +247,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -292,6 +294,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -317,6 +321,8 @@ namespace articulus::cuda
             throw std::out_of_range("Articulus CUDA frame velocity index is out of range");
         }
         articulus::cuda::detail::BatchAccess::require_body_velocities(batch);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -360,6 +366,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -386,6 +394,8 @@ namespace articulus::cuda
             throw std::out_of_range("Articulus CUDA frame acceleration index is out of range");
         }
         articulus::cuda::detail::BatchAccess::require_body_accelerations(batch);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;

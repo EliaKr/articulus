@@ -148,14 +148,13 @@ namespace articulus::cuda
         // are overwritten. With AtRest (v zero), dtau_dq alone without gravity.
         template <bool AtRest = false, class T>
         void rnea_derivatives_at(const DeviceModel<T>& model, Batch<T>& batch, const T* v,
-            const T* a, const T* forces, T* saved, cudaStream_t stream)
+            const T* a, const T* forces, T* saved_coordinates, T* saved_forces, cudaStream_t stream)
         {
             const std::size_t B = static_cast<std::size_t>(batch.batch_size());
             const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
             const std::size_t K = static_cast<std::size_t>(batch.contact_force_dimension());
-            T* saved_v = saved;
+            T* saved_v = saved_coordinates;
             T* saved_a = saved_v + N * B;
-            T* saved_forces = saved_a + N * B;
             copy(saved_v, batch.v_data(), N * B, stream);
             copy(saved_a, batch.a_data(), N * B, stream);
             copy(saved_forces, batch.contact_forces_data(), K * B, stream);
@@ -192,9 +191,11 @@ namespace articulus::cuda
         const std::size_t B = static_cast<std::size_t>(batch.batch_size());
         const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
         const auto m = detail::prepare_constraint_matrices(model, batch, stream, true);
-        // The saved state goes to the dense scratch's coordinate vectors.
-        T* saved = batch.workspace_view().constraint_vectors;
-        rnea_derivatives_at(model, batch, batch.v_data(), a, lambda, saved, stream);
+        // The saved state goes to constraint_vectors (v, a) and constraint_values (forces).
+        T* saved_coordinates = batch.workspace_view().constraint_vectors;
+        T* saved_forces = batch.workspace_view().constraint_values;
+        rnea_derivatives_at(
+            model, batch, batch.v_data(), a, lambda, saved_coordinates, saved_forces, stream);
         copy(m.D0, batch.dtau_dq_device(), N * N * B, stream);
         copy(m.D1, batch.dtau_dv_device(), N * N * B, stream);
         detail::ConstraintAccess<T>::prepare(batch, false);
@@ -235,18 +236,21 @@ namespace articulus::cuda
         const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
         const auto m = detail::prepare_constraint_matrices(model, batch, stream, true);
         // jump = v_plus - v and w = v_plus + e v, then R1 = RNEA at rest without gravity, with the
-        // jump and the impulses. Store saved contact forces in constraint_values (capacity 5*K*B)
-        // so jump/w/zero stay in constraint_vectors without ever overlapping when K > 7*N.
+        // jump and the impulses. Keep coordinate scratch (jump, w, zero, saved_v, saved_a) in
+        // constraint_vectors (capacity 12*N*B) and saved contact forces in constraint_values
+        // (capacity 5*K*B) so they never overflow or overlap regardless of N vs K.
         T* vectors = batch.workspace_view().constraint_vectors;
-        T* saved = batch.workspace_view().constraint_values;
         T* jump = vectors;
         T* w = jump + N * B;
         T* zero = w + N * B;
+        T* saved_coordinates = zero + N * B;
+        T* saved_forces = batch.workspace_view().constraint_values;
         combine(jump, v_plus, T(-1), batch.v_data(), N * B, stream);
         combine(w, v_plus, restitution, batch.v_data(), N * B, stream);
         detail::check(
             cudaMemsetAsync(zero, 0, N * B * sizeof(T), stream), "cudaMemsetAsync constraint zero");
-        rnea_derivatives_at<true>(model, batch, zero, jump, impulse, saved, stream);
+        rnea_derivatives_at<true>(
+            model, batch, zero, jump, impulse, saved_coordinates, saved_forces, stream);
         copy(m.D0, batch.dtau_dq_device(), N * N * B, stream);
         detail::ConstraintAccess<T>::prepare(batch, false);
         detail::ConstraintArguments<T> arguments;

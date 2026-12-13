@@ -526,7 +526,9 @@ namespace
             { &articulus::cuda::Batch<T>::upload_inverse_mass_matvec_vjp_y_bar,
                 "upload_inverse_mass_matvec_vjp_y_bar" },
         };
-        for (const auto& [upload, name] : uploads) {
+        for (const auto& entry : uploads) {
+            const Upload upload = entry.first;
+            const char* const name = entry.second;
             (batch.*upload)(right);
             articulus_test::expect_throws_as<std::invalid_argument>(
                 [&] { (batch.*upload)(short_values); },
