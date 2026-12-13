@@ -125,3 +125,8 @@ def test_non_contiguous_out_receives_a_copy(model, device):
 
 def test_all_lists_each_name_once():
     assert len(arti.__all__) == len(set(arti.__all__))
+
+
+def test_torch_exposes_only_its_api():
+    """Every public name of articulus.torch is in its __all__ (no stray module imports)."""
+    assert [name for name in dir(at) if not name.startswith("_") and name not in at.__all__] == []

@@ -195,9 +195,8 @@ The batch has the same algorithms as one robot, with the same names, on `articul
   ([Centroidal dynamics](centroidal.md)).
 - **Contacts and constraints:** [Contacts](contacts.md), [Constrained dynamics](constrained-dynamics.md),
   [Simulation steps](simulation.md).
-- **Configurations:** `integrate`, `difference`, `interpolate`, `distance`,
-  `random_configuration`, `is_configuration_valid` (plus `neutral` and `zero` in C++ `articulus::simd`; in
-  Python, use `arti.neutral(model)` / `arti.zero(model)`). `random_configuration` samples robots in order from
+- **Configurations:** `integrate`, `difference`, `interpolate`, `distance`, `neutral`, `zero`,
+  `random_configuration`, `is_configuration_valid`. `random_configuration` samples robots in order from
   the generator, so a seed gives the scalar sampler's configurations.
 - **Derivatives:** the dense derivatives, JVPs and VJPs of all of these ([Differentiation](../differentiation/index.md)).
 - **Precision:** `BatchWorkspace32` (Python) or `simd::Workspace<float>` (C++) for single precision.

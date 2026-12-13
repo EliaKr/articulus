@@ -336,9 +336,6 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 
 ## Not in the Python `articulus.cuda` bindings
 
-- `random_configuration`, `distance`, and `is_configuration_valid` (use `articulus.batch` or the scalar
-  functions) and `neutral`/`zero` (use the scalar `articulus` functions). All five are implemented in C++
-  under `<articulus/algorithm/cuda/configuration.hpp>`.
 - Host downloads of frame motions in Python: `frame_kinematics_cuda` gives them as tensors.
 
 ## Pose algebra on CUDA

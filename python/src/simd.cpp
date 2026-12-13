@@ -5408,6 +5408,27 @@ namespace articulus_py
                 "workspace"_a, nb::kw_only(), "seed"_a = none, "unbounded_range"_a = T(1),
                 "release_gil"_a = true, "Random valid configurations, shape (batch, nq).");
             sub.def(
+                "neutral",
+                [](B& b, bool release_gil) {
+                    VecOut<T> q(b, b.nq());
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::neutral(b.model(), b.workspace, q.data()); });
+                    return q.object;
+                },
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
+                "The neutral configuration (the middle of the joint limits where they exist) of "
+                "every robot, shape (batch, nq).");
+            sub.def(
+                "zero",
+                [](B& b, bool release_gil) {
+                    VecOut<T> q(b, b.nq());
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::zero(b.model(), b.workspace, q.data()); });
+                    return q.object;
+                },
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
+                "The all-zero configuration of every robot, shape (batch, nq).");
+            sub.def(
                 "is_configuration_valid",
                 [](B& b, const In2<T>& q, std::optional<T> tolerance, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");

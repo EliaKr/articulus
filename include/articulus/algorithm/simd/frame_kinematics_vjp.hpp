@@ -109,14 +109,13 @@ namespace articulus::simd
             const int nv = model.nv();
             const int support_count = compute_support(model, workspace, frames, frame_count);
             const int* support = workspace.frame_support();
-            std::vector<int> chain_offsets(static_cast<std::size_t>(frame_count) + 1);
-            std::vector<int> chain_bodies(static_cast<std::size_t>(frame_count)
-                * static_cast<std::size_t>(model.num_bodies()));
+            int* chain_offsets = workspace.frame_chain_storage(frame_count);
+            int* chain_bodies = chain_offsets + frame_count + 1;
             const ModelView<T> view = model.view();
             articulus::detail::algorithm_core::build_frame_chains(
                 frames, frame_count, [&](int body) { return view.parent[body]; },
-                [&](int frame) { return view.frames[frame].parent_body; }, chain_offsets.data(),
-                chain_bodies.data());
+                [&](int frame) { return view.frames[frame].parent_body; }, chain_offsets,
+                chain_bodies);
             for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
                 [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     T* pack_q_bar = block.output(nv);
@@ -127,8 +126,7 @@ namespace articulus::simd
                     context.frame_blocks = frame_count * nv;
                     context.q_bar_output = pack_q_bar;
                     articulus::detail::algorithm_core::frames_jacobian_vjp(context, frames,
-                        frame_count, chain_offsets.data(), chain_bodies.data(), nv, jacobian_bar,
-                        reference);
+                        frame_count, chain_offsets, chain_bodies, nv, jacobian_bar, reference);
                     block.store(pack_q_bar, q_bar, nv);
                 });
         }
@@ -171,13 +169,12 @@ namespace articulus::simd
             const int nv = model.nv();
             const int support_count = compute_body_support(model, workspace, bodies, body_count);
             const int* support = workspace.frame_support();
-            std::vector<int> chain_offsets(static_cast<std::size_t>(body_count) + 1);
-            std::vector<int> chain_bodies(static_cast<std::size_t>(body_count)
-                * static_cast<std::size_t>(model.num_bodies()));
+            int* chain_offsets = workspace.frame_chain_storage(body_count);
+            int* chain_bodies = chain_offsets + body_count + 1;
             const ModelView<T> view = model.view();
             articulus::detail::algorithm_core::build_body_chains(
-                bodies, body_count, [&](int body) { return view.parent[body]; },
-                chain_offsets.data(), chain_bodies.data());
+                bodies, body_count, [&](int body) { return view.parent[body]; }, chain_offsets,
+                chain_bodies);
             for_each_support_pack<HasMimic>(model, workspace, q, support, support_count,
                 [&](int packed_robot, int worker, PackBlock<T, Width>& block) {
                     T* pack_q_bar = block.output(nv);
@@ -188,8 +185,7 @@ namespace articulus::simd
                     context.frame_blocks = body_count * nv;
                     context.q_bar_output = pack_q_bar;
                     articulus::detail::algorithm_core::bodies_jacobian_vjp(context, bodies,
-                        body_count, chain_offsets.data(), chain_bodies.data(), nv, jacobian_bar,
-                        reference);
+                        body_count, chain_offsets, chain_bodies, nv, jacobian_bar, reference);
                     block.store(pack_q_bar, q_bar, nv);
                 });
         }

@@ -242,6 +242,8 @@ def test_batch_configuration_operations():
     valid = batch.is_configuration_valid(ws, bad)
     assert valid.dtype == bool and not valid[2] and valid[0]
     np.testing.assert_array_equal(batch.random_configuration(ws, seed=4), random)
+    np.testing.assert_array_equal(batch.neutral(ws), np.tile(arti.neutral(model), (count, 1)))
+    np.testing.assert_array_equal(batch.zero(ws), np.tile(arti.zero(model), (count, 1)))
 
 
 def test_batch_float32_and_threads():

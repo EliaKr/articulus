@@ -420,6 +420,19 @@ namespace articulus::simd
         // Room for the bodies a frame kinematics call visits (algorithm_core::frame_support).
         int* frame_support() { return frame_support_.data(); }
 
+        // Room for `count` targets' support chains (algorithm_core::build_frame_chains and
+        // build_body_chains): `count + 1` offsets, then `count * num_bodies` bodies. Grown to the
+        // largest count seen.
+        int* frame_chain_storage(int count)
+        {
+            const std::size_t needed
+                = static_cast<std::size_t>(count) * (frame_support_.size() + 1) + 1;
+            if (frame_chains_.size() < needed) {
+                frame_chains_.resize(needed);
+            }
+            return frame_chains_.data();
+        }
+
         // A worker's block for one pack's coordinate arrays (detail::PackBlock).
         T* pack_block(int worker)
         {
@@ -1263,6 +1276,17 @@ namespace articulus::simd
                 + static_cast<std::size_t>(index) * dimension * batch_size_;
         }
 
+        // `size` zeros of batch-sized scratch for the constrained JVPs' per-tangent temporaries
+        // (nothing they call uses it), grown to the largest size needed. Not thread-safe.
+        T* constraint_tangent_scratch(std::size_t size)
+        {
+            if (constraint_tangents_.size() < size) {
+                constraint_tangents_.resize(size);
+            }
+            std::fill(constraint_tangents_.begin(), constraint_tangents_.begin() + size, T(0));
+            return constraint_tangents_.data();
+        }
+
         // Batch-sized dense scratch of the Delassus matrices and the dense derivatives, sized on
         // first use. Not thread-safe.
         std::vector<T>& constraint_dense(std::size_t size)
@@ -2025,6 +2049,7 @@ namespace articulus::simd
         std::vector<pack_type> robot_joint_inertia_tolerance_;
         std::vector<int> frame_support_ = std::vector<int>(
             static_cast<std::size_t>(model_ != nullptr ? model_->num_bodies() : 0));
+        std::vector<int> frame_chains_;
         std::vector<Vec3<pack_type>> robot_gravity_;
         // Armature, damping and friction: the model's, one pack per coordinate and empty when the
         // model has none, and the per-robot uploads. See ModelView for the stride.
@@ -2077,6 +2102,7 @@ namespace articulus::simd
         int constraint_stride_ { };
         std::vector<T> constraint_values_;
         std::vector<T> constraint_dense_;
+        std::vector<T> constraint_tangents_;
         std::vector<Pack<T, Width>> constraint_packs_;
         struct alignas(64) ConstraintPackStatus
         {

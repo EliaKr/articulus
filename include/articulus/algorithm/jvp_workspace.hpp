@@ -22,8 +22,10 @@ namespace articulus
      * Holds one tangent spatial velocity, acceleration, and force per body -
      * the directional-derivative companions `rnea_jvp()` propagates alongside
      * the primal recursion's own `velocity`/`acceleration`/`force` (see
-     * `Workspace<T>`). Total size is `3 * njoints` spatial 6-vectors, i.e.
-     * `O(N_b)`, unlike `DerivativeWorkspace`'s `O(n_v^2)` full-Jacobian scratch.
+     * `Workspace<T>`), and two `nv` vectors for `mass_matvec_jvp()` and
+     * `inverse_mass_matvec_jvp()`. Total size is `3 * njoints` spatial 6-vectors
+     * and `2 * nv` scalars, i.e. `O(N_b)`, unlike `DerivativeWorkspace`'s
+     * `O(n_v^2)` full-Jacobian scratch.
      *
      * @hint
      * Not thread safe: use one `JvpWorkspace` (and one `Workspace`) per
@@ -38,12 +40,18 @@ namespace articulus
         std::vector<SpatialMotion<T>> tangent_velocity;
         std::vector<SpatialMotion<T>> tangent_acceleration;
         std::vector<SpatialForce<T>> tangent_force;
+        // mass_matvec_jvp() and inverse_mass_matvec_jvp() only, nv each: the zero velocity of
+        // their RNEA evaluations (stays zero) and the torques their primal RNEA discards.
+        std::vector<T> mass_zero;
+        std::vector<T> mass_tau;
 
         explicit JvpWorkspace(const Model<T>& model) :
             njoints(model.num_bodies()),
             tangent_velocity(static_cast<std::size_t>(njoints)),
             tangent_acceleration(static_cast<std::size_t>(njoints)),
             tangent_force(static_cast<std::size_t>(njoints)),
+            mass_zero(static_cast<std::size_t>(model.nv()), T(0)),
+            mass_tau(static_cast<std::size_t>(model.nv())),
             model_(&model)
         { }
 
@@ -70,9 +78,11 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t bodies = static_cast<std::size_t>(model.njoints);
+            const std::size_t coordinates = static_cast<std::size_t>(model.nv);
             const bool dimensions_match = jvp.njoints == model.njoints
                 && jvp.tangent_velocity.size() == bodies
-                && jvp.tangent_acceleration.size() == bodies && jvp.tangent_force.size() == bodies;
+                && jvp.tangent_acceleration.size() == bodies && jvp.tangent_force.size() == bodies
+                && jvp.mass_zero.size() == coordinates && jvp.mass_tau.size() == coordinates;
             if (!dimensions_match) {
                 throw std::invalid_argument("JvpWorkspace dimensions do not match the model");
             }

@@ -420,13 +420,15 @@ namespace articulus::simd
                             context, workspace.root_acceleration(packed_robot), settings, r);
                         block.store(pack_a, a, nv);
                     });
-                std::vector<T> da_j(B * static_cast<std::size_t>(nv));
-                std::vector<T> dlambda_j(B * static_cast<std::size_t>(m));
-                std::vector<T> dq_j(B * static_cast<std::size_t>(nv));
+                const std::size_t b_nv = B * static_cast<std::size_t>(nv);
+                T* da_j = workspace.constraint_tangent_scratch(
+                    2 * b_nv + B * static_cast<std::size_t>(m));
+                T* dq_j = da_j + b_nv;
+                T* dlambda_j = dq_j + b_nv;
                 for (int j = 0; j < count; ++j) {
-                    std::fill(da_j.begin(), da_j.end(), T(0));
+                    std::fill(da_j, da_j + b_nv, T(0));
                     direct_tangent(model, workspace, set, settings, q, references, external, d,
-                        kept, da_j.data(), dlambda_j.data(),
+                        kept, da_j, dlambda_j,
                         [&](auto& context, auto& block, int packed_robot, T* R, T* Rc) {
                             context.v_input = block.input(v, nv);
                             const T* pack_a = block.input(a, nv);
@@ -466,23 +468,22 @@ namespace articulus::simd
                             for (std::size_t b = 0; b < B; ++b) {
                                 const T* src
                                     = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
-                                std::copy(src, src + nv, dq_j.data() + b * nv);
+                                std::copy(src, src + nv, dq_j + b * nv);
                             }
                         }
                         direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d,
-                            lambda, group.dq != nullptr ? dq_j.data() : nullptr, dlambda_j.data(),
-                            param_ptr, count, j);
+                            lambda, group.dq != nullptr ? dq_j : nullptr, dlambda_j, param_ptr,
+                            count, j);
                     }
                     for (std::size_t b = 0; b < B; ++b) {
                         const std::size_t row = b * static_cast<std::size_t>(count) + j;
-                        std::copy(da_j.data() + b * nv, da_j.data() + (b + 1) * nv, da + row * nv);
-                        std::copy(dlambda_j.data() + b * m, dlambda_j.data() + (b + 1) * m,
-                            dlambda + row * m);
+                        std::copy(da_j + b * nv, da_j + (b + 1) * nv, da + row * nv);
+                        std::copy(dlambda_j + b * m, dlambda_j + (b + 1) * m, dlambda + row * m);
                     }
                 }
                 return result;
             }
-            std::vector<T> dlambda_tmp(B * static_cast<std::size_t>(m));
+            T* dlambda_tmp = workspace.constraint_tangent_scratch(B * static_cast<std::size_t>(m));
             workspace.reserve_constraints(set.size(), m);
             T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
             if (settings.warm_start) {
@@ -540,7 +541,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::constrained_aba_tangent(context, root,
                             settings, pack_a, lambda, pack_dtau, scratch_tau, rhs,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m),
-                            pack_da, dlambda_tmp.data(), delta_buf);
+                            pack_da, dlambda_tmp, delta_buf);
                         context.poison(pack_da);
                         block.scatter_group(pack_da, da, nv, count, j);
                         for (int lane = 0; lane < lanes; ++lane) {
@@ -594,23 +595,23 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::impulse_free_residual(
                             context, Pack<T, Width>(restitution), r);
                     });
-                std::vector<T> dvp_j(b_nv);
-                std::vector<T> dimp_j(B * static_cast<std::size_t>(m));
-                std::vector<T> dq_j(b_nv);
+                T* dvp_j = workspace.constraint_tangent_scratch(
+                    2 * b_nv + B * static_cast<std::size_t>(m));
+                T* dq_j = dvp_j + b_nv;
+                T* dimp_j = dq_j + b_nv;
                 for (int j = 0; j < count; ++j) {
                     for (std::size_t b = 0; b < B; ++b) {
                         const std::size_t row = b * static_cast<std::size_t>(count) + j;
                         if (group.dv != nullptr) {
-                            std::copy(group.dv + row * nv, group.dv + (row + 1) * nv,
-                                dvp_j.data() + b * nv);
+                            std::copy(
+                                group.dv + row * nv, group.dv + (row + 1) * nv, dvp_j + b * nv);
                         } else {
-                            std::fill(dvp_j.data() + b * nv, dvp_j.data() + (b + 1) * nv, T(0));
+                            std::fill(dvp_j + b * nv, dvp_j + (b + 1) * nv, T(0));
                         }
                     }
                     direct_tangent(model, workspace, set, settings, q,
-                        static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, kept,
-                        dvp_j.data(), dimp_j.data(),
-                        [&](auto& context, auto& block, int, T* R, T* Rc) {
+                        static_cast<const T*>(nullptr), ConstraintExternal<T> { }, d, kept, dvp_j,
+                        dimp_j, [&](auto& context, auto& block, int, T* R, T* Rc) {
                             const T* pack_v = block.input(v, nv);
                             const T* pack_v_plus = block.input(v_plus, nv);
                             T* pack_dq = block.output(nv);
@@ -652,24 +653,22 @@ namespace articulus::simd
                             for (std::size_t b = 0; b < B; ++b) {
                                 const T* src
                                     = group.dq + (b * static_cast<std::size_t>(count) + j) * nv;
-                                std::copy(src, src + nv, dq_j.data() + b * nv);
+                                std::copy(src, src + nv, dq_j + b * nv);
                             }
                         }
                         direct_add_redundant_jvp(model, workspace, set, settings, q, kept, d,
-                            impulse, group.dq != nullptr ? dq_j.data() : nullptr, dimp_j.data(),
-                            param_ptr, count, j);
+                            impulse, group.dq != nullptr ? dq_j : nullptr, dimp_j, param_ptr, count,
+                            j);
                     }
                     for (std::size_t b = 0; b < B; ++b) {
                         const std::size_t row = b * static_cast<std::size_t>(count) + j;
-                        std::copy(
-                            dvp_j.data() + b * nv, dvp_j.data() + (b + 1) * nv, dv_plus + row * nv);
-                        std::copy(
-                            dimp_j.data() + b * m, dimp_j.data() + (b + 1) * m, dimpulse + row * m);
+                        std::copy(dvp_j + b * nv, dvp_j + (b + 1) * nv, dv_plus + row * nv);
+                        std::copy(dimp_j + b * m, dimp_j + (b + 1) * m, dimpulse + row * m);
                     }
                 }
                 return result;
             }
-            std::vector<T> dimp_tmp(B * static_cast<std::size_t>(m));
+            T* dimp_tmp = workspace.constraint_tangent_scratch(B * static_cast<std::size_t>(m));
             workspace.reserve_constraints(set.size(), m);
             T* delta_buf = settings.warm_start ? workspace.constraint_values(4, m) : nullptr;
             if (settings.warm_start) {
@@ -726,7 +725,7 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::impulse_dynamics_tangent(context,
                             settings, jump, impulse, w, dw, scratch_tau, rhs,
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m),
-                            djump, dimp_tmp.data(), delta_buf);
+                            djump, dimp_tmp, delta_buf);
                         block_axpy<T, Width>(djump, djump, T(1), pack_dv, nv);
                         context.poison(djump);
                         block.scatter_group(djump, dv_plus, nv, count, j);

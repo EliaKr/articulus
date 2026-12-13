@@ -115,6 +115,9 @@ namespace articulus::simd::detail
         std::vector<T> v_bar;
         std::vector<T> group_dtau;
         std::vector<T> group_da;
+        // step_derivatives' acceleration Jacobians the caller does not ask for, grown to the
+        // largest size needed.
+        std::vector<T> derivative_matrices;
         bool ready { false };
     };
 

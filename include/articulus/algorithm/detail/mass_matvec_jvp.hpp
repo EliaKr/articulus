@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <vector>
 
 namespace articulus::detail
 {
@@ -26,12 +25,12 @@ namespace articulus::detail
     void mass_matvec_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const T* x, const T* dq, const T* dx, T* y, T* dy)
     {
-        const std::vector<T> zero(static_cast<std::size_t>(model.nv), T(0));
-        DynamicsContext<T, HasMimic> context { model, zero.data(), x, workspace.Xup.data(),
+        const T* zero = jvp.mass_zero.data();
+        DynamicsContext<T, HasMimic> context { model, zero, x, workspace.Xup.data(),
             workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
             workspace.frame_a.data(), workspace.f.data(), nullptr, y };
         context.dq_input = dq;
-        context.dv_input = zero.data();
+        context.dv_input = zero;
         context.da_input = dx;
         context.tangent_velocity_data = jvp.tangent_velocity_data();
         context.tangent_acceleration_data = jvp.tangent_acceleration_data();
@@ -54,14 +53,16 @@ namespace articulus::detail
     }
 
     // The gravity-free context of a position-only ABA factorization of M(q), on the workspace's
-    // articulated-body buffers and the JVP scratch; v reads `zero` and RNEA writes `scratch_tau`.
+    // articulated-body buffers and the JVP scratch (v reads jvp.mass_zero, RNEA writes
+    // jvp.mass_tau).
     template <bool HasMimic, class T>
-    DynamicsContext<T, HasMimic> inverse_mass_jvp_context(const ModelView<T>& model,
-        Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* zero, T* scratch_tau)
+    DynamicsContext<T, HasMimic> inverse_mass_jvp_context(
+        const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp)
     {
-        DynamicsContext<T, HasMimic> context { model, zero, nullptr, workspace.Xup.data(),
-            workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-            workspace.frame_a.data(), workspace.f.data(), nullptr, scratch_tau };
+        DynamicsContext<T, HasMimic> context { model, jvp.mass_zero.data(), nullptr,
+            workspace.Xup.data(), workspace.v.data(), workspace.a.data(), workspace.c.data(),
+            workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(), nullptr,
+            jvp.mass_tau.data() };
         context.articulated_inertia_data = workspace.articulated_inertia.data();
         context.articulated_U_data = workspace.articulated_U.data();
         context.articulated_D_factor_data = workspace.articulated_D_factor.data();
@@ -114,17 +115,14 @@ namespace articulus::detail
         JvpWorkspace<T>& jvp, const T* x, const T* dq, const T* dx, T* z, T* dz)
     {
         const int nv = model.nv;
-        const std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
-        std::vector<T> scratch_tau(static_cast<std::size_t>(nv));
-        auto context = inverse_mass_jvp_context<HasMimic>(
-            model, workspace, jvp, zero.data(), scratch_tau.data());
+        auto context = inverse_mass_jvp_context<HasMimic>(model, workspace, jvp);
         factor_mass(context);
         std::copy_n(x, nv, z);
         solve_mass_in_place(context, z);
 
         context.a_input = z;
         context.dq_input = dq;
-        context.dv_input = zero.data();
+        context.dv_input = jvp.mass_zero.data();
         context.da_input = nullptr;
         context.dtau_output = dz;
         algorithm_core::rnea_jvp(context, SpatialMotion<T> { });
@@ -153,8 +151,7 @@ namespace articulus::detail
         JvpWorkspace<T>& jvp, const T* x, const TangentGroup<T>& tangents, T* y, T* dy)
     {
         const std::size_t nv = static_cast<std::size_t>(model.nv);
-        const std::vector<T> zero(nv, T(0));
-        DynamicsContext<T, HasMimic> context { model, zero.data(), x, workspace.Xup.data(),
+        DynamicsContext<T, HasMimic> context { model, jvp.mass_zero.data(), x, workspace.Xup.data(),
             workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
             workspace.frame_a.data(), workspace.f.data(), nullptr, y };
         context.tangent_velocity_data = jvp.tangent_velocity_data();
@@ -191,10 +188,7 @@ namespace articulus::detail
     {
         const int nv = model.nv;
         const std::size_t nv_size = static_cast<std::size_t>(nv);
-        const std::vector<T> zero(nv_size, T(0));
-        std::vector<T> scratch_tau(nv_size);
-        auto context = inverse_mass_jvp_context<HasMimic>(
-            model, workspace, jvp, zero.data(), scratch_tau.data());
+        auto context = inverse_mass_jvp_context<HasMimic>(model, workspace, jvp);
         factor_mass(context);
         std::copy_n(x, nv, z);
         solve_mass_in_place(context, z);

@@ -103,22 +103,20 @@ namespace articulus
             if (frame_count == 0) {
                 return;
             }
-            std::vector<int> chain_offsets(static_cast<std::size_t>(frame_count) + 1);
-            std::vector<int> chain_bodies(
-                static_cast<std::size_t>(frame_count) * static_cast<std::size_t>(model.njoints));
+            int* chain_offsets = workspace.frame_chain_storage(frame_count);
+            int* chain_bodies = chain_offsets + frame_count + 1;
             algorithm_core::build_frame_chains(
                 frames, frame_count, [&](int body) { return model.parent[body]; },
-                [&](int frame) { return model.frames[frame].parent_body; }, chain_offsets.data(),
-                chain_bodies.data());
+                [&](int frame) { return model.frames[frame].parent_body; }, chain_offsets,
+                chain_bodies);
             const auto run = [&](auto mimic) {
                 constexpr bool HasMimic = decltype(mimic)::value;
                 (void)compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
                 auto context = frame_kinematics_context<HasMimic>(model, workspace,
                     static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
                 context.dq_input = dq;
-                algorithm_core::frames_jacobian_columns(context, frames, frame_count,
-                    chain_offsets.data(), chain_bodies.data(), model.nv, jacobian, jacobian_tangent,
-                    reference);
+                algorithm_core::frames_jacobian_columns(context, frames, frame_count, chain_offsets,
+                    chain_bodies, model.nv, jacobian, jacobian_tangent, reference);
             };
             if (model.nmimic > 0) {
                 run(std::true_type { });
@@ -150,21 +148,19 @@ namespace articulus
             if (body_count == 0) {
                 return;
             }
-            std::vector<int> chain_offsets(static_cast<std::size_t>(body_count) + 1);
-            std::vector<int> chain_bodies(
-                static_cast<std::size_t>(body_count) * static_cast<std::size_t>(model.njoints));
+            int* chain_offsets = workspace.frame_chain_storage(body_count);
+            int* chain_bodies = chain_offsets + body_count + 1;
             algorithm_core::build_body_chains(
-                bodies, body_count, [&](int body) { return model.parent[body]; },
-                chain_offsets.data(), chain_bodies.data());
+                bodies, body_count, [&](int body) { return model.parent[body]; }, chain_offsets,
+                chain_bodies);
             const auto run = [&](auto mimic) {
                 constexpr bool HasMimic = decltype(mimic)::value;
                 (void)compute_body_support<HasMimic>(model, q, workspace, bodies, body_count);
                 auto context = frame_kinematics_context<HasMimic>(model, workspace,
                     static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
                 context.dq_input = dq;
-                algorithm_core::bodies_jacobian_columns(context, bodies, body_count,
-                    chain_offsets.data(), chain_bodies.data(), model.nv, jacobian, jacobian_tangent,
-                    reference);
+                algorithm_core::bodies_jacobian_columns(context, bodies, body_count, chain_offsets,
+                    chain_bodies, model.nv, jacobian, jacobian_tangent, reference);
             };
             if (model.nmimic > 0) {
                 run(std::true_type { });

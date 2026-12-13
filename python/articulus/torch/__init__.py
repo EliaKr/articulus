@@ -69,8 +69,8 @@ module without it succeeds (its ops then raise ImportError).
 
 from __future__ import annotations
 
-import sys
-import types
+import sys as _sys
+import types as _types
 
 from .. import batch as _batch
 from .. import cuda as _cuda
@@ -263,7 +263,7 @@ _KEEP_FORWARD_STATE = _caches._KEEP_FORWARD_STATE
 _OPENMP_PARALLEL = _caches._OPENMP_PARALLEL
 
 
-class _TorchModule(types.ModuleType):
+class _TorchModule(_types.ModuleType):
     """Forward mutable module globals to `_caches` so test monkeypatches apply everywhere."""
 
     _PROXIED = frozenset(
@@ -280,4 +280,7 @@ class _TorchModule(types.ModuleType):
         super().__setattr__(name, value)
 
 
-sys.modules[__name__].__class__ = _TorchModule
+_sys.modules[__name__].__class__ = _TorchModule
+
+# `from __future__ import annotations` binds `annotations` here; it is not part of the API.
+del annotations

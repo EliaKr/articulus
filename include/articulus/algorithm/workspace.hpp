@@ -38,6 +38,8 @@ namespace articulus
         std::vector<SpatialTransform<T>> Xup;
         // The bodies a frame kinematics call visits (algorithm_core::frame_support).
         std::vector<int> frame_support;
+        // The multi-target Jacobian JVPs' and VJPs' support chains (see frame_chain_storage()).
+        std::vector<int> frame_chains;
         std::vector<SpatialMotion<T>> v;
         std::vector<SpatialMotion<T>> a;
         std::vector<SpatialMotion<T>> c;
@@ -260,6 +262,19 @@ namespace articulus
 
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
         SpatialForce<T>* inverse_mass_matrix_fcrb_data() { return inverse_mass_matrix_fcrb.data(); }
+
+        // Room for `count` targets' support chains (algorithm_core::build_frame_chains and
+        // build_body_chains): `count + 1` offsets, then `count * njoints` bodies. Grown to the
+        // largest count seen.
+        int* frame_chain_storage(int count)
+        {
+            const std::size_t needed
+                = static_cast<std::size_t>(count) * (static_cast<std::size_t>(njoints) + 1) + 1;
+            if (frame_chains.size() < needed) {
+                frame_chains.resize(needed);
+            }
+            return frame_chains.data();
+        }
 
         T* step_storage(std::size_t count)
         {

@@ -20,7 +20,6 @@
 #include <articulus/algorithm/simd/step.hpp>
 
 #include <cstddef>
-#include <vector>
 
 namespace articulus::simd
 {
@@ -71,9 +70,12 @@ namespace articulus::simd
             const std::size_t nv2 = nv * nv;
             const std::size_t scratch_matrices = (dv_next_dq == nullptr ? 1u : 0u)
                 + (dv_next_dv == nullptr ? 1u : 0u) + (dv_next_dtau == nullptr ? 1u : 0u);
-            T* a = workspace.step_storage().a.data();
-            std::vector<T> scratch_buf(scratch_matrices * B * nv2);
-            T* scratch = scratch_buf.data();
+            auto& storage = workspace.step_storage();
+            T* a = storage.a.data();
+            if (storage.derivative_matrices.size() < scratch_matrices * B * nv2) {
+                storage.derivative_matrices.resize(scratch_matrices * B * nv2);
+            }
+            T* scratch = storage.derivative_matrices.data();
             std::size_t offset = 0;
             T* da_dq = dv_next_dq != nullptr ? dv_next_dq : (scratch + offset);
             if (dv_next_dq == nullptr) {
@@ -113,9 +115,12 @@ namespace articulus::simd
             const std::size_t scratch_matrices = (need_q && dv_next_dq == nullptr ? 1u : 0u)
                 + (need_v && dv_next_dv == nullptr ? 1u : 0u)
                 + (need_tau && dv_next_dtau == nullptr ? 1u : 0u);
-            T* a = workspace.step_storage().a.data();
-            std::vector<T> scratch_buf(scratch_matrices * B * nv2);
-            T* scratch = scratch_buf.data();
+            auto& storage = workspace.step_storage();
+            T* a = storage.a.data();
+            if (storage.derivative_matrices.size() < scratch_matrices * B * nv2) {
+                storage.derivative_matrices.resize(scratch_matrices * B * nv2);
+            }
+            T* scratch = storage.derivative_matrices.data();
             std::size_t offset = 0;
             T* da_dq = need_q ? (dv_next_dq != nullptr ? dv_next_dq : (scratch + offset)) : nullptr;
             if (need_q && dv_next_dq == nullptr) {
