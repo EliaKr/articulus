@@ -18,7 +18,8 @@ double-precision accuracy. Background on floating-point error analysis is in~\ci
 \code{near\_pi\_squared} is $32\,\epsilon_T$ and is compared with the squared sine. The series and identities they select
 between are in Math.~Appendix~\ref{math:sec:numerics}. The ABA pivot rejection threshold of
 Math.~Section~\ref{math:sec:aba-positive-definite} is computed when the model is built, with the factor
-\code{joint\_inertia\_tolerance\_factor}; pivots are never clamped, so the residual is unchanged.
+\code{joint\_inertia\_tolerance\_factor} as a permissive numerical safety heuristic (omitting
+translational joint displacements); pivots are never clamped, so the residual is unchanged on accepted states.
 
 
 \subsection{Failure}

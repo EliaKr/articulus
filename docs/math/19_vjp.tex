@@ -166,10 +166,10 @@ the adjoint of the forward map in equation~\eqref{eq:guide-mimic-def}.
 # RNEA-VJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a};\, \bar{\boldsymbol{\tau}}$)
 run primal RNEA forward and backward passes; retain $\boldsymbol{T}_i, \boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{A}}_i$, subtree $\boldsymbol{\mathcal{F}}_i$
 initialize $\bar{\boldsymbol{\mathcal{F}}}_i = \bar{\boldsymbol{\mathcal{A}}}_i = \bar{\boldsymbol{\mathcal{V}}}_i = \boldsymbol{0}$ and $\bar{\boldsymbol{q}} = \bar{\boldsymbol{v}} = \bar{\boldsymbol{a}} = \boldsymbol{0}$
-if mimic joints present: expand $\bar{\boldsymbol{\mathcal{F}}}_m \mathrel{+}= \boldsymbol{\mathcal{S}}_m \kappa_m \bar{\boldsymbol{\tau}}_{s(m)}$ (eq.~\eqref{eq:guide-vjp-mimic-expand})
+if mimic joints present: expand $\bar{\boldsymbol{\mathcal{F}}}_m \mathrel{+}= \boldsymbol{\mathcal{S}}_m \kappa_m \bar{\boldsymbol{\tau}}_{s(m)}$
 
 for $i = 1, \dots, N_b$:                                # 1. reverse force accumulation (root $\to$ leaves)
-    $\bar{\boldsymbol{\mathcal{F}}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i \bar{\boldsymbol{\tau}}_i$
+    if $i$ is independent:  $\bar{\boldsymbol{\mathcal{F}}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i \bar{\boldsymbol{\tau}}_i$
     if $\pi(i) > 0$:
         $\boldsymbol{\mathcal{W}}_i \leftarrow \Ad{\boldsymbol{T}_i} \bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$
         $\bar{\boldsymbol{\mathcal{F}}}_i \mathrel{+}= \boldsymbol{\mathcal{W}}_i$,   $\bar{\boldsymbol{q}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose (\boldsymbol{\mathcal{W}}_i \times^* \boldsymbol{\mathcal{F}}_i)$
@@ -179,9 +179,11 @@ for $i = 1, \dots, N_b$:                                # 1. reverse force accum
 for $i = N_b, \dots, 1$:                                # 3. reverse acceleration and bias (leaves $\to$ root)
     $\bar{\boldsymbol{a}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose \bar{\boldsymbol{\mathcal{A}}}_i$
     $\bar{\boldsymbol{\mathcal{V}}}_i \mathrel{+}= (\boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i) \times^* \bar{\boldsymbol{\mathcal{A}}}_i$,   $\bar{\boldsymbol{v}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose (\boldsymbol{\mathcal{V}}_i \times^* \bar{\boldsymbol{\mathcal{A}}}_i)$
+    $\bar{\boldsymbol{q}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose ((\Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)}) \times^* \bar{\boldsymbol{\mathcal{A}}}_i)$   # always, incl. $\pi(i)=0$ since $\boldsymbol{\mathcal{A}}_0 = (0,-\boldsymbol{g}) \neq \boldsymbol{0}$
     if $\pi(i) > 0$:
         $\bar{\boldsymbol{\mathcal{A}}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \bar{\boldsymbol{\mathcal{A}}}_i$
-        $\bar{\boldsymbol{q}}_i \mathrel{+}= -\boldsymbol{\mathcal{S}}_i\transpose ((\Ad{\boldsymbol{T}_i} \boldsymbol{\mathcal{A}}_{\pi(i)}) \times^* \bar{\boldsymbol{\mathcal{A}}}_i)$
+    else (if gravity gradient requested):
+        $\bar{\boldsymbol{\mathcal{A}}}_0 \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \bar{\boldsymbol{\mathcal{A}}}_i$
 
 for $i = N_b, \dots, 1$:                                # 4. reverse velocity (leaves $\to$ root)
     $\bar{\boldsymbol{v}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose \bar{\boldsymbol{\mathcal{V}}}_i$

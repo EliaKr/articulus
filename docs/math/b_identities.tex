@@ -20,7 +20,7 @@ Kinematics & $\boldsymbol{\mathcal{V}}_T=\boldsymbol{J}_T\boldsymbol{v}$, $\dot{
 RNEA / ABA / CRBA & $\mathrm{ABA}(\boldsymbol{q},\boldsymbol{v},\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}))=\boldsymbol{a}$ & $\boldsymbol{M}_{:,k}=\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{0},\boldsymbol{e}_k)-\boldsymbol{g}$ \\
 $\boldsymbol{M}^{-1}$ / Coriolis & $\boldsymbol{M}\boldsymbol{M}^{-1}=\boldsymbol{I}$, $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew & $\mathrm{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ \\
 Centroidal & $\boldsymbol{\mathcal{H}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{v}$, $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$ & Linear part $= m_{\mathrm{tot}}\ddot{\boldsymbol{c}}$ \\
-Constrained / Mimic & $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\gamma}=\boldsymbol{0}$, $\boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G}$ & Direct vs.\ proximal; independent model \\
+Constrained / Mimic & $\boldsymbol{J}_c\boldsymbol{a}+\boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v})+\boldsymbol{\gamma}=\boldsymbol{0}$, $\boldsymbol{M}_r=\boldsymbol{G}\transpose\boldsymbol{M}_b\boldsymbol{G}+\boldsymbol{A}_r$ & Direct vs.\ proximal; independent model \\
 Dense / JVP / VJP & $\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}=\bar{\boldsymbol{x}}\transpose\delta\boldsymbol{x}$ (adjoint pairing) & Central manifold FD ($\approx \epsilon^{1/3}$) \\
 \bottomrule
 \end{tabular}
@@ -30,7 +30,7 @@ Dense / JVP / VJP & $\bar{\boldsymbol{y}}\transpose\delta\boldsymbol{y}=\bar{\bo
 
 \subsection{Manifold properties}
 
-For random tangent vectors away from branch cuts, test
+For random tangent vectors in the principal injectivity domain ($\|\boldsymbol{\phi}\|<\pi$ for rotational components), test
 \begin{align}
   \log(\Exp(\boldsymbol{\mathcal{X}}))&\approx\boldsymbol{\mathcal{X}},\\
   \Exp(\log(\boldsymbol{T}))&\approx \boldsymbol{T},\\
@@ -66,12 +66,13 @@ For every body or frame:
   the fixed frame placement.
 \end{itemize}
 
-Finite differences provide an independent check for pose and Jacobian tests:
+Finite differences provide an independent check for target pose Jacobians (here in the target's local frame, then converted to LWA/World at the nominal pose):
 \begin{equation}
-  \boldsymbol{J}_{:,k}\approx
-  \frac{\operatorname{difference}(\boldsymbol{q},\operatorname{integrate}(\boldsymbol{q},\boldsymbol{e}_k,h))}{h}.
+  \boldsymbol{J}_{T,k}^{\mathrm{loc}}\approx
+  \frac{\log\bigl(\boldsymbol{T}(\boldsymbol{q})^{-1}\boldsymbol{T}(\operatorname{integrate}(\boldsymbol{q},\boldsymbol{e}_k,h))\bigr)
+       -\log\bigl(\boldsymbol{T}(\boldsymbol{q})^{-1}\boldsymbol{T}(\operatorname{integrate}(\boldsymbol{q},-\boldsymbol{e}_k,h))\bigr)}{2h}.
 \end{equation}
-The manifold difference must be used; subtracting quaternion coefficients is
+The manifold logarithm of the relative target pose must be used; subtracting quaternion coefficients is
 not a valid general rotation derivative.
 
 \subsection{RNEA, ABA, and CRBA}
@@ -105,8 +106,9 @@ These operations follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The 
 Section~\ref{sec:guide-minv} and Part~\ref{part:derivatives}. In brief:
 $\boldsymbol{M}\boldsymbol{M}^{-1}\approx \boldsymbol{I}_{n_v}$ on branched models with fixed links mid-chain; central finite
 differences on the manifold (step $\approx\epsilon^{1/3}$); the exact homogeneity
-identity $(\partial\boldsymbol{\tau}/\partial \boldsymbol{v})\,\boldsymbol{v}=2(\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{a}))$;
-and exact zeros outside the structural pattern.
+identity $(\partial\boldsymbol{\tau}/\partial \boldsymbol{v})\,\boldsymbol{v}=2(\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})-\operatorname{RNEA}(\boldsymbol{q},0,\boldsymbol{a}))$
+(for rigid quadratic velocity bias only, with zero damping, friction, and velocity-dependent external loads);
+and exact zeros outside the structural tree pattern (projected through $\boldsymbol{G}$ for mimic models).
 
 \subsection{Mimic joints}
 
@@ -142,9 +144,9 @@ family, mimic joints) and on a hand-checked two-link chain:
 
 \begin{itemize}
   \item $\operatorname{RNEA}(\boldsymbol{q},0,0)=\boldsymbol{g}(\boldsymbol{q})=\nabla V$ along central differences on the manifold, and
-    $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0)=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ on a model without damping or friction;
+    $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},0)=\boldsymbol{C}\boldsymbol{v}+\boldsymbol{g}$ on a model without damping, friction, or applied external wrenches;
   \item $\dot{\boldsymbol{M}}-2\boldsymbol{C}$ skew-symmetric, with $\dot{\boldsymbol{M}}$ from differences along the motion;
-  \item $T=\tfrac{1}{2}\boldsymbol{v}\transpose(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$, $\partial T/\partial \boldsymbol{v}=(\boldsymbol{M}+\boldsymbol{A})\boldsymbol{v}$, and $\partial T/\partial \boldsymbol{q}$ against differences at fixed
+  \item $T=\tfrac{1}{2}\boldsymbol{v}\transpose\boldsymbol{M}\boldsymbol{v}$, $\partial T/\partial \boldsymbol{v}=\boldsymbol{M}\boldsymbol{v}$ (with effective $\boldsymbol{M}=\boldsymbol{M}_b+\boldsymbol{A}$), and $\partial T/\partial \boldsymbol{q}$ against differences at fixed
     joint velocities;
   \item $\boldsymbol{\mathcal{A}}_G\boldsymbol{v}=\boldsymbol{\mathcal{H}}_G$, $\dot{\boldsymbol{\mathcal{H}}}_G=\boldsymbol{\mathcal{A}}_G\boldsymbol{a}+\dot{\boldsymbol{\mathcal{A}}}_G\boldsymbol{v}$, and the linear part of $\dot{\boldsymbol{\mathcal{H}}}_G$ equal to $m_{\mathrm{tot}}\ddot{\boldsymbol{c}}$;
   \item every dense derivative of $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$ and $\dot{\boldsymbol{\mathcal{A}}}_G$ equal, column by column, to the derivative of the
@@ -161,7 +163,7 @@ LocalWorldAligned, and World conventions:
   \item the direct Delassus solve and the proximal recursive ABA solve agree to
     solver tolerance and satisfy both
     $\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}=\boldsymbol{\tau}$
-    and $\boldsymbol{J}_c\boldsymbol{a}+\dot{\boldsymbol{J}}_c\boldsymbol{v}+\boldsymbol{\gamma}=\boldsymbol{0}$;
+    and $\boldsymbol{J}_c\boldsymbol{a}+\boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v})+\boldsymbol{\gamma}=\boldsymbol{0}$ (with convention-specific $\boldsymbol{b}_c=\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$, including classical $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ where applicable);
   \item impact updates satisfy $\boldsymbol{M}(\boldsymbol{v}^+-\boldsymbol{v})=\boldsymbol{J}_c\transpose\boldsymbol{\Lambda}$
     and the post-impact velocity constraint $\boldsymbol{J}_c\boldsymbol{v}^+=-e\,\boldsymbol{J}_c\boldsymbol{v}$;
   \item constrained JVP and VJP match central manifold finite differences and
@@ -182,8 +184,10 @@ LocalWorldAligned, and World conventions:
 
 \subsection{Representation-changing transformations}
 
-Model transformations that must not change the physics --- merging fixed joints, casting
-to another scalar type, adding or removing a floating base --- are tested by
-\emph{invariance}: the transformed and untransformed models must give the same $\boldsymbol{M}$ and
-the same RNEA torques at random, nonzero configurations, with DoFs matched by name. Testing
+Model transformations that preserve the underlying physics --- merging fixed joints (with
+transformed inertias, preserved attached frames, and moved external loads), casting to another
+scalar type, or comparing a fixed-base model against the corresponding free-base model with the
+base \emph{locked} (matching pose, zero base velocity and acceleration) --- are tested by
+\emph{invariance}: the corresponding mass-matrix subblocks and joint torques must agree at random,
+nonzero configurations, with DoFs matched by name. Testing
 only at $\boldsymbol{q}=0$ is insufficient, because a misplaced joint pivot has no observable effect at the zero configuration.

@@ -242,7 +242,7 @@ broadcasting, \code{forward\_ad}, \code{tangent\_group}, \code{torch.compile(ful
 \code{log\_cholesky\_\allowbreak to\_inertial\_params} (plus \code{\_jvp}, \code{\_vjp}, and
 \code{log\_cholesky\_\allowbreak to\_spatial}) and the inverse Cholesky maps
 \code{inertial\_params\_\allowbreak to\_log\_cholesky} and
-\code{spatial\_to\_\allowbreak log\_cholesky} (returning \code{false} if $\boldsymbol{J}\not\succ 0$).
+\code{spatial\_to\_\allowbreak log\_cholesky} (parameterizing the strict interior of physically realizable 3D inertias and returning \code{false} if $\boldsymbol{J}\not\succ 0$, e.g.\ degenerate thin rods or plates on $\partial\mathcal{S}_+^4$).
 Python (\code{python/\allowbreak src/\allowbreak scalar.cpp}) exposes vectorized \code{(..., 10)} bindings
 alongside \code{inertial\_params\_\allowbreak from\_inertia} and
 \code{inertia\_from\_\allowbreak inertial\_params}, while \code{articulus.torch} implements

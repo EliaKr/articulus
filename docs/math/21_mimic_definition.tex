@@ -37,28 +37,31 @@ offset $\beta$ only enters the position. The conventions are:
 
 \subsection{The reduced dynamics}
 
-Let $\tilde{\boldsymbol{q}}\in\R^{n_t}$ be the coordinates of the \emph{tree layout}, the same model with every mimic joint
-promoted to a coordinate ($n_t=n_v+n_{\mathrm{mimic}}$ for one-DoF mimics). With $\boldsymbol{y}\in\R^{n_v}$ the independent
-coordinates,
+Let $\tilde{\boldsymbol{q}}\in Q_t$ be the configuration of the \emph{tree layout}, the same model with every mimic joint
+promoted to an independent coordinate (tangent dimension $n_t=n_v+n_{\mathrm{mimic}}$ for one-DoF mimics).
+Writing $\tilde{\boldsymbol{q}} = \iota(\boldsymbol{q}_r)$ for the smooth configuration embedding that copies group-valued
+independent joints verbatim and applies $q_m=\kappa_m q_{s(m)}+\beta_m$ on scalar followers (requiring an
+unwrapped source angle whenever a non-integer $\kappa_m$ or prismatic follower would break continuity on $S^1$),
+its tangent map in the right-trivialized coordinates $\boldsymbol{v}_r=\dot{\boldsymbol{y}}\in\R^{n_v}$ is constant:
 \begin{equation}
-  \tilde{\boldsymbol{q}}=\boldsymbol{G}\boldsymbol{y}+b,\qquad \tilde{\boldsymbol{v}}=\boldsymbol{G}\dot{\boldsymbol{y}},\qquad \tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}},
+  \tilde{\boldsymbol{q}}=\iota(\boldsymbol{q}_r),\qquad \tilde{\boldsymbol{v}}=\boldsymbol{G}\dot{\boldsymbol{y}},\qquad \tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}},
   \label{eq:guide-mimic-G}
 \end{equation}
-where $\boldsymbol{G}\in\R^{n_t\times n_v}$ has an identity block for every independent joint (including non-Euclidean manifold joints such as spherical or floating-base joints, which remain independent and are mapped identically on their tangent spaces) and $\kappa_i$ in the row of scalar mimic $i$ and the column of its resolved scalar source, and $b$ collects the offsets $\beta_i$. Because $\boldsymbol{G}$ is constant, cycle-free, and contains an $n_v\times n_v$ identity submatrix, it has full column rank $n_v$; consequently $\boldsymbol{M}_r = \boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G} \succ 0$ whenever $\tilde{\boldsymbol{M}}\succ 0$. Joint dynamics (armature, damping, and friction) are defined on the independent coordinates $\boldsymbol{y}$ (not on slaved follower joints). The constraint forces
+where $\boldsymbol{G}\in\R^{n_t\times n_v}$ has an identity block for every independent joint (including non-Euclidean manifold joints such as spherical or floating-base joints, which remain independent and are mapped identically on their tangent spaces) and $\kappa_i$ in the row of scalar mimic $i$ and the column of its resolved scalar source. Because $\boldsymbol{G}$ is constant, cycle-free, and contains an $n_v\times n_v$ identity submatrix, it has full column rank $n_v$; consequently $\boldsymbol{M}_r = \boldsymbol{G}\transpose\boldsymbol{M}_b\boldsymbol{G} + \boldsymbol{A}_r \succ 0$ whenever the reduced quadratic form is coercive. Joint dynamics (armature $\boldsymbol{A}_r$, damping, and friction) are defined on the independent coordinates $\boldsymbol{y}$ (not on slaved follower joints). The constraint forces
 that keep $\tilde{\boldsymbol{a}}=\boldsymbol{G}\ddot{\boldsymbol{y}}$ do no virtual work, $\boldsymbol{G}\transpose\boldsymbol{\tau}_c=0$ (Jourdain's principle, used for
 exactly this purpose in~\cite{kumar2017}), so the equations of motion in the independent coordinates are
 \begin{equation}
   \boldsymbol{M}_r\ddot{\boldsymbol{y}}=\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}},\qquad
-  \boldsymbol{M}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}} \boldsymbol{G},\qquad \tilde{\boldsymbol{h}}=\operatorname{RNEA}_{\mathrm{tree}}(\tilde{\boldsymbol{q}},\tilde{\boldsymbol{v}},0),
+  \boldsymbol{M}_r=\boldsymbol{G}\transpose\boldsymbol{M}_b\boldsymbol{G}+\boldsymbol{A}_r,\qquad \tilde{\boldsymbol{h}}=\operatorname{RNEA}_{\mathrm{tree}}(\tilde{\boldsymbol{q}},\tilde{\boldsymbol{v}},0),
   \label{eq:guide-mimic-reduced}
 \end{equation}
 with $\boldsymbol{\tau}$ the public generalized force (equivalently a tree force that is zero on the mimic coordinates).
 Every algorithm below computes one of these quantities:
 \begin{align}
-  \operatorname{RNEA}_r(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})&=\boldsymbol{G}\transpose\operatorname{RNEA}_{\mathrm{tree}}(\boldsymbol{G}\boldsymbol{y}+b,\,\boldsymbol{G}\boldsymbol{v},\,\boldsymbol{G}\boldsymbol{a}),\\
-  \operatorname{ABA}_r&=\boldsymbol{M}_r^{-1}(\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}),\qquad
-  \operatorname{CRBA}_r=\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G},\qquad
-  \operatorname{Minv}_r=(\boldsymbol{G}\transpose\tilde{\boldsymbol{M}}\boldsymbol{G})^{-1},
+  \operatorname{RNEA}_r(\boldsymbol{q}_r,\boldsymbol{v}_r,\boldsymbol{a}_r)&=\boldsymbol{G}\transpose\operatorname{RNEA}_{\mathrm{tree}}(\iota(\boldsymbol{q}_r),\,\boldsymbol{G}\boldsymbol{v}_r,\,\boldsymbol{G}\boldsymbol{a}_r) + \boldsymbol{A}_r\boldsymbol{a}_r + \boldsymbol{D}_r\boldsymbol{v}_r + \boldsymbol{\phi}_r(\boldsymbol{v}_r),\\
+  \operatorname{ABA}_r&=\boldsymbol{M}_r^{-1}(\boldsymbol{\tau}-\boldsymbol{G}\transpose\tilde{\boldsymbol{h}}-\boldsymbol{D}_r\boldsymbol{v}_r-\boldsymbol{\phi}_r(\boldsymbol{v}_r)),\quad
+  \operatorname{CRBA}_r=\boldsymbol{M}_r,\quad
+  \operatorname{Minv}_r=\boldsymbol{M}_r^{-1},
 \end{align}
 without ever forming $\boldsymbol{G}$ (it has one $\kappa$ per mimic row).
 
@@ -90,17 +93,14 @@ Each of these folds the mimic body into the ordinary recursion:
 for $i = 1, \dots, N_b$:
     if body $i$ is a mimic of source $s$ with $(\kappa_i, \beta_i)$:
         $q_i^{\mathrm{eff}} \leftarrow \kappa_i q_s + \beta_i$,   $v_i^{\mathrm{eff}} \leftarrow \kappa_i v_s$,   $a_i^{\mathrm{eff}} \leftarrow \kappa_i a_s$
-    else:
-        $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}}) \leftarrow (\boldsymbol{q}_i, \boldsymbol{v}_i, \boldsymbol{a}_i)$
+    else:  $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}}) \leftarrow (\boldsymbol{q}_i, \boldsymbol{v}_i, \boldsymbol{a}_i)$
     compute $\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}$, ${}^{i}\!\boldsymbol{\mathcal{V}}_i$, ${}^{i}\!\boldsymbol{\mathcal{C}}_i$, ${}^{i}\!\boldsymbol{\mathcal{A}}_i$, and ${}^{i}\!\boldsymbol{\mathcal{F}}_i$ using $(q_i^{\mathrm{eff}}, v_i^{\mathrm{eff}}, a_i^{\mathrm{eff}})$
-
 # RNEA backward pass + deferred mimic torque folding
 for $i = N_b, \dots, 1$:
     if body $i$ is independent:  $\boldsymbol{\tau}_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
     if $\pi(i) > 0$:             ${}^{\pi(i)}\!\boldsymbol{\mathcal{F}}_{\pi(i)} \mathrel{+}= (\Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}})\transpose\, {}^{i}\!\boldsymbol{\mathcal{F}}_i$
 for each mimic body $m$ with source $s(m)$ and multiplier $\kappa_m$:
     $\tau_{s(m)} \mathrel{+}= \kappa_m\, (\boldsymbol{\mathcal{S}}_m\transpose\, {}^{m}\!\boldsymbol{\mathcal{F}}_m)$
-
 # Mimic-aware Jacobian $\boldsymbol{J} = \tilde{\boldsymbol{J}}\boldsymbol{G}$ for target body $b$
 walk support path of $b$: write independent columns into $\boldsymbol{J}$
 walk support path of $b$ again: for each mimic body $m$, add $\kappa_m\, \boldsymbol{\mathcal{S}}_m^{\mathrm{target}}$ into column $s(m)$

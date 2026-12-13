@@ -167,22 +167,22 @@ Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:
 must satisfy the adjoint identity $\bar{\boldsymbol{y}}\transpose(\boldsymbol{J}\boldsymbol{v})=(\boldsymbol{J}\transpose\bar{\boldsymbol{y}})\transpose\boldsymbol{v}$.
 
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free JVPs and VJPs of geometric pose operations on $\SE(3)$}]
-# Composition $\boldsymbol{C} = \boldsymbol{A}\boldsymbol{B}$ (eq.~\eqref{eq:compose-jvp}--\eqref{eq:compose-vjp}):
+# Composition $\boldsymbol{C} = \boldsymbol{A}\boldsymbol{B}$ (eq.~$\eqref{eq:compose-jvp}$--$\eqref{eq:compose-vjp}$):
 #   JVP: $\delta\boldsymbol{\mathcal{X}}_C \leftarrow \Ad{\boldsymbol{B}^{-1}} \delta\boldsymbol{\mathcal{X}}_A + \delta\boldsymbol{\mathcal{X}}_B$
 #   VJP: $\bar{\boldsymbol{\mathcal{X}}}_A \leftarrow (\Ad{\boldsymbol{B}^{-1}})\transpose \bar{\boldsymbol{\mathcal{X}}}_C$,   $\bar{\boldsymbol{\mathcal{X}}}_B \leftarrow \bar{\boldsymbol{\mathcal{X}}}_C$
 
-# Inversion $\boldsymbol{Y} = \boldsymbol{T}^{-1}$ (eq.~\eqref{eq:inverse-jvp-vjp}):
+# Inversion $\boldsymbol{Y} = \boldsymbol{T}^{-1}$ (eq.~$\eqref{eq:inverse-jvp-vjp}$):
 #   JVP: $\delta\boldsymbol{\mathcal{Y}} \leftarrow -\Ad{\boldsymbol{T}} \delta\boldsymbol{\mathcal{X}}$,   VJP: $\bar{\boldsymbol{\mathcal{X}}} \leftarrow -(\Ad{\boldsymbol{T}})\transpose \bar{\boldsymbol{\mathcal{Y}}}$
 
-# Point action $\boldsymbol{y} = \boldsymbol{R}\boldsymbol{x} + \boldsymbol{t}$ (eq.~\eqref{eq:act-jvp}--\eqref{eq:act-vjp}):
+# Point action $\boldsymbol{y} = \boldsymbol{R}\boldsymbol{x} + \boldsymbol{t}$ (eq.~$\eqref{eq:act-jvp}$--$\eqref{eq:act-vjp}$):
 #   JVP: $\delta\boldsymbol{y} \leftarrow \boldsymbol{R}(\delta\boldsymbol{x} + \delta\boldsymbol{\nu} + \delta\boldsymbol{\omega} \times \boldsymbol{x})$
 #   VJP: $\boldsymbol{h} \leftarrow \boldsymbol{R}\transpose \bar{\boldsymbol{y}}$;   $\bar{\boldsymbol{\nu}} \leftarrow \boldsymbol{h}$,   $\bar{\boldsymbol{\omega}} \leftarrow \boldsymbol{x} \times \boldsymbol{h}$,   $\bar{\boldsymbol{x}} \leftarrow \boldsymbol{h}$
 
-# Pose residual $\boldsymbol{\mathcal{R}} = \log(\boldsymbol{E})$, $\boldsymbol{E} = \boldsymbol{Q}^{-1}\boldsymbol{P}$ (eq.~\eqref{eq:log-jvp}--\eqref{eq:log-vjp}):
+# Pose residual $\boldsymbol{\mathcal{R}} = \log(\boldsymbol{E})$, $\boldsymbol{E} = \boldsymbol{Q}^{-1}\boldsymbol{P}$ (eq.~$\eqref{eq:log-jvp}$--$\eqref{eq:log-vjp}$):
 #   JVP: $\delta\boldsymbol{\mathcal{E}} \leftarrow \delta\boldsymbol{\mathcal{X}}_P - \Ad{\boldsymbol{E}^{-1}} \delta\boldsymbol{\mathcal{X}}_Q$,   $\delta\boldsymbol{\mathcal{R}} \leftarrow \boldsymbol{J}_r^{\log}(\boldsymbol{E})\,\delta\boldsymbol{\mathcal{E}}$
 #   VJP: $\bar{\boldsymbol{\mathcal{E}}} \leftarrow \boldsymbol{J}_r^{\log}(\boldsymbol{E})\transpose \bar{\boldsymbol{\mathcal{R}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_P \leftarrow \bar{\boldsymbol{\mathcal{E}}}$,   $\bar{\boldsymbol{\mathcal{X}}}_Q \leftarrow -(\Ad{\boldsymbol{E}^{-1}})\transpose \bar{\boldsymbol{\mathcal{E}}}$
 
-# Gram--Schmidt pose decoder $\boldsymbol{z} = (\boldsymbol{a}, \boldsymbol{b}, \boldsymbol{t}) \mapsto \boldsymbol{T} = ([\boldsymbol{r}_1,\boldsymbol{r}_2,\boldsymbol{r}_3], \boldsymbol{t})$ (eq.~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-vjp-final}):
+# Gram--Schmidt pose decoder $\boldsymbol{z} = (\boldsymbol{a}, \boldsymbol{b}, \boldsymbol{t}) \mapsto \boldsymbol{T} = ([\boldsymbol{r}_1,\boldsymbol{r}_2,\boldsymbol{r}_3], \boldsymbol{t})$ (eq.~$\eqref{eq:gram-schmidt-jvp-columns}$--$\eqref{eq:gram-schmidt-vjp-final}$):
 #   JVP: $\delta\boldsymbol{r}_1 \leftarrow \boldsymbol{P}_1\delta\boldsymbol{a}/\|\boldsymbol{a}\|$,   $\delta\boldsymbol{c} \leftarrow \boldsymbol{P}_1\delta\boldsymbol{b} - (\boldsymbol{r}_1\transpose\boldsymbol{b})\delta\boldsymbol{r}_1 - (\boldsymbol{b}\transpose\delta\boldsymbol{r}_1)\boldsymbol{r}_1$,   $\delta\boldsymbol{r}_2 \leftarrow \boldsymbol{P}_2\delta\boldsymbol{c}/\|\boldsymbol{c}\|$
 #        $\delta\boldsymbol{r}_3 \leftarrow \delta\boldsymbol{r}_1\times\boldsymbol{r}_2 + \boldsymbol{r}_1\times\delta\boldsymbol{r}_2$,   $\delta\boldsymbol{\omega} \leftarrow (\boldsymbol{r}_3\transpose\delta\boldsymbol{r}_2,\; \boldsymbol{r}_1\transpose\delta\boldsymbol{r}_3,\; \boldsymbol{r}_2\transpose\delta\boldsymbol{r}_1)$,   $\delta\boldsymbol{\nu} \leftarrow \boldsymbol{R}\transpose\delta\boldsymbol{t}$
 #   VJP: $\bar{\boldsymbol{t}} \leftarrow \boldsymbol{R}\bar{\boldsymbol{\nu}}$,   $\bar{\boldsymbol{c}} \leftarrow \bar{\omega}_1 \boldsymbol{r}_3 / \|\boldsymbol{c}\|$,   $\bar{\boldsymbol{b}} \leftarrow \boldsymbol{P}_1\bar{\boldsymbol{c}}$

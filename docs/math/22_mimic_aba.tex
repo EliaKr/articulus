@@ -1,4 +1,3 @@
-\clearpage
 \section{Mimic ABA and inverse mass matrix by constraint embedding}
 \label{sec:mimic-aba}
 
@@ -220,14 +219,14 @@ In the forward pass ($b = 1,\dots,N_b$): form $\boldsymbol{\mathcal{A}}^{\mathrm
 Delaying elimination of $y_c$ until $\mathrm{lca}(c)$ is the sole departure from plain ABA. Below the LCA, $y_c$ couples sibling subtrees so no single body owns its complete equation of motion; at the LCA, all contributions to $y_c$ have accumulated into one place. Between a cluster member and its LCA, $y_c$ behaves like an unsolved ancestor coordinate, and Lemma~\ref{lem:guide-mimic-bordered} keeps the linear form~\eqref{eq:guide-mimic-state} closed under every intermediate joint elimination.
 
 \paragraph{Cost.}
-Bodies off all cluster paths have $k=0$ and execute plain ABA. On a cluster path with $k_b$ alive variables (typically $1$--$2$), the extra work is one $6\times 6$ rank-$k_b$ update and $O(k_b^2)$ scalar operations, for a total overhead of $O\bigl(\sum_b k_b(6+k_b)\bigr)$---within a few tens of percent of unconstrained ABA, compared to $1+n_{\mathrm{mimic}}$ passes for the multiplier method.
+Bodies off all cluster paths have $k=0$ and execute plain ABA. On a cluster path with $k_b$ alive variables ($e_b$ eliminated at $b$ and $o_b = k_b - e_b$ remaining open), the extra work is $O\bigl(e_b^3 + e_b^2(6+o_b) + e_b(6+o_b)^2 + k_b(6+k_b)\bigr)$ and border storage is $O\bigl(\sum_b (6k_b + k_b^2)\bigr)$. When cluster sizes and per-node LCA counts are small ($k_b \le 2$ in typical grippers and hands), the overhead is within a few tens of percent of unconstrained ABA, compared to $1+n_{\mathrm{mimic}}$ passes for the multiplier method.
 
 \subsection{Cluster ABA pseudocode and worked example}
 
-Per-body state is indexed by $\mathrm{alive}(b)$: $\boldsymbol{\mathcal{U}}_y,\boldsymbol{\mathcal{U}}_y^*$ (spatial forces before and after regular-joint elimination), $\boldsymbol{D}_y,\boldsymbol{D}_y^*$ ($k\times k$), and $\boldsymbol{e},\boldsymbol{e}^*$.
+Per-body state is indexed by $\mathrm{alive}(b)$ for $b=0,\dots,N_b$ (including root slot $b=0$ for clusters whose LCA is the universe): $\boldsymbol{\mathcal{U}}_y,\boldsymbol{\mathcal{U}}_y^*$ (spatial forces before and after regular-joint elimination), $\boldsymbol{D}_y,\boldsymbol{D}_y^*$ ($k\times k$), and $\boldsymbol{e},\boldsymbol{e}^*$.
 
-\begin{lstlisting}[style=pseudocode,caption={Backward pass of the cluster ABA. Dropping every $\boldsymbol{\mathcal{B}}^A$, $\boldsymbol{u}$, $\boldsymbol{e}$ term gives the position-only pass used by $\boldsymbol{M}_r^{-1}$.},label={lst:mimic-aba-backward}]
-initialise $\boldsymbol{\mathcal{U}}_y, \boldsymbol{\mathcal{U}}_y^*, \boldsymbol{D}_y, \boldsymbol{D}_y^*, \boldsymbol{e}, \boldsymbol{e}^* \leftarrow \boldsymbol{0}$
+\begin{lstlisting}[style=pseudocode,caption={Backward pass of the cluster ABA (with independent-coordinate armature/losses and root-0 LCA support). Dropping every $\boldsymbol{\mathcal{B}}^A$, $\boldsymbol{u}$, $\boldsymbol{e}$ and damping/friction term gives the position-only pass used by $\boldsymbol{M}_r^{-1}$.},label={lst:mimic-aba-backward}]
+initialise $\boldsymbol{\mathcal{U}}_y, \boldsymbol{\mathcal{U}}_y^*, \boldsymbol{D}_y, \boldsymbol{D}_y^*, \boldsymbol{e}, \boldsymbol{e}^* \leftarrow \boldsymbol{0}$ for $b = 0, \dots, N_b$ (incl. universe root $0$)
 for $b = N_b, \dots, 1$:                         # children before parents
     $k \leftarrow |\mathrm{alive}(b)|$;  $\boldsymbol{\mathcal{I}}^A, \boldsymbol{\mathcal{B}}^A \leftarrow$ sums of children (as in plain ABA)
     # 1. own column: $b$ is a leader or follower body of cluster $c$, with $\tilde{\boldsymbol{\mathcal{S}}}_b = \kappa_b \boldsymbol{\mathcal{S}}_b$
@@ -235,11 +234,11 @@ for $b = N_b, \dots, 1$:                         # children before parents
         $r \leftarrow$ position of $c$ in $\mathrm{alive}(b)$;   $\boldsymbol{w} \leftarrow \boldsymbol{\mathcal{I}}^A \tilde{\boldsymbol{\mathcal{S}}}_b$
         for $t = 0, \dots, k-1$:
             $\boldsymbol{D}_y[r,t] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{U}}_y[t]$;   $\boldsymbol{D}_y[t,r] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{U}}_y[t]$
-        $\boldsymbol{D}_y[r,r] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{w}$;   $\boldsymbol{\mathcal{U}}_y[r] \mathrel{+}= \boldsymbol{w}$
-        $\boldsymbol{e}[r] \mathrel{+}= (\tau_{\mathrm{leader}} \text{ if } b \text{ is leader else } 0) - \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{B}}^A$
+        $\boldsymbol{D}_y[r,r] \mathrel{+}= \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{w} + (A_{\mathrm{leader}} \text{ if } b \text{ is leader else } 0)$;   $\boldsymbol{\mathcal{U}}_y[r] \mathrel{+}= \boldsymbol{w}$
+        $\boldsymbol{e}[r] \mathrel{+}= \bigl(\tau_{\mathrm{leader}} - D_{\mathrm{leader}}v_{\mathrm{leader}} - \phi_{\mathrm{leader}}(v_{\mathrm{leader}}) \text{ if } b \text{ is leader else } 0\bigr) - \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{B}}^A$
     # 2. regular joint of $b$ (dimension $n$; $0$ for a cluster body)
     if $n > 0$:
-        $\boldsymbol{\mathcal{U}} \leftarrow \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{S}}$;   $\boldsymbol{D} \leftarrow \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}$;   factor $\boldsymbol{D}$;   $\boldsymbol{u} \leftarrow \boldsymbol{\tau}_b - \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A$
+        $\boldsymbol{\mathcal{U}} \leftarrow \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{S}}$;   $\boldsymbol{D} \leftarrow \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}} + \boldsymbol{A}_b$;   factor $\boldsymbol{D}$;   $\boldsymbol{u} \leftarrow \boldsymbol{\tau}_b - \boldsymbol{D}_b^{\mathrm{visc}}\boldsymbol{v}_b - \boldsymbol{\phi}_b(\boldsymbol{v}_b) - \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}^A$
         for $t = 0, \dots, k-1$:
             $\boldsymbol{W}_t \leftarrow \boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_y[t]$
             $\boldsymbol{\mathcal{U}}_y^*[t] \leftarrow \boldsymbol{\mathcal{U}}_y[t] - \boldsymbol{\mathcal{U}}\, \boldsymbol{D}^{-1} \boldsymbol{W}_t$
@@ -250,22 +249,26 @@ for $b = N_b, \dots, 1$:                         # children before parents
         $\boldsymbol{\mathcal{U}}_y^* \leftarrow \boldsymbol{\mathcal{U}}_y$,   $\boldsymbol{D}_y^* \leftarrow \boldsymbol{D}_y$,   $\boldsymbol{e}^* \leftarrow \boldsymbol{e}$
     # 3. eliminate variables whose LCA is $b$ (the first $n_E$ entries of $\mathrm{alive}(b)$)
     if $n_E > 0$:
-        factor the leading block $\boldsymbol{D}^*_{EE}$
+        factor the leading block $\boldsymbol{D}^*_{EE}$ (caching pre-elimination $\boldsymbol{\mathcal{U}}^*_E, \boldsymbol{D}^*_{EE}, \boldsymbol{D}^*_{EO}, \boldsymbol{e}^*_E$ for forward recovery)
         $\boldsymbol{\mathcal{I}}^A \leftarrow \boldsymbol{\mathcal{I}}^A - \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} (\boldsymbol{\mathcal{U}}^*_E)\transpose$;   $\boldsymbol{\mathcal{B}}^A \leftarrow \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{e}^*_E$
         for open $o$:
             $\boldsymbol{\mathcal{U}}^*_o \mathrel{-}= \boldsymbol{\mathcal{U}}^*_E (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{D}^*_{Eo}$;   $\boldsymbol{e}^*_o \mathrel{-}= \boldsymbol{D}^*_{oE} (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{e}^*_E$
             for open $o'$:  $\boldsymbol{D}^*_{oo'} \mathrel{-}= \boldsymbol{D}^*_{oE} (\boldsymbol{D}^*_{EE})^{-1} \boldsymbol{D}^*_{Eo'}$
-    # 4. hand over to the parent $\pi(b)$
+    # 4. hand over to the parent $\pi(b)$ (including $\pi(b) = 0$ for world-LCA clusters)
     $\boldsymbol{\mathcal{B}}^A \leftarrow \boldsymbol{\mathcal{B}}^A + \boldsymbol{\mathcal{I}}^A \boldsymbol{\mathcal{C}}_b$;   store $\boldsymbol{\mathcal{I}}^A, \boldsymbol{\mathcal{B}}^A$
     if $\pi(b) > 0$:
         $\boldsymbol{\mathcal{I}}^A_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{I}}^A \Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}}$;   $\boldsymbol{\mathcal{B}}^A_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{B}}^A$
-        for open $o$ (with slot $\sigma$ in $\mathrm{alive}(\pi(b))$):
-            $\boldsymbol{\mathcal{U}}_{y,\pi(b)}[\sigma] \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{U}}^*_o$
-            $\boldsymbol{e}_{\pi(b)}[\sigma] \mathrel{+}= \boldsymbol{e}^*_o - (\boldsymbol{\mathcal{C}}_b)\transpose \boldsymbol{\mathcal{U}}^*_o$
-            for open $o'$:  $\boldsymbol{D}_{y,\pi(b)}[\sigma,\sigma'] \mathrel{+}= \boldsymbol{D}^*_{oo'}$
+    for open $o$ (with slot $\sigma$ in $\mathrm{alive}(\pi(b))$, including $\pi(b) = 0$):
+        $\boldsymbol{\mathcal{U}}_{y,\pi(b)}[\sigma] \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{U}}^*_o$
+        $\boldsymbol{e}_{\pi(b)}[\sigma] \mathrel{+}= \boldsymbol{e}^*_o - (\boldsymbol{\mathcal{C}}_b)\transpose \boldsymbol{\mathcal{U}}^*_o$
+        for open $o'$:  $\boldsymbol{D}_{y,\pi(b)}[\sigma,\sigma'] \mathrel{+}= \boldsymbol{D}^*_{oo'}$
+# 5. universe root $b = 0$: factor any world-LCA cluster block $E_0 = \mathrm{alive}(0)$
+if $|E_0| > 0$:  factor $\boldsymbol{D}_{y,0}$
 \end{lstlisting}
 
-\begin{lstlisting}[style=pseudocode,caption={Forward pass of the cluster ABA.},label={lst:mimic-aba-forward}]
+\begin{lstlisting}[style=pseudocode,caption={Forward pass of the cluster ABA (including root-0 LCA recovery).},label={lst:mimic-aba-forward}]
+set $\boldsymbol{\mathcal{A}}_0 \leftarrow (0, -\boldsymbol{g})$
+if $|E_0| > 0$:  $\boldsymbol{y}_{E_0} \leftarrow \boldsymbol{D}_{y,0}^{-1}\bigl(\boldsymbol{e}_{0} - \boldsymbol{\mathcal{U}}_{y,0}\transpose \boldsymbol{\mathcal{A}}_0\bigr)$     # world-LCA clusters solved at known root $\boldsymbol{\mathcal{A}}_0$
 for $b = 1, \dots, N_b$:                       # parents before children
     $\boldsymbol{\mathcal{A}}^{\mathrm{lock}} \leftarrow \Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}} \boldsymbol{\mathcal{A}}_{\pi(b)} + \boldsymbol{\mathcal{C}}_b$
     # Variables eliminated here: solve the leading block (open ones are already known)

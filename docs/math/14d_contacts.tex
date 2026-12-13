@@ -6,7 +6,7 @@
 \begin{equation*}
   \boldsymbol{M}(\boldsymbol{q})\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) - \boldsymbol{J}_c(\boldsymbol{q})\transpose\boldsymbol{\lambda} = \boldsymbol{\tau},
   \qquad
-  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} = \boldsymbol{0},
+  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) = \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v}) = \boldsymbol{0},
 \end{equation*}
 for point forces ($d_c=3$) and full wrenches ($d_c=6$) expressed in Local, LocalWorldAligned, or World coordinates.
 
@@ -35,16 +35,18 @@ Stacking all $N_c$ contacts vertically in set order defines the total contact di
 \end{equation}
 where $\boldsymbol{\lambda}$ collects the forces exerted \emph{by the environment on the robot}, $\boldsymbol{J}_c(\boldsymbol{q})$ is the stacked contact Jacobian, and $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})$ is the stacked contact acceleration residual. Throughout this part, a subscript $c\in\{1,\dots,N_c\}$ on a contact vector ($\boldsymbol{\lambda}_c, \boldsymbol{r}_c, \boldsymbol{\gamma}_c, \boldsymbol{\rho}_c \in \mathbb{R}^{d_c}$) denotes contact $c$'s individual block, while the unsubscripted symbol ($\boldsymbol{\lambda}, \boldsymbol{r}, \boldsymbol{\gamma}, \boldsymbol{\rho} \in \mathbb{R}^{n_c}$) denotes all $N_c$ contacts stacked vertically.
 
-Let ${}^{W}\!\boldsymbol{T}_f = ({}^{W}\!\boldsymbol{R}_f,\, \boldsymbol{p}_f)$ be the world pose of frame $f$, and write $\boldsymbol{R} := {}^{f}\!\boldsymbol{R}_W = ({}^{W}\!\boldsymbol{R}_f)\transpose$ for the world-to-frame rotation. Pad a point force to $(\boldsymbol{n}_c, \boldsymbol{f}_c) := (\boldsymbol{0}, \boldsymbol{\lambda}_c) \in \mathbb{R}^6$. Depending on the coordinate convention in which $\boldsymbol{\lambda}_c$ is specified, the contact's \emph{frame-local wrench} $\boldsymbol{\lambda}_f \in \mathbb{R}^6$ (expressed in $f$'s axes about $f$'s origin) is
+Let ${}^{W}\!\boldsymbol{T}_f = ({}^{W}\!\boldsymbol{R}_f,\, \boldsymbol{p}_f)$ be the world pose of frame $f$, and write $\boldsymbol{R} := {}^{f}\!\boldsymbol{R}_W = ({}^{W}\!\boldsymbol{R}_f)\transpose$ for the world-to-frame rotation. Depending on the contact type ($d_c=3$ point vs.\ $d_c=6$ wrench) and coordinate convention in which $\boldsymbol{\lambda}_c$ is specified, the contact's \emph{frame-local wrench} $\boldsymbol{\lambda}_f \in \mathbb{R}^6$ (expressed in $f$'s axes about $f$'s origin) is
 \begin{equation}
   \boldsymbol{\lambda}_f = \begin{cases}
-    (\boldsymbol{n}_c,\ \boldsymbol{f}_c) & \text{Local (frame axes at $f$'s origin)},\\
-    (\boldsymbol{R}\boldsymbol{n}_c,\ \boldsymbol{R}\boldsymbol{f}_c) & \text{LocalWorldAligned (world axes at $f$'s origin)},\\
-    \bigl(\boldsymbol{R}(\boldsymbol{n}_c - \boldsymbol{p}_f \times \boldsymbol{f}_c),\ \boldsymbol{R}\boldsymbol{f}_c\bigr) & \text{World (world axes about world origin $W$)}.
+    (\boldsymbol{0},\ \boldsymbol{f}_c) & \text{point ($d_c=3$), Local},\\
+    (\boldsymbol{0},\ \boldsymbol{R}\boldsymbol{f}_c) & \text{point ($d_c=3$), LocalWorldAligned or World},\\
+    (\boldsymbol{n}_c,\ \boldsymbol{f}_c) & \text{wrench ($d_c=6$), Local},\\
+    (\boldsymbol{R}\boldsymbol{n}_c,\ \boldsymbol{R}\boldsymbol{f}_c) & \text{wrench ($d_c=6$), LocalWorldAligned},\\
+    \bigl(\boldsymbol{R}(\boldsymbol{n}_c - \boldsymbol{p}_f \times \boldsymbol{f}_c),\ \boldsymbol{R}\boldsymbol{f}_c\bigr) & \text{wrench ($d_c=6$), World (about world origin $W$)}.
   \end{cases}
   \label{eq:contact-frame-wrench}
 \end{equation}
-A point force has no moment about $f$'s origin, so for a point contact World and LocalWorldAligned both simply rotate $\boldsymbol{f}_c$ by $\boldsymbol{R}$ into frame axes. For a wrench contact, the World case is the spatial force transform~\eqref{eq:force-transform} from $W$ to $f$. Transporting $\boldsymbol{\lambda}_f$ from frame $f$ to its parent body $b$ gives the body-local external wrench $(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose\boldsymbol{\lambda}_f$ (Figure~\ref{fig:contact-frames}).
+A point force acts at $f$'s origin with zero moment about $f$, so for a point contact World and LocalWorldAligned both simply rotate $\boldsymbol{f}_c$ by $\boldsymbol{R}$ into frame axes (with no origin shift $-\boldsymbol{p}_f\times\boldsymbol{f}_c$; in code, \texttt{ContactSet::coordinates()} remaps point World to LocalWorldAligned). For a 6D wrench contact, the World case is the spatial force transform~\eqref{eq:force-transform} from $W$ to $f$. Transporting $\boldsymbol{\lambda}_f$ from frame $f$ to its parent body $b$ gives the body-local external wrench $(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose\boldsymbol{\lambda}_f$ (Figure~\ref{fig:contact-frames}).
 
 \begin{figure}[H]
   \centering
@@ -172,10 +174,12 @@ All cases except Local point contacts satisfy $\boldsymbol{r}_c = \tfrac{d}{dt}(
 # Map stacked contact forces $\boldsymbol{\lambda}\in\mathbb{R}^{n_c}$ to body external wrenches
 initialize ${}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}} \leftarrow \boldsymbol{0}$ for $i = 1, \dots, N_b$
 for each contact $c = 1, \dots, N_c$ at frame $f$ on body $b = b(c)$:
-    $(\boldsymbol{n}_c, \boldsymbol{f}_c) \leftarrow (\boldsymbol{0}, \boldsymbol{\lambda}_c)$ if $d_c == 3$ else $\boldsymbol{\lambda}_c$
-    if Local:                $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{n}_c,\; \boldsymbol{f}_c)$
-    elif LocalWorldAligned:  $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{R}\boldsymbol{n}_c,\; \boldsymbol{R}\boldsymbol{f}_c)$
-    else (World):            $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{R}(\boldsymbol{n}_c - \boldsymbol{p}_f \times \boldsymbol{f}_c),\; \boldsymbol{R}\boldsymbol{f}_c)$
+    if $d_c == 3$ (point force $\boldsymbol{f}_c = \boldsymbol{\lambda}_c$):
+        $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{0},\; \boldsymbol{f}_c)$ if Local else $(\boldsymbol{0},\; \boldsymbol{R}\boldsymbol{f}_c)$   # World == LWA for points
+    else ($d_c == 6$, wrench $(\boldsymbol{n}_c, \boldsymbol{f}_c) = \boldsymbol{\lambda}_c$):
+        if Local:                $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{n}_c,\; \boldsymbol{f}_c)$
+        elif LocalWorldAligned:  $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{R}\boldsymbol{n}_c,\; \boldsymbol{R}\boldsymbol{f}_c)$
+        else (World):            $\boldsymbol{\lambda}_f \leftarrow (\boldsymbol{R}(\boldsymbol{n}_c - \boldsymbol{p}_f \times \boldsymbol{f}_c),\; \boldsymbol{R}\boldsymbol{f}_c)$
     ${}^{b}\!\boldsymbol{\mathcal{F}}_b^{\mathrm{ext}} \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{\lambda}_f$
 
 # Matrix-free $\boldsymbol{y} = \boldsymbol{J}_c(\boldsymbol{q})\transpose \boldsymbol{\lambda} \in \mathbb{R}^{n_v}$ in $O(N_b + N_c)$ (RNEA backward pass on external wrenches only)
@@ -187,16 +191,18 @@ for $i = N_b, \dots, 1$:
 # Dynamics with contacts: run RNEA or ABA with ${}^{i}\!\boldsymbol{\mathcal{F}}_i^{\mathrm{ext}}$ added to body wrenches
 \end{lstlisting}
 
-\clearpage
 \begin{lstlisting}[style=pseudocode,caption={Contact Jacobian $\boldsymbol{J}_c(\boldsymbol{q})\in\mathbb{R}^{n_c\times n_v}$ and acceleration residual $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})\in\mathbb{R}^{n_c}$}]
 # Stacked contact Jacobian $\boldsymbol{J}_c$: one support-path walk per contact
 $\boldsymbol{J}_c \leftarrow \boldsymbol{0}$
 for each contact $c = 1, \dots, N_c$ at frame $f$ on body $b = b(c)$:
-    compute local frame Jacobian $\boldsymbol{J}_f$ along ancestors of $b$
-    transform rows to contact coordinates (Local, LWA via $\boldsymbol{R}\transpose$, or World via $\Ad{{}^{W}\!\boldsymbol{T}_f}$)
-    write linear 3 rows ($d_c = 3$) or all 6 rows ($d_c = 6$) into contact $c$'s row block of $\boldsymbol{J}_c$
+    compute local frame Jacobian $\boldsymbol{J}_f \in \mathbb{R}^{6\times n_v}$ along ancestors of $b$
+    if $d_c == 3$ (point):
+        take linear 3 rows $(\boldsymbol{J}_f)_{\mathrm{lin}}$; leave as-is for Local, or left-multiply by $\boldsymbol{R}\transpose$ for LWA / World
+    else ($d_c == 6$, wrench):
+        leave $\boldsymbol{J}_f$ for Local, left-multiply by $\operatorname{diag}(\boldsymbol{R}\transpose,\boldsymbol{R}\transpose)$ for LWA, or by $\Ad{{}^{W}\!\boldsymbol{T}_f}$ for World
+    write the resulting $d_c$ rows into contact $c$'s row block of $\boldsymbol{J}_c$
 
-# Contact acceleration residual $\boldsymbol{r} = \boldsymbol{J}_c\boldsymbol{a} + \dot{\boldsymbol{J}}_c\boldsymbol{v}$ (gravity-free)
+# Contact acceleration residual $\boldsymbol{r} = \boldsymbol{J}_c\boldsymbol{a} + \boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v})$ (gravity-free)
 run gravity-free forward kinematics ($\boldsymbol{g}_0 = \boldsymbol{0}$) for body twists ${}^{i}\!\boldsymbol{\mathcal{V}}_i$ and accelerations ${}^{i}\!\boldsymbol{\mathcal{A}}_i$
 for each contact $c = 1, \dots, N_c$ at frame $f$ on body $b = b(c)$:
     $\boldsymbol{\mathcal{V}}_f = (\boldsymbol{\omega}_f, \boldsymbol{\nu}_f) \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\, {}^{b}\!\boldsymbol{\mathcal{V}}_b$,   $\boldsymbol{\mathcal{A}}_f = (\boldsymbol{\alpha}_f, \boldsymbol{a}_{\mathrm{lin},f}) \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\, {}^{b}\!\boldsymbol{\mathcal{A}}_b$

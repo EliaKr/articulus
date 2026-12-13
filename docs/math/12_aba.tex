@@ -148,7 +148,7 @@ $\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
 in $\boldsymbol{\mathcal{I}}^r$ makes the articulated inertia \emph{smaller} than
 the composite rigid inertia of CRBA, reflecting the fact that a free joint yields
 under an applied wrench rather than transmitting it rigidly.
-For a physically valid model, $\boldsymbol{\mathcal{I}}^A$ stays positive semidefinite and $\boldsymbol{D}>0$.
+For a coercive model ($\boldsymbol{M}(\boldsymbol{q})\succ 0$, Section~\ref{sec:global-assumptions}; note that semidefinite physical link inertias alone do not guarantee $\boldsymbol{D}\succ 0$ if an inertially invisible generalized motion exists), $\boldsymbol{\mathcal{I}}^A$ stays positive semidefinite and every active pivot $\boldsymbol{D}\succ 0$. (Without armature, eliminating a joint drops $\boldsymbol{\mathcal{I}}^r$ rank along $\boldsymbol{\mathcal{S}}$ since $\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{S}}=\boldsymbol{0}$; with nonzero armature $\boldsymbol{A}_i$, $\boldsymbol{\mathcal{I}}^r\boldsymbol{\mathcal{S}}=\boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{A}_i$, so rank need not drop.)
 
 \subsection{Velocity and bias initialization}
 

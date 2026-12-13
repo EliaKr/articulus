@@ -84,8 +84,8 @@ it unchanged.
 \begin{lstlisting}[style=pseudocode,caption={Contact-wrench JVP, VJP, and world-frame rotation correction for dense RNEA/ABA derivatives}]
 # --- Contact tangents (JVP) ---
 for each contact $c$ at frame $f$ on body $b = b(c)$:
-    map $\delta\boldsymbol{\lambda}_c \to \delta\boldsymbol{\lambda}_f^{\mathrm{val}}$ via eq.~\eqref{eq:contact-frame-wrench}
-    if LWA:   $\delta\boldsymbol{\lambda}_f \leftarrow \delta\boldsymbol{\lambda}_f^{\mathrm{val}} - (\boldsymbol{\omega}_{t,f}, \boldsymbol{0}) \times^* \boldsymbol{\lambda}_f$   # eq.~\eqref{eq:contact-wrench-tangent}
+    map $\delta\boldsymbol{\lambda}_c \to \delta\boldsymbol{\lambda}_f^{\mathrm{val}}$ via eq.~$\eqref{eq:contact-frame-wrench}$
+    if LWA:   $\delta\boldsymbol{\lambda}_f \leftarrow \delta\boldsymbol{\lambda}_f^{\mathrm{val}} - (\boldsymbol{\omega}_{t,f}, \boldsymbol{0}) \times^* \boldsymbol{\lambda}_f$   # eq.~$\eqref{eq:contact-wrench-tangent}$
     if World: $\delta\boldsymbol{\lambda}_f \leftarrow \delta\boldsymbol{\lambda}_f^{\mathrm{val}} - \boldsymbol{t}_f \times^* \boldsymbol{\lambda}_f$
     if Local: $\delta\boldsymbol{\lambda}_f \leftarrow \delta\boldsymbol{\lambda}_f^{\mathrm{val}}$
     ${}^{b}\delta\boldsymbol{\mathcal{F}}_b^{\mathrm{ext}} \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \delta\boldsymbol{\lambda}_f$
@@ -94,12 +94,12 @@ feed ${}^{b}\delta\boldsymbol{\mathcal{F}}_b^{\mathrm{ext}}$ into RNEA-JVP / ABA
 # --- Contact cotangents (VJP) ---
 for each contact $c$ at frame $f$ on body $b = b(c)$:
     $\bar{\boldsymbol{\lambda}}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\, (-\bar{\boldsymbol{\mathcal{F}}}_b)$                         # $\bar{\boldsymbol{\mathcal{F}}}_b$ from RNEA-VJP (negated for ABA-VJP)
-    map $\bar{\boldsymbol{\lambda}}_f \to \bar{\boldsymbol{\lambda}}_c$ by adjoint of eq.~\eqref{eq:contact-frame-wrench}
+    map $\bar{\boldsymbol{\lambda}}_f \to \bar{\boldsymbol{\lambda}}_c$ by adjoint of eq.~$\eqref{eq:contact-frame-wrench}$
     if LWA or World:
         $\boldsymbol{g}_f \leftarrow \bar{\boldsymbol{\lambda}}_f \times^* \boldsymbol{\lambda}_f$ (torque block only for LWA)
-        add $(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{g}_f$ to body $b$'s pose-cotangent accumulator (eq.~\eqref{eq:pose-cotangent})
+        add $(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{g}_f$ to body $b$'s pose-cotangent accumulator (eq.~$\eqref{eq:pose-cotangent}$)
 
-# --- Dense RNEA/ABA derivative correction for LWA/World contacts (eq.~\eqref{eq:contact-dense}) ---
+# --- Dense RNEA/ABA derivative correction for LWA/World contacts (eq.~$\eqref{eq:contact-dense}$) ---
 for each non-Local contact $c$ at frame $f$ on body $b = b(c)$:
     for each pair of support columns $(j, k)$ of body $b$:
         $(\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{j,k} \mathrel{+}= \boldsymbol{J}_{f,j}\transpose (\tilde{\boldsymbol{J}}_{f,k} \times^* \boldsymbol{\lambda}_f)$   # angular part only for LWA

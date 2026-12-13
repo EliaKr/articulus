@@ -61,9 +61,12 @@ $(m_i,\boldsymbol{c}_i,\boldsymbol{I}_{C,i})\mapsto\boldsymbol{\pi}_i$:
   \label{eq:std-to-phys-cotangent}
 \end{align}
 \paragraph{Physically consistent inertias via Log-Cholesky parameterization.}
-A barycentric vector $\boldsymbol{\pi}_i\in\R^{10}$ corresponds to a physically realizable rigid body
-(positive mass, SPD center-of-mass inertia, and triangle inequalities) if and only if the $4\times 4$
-\emph{pseudo-inertia matrix}~\cite{wensing2018} is strictly symmetric positive definite:
+Every nonnegative 3D mass distribution yields a positive semidefinite $4\times 4$
+\emph{pseudo-inertia matrix}~\cite{wensing2018} $\boldsymbol{J}_i \succeq 0$, and a barycentric vector
+$\boldsymbol{\pi}_i\in\R^{10}$ lies in the \emph{strict interior} of the physically realizable
+3D inertia cone (positive mass, SPD center-of-mass inertia, and \emph{strict} triangle inequalities;
+degenerate models such as ideal thin rods or planar plates lie on the boundary $\partial\mathcal{S}_+^4$)
+if and only if $\boldsymbol{J}_i$ is strictly symmetric positive definite:
 \begin{equation}
   \boldsymbol{J}_i(\boldsymbol{\pi}_i)
   = \mat{\boldsymbol{\Sigma}_i & \boldsymbol{h}_i \\ \boldsymbol{h}_i\transpose & m_i}

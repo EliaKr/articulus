@@ -76,7 +76,7 @@ backward calls; recomputation is also possible and changes the timing.
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-VJP in $O(N_b)$ reusing ABA factors}]
 # ABA-VJP($\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{\tau};\, \bar{\boldsymbol{a}}$)
 run primal ABA $\to \boldsymbol{a}^*$ and retained factors $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$  (or reuse kept factors)
-$\boldsymbol{z} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \bar{\boldsymbol{a}};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$          # equations~\eqref{eq:jvp-mass-elimination}--\eqref{eq:jvp-mass-recovery}
+$\boldsymbol{z} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \bar{\boldsymbol{a}};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$          # equations~$\eqref{eq:jvp-mass-elimination}$--$\eqref{eq:jvp-mass-recovery}$
 $(\bar{\boldsymbol{q}}^{\mathrm{RNEA}}, \bar{\boldsymbol{v}}^{\mathrm{RNEA}}, \_) \leftarrow \mathrm{RNEA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*;\, \bar{\boldsymbol{\tau}} = \boldsymbol{z})$
 return $\bar{\boldsymbol{\tau}} \leftarrow \boldsymbol{z}$,   $\bar{\boldsymbol{q}} \leftarrow -\bar{\boldsymbol{q}}^{\mathrm{RNEA}}$,   $\bar{\boldsymbol{v}} \leftarrow -\bar{\boldsymbol{v}}^{\mathrm{RNEA}}$
 \end{lstlisting}

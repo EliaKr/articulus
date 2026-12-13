@@ -47,8 +47,8 @@ for each tree coordinate pair $(i, j)$ with $\tilde{X}_{ij} \neq 0$:
     $X_r[\pi(i), \pi(j)] \mathrel{+}= w_i w_j\, \tilde{X}_{ij}$   # $w_i = \kappa_i$ for mimic, $1$ for independent
 
 # Dense mimic ABA derivatives:
-#   1. Run cluster ABA (Section~\ref{sec:guide-mimic-aba}) $\to \boldsymbol{a}^*$ and cached cluster factors
-#   2. Run clustered $\boldsymbol{M}_r^{-1}$ (Section~\ref{sec:guide-mimic-minv}) $\to \partial\boldsymbol{a}/\partial\boldsymbol{\tau} = \boldsymbol{M}_r^{-1}$
+#   1. Run cluster ABA (Section~$\ref{sec:mimic-aba}$) $\to \boldsymbol{a}^*$ and cached cluster factors
+#   2. Run clustered $\boldsymbol{M}_r^{-1}$ (Section~$\ref{sec:guide-mimic-minv}$) $\to \partial\boldsymbol{a}/\partial\boldsymbol{\tau} = \boldsymbol{M}_r^{-1}$
 #   3. Project RNEA derivatives at $\boldsymbol{a}^*$ $\to \partial\boldsymbol{\tau}_r/\partial\boldsymbol{q}, \partial\boldsymbol{\tau}_r/\partial\boldsymbol{v}$
 #   4. $\partial\boldsymbol{a}/\partial\boldsymbol{q} \leftarrow -\boldsymbol{M}_r^{-1}(\partial\boldsymbol{\tau}_r/\partial\boldsymbol{q})$,   $\partial\boldsymbol{a}/\partial\boldsymbol{v} \leftarrow -\boldsymbol{M}_r^{-1}(\partial\boldsymbol{\tau}_r/\partial\boldsymbol{v})$
 \end{lstlisting}
@@ -159,23 +159,27 @@ $\delta\boldsymbol{\tau}-\boldsymbol{g}$. RNEA$_r$-VJP needs no cluster-specific
 (equation~\eqref{eq:guide-vjp-mimic-expand}) works per body and does not depend on how the solve that produced $\boldsymbol{z}$
 was carried out.
 
-\begin{lstlisting}[style=pseudocode,caption={Clustered mimic ABA-JVP and ABA-VJP via RHS-only bordered elimination}]
+\begin{lstlisting}[style=pseudocode,caption={Clustered mimic ABA-JVP and ABA-VJP via RHS-only bordered elimination (including root-0 LCA support)}]
 # --- Helper: ClusteredMassSolve($\boldsymbol{r}$) $\to \boldsymbol{x} = \boldsymbol{M}_r(\boldsymbol{q})^{-1}\boldsymbol{r}$ using cached cluster factors ---
-initialize spatial RHS $\boldsymbol{\mathcal{R}}_b \leftarrow \boldsymbol{0}$ and cluster RHS $\boldsymbol{\eta}_b \leftarrow \boldsymbol{0}$
-for $b = N_b, \dots, 1$:                                # leaves to root (Lemma~\ref{lem:guide-mimic-jvp-bordered})
+initialize spatial RHS $\boldsymbol{\mathcal{R}}_b \leftarrow \boldsymbol{0}$ ($b=1,\dots,N_b$) and cluster RHS $\boldsymbol{\eta}_b \leftarrow \boldsymbol{0}$ ($b=0,\dots,N_b$)
+for $b = N_b, \dots, 1$:                                # leaves to root
     if $b$ in cluster $c$:  $\boldsymbol{\eta}_b[r] \mathrel{+}= (r_{\mathrm{leader}} \text{ if leader else } 0) - \tilde{\boldsymbol{\mathcal{S}}}_b\transpose \boldsymbol{\mathcal{R}}_b$
     if $b$ has regular joint:
         $\boldsymbol{u}_b \leftarrow \boldsymbol{r}_b - \boldsymbol{\mathcal{S}}_b\transpose \boldsymbol{\mathcal{R}}_b$,   $\boldsymbol{\eta}_b^* \leftarrow \boldsymbol{\eta}_b - \boldsymbol{W}_b\transpose \boldsymbol{D}_b^{-1}\boldsymbol{u}_b$,   $\boldsymbol{\mathcal{R}}_b \mathrel{+}= \boldsymbol{\mathcal{U}}_b \boldsymbol{D}_b^{-1}\boldsymbol{u}_b$
+    else:
+        $\boldsymbol{\eta}_b^* \leftarrow \boldsymbol{\eta}_b$
     if $n_E > 0$:
         $\boldsymbol{z}_b \leftarrow (\boldsymbol{D}_{EE}^*)^{-1}\boldsymbol{\eta}_{b,E}^*$,   $\boldsymbol{\mathcal{R}}_b \mathrel{+}= \boldsymbol{\mathcal{U}}_E^* \boldsymbol{z}_b$,   $\boldsymbol{\eta}_{b,O}^* \mathrel{-}= \boldsymbol{D}_{OE}^* \boldsymbol{z}_b$
-    if $\pi(b) > 0$:  $\boldsymbol{\mathcal{R}}_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{R}}_b$;  hand $\boldsymbol{\eta}_{b,O}^*$ to parent slots
+    if $\pi(b) > 0$:  $\boldsymbol{\mathcal{R}}_{\pi(b)} \mathrel{+}= (\Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}})\transpose \boldsymbol{\mathcal{R}}_b$
+    hand $\boldsymbol{\eta}_{b,O}^*$ to parent slots in $\mathrm{alive}(\pi(b))$ (including $\pi(b) = 0$ for world-LCA clusters)
+set $\delta\boldsymbol{\mathcal{A}}_0 \leftarrow \boldsymbol{0}$;  if $|E_0| > 0$:  $\delta\boldsymbol{y}_{E_0} \leftarrow \boldsymbol{D}_{y,0}^{-1}\boldsymbol{\eta}_{0}$
 for $b = 1, \dots, N_b$:                                # root to leaves: forward recovery
     $\delta\boldsymbol{\mathcal{A}}^{\mathrm{lock}} \leftarrow \Ad{{}^{b}\!\boldsymbol{T}_{\pi(b)}}\, \delta\boldsymbol{\mathcal{A}}_{\pi(b)}$
     if $n_E > 0$:  $\delta\boldsymbol{y}_E \leftarrow (\boldsymbol{D}_{EE}^*)^{-1}\bigl(\boldsymbol{\eta}_{b,E}^* - (\boldsymbol{\mathcal{U}}_E^*)\transpose\delta\boldsymbol{\mathcal{A}}^{\mathrm{lock}} - \sum_{o \in O}\boldsymbol{D}_{Eo}^*\delta y_o\bigr)$
     if $b$ has regular joint:  $\boldsymbol{x}_b \leftarrow \boldsymbol{D}_b^{-1}\bigl(\boldsymbol{u}_b - \boldsymbol{\mathcal{U}}_b\transpose\delta\boldsymbol{\mathcal{A}}^{\mathrm{lock}} - \sum_t \boldsymbol{W}_{b,t}\delta y_t\bigr)$
     $\delta\boldsymbol{\mathcal{A}}_b \leftarrow \delta\boldsymbol{\mathcal{A}}^{\mathrm{lock}} + \boldsymbol{\mathcal{S}}_b\boldsymbol{x}_b + [\tilde{\boldsymbol{\mathcal{S}}}_b\delta y_c \text{ if } b \in c]$;   if leader, $x_b \leftarrow \delta y_c$
 
-# --- Mimic ABA-JVP (eq.~\eqref{eq:guide-mimic-jvp}) ---
+# --- Mimic ABA-JVP ---
 $\boldsymbol{g} \leftarrow \mathrm{RNEA}_r\text{-}\mathrm{JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*;\; \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}=\boldsymbol{0})$;   return $\delta\boldsymbol{a} \leftarrow \mathrm{ClusteredMassSolve}(\delta\boldsymbol{\tau} - \boldsymbol{g})$
 
 # --- Mimic ABA-VJP ---

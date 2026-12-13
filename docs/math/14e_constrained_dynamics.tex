@@ -8,7 +8,7 @@
   \qquad
   \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})=\boldsymbol{0},
 \end{equation*}
-where $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}$ is the stacked contact acceleration (Section~\ref{sec:contacts}), together with post-impact velocities $(\boldsymbol{v}^+, \boldsymbol{\Lambda})$ and the Delassus matrix $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose+\epsilon\boldsymbol{I}$.
+where $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v})$ is the stacked contact acceleration (Section~\ref{sec:contacts}, with $\boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v}) := \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$), together with post-impact velocities $(\boldsymbol{v}^+, \boldsymbol{\Lambda})$ and the Delassus matrix $\boldsymbol{G}=\boldsymbol{J}_c\boldsymbol{M}^{-1}\boldsymbol{J}_c\transpose+\epsilon\boldsymbol{I}$.
 
 \textbf{Picture.} Articulus provides two complementary solvers for this KKT system. The \emph{direct solver} eliminates $\boldsymbol{a}$ algebraically using a tree-sparse $\boldsymbol{M}=\boldsymbol{L}\transpose\boldsymbol{D}\boldsymbol{L}$ factorization and solves the $n_c\times n_c$ Delassus Schur complement $\boldsymbol{G}_f\boldsymbol{\lambda}_f=-\boldsymbol{\rho}_{\mathrm{free}}$ in one shot. The \emph{proximal recursive solver} avoids forming $\boldsymbol{M}$ or $\boldsymbol{G}_f$ altogether by interpreting a penalty stiffness $k=1/\mu$ as added spatial inertia on each contact body, turning each augmented-Lagrangian refinement into an $O(N_b)$ ABA sweep.
 
@@ -29,16 +29,18 @@ In unconstrained forward dynamics (ABA, Section~\ref{sec:aba}), the joint torque
   =
   \begin{bmatrix}
     \boldsymbol{\tau} - \boldsymbol{h}(\boldsymbol{q},\boldsymbol{v}) \\
-    -\dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v} - \boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})
+    -\boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v}) - \boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})
   \end{bmatrix}.
   \label{eq:constraint-kkt}
 \end{equation}
 This $(n_v+n_c)\times(n_v+n_c)$ linear saddle-point system is the \emph{constrained forward-dynamics KKT system}~\cite{featherstone2008,carpentier2021}, where
 \begin{equation}
-  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \dot{\boldsymbol{J}}_c(\boldsymbol{q},\boldsymbol{v})\boldsymbol{v}
+  \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a}) := \boldsymbol{J}_c(\boldsymbol{q})\boldsymbol{a} + \boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v}),
+  \qquad
+  \boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v}) := \boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})
   \label{eq:constraint-accel-def}
 \end{equation}
-is the stacked contact acceleration across all $N_c$ contacts ($\boldsymbol{r} = [\boldsymbol{r}_1\transpose,\dots,\boldsymbol{r}_{N_c}\transpose]\transpose \in \mathbb{R}^{n_c}$, Section~\ref{sec:contacts}, including the classical $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ term for world-aligned/world point contacts) and $\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v}) = [\boldsymbol{\gamma}_1\transpose,\dots,\boldsymbol{\gamma}_{N_c}\transpose]\transpose \in \mathbb{R}^{n_c}$ is an optional stacked Baumgarte stabilization term~\cite{ascher1997,featherstone2008}.
+is the stacked contact acceleration across all $N_c$ contacts ($\boldsymbol{r} = [\boldsymbol{r}_1\transpose,\dots,\boldsymbol{r}_{N_c}\transpose]\transpose \in \mathbb{R}^{n_c}$, equation~\eqref{eq:contact-acceleration}, using the classical $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ term for all 3D point contacts and for LWA wrench linear rows, so $\boldsymbol{b}_c = \dot{\boldsymbol{J}}_c\boldsymbol{v} + (\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f)$ for Local point contacts and $\boldsymbol{b}_c = \dot{\boldsymbol{J}}_c\boldsymbol{v}$ for the other conventions) and $\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v}) = [\boldsymbol{\gamma}_1\transpose,\dots,\boldsymbol{\gamma}_{N_c}\transpose]\transpose \in \mathbb{R}^{n_c}$ is an optional stacked Baumgarte stabilization term~\cite{ascher1997,featherstone2008}.
 
 \paragraph{Baumgarte stabilization.}
 Enforcing only $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})=\boldsymbol{0}$ keeps the contact acceleration at zero, so numerical integration errors in position and velocity drift over time. For each contact $c \in \{1,\dots,N_c\}$, adding the Baumgarte stabilization block
@@ -50,14 +52,15 @@ Enforcing only $\boldsymbol{r}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})=\bo
 turns contact $c$'s constraint into $\boldsymbol{r}_c + \boldsymbol{\gamma}_c = \boldsymbol{0}$ (where $\boldsymbol{r}_c \in \mathbb{R}^{d_c}$ is contact $c$'s acceleration block from equation~\eqref{eq:contact-acceleration}, stacked across all $N_c$ contacts as $\boldsymbol{r} + \boldsymbol{\gamma} = \boldsymbol{0}$), acting as a geometric PD feedback that drives position and velocity drift back to zero. Here $\boldsymbol{P}_c$ selects the constrained rows of frame $f$ (the three linear rows for a point contact, or $\boldsymbol{I}_6$ for a wrench contact), $\boldsymbol{\mathcal{V}}_f$ is frame $f$'s local twist, and $\boldsymbol{e}_c$ is the placement error against a constant reference pose $\boldsymbol{T}_{\mathrm{ref}}$: for a point contact, $\boldsymbol{e}_c = \boldsymbol{R}(\boldsymbol{p}_f - \boldsymbol{p}_{\mathrm{ref}})$ in frame axes; for a wrench contact, $\boldsymbol{e}_c = \log(\boldsymbol{T}_{\mathrm{ref}}^{-1}\,{}^{W}\!\boldsymbol{T}_f)\in\mathbb{R}^6$. Because $\dot{\boldsymbol{e}}_c = \boldsymbol{\nu}_f - \boldsymbol{\omega}_f\times\boldsymbol{e}_c$ for a point and $\dot{\boldsymbol{e}}_c = \boldsymbol{J}_r^{-1}(\boldsymbol{e}_c)\boldsymbol{\mathcal{V}}_f$ in 6D, this Baumgarte-type feedback imposes the classical linear error ODE $\ddot{\boldsymbol{e}}_c + \boldsymbol{K}_d\dot{\boldsymbol{e}}_c + \boldsymbol{K}_p\boldsymbol{e}_c = \boldsymbol{0}$ locally around $\boldsymbol{e}_c = \boldsymbol{0}$ (its analytical derivatives differentiate the exact geometric feedback~\eqref{eq:constraint-baumgarte}). (Reference poses are stored as a unit quaternion and position and held constant during differentiation; the tangent of the logarithm is $\delta\boldsymbol{e}_c = \boldsymbol{J}_r^{-1}(\boldsymbol{e}_c)\,\boldsymbol{t}_f$.)
 
 \paragraph{Reduction to the contacts' local frames.}
-Both solvers below operate internally in each contact's local frame. For a 6D wrench contact, Local, LocalWorldAligned, and World represent the same physical zero-twist-rate constraint in different bases; for a 3D point contact, Local enforces spatial linear acceleration whereas LocalWorldAligned and World enforce classical world-origin acceleration ($\boldsymbol{J}_{\mathrm{world}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{world}}\boldsymbol{v}=\boldsymbol{R}_f(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{a}+\dot{\boldsymbol{J}}_{\mathrm{loc}}\boldsymbol{v}+\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f)$), which coincide on the zero-contact-velocity manifold and differ by $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ off it. Let $\boldsymbol{Q}_c\in\mathbb{R}^{d_c\times d_c}$ be the coordinate transform from frame-local to contact-$c$ coordinates (the identity for Local, $\boldsymbol{R}\transpose$ or $\operatorname{diag}(\boldsymbol{R}\transpose,\boldsymbol{R}\transpose)$ for LocalWorldAligned, and $\Ad{{}^{W}\!\boldsymbol{T}_f}$ for a World wrench), and stack $\boldsymbol{Q}=\operatorname{diag}(\boldsymbol{Q}_1,\dots,\boldsymbol{Q}_{N_c})$. Defining $\boldsymbol{J}_{\mathrm{loc}} := \boldsymbol{Q}^{-1}\boldsymbol{J}_c$ and frame-local forces $\boldsymbol{\lambda}_f := \boldsymbol{Q}\transpose\boldsymbol{\lambda}$ (matching equation~\eqref{eq:contact-frame-wrench}), the constraint residual in the contacts' local frames is
+Both solvers below operate internally in each contact's local frame. For 3D point contacts, all three conventions (Local, LocalWorldAligned, World) enforce the same physical classical acceleration residual $\boldsymbol{a}_{\mathrm{cl},f}=\boldsymbol{a}_{\mathrm{lin},f}+\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ in rotated bases; for 6D wrench contacts, Local and World enforce spatial acceleration while LocalWorldAligned adds the classical linear term $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ (Table~\ref{tab:contact-conventions}). Let $\boldsymbol{Q}_c\in\mathbb{R}^{d_c\times d_c}$ be the coordinate transform from frame-local to contact-$c$ coordinates (the identity for Local, $\boldsymbol{R}\transpose$ for a 3D LWA/World point, $\operatorname{diag}(\boldsymbol{R}\transpose,\boldsymbol{R}\transpose)$ for a 6D LWA wrench, and $\Ad{{}^{W}\!\boldsymbol{T}_f}$ for a 6D World wrench), and stack $\boldsymbol{Q}=\operatorname{diag}(\boldsymbol{Q}_1,\dots,\boldsymbol{Q}_{N_c})$. Defining $\boldsymbol{J}_{\mathrm{loc}} := \boldsymbol{Q}^{-1}\boldsymbol{J}_c$ and frame-local forces $\boldsymbol{\lambda}_f := \boldsymbol{Q}\transpose\boldsymbol{\lambda}$ (matching equation~\eqref{eq:contact-frame-wrench}), the constraint residual in the contacts' local frames is
 \begin{equation}
-  \boldsymbol{\rho}_c = \boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_b + \boldsymbol{o}_c,
+  \boldsymbol{\rho}_c = \boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_b^{\mathrm{kin}} + \boldsymbol{o}_c^{\mathrm{extra}}
+  = \boldsymbol{J}_{\mathrm{loc},c}\,\boldsymbol{a} + \boldsymbol{o}_c,
   \qquad
   \boldsymbol{\rho}(\boldsymbol{a}) = \boldsymbol{J}_{\mathrm{loc}}\,\boldsymbol{a} + \boldsymbol{o} = \boldsymbol{0},
   \label{eq:constraint-frame-residual}
 \end{equation}
-where $\boldsymbol{o}_c$ collects the velocity-product terms (including $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ for points) and the frame-local Baumgarte term $\boldsymbol{Q}_c^{-1}\boldsymbol{\gamma}_c$, so $\boldsymbol{\rho}_c = \boldsymbol{Q}_c^{-1}(\boldsymbol{r}_c + \boldsymbol{\gamma}_c)$. The dynamics read $\boldsymbol{M}\boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{\lambda}_f = \boldsymbol{\tau}$, and once $\boldsymbol{\lambda}_f$ is found, the output forces in the requested contact coordinates are recovered by $\boldsymbol{\lambda} = \boldsymbol{Q}^{-\mathsf{T}}\boldsymbol{\lambda}_f$.
+where $\boldsymbol{o}_c := \boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$ is the complete zero-acceleration frame-local offset (comprising the gravity-free kinematic acceleration $\boldsymbol{P}_c\boldsymbol{\mathcal{A}}_f^{\mathrm{kin}}|_{\boldsymbol{a}=\boldsymbol{0}}$, the classical correction $\boldsymbol{\omega}_f\times\boldsymbol{\nu}_f$ for all point contacts and LWA wrench linear rows, and the frame-local Baumgarte term $\boldsymbol{Q}_c^{-1}\boldsymbol{\gamma}_c$), while $\boldsymbol{o}_c^{\mathrm{extra}}$ is the portion not already inside $\boldsymbol{P}_c\boldsymbol{\mathcal{A}}_f^{\mathrm{kin}}$. The dynamics read $\boldsymbol{M}\boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{\lambda}_f = \boldsymbol{\tau}$, and once $\boldsymbol{\lambda}_f$ is found, the output forces in the requested contact coordinates are recovered by $\boldsymbol{\lambda} = \boldsymbol{Q}^{-\mathsf{T}}\boldsymbol{\lambda}_f$.
 
 \subsection{Method 1: Direct solver via the Delassus Schur complement}
 
@@ -116,13 +119,13 @@ It is also possible to compute the Schur complement $\boldsymbol{G}_f = \boldsym
 When $n_c$ is large, when warm-starting from the previous simulation step, or when we want to avoid forming $\boldsymbol{M}$ and $\boldsymbol{G}_f$ altogether, Articulus provides the proximal recursive solver of Carpentier, Budhiraja, and Mansard~\cite{carpentier2021} (also implemented in Pinocchio~\cite{pinocchio}), built directly on ABA.
 
 \paragraph{The penalty-inertia identity.}
-Because each contact block is $\boldsymbol{J}_{\mathrm{loc},c} = \boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{J}_b$ and $\boldsymbol{P}_c=\boldsymbol{P}_c\transpose=\boldsymbol{P}_c^2$ is an orthogonal projection, adding a quadratic penalty $k = 1/\mu > 0$ on the constraint residual adds a sum of positive semidefinite spatial inertias directly to the contact bodies:
+Because each contact block is $\boldsymbol{J}_{\mathrm{loc},c} = \boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{J}_b$ with row selector $\boldsymbol{P}_c\in\mathbb{R}^{d_c\times 6}$ ($\boldsymbol{P}_c=[\boldsymbol{0}_{3\times 3},\,\boldsymbol{I}_3]$ for a point contact; $\boldsymbol{I}_6$ for a wrench contact), the $6\times 6$ symmetric orthogonal projector $\boldsymbol{\Pi}_c := \boldsymbol{P}_c\transpose\boldsymbol{P}_c \in \mathbb{R}^{6\times 6}$ ($\operatorname{diag}(\boldsymbol{0}_3,\boldsymbol{I}_3)$ for points, $\boldsymbol{I}_6$ for wrenches) lets a quadratic penalty $k = 1/\mu > 0$ on the constraint residual be expressed as a sum of positive semidefinite spatial inertias added directly to the contact bodies:
 \begin{equation}
   k\,\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}}
-  = \sum_{c=1}^{N_c} \boldsymbol{J}_b\transpose\bigl(k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\bigr)\boldsymbol{J}_b.
+  = \sum_{c=1}^{N_c} \boldsymbol{J}_b\transpose\bigl(k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{\Pi}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}\bigr)\boldsymbol{J}_b.
   \label{eq:constraint-inertia}
 \end{equation}
-Since $\boldsymbol{M}=\sum_b \boldsymbol{J}_b\transpose\boldsymbol{\mathcal{I}}_b\boldsymbol{J}_b$, the penalized mass matrix $\boldsymbol{M} + k\,\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}}$ is simply the mass matrix of the \emph{exact same kinematic tree} with $\boldsymbol{\mathcal{I}}_b \mathrel{+}= k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose\boldsymbol{P}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}$ on each contact body! ABA's backward pass (Section~\ref{sec:aba}) absorbs this added inertia at zero extra algorithmic cost, so inverting $\boldsymbol{M} + k\,\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}}$ costs a single $O(N_b)$ ABA evaluation.
+Since $\boldsymbol{M}=\boldsymbol{M}_b+\boldsymbol{A}=\sum_b \boldsymbol{J}_b\transpose\boldsymbol{\mathcal{I}}_b\boldsymbol{J}_b+\boldsymbol{A}$, the penalized mass matrix $\boldsymbol{M} + k\,\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}}$ is simply the mass matrix of the \emph{exact same kinematic tree} with $\boldsymbol{\mathcal{I}}_b \mathrel{+}= k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose\boldsymbol{\Pi}_c\,\Ad{{}^{f}\!\boldsymbol{T}_b}$ on each contact body (keeping the original physical bias $\boldsymbol{h}$ unaugmented so the artificial penalty inertia never injects fictitious gravity or Coriolis forces). ABA's backward factorization absorbs this added inertia at zero extra algorithmic cost, so factoring and inverting $\boldsymbol{M} + k\,\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}}$ costs a single $O(N_b)$ ABA pass.
 
 \paragraph{The proximal (augmented-Lagrangian) iteration.}
 A single penalty solve alone leaves an $O(\mu)$ constraint violation. Wrapping it in an augmented-Lagrangian (proximal) iteration removes the penalty bias: starting from $\boldsymbol{\lambda}_{f,0}$ (zero or a warm start), each step $j=0,1,\dots$ solves
@@ -199,7 +202,7 @@ Table~\ref{tab:constrained-solvers} and Figure~\ref{fig:constrained-solvers} con
     % Lane 2: Proximal recursive solver
     \node[lane,text=teal!65!black] at (-1.5, -1.42)
       {Method 2: Proximal recursive ABA \normalfont\scriptsize(matrix-free $O(N_b)$ per refinement; warm-startable)};
-    \node[prx] (p1) at (0,-2.35) {Add penalty inertia\\[-1pt]$k\Ad{\boldsymbol{T}_f}\transpose\boldsymbol{P}_c\Ad{\boldsymbol{T}_f}$};
+    \node[prx] (p1) at (0,-2.35) {Add penalty inertia\\[-1pt]$k\Ad{\boldsymbol{T}_f}\transpose\boldsymbol{\Pi}_c\Ad{\boldsymbol{T}_f}$};
     \node[prx] (p2) at (3.85,-2.35) {1 penalized ABA\\[-1pt]factorization $(\boldsymbol{\mathcal{U}}_i,\boldsymbol{D}_i)$};
     \node[prx] (p3) at (7.7,-2.35) {$O(N_b)$ bias/recovery\\[-1pt]$\boldsymbol{\lambda}_f \mathrel{-}= k\boldsymbol{\rho}(\boldsymbol{a}_j)$};
     \node[prx] (p4) at (11.55,-2.35) {Map $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf{T}}\boldsymbol{\lambda}_f$\\[-1pt]when $\|\boldsymbol{\rho}\|_\infty\le\mathrm{tol}$};
@@ -236,7 +239,6 @@ At an instantaneous impact with scalar restitution $e \in [0, 1]$, the configura
 \end{equation}
 Comparing with equation~\eqref{eq:constraint-kkt}, this is the \emph{exact same KKT system} with $\boldsymbol{h}=\boldsymbol{0}$, $\boldsymbol{\tau}=\boldsymbol{0}$, and frame-local offsets $\boldsymbol{o}_c = (1+e)\,\boldsymbol{P}_c\boldsymbol{\mathcal{V}}_f$. Either Method~1 (direct) or Method~2 (proximal recursive) solves equation~\eqref{eq:constraint-impulse} directly and returns $\boldsymbol{v}^+ = \boldsymbol{v} + \Delta\boldsymbol{v}$ and $\boldsymbol{\Lambda} = \boldsymbol{Q}^{-\mathsf{T}}\boldsymbol{\Lambda}_f$.
 
-\clearpage
 \subsection{Constrained dynamics pseudocode}
 
 \begin{lstlisting}[style=pseudocode,caption={Method 1: Direct constrained ABA via tree-sparse $\boldsymbol{M} = \boldsymbol{L}\transpose \boldsymbol{D}\boldsymbol{L}$ and Delassus Schur complement}]
@@ -249,7 +251,7 @@ for $k = n_v, \dots, 1$:
         for $j = i, \pi(i), \dots$:  $M_{ij} \mathrel{-}= L_{ki} M_{kj}$
 
 # 2. Free dynamics, frame-space Jacobian $\boldsymbol{J}_{\mathrm{loc}}$, and Delassus $\boldsymbol{G}_f$
-$(\boldsymbol{h}, \boldsymbol{o}) \leftarrow$ gravity-included RNEA at $\boldsymbol{a} = \boldsymbol{0}$ (plus Baumgarte offsets $\boldsymbol{Q}_c^{-1}\boldsymbol{\gamma}_c$)
+$\boldsymbol{h} \leftarrow \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ (gravity-included physical bias);  $\boldsymbol{o} \leftarrow$ gravity-free contact offsets $\boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$
 $\boldsymbol{a}_{\mathrm{free}} \leftarrow \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf{T}}(\boldsymbol{\tau} - \boldsymbol{h})$,   $\boldsymbol{\rho}_{\mathrm{free}} \leftarrow \boldsymbol{J}_{\mathrm{loc}} \boldsymbol{a}_{\mathrm{free}} + \boldsymbol{o}$
 $\boldsymbol{\mathcal{U}} \leftarrow \boldsymbol{J}_{\mathrm{loc}} \boldsymbol{L}^{-1}$ (sparse $\boldsymbol{L}^{-\mathsf{T}}$ solve per contact row),   $\boldsymbol{G}_f \leftarrow \boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
 
@@ -260,18 +262,19 @@ $\boldsymbol{a} \leftarrow \boldsymbol{a}_{\mathrm{free}} + \boldsymbol{L}^{-1}\
 \end{lstlisting}
 
 \begin{lstlisting}[style=pseudocode,caption={Method 2: Proximal recursive constrained ABA (with regularization $\mu$ and $k = 1/\mu$)}]
-# 1. Setup: add penalized contact inertia $k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{P}_c \Ad{{}^{f}\!\boldsymbol{T}_b}$ to each contact body's $\boldsymbol{\mathcal{I}}_b^A$
-run forward velocity pass for $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{C}}_i$, and frame-local offsets $\boldsymbol{o}_c$ (incl. Baumgarte)
-run ABA backward articulated-inertia factorization once on the penalized inertias ($\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$)
+# 1. Setup: physical bias $\boldsymbol{h}$, gravity-free offsets $\boldsymbol{o}$, and penalized inertia factorization
+$\boldsymbol{h} \leftarrow \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ (original physical inertias, gravity-included)
+run gravity-free forward kinematics ($\boldsymbol{a}=\boldsymbol{0}$) for $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{A}}_i^{\mathrm{kin}}|_{\boldsymbol{a}=\boldsymbol{0}}$, and complete offsets $\boldsymbol{o}_c = \boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$
+set $\boldsymbol{\mathcal{I}}_b^A \leftarrow \boldsymbol{\mathcal{I}}_b + \sum_{c:\,b(c)=b} k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{\Pi}_c \Ad{{}^{f}\!\boldsymbol{T}_b}$ ($\boldsymbol{\Pi}_c = \boldsymbol{P}_c\transpose\boldsymbol{P}_c$); factorize once via ABA backward pass ($\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$, incl. armature $\boldsymbol{A}$)
 initialize $\boldsymbol{\lambda}_f \leftarrow \boldsymbol{\lambda}_{\mathrm{warm}}$ (or $\boldsymbol{0}$)
 
-# 2. Proximal refinement loop (each pass is $O(N_b + n_c)$ using cached $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$)
+# 2. Proximal refinement loop (each pass is $O(N_b + n_c)$ via zero-gravity, zero-Coriolis MassSolve)
 repeat until $\|\boldsymbol{\rho}\|_{\infty} \le \mathrm{tol}$ or max iterations:
-    for each contact $c$ on body $b$:
-        add penalty bias wrench $(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose (k\,\boldsymbol{o}_c - \boldsymbol{\lambda}_{f,c})$ to body $b$'s bias
-    run ABA backward bias pass and forward recovery with cached $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$ $\to \boldsymbol{a}, \boldsymbol{\mathcal{A}}_b$
+    reset body bias $\boldsymbol{\mathcal{B}}_b \leftarrow \boldsymbol{0}$;  for each contact $c$ on body $b$:
+        $\boldsymbol{\mathcal{B}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{P}_c\transpose (k\,\boldsymbol{o}_c - \boldsymbol{\lambda}_{f,c})$
+    solve $(\boldsymbol{M} + k\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}})\,\boldsymbol{a} = \boldsymbol{\tau} - \boldsymbol{h} + \boldsymbol{J}_{\mathrm{loc}}\transpose(\boldsymbol{\lambda}_f - k\boldsymbol{o})$ via zero-gravity, zero-Coriolis RHS-only pass on cached $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$ $\to \boldsymbol{a},\; \boldsymbol{\mathcal{Y}}_b = \boldsymbol{J}_b\boldsymbol{a}$
     for each contact $c$:
-        $\boldsymbol{\rho}_c \leftarrow \boldsymbol{P}_c \Ad{{}^{f}\!\boldsymbol{T}_b} \boldsymbol{\mathcal{A}}_b + \boldsymbol{o}_c$    # frame-space contact residual
+        $\boldsymbol{\rho}_c \leftarrow \boldsymbol{P}_c \Ad{{}^{f}\!\boldsymbol{T}_b} \boldsymbol{\mathcal{Y}}_b + \boldsymbol{o}_c$    # exact $\boldsymbol{J}_{\mathrm{loc},c}\boldsymbol{a} + \boldsymbol{o}_c$ (no gravity or double-counted bias)
         $\boldsymbol{\lambda}_{f,c} \mathrel{-}= k\,\boldsymbol{\rho}_c$
     if $\|\boldsymbol{\rho}\|_{\infty}$ stalled: shrink $\mu$ and refactorize penalized inertias
 map $\boldsymbol{\lambda}_f \to \boldsymbol{\lambda} = \boldsymbol{Q}^{-\mathsf{T}}\boldsymbol{\lambda}_f$ in the contacts' requested output frames

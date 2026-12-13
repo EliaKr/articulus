@@ -37,8 +37,11 @@ The logarithm is the principal angle
   \in[-\pi,\pi].
 \end{equation}
 Consequently, a continuous rotation can be integrated indefinitely while
-storing a bounded principal representative, since adding any integer multiple
-of $2\pi$ leaves the physical rotation unchanged.
+storing a single bounded principal angle ($n_q=n_v=1$, wrapped via
+$\operatorname{atan2}(\sin\theta,\cos\theta)\in(-\pi,\pi]$), since adding any integer multiple
+of $2\pi$ leaves the physical rotation unchanged. Note that the map to the principal representative
+has a branch discontinuity at $\pm\pi$; differentiability statements apply to the smooth group map
+and its tangent rate, not to the wrapped scalar storage value at the cut.
 
 \subsection{\texorpdfstring{$\SO(3)$}{SO(3)} and Rodrigues' formula}
 
@@ -307,7 +310,7 @@ Then
 \end{equation}
 The inverse of $\boldsymbol{J}$ is especially cheap because $\boldsymbol{K}_2^2=-\boldsymbol{I}_2$:
 \begin{equation}
-  \boldsymbol{J}^{-1}=\frac{a\boldsymbol{I}_2-b\boldsymbol{K}_2}{a^2+\boldsymbol{\mathcal{B}}^2}.
+  \boldsymbol{J}^{-1}=\frac{a\boldsymbol{I}_2-b\boldsymbol{K}_2}{a^2+b^2}.
 \end{equation}
 Articulus uses Taylor expansions for $a$ and $b$ near zero and the half-angle
 form of $b$ elsewhere, since $1-\cos\theta$ cancels for small angles.
@@ -416,8 +419,11 @@ vector, not the $6\times6$ matrix itself. It has the same block-triangular shape
   \boldsymbol{J}_r^{\SE(3)}(\boldsymbol{\mathcal{X}})=\begin{bmatrix}\boldsymbol{J}_r(\boldsymbol{\phi})&0\\-\boldsymbol{J}_r(\boldsymbol{\phi})\,\boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{\rho})&\boldsymbol{J}_r(\boldsymbol{\phi})\end{bmatrix},
   \label{eq:se3-right-jacobian}
 \end{equation}
-with $\boldsymbol{Q}_r$ playing $\boldsymbol{Q}$'s role in equation~\eqref{eq:se3-Q} at $-\boldsymbol{\mathcal{X}}$. A form of $\boldsymbol{Q}_r$ convenient
-for a matrix-free action reuses $\boldsymbol{r}=\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$ (the Jacobian coupling already computed by
+with $\boldsymbol{Q}_r = -\boldsymbol{J}_r(\boldsymbol{\phi})^{-1}\boldsymbol{Q}(-\boldsymbol{\phi},-\boldsymbol{\rho})$
+whenever $\boldsymbol{J}_r(\boldsymbol{\phi})$ is invertible (the lower-left block of
+$\boldsymbol{J}_r^{\SE(3)}$ is $-\boldsymbol{J}_r\boldsymbol{Q}_r = \boldsymbol{Q}(-\boldsymbol{\phi},-\boldsymbol{\rho})$).
+A form of $\boldsymbol{Q}_r$ convenient
+for a matrix-free action reuses $\boldsymbol{r}=\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$ (the finite translation already computed by
 $\Exp_{\SE(3)}$, equation~\eqref{eq:se3-exp}) and one coefficient beyond $D(\theta)$ above --- its
 derivative with respect to $\theta$, divided by $\theta$:
 \begin{equation}
@@ -428,17 +434,32 @@ derivative with respect to $\theta$, divided by $\theta$:
   \end{cases}
   \label{eq:se3-right-jacobian-d-dot}
 \end{equation}
-Then, for any vector $\boldsymbol{u}$,
+(Near $\theta=0$, the direct closed form in~\eqref{eq:se3-right-jacobian-d-dot} suffers fourth-order
+cancellation between terms of size $\theta^{-4}$, so small-angle Taylor series with tested
+precision-specific thresholds are used for $B, C, D, \dot{D}$, and the $\boldsymbol{Q}$ coefficients.)
+Writing $\kappa := \theta^2\dot{D}+2D$, the operator is
+\[
+  \boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{r})
+  = \tfrac{1}{2}\skewmat{\boldsymbol{r}}
+  + \dot{D}(\boldsymbol{\phi}\transpose\boldsymbol{r})\,\boldsymbol{\phi}\boldsymbol{\phi}\transpose
+  - \kappa\,\boldsymbol{r}\boldsymbol{\phi}\transpose
+  + D(\boldsymbol{\phi}\transpose\boldsymbol{r})\,\boldsymbol{I}_3
+  + D\,\boldsymbol{\phi}\boldsymbol{r}\transpose,
+\]
+so for any vector $\boldsymbol{u}$,
 \begin{equation}
-  \boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{\rho})\,\boldsymbol{u}
+  \boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{r})\,\boldsymbol{u}
   =\tfrac{1}{2}(\boldsymbol{r}\times \boldsymbol{u})+\dot{D}\,(\boldsymbol{\phi}\transpose \boldsymbol{r})(\boldsymbol{\phi}\transpose \boldsymbol{u})\,\boldsymbol{\phi}
-   -\bigl(\theta^2\dot{D}+2D\bigr)(\boldsymbol{\phi}\transpose \boldsymbol{u})\,\boldsymbol{r}+D(\boldsymbol{\phi}\transpose \boldsymbol{r})\,\boldsymbol{u}+D(\boldsymbol{r}\transpose \boldsymbol{u})\,\boldsymbol{\phi},
+   -\kappa(\boldsymbol{\phi}\transpose \boldsymbol{u})\,\boldsymbol{r}+D(\boldsymbol{\phi}\transpose \boldsymbol{r})\,\boldsymbol{u}+D(\boldsymbol{r}\transpose \boldsymbol{u})\,\boldsymbol{\phi},
   \label{eq:se3-right-jacobian-correction}
 \end{equation}
-so that $\boldsymbol{J}_r^{\SE(3)}(\boldsymbol{\mathcal{X}})(\delta\boldsymbol{\phi},\delta\boldsymbol{\rho})=\bigl(\boldsymbol{J}_r(\boldsymbol{\phi})\delta\boldsymbol{\phi},\ \boldsymbol{J}_r(\boldsymbol{\phi})[\delta\boldsymbol{\rho}-
-\boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{\rho})\delta\boldsymbol{\phi}]\bigr)$; its transpose action swaps the roles of $\boldsymbol{\phi}$ and $\boldsymbol{r}$ in the
-last two terms of equation~\eqref{eq:se3-right-jacobian-correction} and negates the cross-product
-term. Algebraically, this expression is equivalent to equation~\eqref{eq:se3-Q}
+and $\boldsymbol{J}_r^{\SE(3)}(\boldsymbol{\mathcal{X}})(\delta\boldsymbol{\phi},\delta\boldsymbol{\rho})=\bigl(\boldsymbol{J}_r(\boldsymbol{\phi})\delta\boldsymbol{\phi},\ \boldsymbol{J}_r(\boldsymbol{\phi})[\delta\boldsymbol{\rho}-
+\boldsymbol{Q}_r(\boldsymbol{\phi},\boldsymbol{r})\delta\boldsymbol{\phi}]\bigr)$ with $\boldsymbol{r}=\boldsymbol{J}_l(\boldsymbol{\phi})\boldsymbol{\rho}$.
+Its transpose $\boldsymbol{Q}_r\transpose$ negates the skew term $\tfrac{1}{2}\skewmat{\boldsymbol{r}}$ and transposes \emph{both}
+nonsymmetric outer products ($-\kappa\,\boldsymbol{r}\boldsymbol{\phi}\transpose \mapsto -\kappa\,\boldsymbol{\phi}\boldsymbol{r}\transpose$ and
+$D\,\boldsymbol{\phi}\boldsymbol{r}\transpose \mapsto D\,\boldsymbol{r}\boldsymbol{\phi}\transpose$), while the remaining two terms are symmetric;
+thus $\boldsymbol{J}_r^{\SE(3)\mathsf{T}}(\boldsymbol{u},\boldsymbol{v}) = (\boldsymbol{J}_r\transpose\boldsymbol{u} - \boldsymbol{Q}_r\transpose\boldsymbol{J}_r\transpose\boldsymbol{v},\ \boldsymbol{J}_r\transpose\boldsymbol{v})$.
+Algebraically, $-\boldsymbol{J}_r\boldsymbol{Q}_r$ equals equation~\eqref{eq:se3-Q}
 evaluated at $-\boldsymbol{\mathcal{X}}$, reorganized in terms of $D$ and $\dot{D}$ so
 that it reuses the coefficients of $\boldsymbol{J}_l(\boldsymbol{\phi})^{-1}$ without
 forming cross-product matrices.
@@ -475,23 +496,27 @@ relative difference from $\boldsymbol{q}_{\mathrm{from}}$ to $\boldsymbol{q}_{\m
 For a Euclidean joint this reduces to subtraction. For $\SO(3)$, $\SE(2)$,
 and $\SE(3)$ it follows the group logarithm.
 
-Interpolation uses the same geodesic:
+Interpolation follows the same constant-body-twist exponential curve:
 \begin{equation}
   \operatorname{interpolate}(\boldsymbol{q}_0,\boldsymbol{q}_1,\alpha)
   =\boldsymbol{q}_0\Exp\left(\alpha\,\operatorname{difference}(\boldsymbol{q}_0,\boldsymbol{q}_1)\right).
   \label{eq:interpolation}
 \end{equation}
 $\alpha$ outside $[0,1]$ intentionally gives manifold extrapolation. A
-robot-level difference concatenates the joint differences, and the robot
-distance is the Euclidean norm of that concatenated tangent vector.
+robot-level difference concatenates the joint differences, and \texttt{distance} returns the
+Euclidean norm of that concatenated tangent vector. (Because $\SE(2)$ and $\SE(3)$ admit no
+bi-invariant Riemannian metric, this exponential curve is not in general a metric geodesic, and the
+concatenated log-coordinate norm is a discrepancy measure that need not satisfy the triangle
+inequality globally.)
 
 \begin{lstlisting}[style=pseudocode,caption={Joint-by-joint configuration-space integration, difference, and interpolation}]
 # Integrate: $\boldsymbol{q}_{\mathrm{next}} = \operatorname{integrate}(\boldsymbol{q}, \boldsymbol{v}, \Delta t)$
 for each independent joint $j$ (manifold $\mathcal{M}_j$):
     $\Delta\boldsymbol{\xi}_j \leftarrow \Delta t\, \boldsymbol{v}_j$
     switch $\mathcal{M}_j$:
-        $\R$ (revolute, prismatic):    $q_{\mathrm{next},j} \leftarrow q_j + \Delta\xi_j$
-        $\SO(2)$ (continuous):         $(c',s') \leftarrow \boldsymbol{R}(\Delta\xi_j)(c,s)$;  renormalize
+        $\R^d$ (revolute, prismatic, screw, cylindrical, $\R^3$):
+                                       $\boldsymbol{q}_{\mathrm{next},j} \leftarrow \boldsymbol{q}_j + \Delta\boldsymbol{\xi}_j$
+        $\SO(2)$ (continuous):         $q_{\mathrm{next},j} \leftarrow \log_{\SO(2)}\bigl(\boldsymbol{R}(q_j + \Delta\xi_j)\bigr)$   # principal angle in $(-\pi,\pi]$
         $\SO(3)$ (spherical):          $\boldsymbol{q}_{\mathrm{next},j} \leftarrow \boldsymbol{q}_j \otimes \Exp_{\SO(3)}(\Delta\boldsymbol{\xi}_j)$;  renormalize
         $\SE(2)$ (planar):             $(\theta',\boldsymbol{r}') \leftarrow (\theta,\boldsymbol{r})\,\Exp_{\SE(2)}(\Delta\boldsymbol{\xi}_j)$
         $\SE(3)$ (free-flyer):         $(\boldsymbol{R}',\boldsymbol{r}') \leftarrow (\boldsymbol{R},\boldsymbol{r})\,\Exp_{\SE(3)}(\Delta\boldsymbol{\xi}_j)$

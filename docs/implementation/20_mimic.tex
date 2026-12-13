@@ -22,7 +22,10 @@ Everything structural is computed once, when a mimic body is added
   resolving to it; \code{body\_cluster[b]} is $c$ for a cluster body and $-1$ otherwise, and
   \code{body\_cluster\_coeff[b]} is $\kappa_b$ ($1$ for the leader).
   \item \emph{LCA.} \code{cluster\_lca[c]} is the lowest common ancestor of all bodies of $c$. The leader
-  need not be an ancestor of its followers, so the LCA can be a body that belongs to no cluster.
+  need not be an ancestor of its followers, so the LCA can be a body that belongs to no cluster---including
+  universe body~$0$ itself, which is stored explicitly at index~$0$ so the \code{0..body\_count()-1} sweeps
+  eliminate world-LCA clusters uniformly. Independent-coordinate armature, damping, and friction are added
+  at the cluster leader only.
   \item \emph{Alive lists.} For every cluster body walk up to the LCA and add $c$ to the list of each body
   passed (LCA included). \code{alive(b)} is therefore the set of clusters that have a column body in $\mathrm{subtree}(b)$
   and are not yet eliminated when the recursion arrives at $b$ from below. Each list is sorted with the

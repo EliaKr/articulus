@@ -90,7 +90,7 @@ for $i = 1, \dots, N_b$:
     $\boldsymbol{\mathcal{U}}_i \leftarrow \Ad{{}^{i}\!\boldsymbol{T}_{\pi(i)}}\, {}^{\pi(i)}\!\boldsymbol{\mathcal{V}}_{\pi(i)}$,   ${}^{i}\!\boldsymbol{\mathcal{V}}_i \leftarrow \boldsymbol{\mathcal{U}}_i + \boldsymbol{\mathcal{S}}_i \boldsymbol{v}_i$
     $\boldsymbol{\mathcal{H}}_i^C \leftarrow {}^{i}\!\boldsymbol{\mathcal{I}}_i\, {}^{i}\!\boldsymbol{\mathcal{V}}_i$
 
-# Pass 2 (leaves to root): accumulate subtree momenta and read off eq.~\eqref{eq:kinetic-gradient}
+# Pass 2 (leaves to root): accumulate subtree momenta and read off eq.~$\eqref{eq:kinetic-gradient}$
 for $i = N_b, \dots, 1$:
     $(\partial T/\partial \boldsymbol{v})_i \leftarrow \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{H}}_i^C + \boldsymbol{A}_i \boldsymbol{v}_i$
     $(\partial T/\partial \boldsymbol{q})_i \leftarrow -\boldsymbol{\mathcal{S}}_i\transpose\bigl(\boldsymbol{\mathcal{U}}_i \times^* \boldsymbol{\mathcal{H}}_i^C\bigr)$
@@ -142,9 +142,9 @@ passes:
 \item From the leaves: the composites, the adjoints $\bar{\boldsymbol{\mathcal{S}}}_k$, $\bar{\dot{\boldsymbol{\mathcal{S}}}}_k$, and the adjoints of the
   composites $\bar{\boldsymbol{\mathcal{I}}}^c_b$, $\bar{\boldsymbol{B}}^c_b$, each kept at the body that owns the columns.
 \item From the root: since $\boldsymbol{\mathcal{I}}^c_b$ sums the subtree, the adjoint of each $\boldsymbol{\mathcal{I}}_i$ is the sum of $\bar{\boldsymbol{\mathcal{I}}}^c_b$ over $b$
-  at or above $i$ (a prefix sum), and likewise for $\boldsymbol{B}_i$. The adjoint of $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}})$ then gives $\bar{\boldsymbol{\mathcal{V}}}_i$ and adds to
-  $\bar{\boldsymbol{\mathcal{I}}}_i$; with $\beta=-\bigl(\mathrm{ax}(\bar{\boldsymbol{B}}_{11}),\,\mathrm{ax}(\bar{\boldsymbol{B}}_{12})+\mathrm{ax}(\bar{\boldsymbol{B}}_{21})\bigr)$, the
-  term $\boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ of $\boldsymbol{B}$ pairs as $\operatorname{tr}\bigl(\bar{\boldsymbol{B}}\transpose Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr)=(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\transpose\beta$.
+  at or above $i$ (a prefix sum), and likewise for $\boldsymbol{B}_i$. The adjoint of $\boldsymbol{B}(\boldsymbol{\mathcal{V}},\boldsymbol{\mathcal{I}}) = \tfrac{1}{2}\bigl([\boldsymbol{\mathcal{V}}]_{\times^*}\boldsymbol{\mathcal{I}} - \boldsymbol{\mathcal{I}}[\boldsymbol{\mathcal{V}}]_\times + Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr)$ then gives $\bar{\boldsymbol{\mathcal{V}}}_i$ and adds to
+  $\bar{\boldsymbol{\mathcal{I}}}_i$: with $\boldsymbol{\beta}=\bigl(-\mathrm{ax}(\bar{\boldsymbol{B}}_{11}),\,-\mathrm{ax}(\bar{\boldsymbol{B}}_{12})-\mathrm{ax}(\bar{\boldsymbol{B}}_{21})\bigr)$, the
+  term $Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\boldsymbol{y} = \boldsymbol{y}\times^*(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})$ pairs as $\operatorname{tr}\bigl(\bar{\boldsymbol{B}}\transpose Y(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\bigr)=(\boldsymbol{\mathcal{I}}\boldsymbol{\mathcal{V}})\transpose\boldsymbol{\beta}$, contributing $\bar{\boldsymbol{\mathcal{V}}}_i \mathrel{+}= \tfrac{1}{2}\bigl(\boldsymbol{\rho}(\bar{\boldsymbol{B}}_i,\boldsymbol{\mathcal{I}}_i) + \boldsymbol{\mathcal{I}}_i\transpose\boldsymbol{\beta}\bigr)$ and $\bar{\boldsymbol{\mathcal{I}}}_i \mathrel{+}= \tfrac{1}{2}\bigl(\boldsymbol{\beta}\boldsymbol{\mathcal{V}}_i\transpose + \text{rigid adjoint of }[\boldsymbol{\mathcal{V}}_i]_{\times^*}\boldsymbol{\mathcal{I}}_i - \boldsymbol{\mathcal{I}}_i[\boldsymbol{\mathcal{V}}_i]_\times\bigr)$.
 \item From the leaves again: the velocity adjoint through $\boldsymbol{\mathcal{V}}_i=\boldsymbol{\mathcal{V}}_{\pi(i)}+\boldsymbol{\mathcal{U}}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k=\boldsymbol{\mathcal{V}}_{b(k)}\times \boldsymbol{\mathcal{S}}_k$, and the
   duals of the rigid rotation summed over each subtree,
   \begin{equation}
@@ -198,12 +198,12 @@ the centroidal map at $(\boldsymbol{q},\boldsymbol{v})$ adds its own product der
 
 \begin{lstlisting}[style=pseudocode,caption={Forward-mode JVP and 3-pass reverse-mode VJP of dense $\boldsymbol{C}$, $\boldsymbol{\mathcal{A}}_G$, and $\dot{\boldsymbol{\mathcal{A}}}_G$}]
 # --- Forward mode (JVP of dense $\boldsymbol{C}, \boldsymbol{\mathcal{A}}_W, \dot{\boldsymbol{\mathcal{A}}}_W$ and centroid shift) ---
-for $i = 1, \dots, N_b$:                                # body twists $\boldsymbol{w}_i = \boldsymbol{J}_i \delta\boldsymbol{q}$ and tangents (eq.~\eqref{eq:dense-tangents})
+for $i = 1, \dots, N_b$:                                # body twists $\boldsymbol{w}_i = \boldsymbol{J}_i \delta\boldsymbol{q}$ and tangents (eq.~$\eqref{eq:dense-tangents}$)
     compute $\delta\boldsymbol{\mathcal{S}}_k = \boldsymbol{w}_i \times \boldsymbol{\mathcal{S}}_k$, $\delta\boldsymbol{\mathcal{I}}_i$, $\delta\boldsymbol{\mathcal{V}}_i$, and $\delta\boldsymbol{B}_i = \boldsymbol{B}(\delta\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i) + \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \delta\boldsymbol{\mathcal{I}}_i)$
 for $i = N_b, \dots, 1$:                                # accumulate primal & tangent composites upward
     merge $(\boldsymbol{\mathcal{I}}_i^c, \boldsymbol{B}_i^c, \delta\boldsymbol{\mathcal{I}}_i^c, \delta\boldsymbol{B}_i^c)$ into parent $\pi(i)$
-    differentiate eq.~\eqref{eq:dense-assembly} by product rule $\to \delta\boldsymbol{C}, \delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$
-shift $\delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$ to COM using $\delta\boldsymbol{c}, \delta\dot{\boldsymbol{c}}$ (and eq.~\eqref{eq:centroidal-inertia-tangent} for $\delta\boldsymbol{\mathcal{I}}_G$)
+    differentiate eq.~$\eqref{eq:dense-assembly}$ by product rule $\to \delta\boldsymbol{C}, \delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$
+shift $\delta\boldsymbol{\mathcal{A}}_W, \delta\dot{\boldsymbol{\mathcal{A}}}_W$ to COM using $\delta\boldsymbol{c}, \delta\dot{\boldsymbol{c}}$ (and eq.~$\eqref{eq:centroidal-inertia-tangent}$ for $\delta\boldsymbol{\mathcal{I}}_G$)
 
 # --- Reverse mode (3-pass VJP of dense $\boldsymbol{C}, \boldsymbol{\mathcal{A}}_G, \dot{\boldsymbol{\mathcal{A}}}_G$) ---
 pull output seeds $(\bar{\boldsymbol{\mathcal{A}}}_G, \bar{\dot{\boldsymbol{\mathcal{A}}}}_G, \bar{\boldsymbol{\mathcal{I}}}_G)$ through COM shift to $(\bar{\boldsymbol{\mathcal{A}}}_W, \bar{\dot{\boldsymbol{\mathcal{A}}}}_W, \bar{\boldsymbol{c}}, \bar{\dot{\boldsymbol{c}}})$
@@ -212,7 +212,7 @@ pull output seeds $(\bar{\boldsymbol{\mathcal{A}}}_G, \bar{\dot{\boldsymbol{\mat
 #                          pull $\bar{\boldsymbol{B}}_i$ through $\boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)$ into $(\bar{\boldsymbol{\mathcal{V}}}_i, \bar{\boldsymbol{\mathcal{I}}}_i)$, and inject $(\bar{\boldsymbol{c}}, \bar{\dot{\boldsymbol{c}}})$
 # Pass 3 (leaves to root): reverse $\boldsymbol{\mathcal{V}}_i$ and $\dot{\boldsymbol{\mathcal{S}}}_k = \boldsymbol{\mathcal{V}}_i \times \boldsymbol{\mathcal{S}}_k \to \bar{\boldsymbol{v}}$;
 #                          sum rigid-motion duals $\boldsymbol{\Phi}_b \leftarrow \sum_{i \in \mathrm{sub}(b)} (\boldsymbol{\rho}(\bar{\boldsymbol{\mathcal{I}}}_i, \boldsymbol{\mathcal{I}}_i) + \sum_{k \in i} \boldsymbol{\mathcal{S}}_k \times^* \bar{\boldsymbol{\mathcal{S}}}_k)$;
-#                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\Phi}_{b(l)}$ (eq.~\eqref{eq:dense-duals}--\eqref{eq:rigid-dual})
+#                          project $\bar{q}_l \leftarrow \boldsymbol{\mathcal{S}}_l\transpose \boldsymbol{\Phi}_{b(l)}$ (eq.~$\eqref{eq:dense-duals}$--$\eqref{eq:rigid-dual}$)
 \end{lstlisting}
 
 \subsection{Dense centroidal dynamics derivatives}
@@ -245,7 +245,7 @@ for $b = N_b, \dots, 1$:
     $\boldsymbol{\mathcal{U}} \leftarrow \Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{V}}_{\pi(b)}$,   $\boldsymbol{\mathcal{A}}' \leftarrow \Ad{\boldsymbol{T}_b}\boldsymbol{\mathcal{A}}_{\pi(b)}$
     for each coordinate $k$ of body $b$:
         $\Delta\boldsymbol{\mathcal{V}} \leftarrow -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{U}}$,   $\Delta\boldsymbol{\mathcal{A}} \leftarrow -\boldsymbol{\mathcal{S}}_k \times \boldsymbol{\mathcal{A}}' - \Delta\boldsymbol{\mathcal{V}} \times \boldsymbol{\mathcal{U}}$
-        evaluate $\partial_{q_k}\boldsymbol{\mathcal{H}}^C$, $\partial_{q_k}\boldsymbol{\mathcal{F}}$, $\partial_{v_k}\boldsymbol{\mathcal{F}}$, and $\partial_{a_k}\boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}_b^c \boldsymbol{\mathcal{S}}_k$ via eq.~\eqref{eq:centroidal-derivatives}
+        evaluate $\partial_{q_k}\boldsymbol{\mathcal{H}}^C$, $\partial_{q_k}\boldsymbol{\mathcal{F}}$, $\partial_{v_k}\boldsymbol{\mathcal{F}}$, and $\partial_{a_k}\boldsymbol{\mathcal{F}} = \boldsymbol{\mathcal{I}}_b^c \boldsymbol{\mathcal{S}}_k$ via eq.~$\eqref{eq:centroidal-derivatives}$
         transport to world origin by $(\Ad{{}^{b}\!\boldsymbol{T}_W})\transpose$ and shift to COM $\boldsymbol{c}$ (including $\delta\boldsymbol{c}_k$ shift for $\partial/\partial q_k$)
     if $\pi(b) > 0$:  transform and accumulate $(\boldsymbol{\mathcal{I}}_b^c, \dot{\boldsymbol{\mathcal{I}}}_b^c, \boldsymbol{\mathcal{H}}_b^C, \boldsymbol{\mathcal{F}}_b^c)$ into parent $\pi(b)$
 \end{lstlisting}
@@ -316,7 +316,7 @@ for $i = N_b, \dots, 1$:                                # backward force accumul
 # --- VJP of $\boldsymbol{y} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\boldsymbol{x}$ ---
 broadcast $\bar{\boldsymbol{\mathcal{F}}}_i \leftarrow \boldsymbol{\mathcal{S}}_i\bar{\boldsymbol{y}}_i + \Ad{\boldsymbol{T}_i}\bar{\boldsymbol{\mathcal{F}}}_{\pi(i)}$ (root to leaves) and accumulate transform cotangent into $\bar{\boldsymbol{q}}_i$
 for $i = N_b, \dots, 1$:
-    $\bar{\boldsymbol{\mathcal{A}}}_i \leftarrow \boldsymbol{\mathcal{I}}_i\bar{\boldsymbol{\mathcal{F}}}_i$,   $\bar{\boldsymbol{\mathcal{Y}}}_i \leftarrow \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\transpose \bar{\boldsymbol{\mathcal{F}}}_i$,   accumulate $\bar{\boldsymbol{\mathcal{V}}}_i$ via eq.~\eqref{eq:coriolis-b-explicit-adjoint}
+    $\bar{\boldsymbol{\mathcal{A}}}_i \leftarrow \boldsymbol{\mathcal{I}}_i\bar{\boldsymbol{\mathcal{F}}}_i$,   $\bar{\boldsymbol{\mathcal{Y}}}_i \leftarrow \boldsymbol{B}(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{I}}_i)\transpose \bar{\boldsymbol{\mathcal{F}}}_i$,   accumulate $\bar{\boldsymbol{\mathcal{V}}}_i$ via eq.~$\eqref{eq:coriolis-b-explicit-adjoint}$
     reverse $\boldsymbol{\mathcal{A}}_i$ bias $\boldsymbol{\mathcal{V}}_i \times (\boldsymbol{\mathcal{S}}_i\boldsymbol{x}_i)$ into $(\bar{\boldsymbol{\mathcal{V}}}_i, \bar{\boldsymbol{x}}_i)$, then reverse $(\boldsymbol{\mathcal{V}}_i, \boldsymbol{\mathcal{Y}}_i)$ into $(\bar{\boldsymbol{q}}_i, \bar{\boldsymbol{v}}_i, \bar{\boldsymbol{x}}_i)$
 
 # --- VJP of $\boldsymbol{z} = \boldsymbol{C}(\boldsymbol{q},\boldsymbol{v})\transpose \boldsymbol{x}$ (reuses $\boldsymbol{C}\boldsymbol{x}$ VJP directly) ---

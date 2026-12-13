@@ -81,16 +81,16 @@ At fixed $(\boldsymbol{a},\boldsymbol{\lambda})$:
 (equation~\eqref{eq:constraint-baumgarte}). Let $t_f$ be the frame's pose tangent
 (equation~\eqref{eq:pose-tangent}), $\boldsymbol{\omega}_t$ its angular part and $\boldsymbol{v}_t$ its linear part. Then
 \begin{equation}
-  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{K}_d\boldsymbol{P}_c\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c+\theta_c\bigr),\quad
-  \theta_c=\begin{cases}
-    0 & \text{Local},\\
-    \boldsymbol{\omega}_t\times\boldsymbol{g}_c & \text{LWA, both parts},\\
-    t_f\times\boldsymbol{g}_c & \text{World},
+  \delta\boldsymbol{\gamma}_c=\boldsymbol{Q}_c\bigl(\boldsymbol{K}_d\boldsymbol{P}_c\,\delta \boldsymbol{\mathcal{V}}_f+\boldsymbol{K}_p\,\delta \boldsymbol{e}_c+\boldsymbol{\theta}_c^{\mathrm{loc}}\bigr),\quad
+  \boldsymbol{\theta}_c^{\mathrm{loc}}=\begin{cases}
+    \boldsymbol{0} & \text{Local},\\
+    \boldsymbol{\omega}_t\times\boldsymbol{g}_c & \text{3D point LWA or World},\\
+    (\boldsymbol{\omega}_t\times\boldsymbol{g}_{c,\omega},\;\boldsymbol{\omega}_t\times\boldsymbol{g}_{c,\nu}) & \text{6D wrench LWA},\\
+    t_f\times\boldsymbol{g}_c & \text{6D wrench World},
   \end{cases}
   \label{eq:constraint-baumgarte-tangent}
 \end{equation}
-the last term being the turn of the coordinates: $\delta(\boldsymbol{E}\transpose \boldsymbol{x})=\boldsymbol{E}\transpose(\delta \boldsymbol{x}+\boldsymbol{\omega}_t\times \boldsymbol{x})$ and
-$\delta(\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{x})=\Ad{{}^W\boldsymbol{T}_f}(\delta \boldsymbol{x}+t_f\times \boldsymbol{x})$, as for the residual in Section~\ref{sec:contacts}. The references are
+where the outer $\boldsymbol{Q}_c$ multiplies both the local differential and the coordinate-turn term $\boldsymbol{\theta}_c^{\mathrm{loc}} := \boldsymbol{Q}_c^{-1}(\delta\boldsymbol{Q}_c)\boldsymbol{g}_c$: $\delta(\boldsymbol{R}\transpose \boldsymbol{x})=\boldsymbol{R}\transpose(\delta \boldsymbol{x}+\boldsymbol{\omega}_t\times \boldsymbol{x})$ for points/LWA and $\delta(\Ad{{}^W\boldsymbol{T}_f}\boldsymbol{x})=\Ad{{}^W\boldsymbol{T}_f}(\delta \boldsymbol{x}+t_f\times \boldsymbol{x})$ for 6D World wrenches. (In reverse mode, general matrix gains transpose to $\boldsymbol{K}_d\transpose$ and $\boldsymbol{K}_p\transpose$.) The references are
 constants, so the placement error moves only with the frame:
 \begin{equation}
   \delta \boldsymbol{e}_c=\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e}_c\quad\text{(point)},\qquad
@@ -234,27 +234,28 @@ which rearranges to~\eqref{eq:constraint-redundant-tangent}--\eqref{eq:constrain
 proving that~\eqref{eq:constraint-redundant-split}--\eqref{eq:constraint-redundant-vjp} is the exact adjoint of~\eqref{eq:constraint-redundant-full-tangent}. Any solution of the consistent transpose system $\boldsymbol{K}\transpose\boldsymbol{w}=(\bar{\boldsymbol{a}},\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ gives the same $(\bar{\boldsymbol{q}},\bar{\boldsymbol{v}},\bar{\boldsymbol{\tau}})$ because differences in $\ker\boldsymbol{K}\transpose$ pair to zero with $\boldsymbol{K}(\delta\boldsymbol{a},\delta\boldsymbol{\lambda})$.
 \end{derivbox}
 
-\begin{lstlisting}[style=pseudocode,caption={Constrained ABA JVP and VJP (with exact redundant-contact null-space correction and pullback)}]
+\begin{lstlisting}[style=pseudocode,caption={Constrained ABA JVP and VJP (with exact redundant-contact null-space correction, warm-start $\Delta\boldsymbol{\lambda}$, and pullback)}]
 # --- Constrained ABA JVP: given primal $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$, cached factors, and $(\delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{\tau})$ ---
 $\delta\boldsymbol{r}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \delta\boldsymbol{q}, \delta\boldsymbol{v}, \delta\boldsymbol{a}=\boldsymbol{0}, \delta\boldsymbol{\lambda}=\boldsymbol{0})$  # incl.\ world-force turn
-$\delta\boldsymbol{r}_2 \leftarrow$ contact-acceleration tangent at $(\boldsymbol{a}^*, \delta\boldsymbol{a}=\boldsymbol{0})$ + Baumgarte tangent eq.~\eqref{eq:constraint-baumgarte-tangent}
-solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}_{\mathrm{mn}}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors (eq.~\eqref{eq:constraint-k-proximal} or~\eqref{eq:constraint-k-direct})
-if $\boldsymbol{J}_c$ is rank-deficient (and $\delta\boldsymbol{q}\neq\boldsymbol{0}$, $\boldsymbol{\lambda}^*\neq\boldsymbol{0}$):
-    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$ and $\boldsymbol{t}_{\mathrm{loc}} = (\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}^*$
-    $\delta\boldsymbol{\lambda} \leftarrow \boldsymbol{Q}^{-\mathsf T}\bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}}) + (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}_{\mathrm{loc}}\bigr]$    # eq.~\eqref{eq:constraint-redundant-full-tangent}
+$\delta\boldsymbol{r}_2 \leftarrow$ contact-acceleration tangent at $(\boldsymbol{a}^*, \delta\boldsymbol{a}=\boldsymbol{0})$ + Baumgarte tangent
+solve $\boldsymbol{K}(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda}_{\mathrm{mn}}) = (\delta\boldsymbol{\tau} - \delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors;   $\delta\boldsymbol{\lambda} \leftarrow \delta\boldsymbol{\lambda}_{\mathrm{mn}}$
+if $\boldsymbol{J}_c$ is rank-deficient and $\delta\boldsymbol{q}\neq\boldsymbol{0}$ (with $\Delta\boldsymbol{\lambda} := \boldsymbol{\lambda}^* - \boldsymbol{\lambda}_{\mathrm{guess}}$; $\boldsymbol{\lambda}_{\mathrm{guess}}=\boldsymbol{0}$ for cold start):
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+(\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda})$ and $\boldsymbol{t}_{\mathrm{loc}} = (\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\Delta\boldsymbol{\lambda}$
+    $\delta\boldsymbol{\lambda} \leftarrow \boldsymbol{Q}^{-\mathsf T}\bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}_{\mathrm{mn}}) + (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}_{\mathrm{loc}}\bigr]$
 return $(\delta\boldsymbol{a}, \delta\boldsymbol{\lambda})$
 
 # --- Constrained ABA VJP: given primal $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$, cached factors, and $(\bar{\boldsymbol{a}}, \bar{\boldsymbol{\lambda}})$ ---
+$\bar{\boldsymbol{\lambda}}_{\mathrm{proj}} \leftarrow \bar{\boldsymbol{\lambda}}$,   $\boldsymbol{\eta} \leftarrow \boldsymbol{0}$
 if $\boldsymbol{J}_c$ is rank-deficient and $\bar{\boldsymbol{\lambda}}\neq\boldsymbol{0}$:
-    split $\bar{\boldsymbol{\lambda}}_{\mathrm{proj}} \leftarrow \boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$,   $\boldsymbol{\eta} \leftarrow (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$    # eq.~\eqref{eq:constraint-redundant-split}
-solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{a}}, -\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ on cached factors (eq.~\eqref{eq:constraint-k-transpose})
+    $\bar{\boldsymbol{\lambda}}_{\mathrm{proj}} \leftarrow \boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$,   $\boldsymbol{\eta} \leftarrow (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\lambda}}$
+solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{a}}, -\bar{\boldsymbol{\lambda}}_{\mathrm{proj}})$ on cached factors
 $\bar{\boldsymbol{\tau}} \leftarrow \boldsymbol{w}_1$
 $(\bar{\boldsymbol{q}}_1, \bar{\boldsymbol{v}}_1) \leftarrow \mathrm{RNEA\text{-}VJP}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}^*, \boldsymbol{\lambda}^*;\; \text{seed } \boldsymbol{w}_1)$  # incl.\ contact rotation cotangent
 $(\bar{\boldsymbol{q}}_2, \bar{\boldsymbol{v}}_2) \leftarrow$ contact-acceleration VJP + Baumgarte cotangent (seed $\boldsymbol{w}_2$)
 $\bar{\boldsymbol{q}} \leftarrow -(\bar{\boldsymbol{q}}_1 + \bar{\boldsymbol{q}}_2)$,   $\bar{\boldsymbol{v}} \leftarrow -(\bar{\boldsymbol{v}}_1 + \bar{\boldsymbol{v}}_2)$
-if $\boldsymbol{\eta}\neq\boldsymbol{0}$:
-    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+\boldsymbol{\lambda}_f^*$
-    $\bar{\boldsymbol{q}} \mathrel{+}= \bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q} - \partial(\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*)/\partial\boldsymbol{q}\bigr)\transpose\boldsymbol{\eta}$    # eq.~\eqref{eq:constraint-redundant-vjp}
+if $\boldsymbol{\eta}\neq\boldsymbol{0}$ (with $\Delta\boldsymbol{\lambda} := \boldsymbol{\lambda}^* - \boldsymbol{\lambda}_{\mathrm{guess}}$):
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+(\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda})$
+    $\bar{\boldsymbol{q}} \mathrel{+}= \bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q} - \partial(\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda})/\partial\boldsymbol{q}\bigr)\transpose\boldsymbol{\eta}$
 return $(\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \bar{\boldsymbol{\tau}})$
 \end{lstlisting}
 
@@ -273,19 +274,19 @@ Reading off the coefficients of $(\boldsymbol{b}_1,\boldsymbol{b}_2)$ gives the 
   \boldsymbol{K}^{-1}=\begin{bmatrix}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose&\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\\-\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose&\boldsymbol{G}^{-1}\end{bmatrix} .
   \label{eq:constraint-k-inverse}
 \end{equation}
-Then, by equation~\eqref{eq:constraint-tangent},
+Then, by equation~\eqref{eq:constraint-tangent} (solving in frozen frame coordinates for $\boldsymbol{Y}_f = \boldsymbol{Q}\transpose(\partial\boldsymbol{\lambda}/\partial\boldsymbol{x})$ before mapping back by $\boldsymbol{Q}^{-\mathsf T}$),
 \begin{equation}
 \begin{aligned}
-  \frac{\partial(\boldsymbol{a},\boldsymbol{\lambda}_f)}{\partial\boldsymbol{\tau}}
-    &=\boldsymbol{K}^{-1}\begin{bmatrix}\boldsymbol{I}_{n_v}\\0\end{bmatrix}
+  \begin{bmatrix}\partial\boldsymbol{a}/\partial\boldsymbol{\tau} \\ \boldsymbol{Q}\transpose\partial\boldsymbol{\lambda}/\partial\boldsymbol{\tau}\end{bmatrix}
+    &=\boldsymbol{K}_f^{-1}\begin{bmatrix}\boldsymbol{I}_{n_v}\\0\end{bmatrix}
      =\begin{bmatrix}\boldsymbol{M}^{-1}-\boldsymbol{\mathcal{W}}\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\\-\boldsymbol{G}^{-1}\boldsymbol{\mathcal{W}}\transpose\end{bmatrix},\\
-  \frac{\partial(\boldsymbol{a},\boldsymbol{\lambda}_f)}{\partial \boldsymbol{x}}
-    &=-\boldsymbol{K}^{-1}\begin{bmatrix}\partial \boldsymbol{r}_1/\partial \boldsymbol{x}\\\boldsymbol{Q}^{-1}\partial \boldsymbol{r}_2/\partial \boldsymbol{x}\end{bmatrix}
-      \quad(\boldsymbol{x}=\boldsymbol{q},\boldsymbol{v}).
+  \begin{bmatrix}\partial\boldsymbol{a}/\partial\boldsymbol{x} \\ \boldsymbol{Q}\transpose\partial\boldsymbol{\lambda}/\partial\boldsymbol{x}\end{bmatrix}
+    &=-\boldsymbol{K}_f^{-1}\begin{bmatrix}\partial \boldsymbol{r}_1/\partial \boldsymbol{x}\\\boldsymbol{Q}^{-1}\partial \boldsymbol{r}_2/\partial \boldsymbol{x}\end{bmatrix}
+      \quad(\boldsymbol{x}=\boldsymbol{q},\boldsymbol{v}),
 \end{aligned}
   \label{eq:constraint-dense}
 \end{equation}
-and $\boldsymbol{\lambda}=\boldsymbol{Q}^{-\mathsf T}\boldsymbol{\lambda}_f$ row by row. $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia---$\boldsymbol{M}^{-1}$
+and $\partial\boldsymbol{\lambda}/\partial\boldsymbol{x} = \boldsymbol{Q}^{-\mathsf T}\boldsymbol{Y}_f$ row by row. (Note that $\boldsymbol{Q}\transpose\delta\boldsymbol{\lambda}$ is the frozen-frame image of the reported multiplier tangent, distinct from $\delta\boldsymbol{\lambda}_f = \boldsymbol{Q}\transpose\delta\boldsymbol{\lambda} + (\delta\boldsymbol{Q}\transpose)\boldsymbol{\lambda}$.) $\partial \boldsymbol{a}/\partial\boldsymbol{\tau}$ is the constrained inverse inertia---$\boldsymbol{M}^{-1}$
 projected onto the null space of the contacts. When $\boldsymbol{G}_f$ is singular (redundant contacts), $\boldsymbol{G}_f^{-1}$ is its least-norm inverse $\boldsymbol{G}_f^+$ and the null-space derivative $\boldsymbol{Q}^{-\mathsf T}(\boldsymbol{I}-\boldsymbol{P}_f)\bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q}-\partial(\boldsymbol{Q}\transpose\boldsymbol{\lambda}^*)/\partial\boldsymbol{q}\bigr)$ of~\eqref{eq:constraint-redundant-tangent} is added to $\partial\boldsymbol{\lambda}/\partial\boldsymbol{q}$ (neither $\partial\boldsymbol{\lambda}/\partial\boldsymbol{v}$ nor $\partial\boldsymbol{\lambda}/\partial\boldsymbol{\tau}$ has a null-space term because $\boldsymbol{P}_f$ and $\boldsymbol{Q}$ depend on $\boldsymbol{q}$ alone).
 
 \paragraph{Applying $\boldsymbol{K}^{-1}$ through the factor.} Neither $\boldsymbol{M}^{-1}$ nor $\boldsymbol{\mathcal{W}}$ is formed. For the $N$ columns of a
@@ -340,16 +341,19 @@ for the $n_v$ columns of each input, against $O(n_v^3)$ with a dense $\boldsymbo
 \begin{lstlisting}[style=pseudocode,caption={Dense constrained ABA derivatives via support-path contact walks and sparse KKT solves}]
 # 1. Primal solution $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$ + tree-sparse $\boldsymbol{M} = \boldsymbol{L}\transpose\boldsymbol{D}\boldsymbol{L}$ + factored Delassus $\boldsymbol{G}_f$
 # 2. Residual derivatives at $(\boldsymbol{a}^*, \boldsymbol{\lambda}^*)$:
-compute $\partial\boldsymbol{r}_1/\partial(\boldsymbol{q}, \boldsymbol{v})$ via dense RNEA derivatives + world-contact correction (eq.~\eqref{eq:contact-dense})
+compute $\partial\boldsymbol{r}_1/\partial(\boldsymbol{q}, \boldsymbol{v})$ via dense RNEA derivatives + world-contact correction
 for each contact $c$ on body $b$:
-    walk ancestors $k$ from $b$ to root: evaluate $\partial(\boldsymbol{\mathcal{V}}_b, \boldsymbol{\mathcal{A}}_b)/\partial(q_k, \dot{q}_k)$ (eq.~\eqref{eq:constraint-walk})
+    walk ancestors $k$ from $b$ to root: evaluate $\partial(\boldsymbol{\mathcal{V}}_b, \boldsymbol{\mathcal{A}}_b)/\partial(q_k, \dot{q}_k)$
     project into frame-space residual rows $\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial(\boldsymbol{q}, \boldsymbol{v})$ (incl.\ Baumgarte) and $\boldsymbol{J}_{\mathrm{loc}}$
 
-# 3. Multi-column KKT solve via eq.~\eqref{eq:constraint-k-columns} (never forming $\boldsymbol{M}^{-1}$ or $\boldsymbol{\mathcal{W}}$):
+# 3. Multi-column KKT solve (never forming $\boldsymbol{M}^{-1}$ or $\boldsymbol{\mathcal{W}}$):
 for $(\boldsymbol{B}_1, \boldsymbol{B}_2) \in \{(\boldsymbol{I}_{n_v}, \boldsymbol{0}),\; (-\partial\boldsymbol{r}_1/\partial\boldsymbol{q}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial\boldsymbol{q}),\; (-\partial\boldsymbol{r}_1/\partial\boldsymbol{v}, -\boldsymbol{Q}^{-1}\partial\boldsymbol{r}_2/\partial\boldsymbol{v})\}$:
     $\boldsymbol{X}_0 \leftarrow \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf T}\boldsymbol{B}_1$
     $\boldsymbol{Y}_f \leftarrow \boldsymbol{G}_f^{+}(\boldsymbol{B}_2 - \boldsymbol{J}_{\mathrm{loc}}\boldsymbol{X}_0)$
     $\boldsymbol{X} \leftarrow \boldsymbol{X}_0 + \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf T}(\boldsymbol{J}_{\mathrm{loc}}\transpose \boldsymbol{Y}_f)$,   $\boldsymbol{Y} \leftarrow \boldsymbol{Q}^{-\mathsf T}\boldsymbol{Y}_f$
+    if $\boldsymbol{q}$-branch and $\boldsymbol{G}_f$ is rank-deficient (with $\Delta\boldsymbol{\lambda} := \boldsymbol{\lambda}^* - \boldsymbol{\lambda}_{\mathrm{guess}}$):
+        compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+(\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda})$
+        $\boldsymbol{Y} \mathrel{+}= \boldsymbol{Q}^{-\mathsf T}(\boldsymbol{I}-\boldsymbol{P}_f)\bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q} - \partial(\boldsymbol{Q}\transpose\Delta\boldsymbol{\lambda})/\partial\boldsymbol{q}\bigr)$
     store $(\boldsymbol{X}, \boldsymbol{Y})$ as $\partial(\boldsymbol{a}, \boldsymbol{\lambda})/\partial\boldsymbol{\tau}$, $\partial(\boldsymbol{a}, \boldsymbol{\lambda})/\partial\boldsymbol{q}$, or $\partial(\boldsymbol{a}, \boldsymbol{\lambda})/\partial\boldsymbol{v}$
 \end{lstlisting}
 
@@ -395,21 +399,30 @@ gives
 \end{equation}
 the first through RNEA-VJP at rest and the contact accelerations' VJP at $\boldsymbol{a}=\boldsymbol{w}$, the second one $\boldsymbol{J}_c\transpose$ product.
 
-\begin{lstlisting}[style=pseudocode,caption={Impact impulse JVP, VJP, and dense derivatives}]
-# Let $(\Delta\boldsymbol{v}, \boldsymbol{\Lambda})$ be the primal impulse solution and $\boldsymbol{w} = \Delta\boldsymbol{v} + (1 + e)\boldsymbol{v}$
+\begin{lstlisting}[style=pseudocode,caption={Impact impulse JVP, VJP, and dense derivatives (including redundant-contact selection correction)}]
+# Let $(\Delta\boldsymbol{v}, \boldsymbol{\Lambda}^*)$ be the primal impulse solution and $\boldsymbol{w} = \Delta\boldsymbol{v} + (1 + e)\boldsymbol{v}$
 # --- Impulse JVP ---
-$\delta\boldsymbol{r}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{0}, \Delta\boldsymbol{v}, \boldsymbol{\Lambda};\; \delta\boldsymbol{q}, \boldsymbol{0}, \boldsymbol{0}, \boldsymbol{0};\; \boldsymbol{g}=\boldsymbol{0})$
+$\delta\boldsymbol{r}_1 \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{0}, \Delta\boldsymbol{v}, \boldsymbol{\Lambda}^*;\; \delta\boldsymbol{q}, \boldsymbol{0}, \boldsymbol{0}, \boldsymbol{0};\; \boldsymbol{g}=\boldsymbol{0})$
 $\delta\boldsymbol{r}_2 \leftarrow (\delta\boldsymbol{J}_c)\boldsymbol{w} + (1 + e)\boldsymbol{J}_c\,\delta\boldsymbol{v}$
-solve $\boldsymbol{K}(\delta(\Delta\boldsymbol{v}), \delta\boldsymbol{\Lambda}) = (-\delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors;   $\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \delta(\Delta\boldsymbol{v})$
+solve $\boldsymbol{K}(\delta(\Delta\boldsymbol{v}), \delta\boldsymbol{\Lambda}_{\mathrm{mn}}) = (-\delta\boldsymbol{r}_1,\; -\delta\boldsymbol{r}_2)$ on cached factors;   $\delta\boldsymbol{v}^+ \leftarrow \delta\boldsymbol{v} + \delta(\Delta\boldsymbol{v})$;   $\delta\boldsymbol{\Lambda} \leftarrow \delta\boldsymbol{\Lambda}_{\mathrm{mn}}$
+if $\boldsymbol{J}_c$ is rank-deficient and $\delta\boldsymbol{q}\neq\boldsymbol{0}$ (with $\Delta\boldsymbol{\Lambda} := \boldsymbol{\Lambda}^* - \boldsymbol{\Lambda}_{\mathrm{guess}}$):
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+(\boldsymbol{Q}\transpose\Delta\boldsymbol{\Lambda})$ and $\boldsymbol{t}_{\mathrm{loc}} = (\delta\boldsymbol{J}_{\mathrm{loc}})\boldsymbol{u} - (\delta\boldsymbol{Q}\transpose)\Delta\boldsymbol{\Lambda}$
+    $\delta\boldsymbol{\Lambda} \leftarrow \boldsymbol{Q}^{-\mathsf T}\bigl[\boldsymbol{P}_f(\boldsymbol{Q}\transpose\delta\boldsymbol{\Lambda}_{\mathrm{mn}}) + (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{t}_{\mathrm{loc}}\bigr]$
 
-# --- Impulse VJP (eq.~\eqref{eq:impulse-cotangent}) ---
-solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{v}}^+, -\bar{\boldsymbol{\Lambda}})$ (with range projection on $\bar{\boldsymbol{\Lambda}}$ if redundant)
-$\bar{\boldsymbol{q}} \leftarrow -\bigl(\mathrm{RNEA\text{-}VJP}_{\text{at rest}}(\Delta\boldsymbol{v}, \boldsymbol{\Lambda};\; \boldsymbol{w}_1) + \text{contact-accel VJP}_{\text{at rest}}(\boldsymbol{w};\; \boldsymbol{w}_2)\bigr)$
+# --- Impulse VJP ---
+$\bar{\boldsymbol{\Lambda}}_{\mathrm{proj}} \leftarrow \bar{\boldsymbol{\Lambda}}$,   $\boldsymbol{\eta} \leftarrow \boldsymbol{0}$
+if $\boldsymbol{J}_c$ is rank-deficient and $\bar{\boldsymbol{\Lambda}}\neq\boldsymbol{0}$:
+    $\bar{\boldsymbol{\Lambda}}_{\mathrm{proj}} \leftarrow \boldsymbol{Q}\boldsymbol{P}_f\boldsymbol{Q}^{-1}\bar{\boldsymbol{\Lambda}}$,   $\boldsymbol{\eta} \leftarrow (\boldsymbol{I}-\boldsymbol{P}_f)\boldsymbol{Q}^{-1}\bar{\boldsymbol{\Lambda}}$
+solve $\boldsymbol{K}(\boldsymbol{w}_1, -\boldsymbol{w}_2) = (\bar{\boldsymbol{v}}^+, -\bar{\boldsymbol{\Lambda}}_{\mathrm{proj}})$ on cached factors
+$\bar{\boldsymbol{q}} \leftarrow -\bigl(\mathrm{RNEA\text{-}VJP}_{\text{at rest}}(\Delta\boldsymbol{v}, \boldsymbol{\Lambda}^*;\; \boldsymbol{w}_1) + \text{contact-accel VJP}_{\text{at rest}}(\boldsymbol{w};\; \boldsymbol{w}_2)\bigr)$
+if $\boldsymbol{\eta}\neq\boldsymbol{0}$ (with $\Delta\boldsymbol{\Lambda} := \boldsymbol{\Lambda}^* - \boldsymbol{\Lambda}_{\mathrm{guess}}$):
+    compute lift $\boldsymbol{u} = \boldsymbol{M}^{-1}\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{G}_f^+(\boldsymbol{Q}\transpose\Delta\boldsymbol{\Lambda})$
+    $\bar{\boldsymbol{q}} \mathrel{+}= \bigl(\partial(\boldsymbol{J}_{\mathrm{loc}}\boldsymbol{u})/\partial\boldsymbol{q} - \partial(\boldsymbol{Q}\transpose\Delta\boldsymbol{\Lambda})/\partial\boldsymbol{q}\bigr)\transpose\boldsymbol{\eta}$
 $\bar{\boldsymbol{v}} \leftarrow \bar{\boldsymbol{v}}^+ - (1 + e)\,\boldsymbol{J}_c\transpose \boldsymbol{w}_2$
 
 # --- Dense impulse derivatives ---
-# $\partial(\Delta\boldsymbol{v}, \boldsymbol{\Lambda}_f)/\partial\boldsymbol{v}$ via eq.~\eqref{eq:impulse-dense-v};   $\partial\boldsymbol{v}^+/\partial\boldsymbol{v} \leftarrow \boldsymbol{I}_{n_v} + \partial\Delta\boldsymbol{v}/\partial\boldsymbol{v}$
-# $\partial(\boldsymbol{v}^+, \boldsymbol{\Lambda}_f)/\partial\boldsymbol{q}$ via eq.~\eqref{eq:constraint-k-columns} with velocity-free $\partial\boldsymbol{r}_1/\partial\boldsymbol{q}$ and $\partial\boldsymbol{r}_2/\partial\boldsymbol{q}$ at $\boldsymbol{w}$
+# $\partial(\Delta\boldsymbol{v}, \boldsymbol{Q}\transpose\boldsymbol{\Lambda})/\partial\boldsymbol{v}$ via KKT solve;   $\partial\boldsymbol{v}^+/\partial\boldsymbol{v} \leftarrow \boldsymbol{I}_{n_v} + \partial\Delta\boldsymbol{v}/\partial\boldsymbol{v}$
+# $\partial(\boldsymbol{v}^+, \boldsymbol{\Lambda})/\partial\boldsymbol{q}$ via sparse KKT solve with velocity-free $\partial\boldsymbol{r}_1/\partial\boldsymbol{q}$ and $\partial\boldsymbol{r}_2/\partial\boldsymbol{q}$ at $\boldsymbol{w}$, plus nullspace term if $\boldsymbol{G}_f$ is rank-deficient
 \end{lstlisting}
 
 \subsection{Accuracy}

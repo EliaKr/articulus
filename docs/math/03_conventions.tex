@@ -223,114 +223,213 @@ with angular components and then linear components.
   \label{fig:pose-direction}
 \end{figure}
 
-\subsection{The running example: a planar two-link arm}
+\subsection{Global model contract and standing assumptions}
+\label{sec:global-assumptions}
+
+To avoid repeating domain hypotheses in every chapter, all derivations, lemmas, and algorithms in
+this manual operate under the following standing contract unless a section explicitly states a
+weaker or extended hypothesis:
+
+\begin{enumerate}[leftmargin=1.8em,itemsep=2pt]
+  \item \emph{Tree topology and body indexing.} A robot is a finite rooted kinematic tree with
+  stationary artificial universe frame $0$ and $N_b$ physical bodies indexed $1,\dots,N_b$ (so
+  $N_b+1$ frames including universe $0$; in the C++ implementation, universe $0$ is stored explicitly
+  at index~$0$ with parent $-1$ and zero DoF). Topological ordering means $0 \le \pi(i) < i$; it
+  does \emph{not} imply contiguous subtrees or depth-first ordering unless stated explicitly.
+  \item \emph{Configuration manifolds and constant local subspaces.} The independent configuration
+  lives on $Q = \prod_i Q_i$ with storage dimension $n_q$ and minimal tangent dimension $n_v$.
+  Group-valued joints use right-trivialized increments $\boldsymbol{q}\oplus\delta = \boldsymbol{q}\Exp(\delta)$,
+  so $\boldsymbol{v}\in\R^{n_v}$ and $\boldsymbol{a}=\dot{\boldsymbol{v}}\in\R^{n_v}$ are body-frame
+  trivialized rates (not second derivatives of storage coordinates). Every supported joint pose map
+  has a constant, full-column-rank local motion subspace $\boldsymbol{\mathcal{S}}_i\in\R^{6\times d_i}$
+  (zero columns for fixed joints) satisfying
+  $T_{J,i}(\boldsymbol{q}_i\oplus\delta_i) = T_{J,i}(\boldsymbol{q}_i)\Exp(\widehat{\boldsymbol{\mathcal{S}}_i\delta_i}) + O(\norm{\delta_i}^2)$,
+  which justifies omitting $\dot{\boldsymbol{\mathcal{S}}}_i\boldsymbol{v}_i$ and $\delta\boldsymbol{\mathcal{S}}_i$.
+  Local derivatives of $\log$, difference, interpolation, and stabilization assume a fixed smooth
+  branch of the logarithm (excluding rotation-angle cut $\pi$ and nonzero multiples of $2\pi$ for
+  inverse Jacobians).
+  \item \emph{Inertial and force contract.} Write
+  $\boldsymbol{M}_b(\boldsymbol{q}) = \sum_{i=1}^{N_b}\boldsymbol{J}_i(\boldsymbol{q})\transpose\boldsymbol{\mathcal{I}}_i\boldsymbol{J}_i(\boldsymbol{q})$
+  for the rigid-body link inertia and
+  $\boldsymbol{M}(\boldsymbol{q}) = \boldsymbol{M}_b(\boldsymbol{q}) + \boldsymbol{A}$
+  for the effective generalized mass matrix with independent-coordinate armature $\boldsymbol{A}\succeq 0$
+  (for mimic models, $\boldsymbol{M}_r = \boldsymbol{G}\transpose\boldsymbol{M}_b\boldsymbol{G} + \boldsymbol{A}_r$).
+  Link inertias satisfy $m_i\ge 0$ and $\boldsymbol{I}_{C,i}=\boldsymbol{I}_{C,i}\transpose\succeq 0$, with
+  $m_{\mathrm{tot}}=\sum_i m_i>0$ wherever dividing by total mass and $\boldsymbol{I}_G\succ 0$
+  wherever forming $\boldsymbol{I}_G^{-1}\boldsymbol{H}_G$. Forward dynamics (ABA), inverse mass,
+  and implicit acceleration derivatives require coercivity $\boldsymbol{M}(\boldsymbol{q})\succ 0$ on
+  the local domain (no inertially invisible generalized motion). Viscous damping $D_k\ge 0$, smooth
+  friction $F_k\ge 0$ ($s_k>0$), and body-local external wrenches are fixed unless differentiated
+  explicitly. Uniform world gravity $\boldsymbol{g}$ is kept separate from physical kinematics:
+  ordinary kinematic/contact accelerations use gravity-free $\boldsymbol{\mathcal{A}}_0^{\mathrm{kin}}=\boldsymbol{0}$,
+  whereas RNEA/ABA dynamics use the fictitious root acceleration $\boldsymbol{\mathcal{A}}_0^{\mathrm{dyn}}=(0,-\boldsymbol{g})$.
+  \item \emph{Constraints and differentiability.} Constraints are bilateral, fixed active-set,
+  prescribed point or frame constraints using the exact power-dual force map for the chosen
+  coordinate convention:
+  $\boldsymbol{M}\boldsymbol{a}+\boldsymbol{h}-\boldsymbol{J}_c\transpose\boldsymbol{\lambda}=\boldsymbol{\tau}$
+  and $\boldsymbol{J}_c\boldsymbol{a}+\boldsymbol{b}_c(\boldsymbol{q},\boldsymbol{v})+\boldsymbol{\gamma}(\boldsymbol{q},\boldsymbol{v})=\boldsymbol{0}$.
+  Implicit derivatives describe the converged solution under constant constraint rank and
+  compatibility (and fixed selection convention when redundant), not a truncated iteration budget.
+  \item \emph{Mimic embeddings and complexity.} A mimic model defines a smooth embedding
+  $\iota:Q_r\to Q_t$ whose tangent in the chosen trivializations is constant full-column-rank
+  $\boldsymbol{G}$ (with unwrapped source angles whenever non-integer ratios or prismatic followers
+  would break continuity on $S^1$). Linear $O(N_b)$ tree bounds assume bounded per-joint dimension
+  and omit dense output zero-initialization ($\Omega(n_v^2)$ for $n_v\times n_v$ matrices, $\Omega(n_v)$
+  for dense $6\times n_v$ Jacobians).
+\end{enumerate}
+
+\subsection{The running example: a planar 3R elbow--wrist arm}
 \label{sec:running-example}
 
-All worked examples across the kinematics, dynamics, and derivative chapters use the same planar
-two-link arm (Figure~\ref{fig:running-example}). With $N_b=2$ moving bodies and $n_q=n_v=2$, it is
-small enough to trace every pass by hand yet rich enough to exercise every mechanism of the library:
-a non-identity parent--child transform, rotating body axes, lever-arm velocity shifts, gravitational
-and Coriolis/centrifugal coupling between links, off-diagonal mass-matrix coupling, articulated
-inertia reduction in ABA, and nonzero configuration/velocity derivatives in RNEA, ABA, JVPs, and VJPs.
+All worked examples across the kinematics, dynamics, contact, mimic, and derivative chapters use the
+same planar 3R elbow--wrist arm (Figure~\ref{fig:running-example}). With $N_b=3$ moving bodies and
+$n_q=n_v=3$, it is small enough to trace every pass by hand yet rich enough to exercise every
+mechanism of the library: non-identity parent--child transforms, rotating body axes, lever-arm
+velocity shifts, gravitational and Coriolis/centrifugal coupling, off-diagonal mass-matrix coupling,
+articulated-inertia reduction in ABA, a 2D pinned tip contact leaving a 1D internal nullspace, a
+level-keeping mimic wrist ($q_3=-q_2$), and nonzero configuration/velocity derivatives in RNEA, ABA,
+JVPs, and VJPs.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[
-    >=Latex,
-    scale=3.0,
-    worldaxis/.style={->,thick,gray!55},
-    frameaxis/.style={->,very thick},
-    jointpin/.style={circle,draw=gray!30!black,thick,fill=white,minimum size=5.5pt,inner sep=0pt},
-    com/.style={circle,draw=gray!25!black,thick,fill=orange!80!black,minimum size=4pt,inner sep=0pt},
-    every node/.style={font=\small}]
+    font=\footnotesize,
+    dimarr/.style={{Stealth[length=3.4pt]}-{Stealth[length=3.4pt]}, thin, black!55},
+    scale=0.96]
 
-  % Subtle world axes
-  \draw[worldaxis] (-0.32,0) -- (1.85,0) node[right,gray!30!black] {$\boldsymbol{x}_W$};
-  \draw[worldaxis] (0,-0.30) -- (0,1.35) node[above,gray!30!black] {$\boldsymbol{y}_W$};
+  % Coordinate scaling: 1 m = 2.15 cm; J1 at (0, 0.55)
+  \coordinate (J1)  at (0.00, 0.55);
+  \coordinate (C1)  at (1.075, 0.55);
+  \coordinate (J2)  at (2.15, 0.55);
+  \coordinate (C2)  at (2.15, 1.625);
+  \coordinate (J3)  at (2.15, 2.70);
+  \coordinate (C3)  at (3.225, 2.70);
+  \coordinate (TIP) at (4.30, 2.70);
 
-  % Grounded base mount under joint 1
-  \fill[gray!18] (-0.11,-0.16) rectangle (0.11,-0.06);
-  \draw[gray!50!black,thick] (-0.14,-0.06) -- (0.14,-0.06);
-  \foreach \x in {-0.10,-0.05,0.0,0.05,0.10} {
-    \draw[gray!55!black,thin] (\x,-0.06) -- (\x-0.04,-0.15);
+  % World inertial frame {0} in open space at lower-left
+  \coordinate (W0) at (-1.65, 1.35);
+  \draw[-{Stealth[length=3.6pt]}, black!70, semithick] (W0) -- ++(0.62, 0) node[right=1pt, font=\scriptsize] {$\hat{\boldsymbol{x}}_0$};
+  \draw[-{Stealth[length=3.6pt]}, black!70, semithick] (W0) -- ++(0, 0.62) node[above=1pt, font=\scriptsize] {$\hat{\boldsymbol{y}}_0$};
+  \fill[black!70] (W0) circle (1.2pt);
+  \node[below left=-1pt, font=\scriptsize, black!65] at (W0) {$\{0\}$};
+
+  % Classical grounded pin support under J1
+  \fill[pattern=north east lines, pattern color=black!45] (-0.50, -0.15) rectangle (0.50, 0.05);
+  \draw[black!85, thick] (-0.55, 0.05) -- (0.55, 0.05);
+  \draw[fill=black!7, draw=black!85, line width=0.75pt]
+    (-0.28, 0.05) -- (-0.12, 0.55) -- (0.12, 0.55) -- (0.28, 0.05) -- cycle;
+
+  % Classical slender uniform rigid links (flat engineering drawing style)
+  \draw[fill=black!6, draw=black!85, line width=0.8pt, rounded corners=3.5pt]
+    ([xshift=-3.5pt, yshift=-3.5pt]J1) rectangle ([xshift=3.5pt, yshift=3.5pt]J2);
+  \draw[fill=black!6, draw=black!85, line width=0.8pt, rounded corners=3.5pt]
+    ([xshift=-3.5pt, yshift=-3.5pt]J2) rectangle ([xshift=3.5pt, yshift=3.5pt]J3);
+  \draw[fill=black!6, draw=black!85, line width=0.8pt, rounded corners=3.5pt]
+    ([xshift=-3.5pt, yshift=-3.5pt]J3) rectangle ([xshift=3.5pt, yshift=3.5pt]TIP);
+
+  % Dashed joint-angle reference extensions
+  \draw[black!45, densely dashed, thin] (J2) -- ++(0.95, 0);
+  \draw[black!45, densely dashed, thin] (J3) -- ++(0, 0.68);
+
+  % Curved joint-angle indicators (classical textbook arcs)
+  \draw[-{Stealth[length=3.5pt]}, blue!70!black, semithick] ([xshift=0.58cm]J2) arc (0:90:0.58cm);
+  \node[blue!70!black, font=\scriptsize, anchor=west] at ([xshift=0.56cm, yshift=0.45cm]J2) {$q_2{=}+\tfrac{\pi}{2}$};
+
+  \draw[-{Stealth[length=3.5pt]}, blue!70!black, semithick] ([yshift=0.48cm]J3) arc (90:0:0.48cm);
+  \node[blue!70!black, font=\scriptsize, anchor=west] at ([xshift=0.44cm, yshift=0.50cm]J3) {$q_3{=}-\tfrac{\pi}{2}$};
+
+  % Clean local body-frame axes (x red-brown, y teal-green)
+  \draw[-{Stealth[length=3.5pt]}, red!70!black, semithick] (J1) -- ++(0.58, 0);
+  \node[red!70!black, font=\scriptsize] at (0.56, 0.80) {$\hat{\boldsymbol{x}}_1$};
+  \draw[-{Stealth[length=3.5pt]}, teal!65!black, semithick] (J1) -- ++(0, 0.58);
+  \node[teal!65!black, font=\scriptsize] at (-0.20, 1.12) {$\hat{\boldsymbol{y}}_1$};
+
+  \draw[-{Stealth[length=3.5pt]}, red!70!black, semithick] (J2) -- ++(0, 0.58);
+  \node[red!70!black, font=\scriptsize] at (1.84, 1.12) {$\hat{\boldsymbol{x}}_2$};
+  \draw[-{Stealth[length=3.5pt]}, teal!65!black, semithick] (J2) -- ++(-0.58, 0);
+  \node[teal!65!black, font=\scriptsize] at (1.58, 0.80) {$\hat{\boldsymbol{y}}_2$};
+
+  \draw[-{Stealth[length=3.5pt]}, red!70!black, semithick] (J3) -- ++(0.58, 0);
+  \node[red!70!black, font=\scriptsize] at (2.72, 2.40) {$\hat{\boldsymbol{x}}_3$};
+  \draw[-{Stealth[length=3.5pt]}, teal!65!black, semithick] (J3) -- ++(0, 0.56);
+  \node[teal!65!black, font=\scriptsize] at (1.92, 3.22) {$\hat{\boldsymbol{y}}_3$};
+
+  % Classical revolute pin joints (white fill, crisp dark rim, center dot)
+  \foreach \pt in {J1, J2, J3} {
+    \fill[white, draw=black!85, line width=0.8pt] (\pt) circle (3.8pt);
+    \fill[black!85] (\pt) circle (1.2pt);
+  }
+  % Classical end-effector tip marker
+  \fill[black!85] (TIP) circle (2.2pt);
+  \draw[black!75, thin] ([xshift=-4.5pt]TIP) -- ([xshift=4.5pt]TIP) ([yshift=-4.5pt]TIP) -- ([yshift=4.5pt]TIP);
+
+  % Classical ISO quartered CoM symbols at C1, C2, C3
+  \foreach \c in {C1, C2, C3} {
+    \fill[white, draw=black!85, line width=0.65pt] (\c) circle (3.2pt);
+    \fill[black!85] (\c) -- ++(0,3.2pt) arc (90:180:3.2pt) -- cycle;
+    \fill[black!85] (\c) -- ++(0,-3.2pt) arc (270:360:3.2pt) -- cycle;
   }
 
-  % Link 1 (capsule bar from (0,0) to (1,0))
-  \draw[line width=8pt,line cap=round,blue!65!black] (0,0) -- (1,0);
-  \draw[line width=6.2pt,line cap=round,blue!12]     (0,0) -- (1,0);
+  % Engineering dimension callouts (L1 = 1, L2 = 1)
+  \draw[black!35, very thin] (0.00, -0.20) -- (0.00, -0.52);
+  \draw[black!35, very thin] (2.15, 0.36) -- (2.15, -0.52);
+  \draw[dimarr] (0.00, -0.44) -- node[fill=white, inner sep=1.5pt, font=\scriptsize, text=black!75] {$L_1{=}1$} (2.15, -0.44);
 
-  % Link 2 (capsule bar from (1,0) to (1,1))
-  \draw[line width=8pt,line cap=round,orange!80!black] (1,0) -- (1,1);
-  \draw[line width=6.2pt,line cap=round,orange!16]     (1,0) -- (1,1);
+  \draw[black!35, very thin] (3.20, 0.55) -- (4.85, 0.55);
+  \draw[black!35, very thin] (4.50, 2.70) -- (4.85, 2.70);
+  \draw[dimarr] (4.75, 0.55) -- node[fill=white, inner sep=1.5pt, font=\scriptsize, text=black!75] {$L_2{=}1$} (4.75, 2.70);
 
-  % Dashed extension of link 1 for q_2 angle
-  \draw[densely dashed,gray!65] (1,0) -- (1.52,0);
-  \draw[->,thick,gray!35!black] (1.34,0) arc (0:90:0.34);
-  \node[gray!20!black] at (1.52,0.26) {$q_2 = \tfrac{\pi}{2}$};
+  % Clean, non-overlapping kinematic & link labels
+  \node[font=\scriptsize, anchor=east, align=right] at (-0.28, 0.58) {$O_1(0,0)$\\[-1pt]$q_1{=}0$};
+  \node[font=\scriptsize, anchor=north west] at (2.22, 0.36) {$O_2(1,0)$};
+  \node[font=\scriptsize, anchor=east] at (1.92, 2.70) {$O_3(1,1)$};
+  \node[font=\scriptsize\bfseries, anchor=west] at (4.92, 2.70) {Tip $T$ $(2,1)$};
 
-  % Body 2 local axes (RGB convention matching Figures 2 and 4)
-  \draw[frameaxis,red!80!black]   (1,0) -- (1,0.30) node[left=3pt] {$\boldsymbol{x}_2$};
-  \draw[frameaxis,green!55!black] (1,0) -- (0.72,0) node[below=4pt] {$\boldsymbol{y}_2$};
+  \node[font=\scriptsize, black!80] at (1.075, 0.20) {Link 1 ($\boldsymbol{c}_1$)};
+  \node[font=\scriptsize, black!80, anchor=east, align=right] at (1.92, 1.72) {Link 2\\[-1pt]($\boldsymbol{c}_2$)};
+  \node[font=\scriptsize, black!80] at (3.66, 2.38) {Link 3 ($\boldsymbol{c}_3$)};
 
-  % Revolute joint pins & tip marker
-  \node[jointpin] (j1) at (0,0) {};
-  \fill[gray!30!black] (0,0) circle (0.6pt);
-  \node[left=5pt] at (-0.08,-0.10) {$O$ (joint 1, $q_1=0$)};
-
-  \node[jointpin] (j2) at (1,0) {};
-  \fill[gray!30!black] (1,0) circle (0.6pt);
-  \node[below=6pt] at (1,0) {joint 2};
-
-  \fill[orange!80!black] (1,1) circle (1.5pt);
-  \node[above right=2pt] at (1,1) {tip $T$ $(1,1)$};
-
-  % Centers of mass
-  \node[com] (c1) at (0.5,0) {};
-  \node[above=5pt,blue!65!black,font=\footnotesize] at (0.45,0) {link 1 ($\boldsymbol{c}_1$)};
-
-  \node[com] (c2) at (1,0.5) {};
-  \node[right=5pt,orange!75!black,font=\footnotesize] at (1,0.5) {link 2 ($\boldsymbol{c}_2$)};
-
-  % Length dimension under link 1
-  \draw[<->,thin,gray!55!black] (0,-0.22) -- (1,-0.22)
-    node[midway,below=1pt,font=\footnotesize,gray!35!black] {$\ell = 1$};
-
-  % Gravity vector on the right
-  \draw[->,very thick,gray!40!black] (1.72,0.95) -- (1.72,0.55)
-    node[midway,right=3pt,gray!25!black] {$\boldsymbol{g}$};
+  % Gravity vector in open space on far right
+  \draw[-{Stealth[length=4.5pt]}, thick, black!80] (6.30, 2.25) -- (6.30, 1.15);
+  \node[font=\scriptsize, black!80, right=2pt, align=left] at (6.30, 1.70) {$\boldsymbol{g}$\\[-1pt]$-9.81\hat{\boldsymbol{y}}_0$};
 \end{tikzpicture}
-\caption{The running example at the configuration $\boldsymbol{q}=(0,\pi/2)$. Both joint axes
-point out of the page ($\boldsymbol{z}$), orange markers indicate link centers of mass
-$\boldsymbol{c}_1,\boldsymbol{c}_2$, and link~2's body axes align with
-$\boldsymbol{x}_2 = +\boldsymbol{y}_W$ and $\boldsymbol{y}_2 = -\boldsymbol{x}_W$.}
+\caption{Classical schematic of the running planar 3R elbow--wrist arm at the Z-pose
+$\boldsymbol{q}=(0,\pi/2,-\pi/2)$. All three joint axes point out of the page ($\boldsymbol{z}$),
+ISO quartered markers indicate link centers of mass $\boldsymbol{c}_1,\boldsymbol{c}_2,\boldsymbol{c}_3$,
+links~1 and~3 align with world axes (${}^{W}\!\boldsymbol{R}_1={}^{W}\!\boldsymbol{R}_3=\boldsymbol{I}_3$),
+and link~2 aligns with $\hat{\boldsymbol{x}}_2=+\hat{\boldsymbol{y}}_0$, $\hat{\boldsymbol{y}}_2=-\hat{\boldsymbol{x}}_0$.}
 \label{fig:running-example}
 \end{figure}
 
 \paragraph{Model parameters.} The kinematic tree has universe root $0$, body~$1$ (link~1, $\pi(1)=0$),
-body~$2$ (link~2, $\pi(2)=1$), and a fixed tip frame $T$ attached to body~$2$:
+body~$2$ (link~2, $\pi(2)=1$), body~$3$ (link~3, $\pi(3)=2$), and a fixed tip frame $T$ attached to
+body~$3$:
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{0.22\linewidth}p{0.42\linewidth}p{0.30\linewidth}@{}}
+\begin{tabular}{@{}p{0.22\linewidth}p{0.44\linewidth}p{0.28\linewidth}@{}}
 \toprule
 Quantity & Value & Comment\\
 \midrule
-joints & two revolute joints about $\boldsymbol{z}$ & $\boldsymbol{\mathcal{S}}_1=\boldsymbol{\mathcal{S}}_2=(0,0,1,0,0,0)\transpose$\\
-tree placements & ${}^{0}\!\boldsymbol{T}_{1'}=\boldsymbol{I}$, ${}^{1}\!\boldsymbol{T}_{2'}=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & link length $\ell=1$\\
-mass, center of mass & $m_1=m_2=1$, $\boldsymbol{c}_1=\boldsymbol{c}_2=(\tfrac{1}{2},0,0)\transpose$ & uniform rod in each body frame\\
-inertia about the COM & $\boldsymbol{I}_{C,1}=\boldsymbol{I}_{C,2}=\operatorname{diag}(0,0,\tfrac{1}{12})$ & planar thin rod ($m\ell^2/12$)\\
+joints & three revolute joints about $\boldsymbol{z}$ & $\boldsymbol{\mathcal{S}}_1=\boldsymbol{\mathcal{S}}_2=\boldsymbol{\mathcal{S}}_3=(0,0,1,0,0,0)\transpose$\\
+tree placements & ${}^{0}\!\boldsymbol{T}_{1'}=\boldsymbol{I}$, ${}^{1}\!\boldsymbol{T}_{2'}={}^{2}\!\boldsymbol{T}_{3'}=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & link length $\ell=1$\\
+mass, center of mass & $m_1=m_2=m_3=1$, $\boldsymbol{c}_i=(\tfrac{1}{2},0,0)\transpose$ & uniform slender rod\\
+inertia about the COM & $\boldsymbol{I}_{C,i}=\operatorname{diag}(0,\tfrac{1}{12},\tfrac{1}{12})$ & physically realizable rod along $\boldsymbol{x}_i$\\
 gravity & $\boldsymbol{g}=(0,-9.81,0)\transpose$ & directed along $-\boldsymbol{y}_W$\\
-tip frame $T$ & fixed on body~2 at ${}^{2}\!\boldsymbol{T}_T=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & axes parallel to body~2\\
+tip frame $T$ & fixed on body~3 at ${}^{3}\!\boldsymbol{T}_T=(\boldsymbol{I}_3,(1,0,0)\transpose)$ & axes parallel to body~3\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\paragraph{Body-frame spatial inertia.} Both links share the same constant spatial inertia matrix in
-their own body frames. By the parallel-axis theorem (Section~\ref{sec:spatial},
-equation~\eqref{eq:spatial-inertia-matrix}), the rotational inertia of one link about its joint origin is
-$I_{O,zz} = I_{C,zz} + m c_x^2 = \tfrac{1}{12} + 1\cdot(\tfrac{1}{2})^2 = \tfrac{1}{3}$, and the
-first mass moment is $m\boldsymbol{c}=(\tfrac{1}{2},0,0)\transpose$. For planar motion in the
-$(x,y)$-plane ($\omega_x=\omega_y=v_z=0$), the active entries of $\boldsymbol{\mathcal{I}}_1=\boldsymbol{\mathcal{I}}_2$
+\paragraph{Body-frame spatial inertia.} All three links share the same constant spatial inertia matrix
+in their own body frames. Using the physically realizable ideal rod inertia
+$\boldsymbol{I}_{C,i}=\operatorname{diag}(0,\tfrac{1}{12},\tfrac{1}{12})$ along $\boldsymbol{x}_i$
+(satisfying the principal triangle inequality $I_{zz}\le I_{xx}+I_{yy}$; a thin finite-radius rod
+adds a small $\varepsilon>0$ to $I_{xx}$ without changing planar motion), the parallel-axis theorem
+(Section~\ref{sec:spatial}, equation~\eqref{eq:spatial-inertia-matrix}) gives
+$I_{O,zz} = I_{C,zz} + m c_x^2 = \tfrac{1}{12} + 1\cdot(\tfrac{1}{2})^2 = \tfrac{1}{3}$ and
+first mass moment $m\boldsymbol{c}=(\tfrac{1}{2},0,0)\transpose$. For planar motion in the
+$(x,y)$-plane ($\omega_x=\omega_y=\nu_z=0$), the active entries of $\boldsymbol{\mathcal{I}}_i$
 act on $(\omega_z,\nu_x,\nu_y)\transpose$ as
 \begin{equation}
   \boldsymbol{\mathcal{I}}_{\mathrm{planar}}
@@ -341,17 +440,29 @@ act on $(\omega_z,\nu_x,\nu_y)\transpose$ as
     \end{bmatrix},
   \label{eq:running-example-inertia}
 \end{equation}
-which will be reused directly in the RNEA, CRBA, ABA, and inverse-mass-matrix worked examples.
+which will be reused directly in the RNEA, CRBA, ABA, inverse-mass-matrix, contact, mimic, and
+derivative worked examples.
 
-\paragraph{Reference geometry at $\boldsymbol{q}=(0,\pi/2)$.} Throughout the worked examples we
-evaluate the arm at the right-angle configuration $\boldsymbol{q}=(0,\pi/2)$ shown in
-Figure~\ref{fig:running-example}. At this configuration, link~1 lies horizontally along $+\boldsymbol{x}_W$
-with ${}^{W}\!\boldsymbol{R}_1=\boldsymbol{I}_3$, while link~2 points vertically along $+\boldsymbol{y}_W$
-with ${}^{W}\!\boldsymbol{R}_2=\boldsymbol{R}_z(\pi/2)$:
+\paragraph{Reference geometry at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$.} Throughout the worked examples we
+evaluate the arm at the Z-pose $\boldsymbol{q}=(0,\pi/2,-\pi/2)$ shown in
+Figure~\ref{fig:running-example}, where link~1 and link~3 lie horizontally along $+\boldsymbol{x}_W$
+(${}^{W}\!\boldsymbol{R}_1={}^{W}\!\boldsymbol{R}_3=\boldsymbol{I}_3$) and link~2 points vertically
+along $+\boldsymbol{y}_W$ (${}^{W}\!\boldsymbol{R}_2=\boldsymbol{R}_z(\pi/2)$):
 \begin{itemize}[leftmargin=1.5em]
-  \item \emph{Origins and tip:} joint~$1$ at $(0,0,0)$, joint~$2$ at $(1,0,0)$, and tip frame $T$ at $(1,1,0)$ in world coordinates.
-  \item \emph{Centers of mass:} link~$1$ COM at $(\tfrac{1}{2},0,0)$, link~$2$ COM at $(1,\tfrac{1}{2},0)$, and whole-arm COM at $(\tfrac{3}{4},\tfrac{1}{4},0)$.
-  \item \emph{Local transforms:} $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ is computed explicitly in Section~\ref{sec:xup-derivation}.
+  \item \emph{Origins and tip:} joint~$1$ at $(0,0,0)$, joint~$2$ at $(1,0,0)$, joint~$3$ at $(1,1,0)$, and tip frame $T$ at $(2,1,0)$ in world coordinates.
+  \item \emph{Centers of mass:} $\boldsymbol{c}_1^W=(\tfrac{1}{2},0,0)$, $\boldsymbol{c}_2^W=(1,\tfrac{1}{2},0)$, $\boldsymbol{c}_3^W=(\tfrac{3}{2},1,0)$, and whole-arm COM at $(1,\tfrac{1}{2},0)$.
+  \item \emph{Summary reference matrices:} at this Z-pose,
+  $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{0})=(29.43,\,4.905,\,4.905)\transpose$,
+  \[
+    \boldsymbol{M} = \begin{bmatrix} 5 & \tfrac{13}{6} & \tfrac{5}{6} \\ \tfrac{13}{6} & \tfrac{5}{3} & \tfrac{1}{3} \\ \tfrac{5}{6} & \tfrac{1}{3} & \tfrac{1}{3} \end{bmatrix},
+    \qquad
+    \boldsymbol{M}^{-1} = \frac{1}{76}\begin{bmatrix} 48 & -48 & -72 \\ -48 & 105 & 15 \\ -72 & 15 & 393 \end{bmatrix},
+    \qquad
+    \boldsymbol{J}_c = \begin{bmatrix} -1 & -1 & 0 \\ 2 & 1 & 1 \end{bmatrix},
+  \]
+  and the 2D pinned-tip Delassus matrix is $\boldsymbol{\Gamma}=\operatorname{diag}(\tfrac{3}{4},\tfrac{60}{19})$.
+  \item \emph{Local transforms:} $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, and $\Ad{{}^{2}\!\boldsymbol{T}_1}$, $\Ad{{}^{3}\!\boldsymbol{T}_2}$ are computed explicitly in Section~\ref{sec:xup-derivation}.
 \end{itemize}
-Having these geometric values fixed in advance lets each subsequent worked example focus directly on
-the mechanics and derivatives of its algorithm.
+(Note: the trailing two-link sub-arm formed by links~2 and~3 has the exact $2\times 2$ lower-right
+mass block $\bigl[\begin{smallmatrix}5/3 & 1/3 \\ 1/3 & 1/3\end{smallmatrix}\bigr]$, so any 2R
+sub-problem embeds directly inside this 3R model.)

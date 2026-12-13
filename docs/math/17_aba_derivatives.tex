@@ -27,7 +27,7 @@ $\boldsymbol{a}^*(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ is the uniqu
 Because $\operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{a})=\boldsymbol{M}(\boldsymbol{q})\boldsymbol{a}+\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$
 is affine in $\boldsymbol{a}$, its Jacobian with respect to $\boldsymbol{a}$ is the mass matrix
 $\partial\boldsymbol{R}/\partial\boldsymbol{a}=\boldsymbol{M}(\boldsymbol{q})$, which is symmetric positive definite
-and hence invertible everywhere. The \emph{implicit function theorem} therefore guarantees that
+and hence invertible on the local domain whenever the effective mass matrix $\boldsymbol{M}(\boldsymbol{q})=\boldsymbol{M}_b(\boldsymbol{q})+\boldsymbol{A}$ is coercive ($\boldsymbol{M}(\boldsymbol{q})\succ 0$, Section~\ref{sec:global-assumptions}). The \emph{implicit function theorem} therefore guarantees that
 $\boldsymbol{a}^*$ is locally smooth in $(\boldsymbol{q},\boldsymbol{v},\boldsymbol{\tau})$ and allows us to obtain
 its full $n_v\times n_v$ Jacobians by differentiating equation~\eqref{eq:aba-dense-implicit} with
 the multivariable chain rule:
@@ -113,12 +113,12 @@ run ABA forward pass keeping $\boldsymbol{a}^*, {}^{i}\!\boldsymbol{\mathcal{A}}
 
 # 2. World-frame dense RNEA derivatives evaluated at $\boldsymbol{a}^*$ (no repeated kinematics)
 compute body wrenches ${}^{i}\!\boldsymbol{\mathcal{F}}_i$ from kept $({}^{i}\!\boldsymbol{\mathcal{V}}_i, {}^{i}\!\boldsymbol{\mathcal{A}}_i^*)$
-run world-frame RNEA derivative backward sweep (Section~\ref{sec:rnea-derivatives}) $\to \partial\boldsymbol{\tau}/\partial\boldsymbol{q}|_{\boldsymbol{a}^*},\; \partial\boldsymbol{\tau}/\partial\boldsymbol{v}|_{\boldsymbol{a}^*}$
+run world-frame RNEA derivative backward sweep (Section~$\ref{sec:rnea-derivatives}$) $\to \partial\boldsymbol{\tau}/\partial\boldsymbol{q}|_{\boldsymbol{a}^*},\; \partial\boldsymbol{\tau}/\partial\boldsymbol{v}|_{\boldsymbol{a}^*}$
 
 # 3. Direct $\boldsymbol{M}^{-1}$ reusing the kept $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$ factors (no second backward pass)
-run Minv passes 2 and 3 (Section~\ref{sec:guide-minv}) $\to \partial\boldsymbol{a}/\partial\boldsymbol{\tau} = \boldsymbol{M}^{-1}$
+run Minv passes 2 and 3 (Section~$\ref{sec:guide-minv}$) $\to \partial\boldsymbol{a}/\partial\boldsymbol{\tau} = \boldsymbol{M}^{-1}$
 
-# 4. Sparsity-aware implicit-function chain rule (eq.~\eqref{eq:guide-aba-chain})
+# 4. Sparsity-aware implicit-function chain rule (eq.~$\eqref{eq:guide-aba-chain}$)
 for each column $c = 1, \dots, n_v$:
     $(\partial\boldsymbol{a}/\partial\boldsymbol{q})_{:,c} \leftarrow -\sum_{k \in \operatorname{anc}(c) \cup \operatorname{sub}(c)} (\partial\boldsymbol{\tau}/\partial\boldsymbol{q})_{k,c}\, (\boldsymbol{M}^{-1})_{k,:}$
     $(\partial\boldsymbol{a}/\partial\boldsymbol{v})_{:,c} \leftarrow -\sum_{k \in \operatorname{anc}(c) \cup \operatorname{sub}(c)} (\partial\boldsymbol{\tau}/\partial\boldsymbol{v})_{k,c}\, (\boldsymbol{M}^{-1})_{k,:}$

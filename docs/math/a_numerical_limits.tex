@@ -82,11 +82,13 @@ where $(\boldsymbol{w}_c,\boldsymbol{v}_c)$ is the $c$-th column of $\boldsymbol
   L_i=\sum_j m_j .
 \end{equation}
 Here $d_{ij}$ is the sum of the fixed link offsets $\|\boldsymbol{r}\|$ along the path from
-$i$ to $j$. The constants are computed once when the model is built. Rotational
-joints cannot exceed this reach, so the bound holds in every configuration;
-translation contributed by prismatic, screw, cylindrical, planar and free joints is left out, which can only
-make the test more permissive. A pivot of a multi-DoF block must additionally
-exceed $128\,\epsilon$ times the largest entry of that block. Crucially, $\tau_i$ is used strictly
-to \emph{detect and reject} non-positive pivots (throwing on scalar under runtime validation or NaN-poisoning
-the affected robot on SIMD/CUDA); pivots are never clamped or regularized, so the differentiated RNEA/ABA
-residual is never altered.
+$i$ to $j$. The constants are computed once when the model is built as an algorithmic numerical
+safety heuristic (not a proof of physical invalidity, since a tiny positive pivot can be rejected
+while a rank-deficient semidefinite model has a true nullspace). Rotational
+joints cannot exceed this reach, so the bound holds in every configuration for purely rotational
+trees; translation contributed by prismatic, screw, cylindrical, planar, and free joints is omitted
+(making $\tau_i$ a permissive lower-scale heuristic rather than a universal roundoff bound). A pivot
+of a multi-DoF block must additionally exceed $128\,\epsilon$ times the largest entry of that block.
+Crucially, $\tau_i$ is used strictly to \emph{detect and reject} non-positive pivots (throwing on
+scalar under runtime validation or NaN-poisoning the affected robot on SIMD/CUDA); pivots are never
+clamped or regularized, so the differentiated RNEA/ABA residual is never altered on accepted states.

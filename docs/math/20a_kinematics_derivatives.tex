@@ -205,19 +205,19 @@ additional terms and are outside this contract.
 \begin{lstlisting}[style=pseudocode,caption={Frame pose, velocity, and acceleration JVP and VJP with moving-reference rules}]
 # --- Forward JVP (along support of requested frames) ---
 for $i = 1, \dots, N_b$ (on support):
-    $\boldsymbol{t}_i \leftarrow \Ad{\boldsymbol{T}_i}\boldsymbol{t}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \delta \boldsymbol{q}_i$                     # pose tangent (eq.~\eqref{eq:pose-tangent})
-    propagate $\delta\boldsymbol{\mathcal{V}}_i$ and $\delta\boldsymbol{\mathcal{A}}_i$ by the RNEA-JVP velocity/acceleration rules (Section~\ref{sec:guide-jvp})
+    $\boldsymbol{t}_i \leftarrow \Ad{\boldsymbol{T}_i}\boldsymbol{t}_{\pi(i)} + \boldsymbol{\mathcal{S}}_i \delta \boldsymbol{q}_i$                     # pose tangent (eq.~$\eqref{eq:pose-tangent}$)
+    propagate $\delta\boldsymbol{\mathcal{V}}_i$ and $\delta\boldsymbol{\mathcal{A}}_i$ by the RNEA-JVP velocity/acceleration rules (Section~$\ref{sec:guide-jvp}$)
 for each requested frame $f$ on body $b = b(f)$:
     $\boldsymbol{t}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\boldsymbol{t}_b$,   $\delta\boldsymbol{\mathcal{V}}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\delta\boldsymbol{\mathcal{V}}_b$,   $\delta\boldsymbol{\mathcal{A}}_f \leftarrow \Ad{{}^{f}\!\boldsymbol{T}_b}\delta\boldsymbol{\mathcal{A}}_b$
-    apply moving-reference correction for LWA (eq.~\eqref{eq:kinematics-aligned-differential}) or World (eq.~\eqref{eq:kinematics-world-adjoint})
+    apply moving-reference correction for LWA (eq.~$\eqref{eq:kinematics-aligned-differential}$) or World (eq.~$\eqref{eq:kinematics-world-adjoint}$)
 
 # --- Reverse VJP (seed body cotangents from frames, reverse acceleration then velocity, then pose) ---
 initialize $\bar{\boldsymbol{\mathcal{A}}}_i, \bar{\boldsymbol{\mathcal{V}}}_i, \boldsymbol{w}_i \leftarrow \boldsymbol{0}$
 for each requested frame $f$ on body $b = b(f)$:
-    pull $(\bar{\boldsymbol{y}}_{\mathcal{A}}, \bar{\boldsymbol{y}}_{\mathcal{V}})$ through moving-reference adjoints (eq.~\eqref{eq:kinematics-aligned-adjoint}--\eqref{eq:kinematics-world-adjoint}) $\to (\bar{\boldsymbol{\mathcal{A}}}_f, \bar{\boldsymbol{\mathcal{V}}}_f, \bar{\boldsymbol{t}}_f^{\mathrm{ref}})$
+    pull $(\bar{\boldsymbol{y}}_{\mathcal{A}}, \bar{\boldsymbol{y}}_{\mathcal{V}})$ through moving-reference adjoints (eq.~$\eqref{eq:kinematics-aligned-adjoint}$--$\eqref{eq:kinematics-world-adjoint}$) $\to (\bar{\boldsymbol{\mathcal{A}}}_f, \bar{\boldsymbol{\mathcal{V}}}_f, \bar{\boldsymbol{t}}_f^{\mathrm{ref}})$
     $\bar{\boldsymbol{\mathcal{A}}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \bar{\boldsymbol{\mathcal{A}}}_f$,   $\bar{\boldsymbol{\mathcal{V}}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \bar{\boldsymbol{\mathcal{V}}}_f$,   $\boldsymbol{w}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose (\bar{\boldsymbol{t}}_f + \bar{\boldsymbol{t}}_f^{\mathrm{ref}})$
 reverse acceleration and velocity passes (as in RNEA-VJP without inertias) $\to (\bar{\boldsymbol{q}}, \bar{\boldsymbol{v}}, \bar{\boldsymbol{a}})$
-for $i = N_b, \dots, 1$:                               # pose-tangent reduction (eq.~\eqref{eq:pose-cotangent})
+for $i = N_b, \dots, 1$:                               # pose-tangent reduction (eq.~$\eqref{eq:pose-cotangent}$)
     $\bar{\boldsymbol{q}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{w}_i$;   if $\pi(i) > 0$:  $\boldsymbol{w}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose \boldsymbol{w}_i$
 \end{lstlisting}
 
@@ -225,21 +225,21 @@ for $i = N_b, \dots, 1$:                               # pose-tangent reduction 
 # --- Target Jacobian JVP (suffix walk: target $f$ up to root) ---
 $\boldsymbol{\mathcal{X}} \leftarrow \boldsymbol{0}$
 for body $i$ from $b(f)$ up to root:
-    for each column $k$ of body $i$:  $\delta \boldsymbol{J}_k \leftarrow -\boldsymbol{\mathcal{X}} \times \boldsymbol{J}_k$   # eq.~\eqref{eq:jacobian-tangent}
+    for each column $k$ of body $i$:  $\delta \boldsymbol{J}_k \leftarrow -\boldsymbol{\mathcal{X}} \times \boldsymbol{J}_k$   # eq.~$\eqref{eq:jacobian-tangent}$
     $\boldsymbol{\mathcal{X}} \mathrel{+}= \sum_{j \in i} \boldsymbol{J}_j \delta q_j$
 
 # --- Target Jacobian VJP (prefix walk: root down to target $f$) ---
 $\boldsymbol{\mathcal{P}} \leftarrow \boldsymbol{0}$
 for body $i$ from root down to $b(f)$:
-    for each column $j$ of body $i$:  $\bar{q}_j \leftarrow -\boldsymbol{J}_j\transpose \boldsymbol{\mathcal{P}}$           # eq.~\eqref{eq:jacobian-cotangent}
+    for each column $j$ of body $i$:  $\bar{q}_j \leftarrow -\boldsymbol{J}_j\transpose \boldsymbol{\mathcal{P}}$           # eq.~$\eqref{eq:jacobian-cotangent}$
     $\boldsymbol{\mathcal{P}} \mathrel{+}= \sum_{k \in i} \boldsymbol{J}_k \times^* \boldsymbol{w}_k$
 
 # --- COM position and COM Jacobian JVP / VJP ---
-# COM position VJP: seed $\bar{\boldsymbol{\eta}}_i = (\boldsymbol{c}_i \times \boldsymbol{b}_i,\, \boldsymbol{b}_i)$ with $\boldsymbol{b}_i = \boldsymbol{R}_i\transpose m_i \bar{\boldsymbol{c}}/m_{\mathrm{tot}}$, run pose reduction eq.~\eqref{eq:pose-cotangent}
+# COM position VJP: seed $\bar{\boldsymbol{\eta}}_i = (\boldsymbol{c}_i \times \boldsymbol{b}_i,\, \boldsymbol{b}_i)$ with $\boldsymbol{b}_i = \boldsymbol{R}_i\transpose m_i \bar{\boldsymbol{c}}/m_{\mathrm{tot}}$, run pose reduction eq.~$\eqref{eq:pose-cotangent}$
 # COM Jacobian JVP: compute subtree first-moment tangents $\delta\boldsymbol{h}_b$ and body angular tangents $\boldsymbol{w}_b$;
-#                   evaluate $\delta \boldsymbol{J}_{\mathrm{com},k} = \boldsymbol{R}_b(\boldsymbol{w}_b \times \boldsymbol{a}_k + \boldsymbol{\omega}_k \times \delta\boldsymbol{h}_b)/m_{\mathrm{tot}}$ (eq.~\eqref{eq:com-jacobian-tangent})
+#                   evaluate $\delta \boldsymbol{J}_{\mathrm{com},k} = \boldsymbol{R}_b(\boldsymbol{w}_b \times \boldsymbol{a}_k + \boldsymbol{\omega}_k \times \delta\boldsymbol{h}_b)/m_{\mathrm{tot}}$ (eq.~$\eqref{eq:com-jacobian-tangent}$)
 # COM Jacobian VJP: accumulate subtree sums $\sum_{k \succeq j} \boldsymbol{J}_{\mathrm{com},k} \times \boldsymbol{w}_k$ (leaves to root)
-#                   and ancestor prefix sums $\sum_{k \prec j} \boldsymbol{w}_k \times \boldsymbol{e}_k$ (root to leaves); combine via eq.~\eqref{eq:com-jacobian-cotangent}
+#                   and ancestor prefix sums $\sum_{k \prec j} \boldsymbol{w}_k \times \boldsymbol{e}_k$ (root to leaves); combine via eq.~$\eqref{eq:com-jacobian-cotangent}$
 \end{lstlisting}
 
 \begin{workedexample}{The position and pose paths both matter}

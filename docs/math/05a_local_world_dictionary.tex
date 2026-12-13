@@ -82,7 +82,11 @@ $\boldsymbol{p}={}^{W}\!\boldsymbol{p}_i$ is body $i$'s origin in world coordina
   reduces to adding their $(m,\boldsymbol{h}^W,\boldsymbol{I}_o^W)$ triples directly.
   \item \emph{Acceleration.} As verified in Section~\ref{sec:fk-derivations}, the time derivative of
   the world-frame spatial velocity is $(\Ad{{}^{i}\!\boldsymbol{T}_W})^{-1}\boldsymbol{\mathcal{A}}_i$: the body-frame spatial
-  acceleration converts like a motion vector.
+  acceleration converts like a motion vector. Note that while the linear block of $\boldsymbol{\mathcal{V}}_i^W$
+  is the velocity of the body-fixed point instantaneously coincident with the world origin, the
+  linear block of $\boldsymbol{\mathcal{A}}_i^W=\dot{\boldsymbol{\mathcal{V}}}_i^W$ is \emph{spatial}
+  acceleration, not the classical acceleration of that instantaneous point (which adds
+  $\boldsymbol{\omega}_i^W\times\boldsymbol{\nu}_i^W$).
   \item \emph{Cross products are equivariant.} A motion transform is the adjoint
   action of a rigid motion, and the adjoint action preserves the Lie bracket, so
   $\Ad{\boldsymbol{T}}(\boldsymbol{\mathcal{X}}\times \boldsymbol{\mathcal{Y}})=(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{X}})\times(\Ad{\boldsymbol{T}}\boldsymbol{\mathcal{Y}})$; transposing this identity with
@@ -130,9 +134,11 @@ without intermediate frame transforms, at the cost of a single per-body conversi
 transported to the world origin and expressed in world axes. For a revolute joint about world axis
 $\hat{\boldsymbol{a}}$ through point $\boldsymbol{o}_j$, this is
 $\boldsymbol{\mathcal{S}}_j^W=(\hat{\boldsymbol{a}},\;\boldsymbol{o}_j\times\hat{\boldsymbol{a}})$, which is exactly the
-world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the planar two-link arm
-(Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2)$: $\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$ and
-$\boldsymbol{\mathcal{S}}_2^W=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$.
+world Jacobian column of Section~\ref{sec:jacobian-world-derivation}. For the planar 3R arm
+(Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$:
+$\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$,
+$\boldsymbol{\mathcal{S}}_2^W=(0,0,1;\,(1,0,0)\times(0,0,1))=(0,0,1;\,0,-1,0)$, and
+$\boldsymbol{\mathcal{S}}_3^W=(0,0,1;\,(1,1,0)\times(0,0,1))=(0,0,1;\,1,-1,0)$.
 
 \subsection{Choosing between local and world coordinates}
 

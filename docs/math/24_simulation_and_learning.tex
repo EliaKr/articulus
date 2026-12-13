@@ -33,7 +33,9 @@ $\boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u})$ the forward
 dynamics map (unconstrained ABA from Section~\ref{sec:aba}, mimic ABA from
 Section~\ref{sec:mimic-aba}, or constrained forward dynamics from
 Section~\ref{sec:constrained-dynamics}). For a fixed time step $\Delta t>0$, a
-semi-implicit (symplectic) Euler step evaluates
+velocity-first semi-implicit Euler step (note: not generically canonical-symplectic for
+configuration-dependent $\boldsymbol{M}(\boldsymbol{q})$, noncanonical body velocities, damping, or
+constraints) evaluates
 \begin{equation}
   \boldsymbol{a}=F(\boldsymbol{q},\boldsymbol{v},\boldsymbol{u}),\qquad
   \boldsymbol{v}^+=\boldsymbol{v}+\Delta t\,\boldsymbol{a},\qquad

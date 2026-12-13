@@ -89,11 +89,11 @@ clustered right-hand-side solve of Section~\ref{sec:guide-mimic-jvp}.
 \begin{lstlisting}[style=pseudocode,caption={Matrix-free ABA-JVP and reusable $\boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ solve in $O(N_b)$}]
 # --- Helper: MassSolve($\boldsymbol{r};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$) $\to \boldsymbol{z} = \boldsymbol{M}(\boldsymbol{q})^{-1}\boldsymbol{r}$ ---
 initialize $\boldsymbol{\mathcal{B}}_i \leftarrow \boldsymbol{0}$ for $i = 1, \dots, N_b$
-for $i = N_b, \dots, 1$:                                # leaves to root (eq.~\eqref{eq:jvp-mass-elimination})
+for $i = N_b, \dots, 1$:                                # leaves to root (eq.~$\eqref{eq:jvp-mass-elimination}$)
     $\boldsymbol{u}_i \leftarrow \boldsymbol{r}_i - \boldsymbol{\mathcal{S}}_i\transpose \boldsymbol{\mathcal{B}}_i$,   $\boldsymbol{y}_i \leftarrow \boldsymbol{D}_i^{-1}\boldsymbol{u}_i$
     if $\pi(i) > 0$:  $\boldsymbol{\mathcal{B}}_{\pi(i)} \mathrel{+}= (\Ad{\boldsymbol{T}_i})\transpose(\boldsymbol{\mathcal{B}}_i + \boldsymbol{\mathcal{U}}_i\boldsymbol{y}_i)$
 set $\boldsymbol{\mathcal{A}}_0 \leftarrow \boldsymbol{0}$
-for $i = 1, \dots, N_b$:                                # root to leaves (eq.~\eqref{eq:jvp-mass-recovery})
+for $i = 1, \dots, N_b$:                                # root to leaves (eq.~$\eqref{eq:jvp-mass-recovery}$)
     $\boldsymbol{\mathcal{A}}_i \leftarrow \Ad{\boldsymbol{T}_i}\boldsymbol{\mathcal{A}}_{\pi(i)}$
     $\boldsymbol{z}_i \leftarrow \boldsymbol{D}_i^{-1}(\boldsymbol{u}_i - \boldsymbol{\mathcal{U}}_i\transpose \boldsymbol{\mathcal{A}}_i)$,   $\boldsymbol{\mathcal{A}}_i \mathrel{+}= \boldsymbol{\mathcal{S}}_i \boldsymbol{z}_i$
 return $\boldsymbol{z}$
