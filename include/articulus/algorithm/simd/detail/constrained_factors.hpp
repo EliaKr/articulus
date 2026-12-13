@@ -159,9 +159,8 @@ namespace articulus::simd::detail
                             workspace.constraint_values(1, m), pack_tau_bar);
                     };
                     if (cotangent_of_lambda != nullptr && cotangent_of_lambda == lambda_bar) {
-                        const T tol_scale
-                            = articulus::detail::algorithm_core::cotangent_redundant_tolerance_scale(
-                                context, cotangent_of_lambda);
+                        const T tol_scale = articulus::detail::algorithm_core::
+                            cotangent_redundant_tolerance_scale(context, cotangent_of_lambda);
                         if (tol_scale > T(0)) {
                             ConstraintSettings<T> attempt = settings;
                             attempt.tolerance = settings.tolerance * tol_scale;
@@ -169,8 +168,7 @@ namespace articulus::simd::detail
                                 solve(articulus::detail::algorithm_core::stop_at_stall(attempt)),
                                 tol_scale);
                         } else {
-                            record_cotangent_status(
-                                workspace, packed_robot, solve(settings), T(0));
+                            record_cotangent_status(workspace, packed_robot, solve(settings), T(0));
                         }
                     } else {
                         record_cotangent_status(workspace, packed_robot, solve(settings));
@@ -328,9 +326,8 @@ namespace articulus::simd::detail
                             workspace.constraint_values(0, m), workspace.constraint_values(1, m));
                     };
                     if (cotangent_of_impulse != nullptr && cotangent_of_impulse == impulse_bar) {
-                        const T tol_scale
-                            = articulus::detail::algorithm_core::cotangent_redundant_tolerance_scale(
-                                context, cotangent_of_impulse);
+                        const T tol_scale = articulus::detail::algorithm_core::
+                            cotangent_redundant_tolerance_scale(context, cotangent_of_impulse);
                         if (tol_scale > T(0)) {
                             ConstraintSettings<T> attempt = settings;
                             attempt.tolerance = settings.tolerance * tol_scale;
@@ -338,8 +335,7 @@ namespace articulus::simd::detail
                                 solve(articulus::detail::algorithm_core::stop_at_stall(attempt)),
                                 tol_scale);
                         } else {
-                            record_cotangent_status(
-                                workspace, packed_robot, solve(settings), T(0));
+                            record_cotangent_status(workspace, packed_robot, solve(settings), T(0));
                         }
                     } else {
                         record_cotangent_status(workspace, packed_robot, solve(settings));

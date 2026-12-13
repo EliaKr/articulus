@@ -56,6 +56,10 @@ Rules for the site:
 * **The benchmark tables are generated**: `make_tables.py --doc docs/benchmarks/*.md`
   rewrites the blocks between `bench:begin`/`bench:end` markers, wherever they are, and `make_figures.py --out
   docs/benchmarks/figures` draws the figures.
+* **The example media are generated**: `scripts/generate_example_media.py --plots` redraws the light and dark
+  SVG plots of the [examples](../examples/index.md) in `docs/assets/examples/`, and `--videos` records their
+  viewer videos with Playwright (Chromium) and `ffmpeg` (`--all` does both; it needs an importable build with
+  the viewer, e.g. `PYTHONPATH=build/python`).
 * **Current numbers only.** The pages state what is true now; history belongs in the changelog.
 
 The C++ reference covers the public headers only; private `detail` headers and non-public class sections

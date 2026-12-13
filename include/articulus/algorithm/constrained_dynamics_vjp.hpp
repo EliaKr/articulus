@@ -411,11 +411,25 @@ namespace articulus
     /**
      * @brief `constrained_aba` and the cotangents of @f$(q,v,\tau)@f$ for @f$(\bar a,\bar\lambda)@f$.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param vjp VJP scratch paired with `model` (see `VjpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Velocity, length `nv`.
+     * @param tau Joint torques, length `nv`.
      * @param a_bar Cotangent of `a`, length `nv`.
      * @param lambda_bar Cotangent of `lambda`, `set.force_dimension()` values; null is zero.
+     * @param settings The iteration and the Baumgarte gains, as `constrained_aba`'s.
+     * @param a Output accelerations, length `nv`, as `constrained_aba`'s.
+     * @param lambda Output contact forces, `set.force_dimension()` values, as `constrained_aba`'s (with
+     *        `settings.warm_start` also the initial forces).
      * @param q_bar Output, length `nv` (overwritten).
      * @param v_bar Output, length `nv` (overwritten).
      * @param tau_bar Output, length `nv` (overwritten).
+     * @param references Optional Baumgarte references, as `constrained_aba`'s (or null).
+     * @param external_forces Optional body-local wrenches, one per body, held constant in each body's frame;
+     *        `nullptr` for none.
      */
     // clang-format on
     template <class T>
@@ -448,7 +462,7 @@ namespace articulus
             settings, a, lambda, q_bar, v_bar, tau_bar, references, external_forces);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T>
     ConstraintResult<T> constrained_aba_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
@@ -481,8 +495,20 @@ namespace articulus
     /**
      * @brief `impulse_dynamics` and the cotangents of @f$(q,v)@f$ for @f$(\bar v^+,\bar\Lambda)@f$.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param vjp VJP scratch paired with `model` (see `VjpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param restitution The coefficient @f$e@f$, as `impulse_dynamics`'s.
      * @param v_plus_bar Cotangent of `v_plus`, length `nv`.
      * @param impulse_bar Cotangent of `impulse`; null is zero.
+     * @param settings The iteration settings, as `impulse_dynamics`'s.
+     * @param v_plus Output velocity after the impact, length `nv`.
+     * @param impulse Output impulses, `set.force_dimension()` values, as `impulse_dynamics`'s.
+     * @param q_bar Output, length `nv` (overwritten).
+     * @param v_bar Output, length `nv` (overwritten).
      */
     // clang-format on
     template <class T>
@@ -513,7 +539,7 @@ namespace articulus
             v_plus_bar, impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T>
     ConstraintResult<T> impulse_dynamics_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, T restitution,

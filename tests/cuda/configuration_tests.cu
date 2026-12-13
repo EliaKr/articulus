@@ -536,13 +536,13 @@ template <class T> void test_cuda_configuration_tangent_group()
     Array tan_out(static_cast<std::size_t>(robots) * k * nv);
 
     const T tol = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
-    const auto check_buf = [&](const Array& device, const std::vector<T>& expected,
-                               const char* label) {
-        const std::vector<T> actual = device.download();
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect_near(actual[i], expected[i], tol * (T(1) + std::abs(expected[i])), label);
-        }
-    };
+    const auto check_buf
+        = [&](const Array& device, const std::vector<T>& expected, const char* label) {
+              const std::vector<T> actual = device.download();
+              for (std::size_t i = 0; i < expected.size(); ++i) {
+                  expect_near(actual[i], expected[i], tol * (T(1) + std::abs(expected[i])), label);
+              }
+          };
 
     std::vector<T> ref_q_next(static_cast<std::size_t>(robots) * nq);
     std::vector<T> ref_dq_next(static_cast<std::size_t>(robots) * k * nv);
@@ -560,8 +560,7 @@ template <class T> void test_cuda_configuration_tangent_group()
                 .with_dq(tangents.dq_from.data() + t_off)
                 .with_dv(tangents.dv.data() + t_off),
             ref_q_next.data() + q_off, ref_dq_next.data() + t_off);
-        articulus::difference_jvp(model, primals.q_from.data() + q_off,
-            primals.q_to.data() + q_off,
+        articulus::difference_jvp(model, primals.q_from.data() + q_off, primals.q_to.data() + q_off,
             articulus::TangentGroup<T>(k)
                 .with_dq_from(tangents.dq_from.data() + t_off)
                 .with_dq_to(tangents.dq_to.data() + t_off),

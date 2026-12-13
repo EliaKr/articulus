@@ -6,7 +6,7 @@ physical parameters. A batch can give **each robot its own** values, without bui
 | Parameter | Shape per robot | Upload |
 |---|---|---|
 | inertias: mass, center of mass, rotational inertia | one per body | `upload_inertias` |
-| body placements (`parent_to_child_at_zero`) | one `SE3` or 3D offset per body | `upload_placements`, `upload_translations` |
+| body placements (`child_to_parent_at_zero`) | one `SE3` or 3D offset per body | `upload_placements`, `upload_translations` |
 | gravity | a 3-vector | `upload_gravity` |
 | armature (rotor inertia) | `nv` values | `upload_armature` |
 | viscous damping | `nv` values | `upload_damping` |

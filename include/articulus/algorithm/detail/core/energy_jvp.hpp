@@ -3,7 +3,8 @@
 #include <articulus/algorithm/detail/core/energy.hpp>
 
 // The tangents of core/energy.hpp.
-namespace articulus::detail::algorithm_core {
+namespace articulus::detail::algorithm_core
+{
 
     // y += g(q) and dy += its tangent along dq.
     template <class Context>
@@ -34,10 +35,9 @@ namespace articulus::detail::algorithm_core {
         const int env = context.environment;
         const scalar_type* g = q_bar_scratch + static_cast<std::size_t>(env) * nv;
         for (int j = 0; j < count; ++j) {
-            scalar_type acc{};
+            scalar_type acc { };
             if (dq != nullptr) {
-                const scalar_type* dq_j
-                    = dq + (static_cast<std::size_t>(env) * count + j) * nv;
+                const scalar_type* dq_j = dq + (static_cast<std::size_t>(env) * count + j) * nv;
                 for (int k = 0; k < nv; ++k) {
                     acc += g[k] * dq_j[k];
                 }
@@ -65,7 +65,7 @@ namespace articulus::detail::algorithm_core {
         const scalar_type* q_bar = q_bar_scratch + static_cast<std::size_t>(env) * nv;
         const scalar_type* v_bar = v_bar_scratch + static_cast<std::size_t>(env) * nv;
         for (int j = 0; j < count; ++j) {
-            scalar_type acc{};
+            scalar_type acc { };
             const std::size_t base = (static_cast<std::size_t>(env) * count + j) * nv;
             if (dq != nullptr) {
                 const scalar_type* dq_j = dq + base;

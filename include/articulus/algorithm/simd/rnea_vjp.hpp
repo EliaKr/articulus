@@ -216,8 +216,8 @@ namespace articulus::simd
             v_bar, a_bar, contacts);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar`, `a_bar` may be
-     * null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar`, `a_bar` may be
+     * null). @overload */
     template <class T, int Width = native_width_v<T>>
     void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* tau_bar, T* tau, T* q_bar, T* v_bar, T* a_bar,

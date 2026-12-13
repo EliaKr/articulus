@@ -970,7 +970,8 @@ namespace articulus_test::scalar_mimic
     // common ancestor is the world root (body 0).
     void test_world_root_lca_mimic()
     {
-        const auto hinge = [](T x, T y, T z) { return articulus::JointModel<T>::revolute({ x, y, z }); };
+        const auto hinge
+            = [](T x, T y, T z) { return articulus::JointModel<T>::revolute({ x, y, z }); };
         const auto place = [](T x, T y, T z) {
             return articulus::SE3<T> { articulus::SO3<T>::identity(), { x, y, z } };
         };

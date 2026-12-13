@@ -93,7 +93,7 @@ namespace articulus::simd
             model, workspace, contacts, q, y_bar, y, q_bar);
     }
 
-    /** @overload @brief With optional placement/parameter cotangents. */
+    /** @brief With optional placement/parameter cotangents. @overload */
     template <class T, int Width>
     void contact_jacobian_transpose_matvec_vjp(const Model<T>& model,
         Workspace<T, Width>& workspace, const ContactForces<T>& contacts, const T* q,

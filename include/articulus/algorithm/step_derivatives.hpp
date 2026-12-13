@@ -141,7 +141,8 @@ namespace articulus
             dq_next_dq, dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv, dv_next_dtau);
     }
 
-    /** @overload @brief With body-local wrenches and optional contact forces (either may be null).
+    /** @brief With body-local wrenches and optional contact forces (either may be null).
+     * @overload
      */
     template <class T>
     void step_derivatives(const ModelView<T>& model, Workspace<T>& workspace,

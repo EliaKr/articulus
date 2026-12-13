@@ -193,10 +193,7 @@ namespace articulus::simd::detail
         return select(value < Pack<T, Width>(T(0)), -value, value);
     }
 
-    template <class T, int Width> bool any_mask(const Mask<T, Width>& mask)
-    {
-        return any(mask);
-    }
+    template <class T, int Width> bool any_mask(const Mask<T, Width>& mask) { return any(mask); }
 
     // Factor a small SPD joint-space matrix lane-wise. Each SIMD lane is an
     // independent robot, so a lane whose pivot is not clearly positive is only

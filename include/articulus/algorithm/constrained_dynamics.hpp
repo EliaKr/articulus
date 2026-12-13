@@ -268,8 +268,8 @@ namespace articulus
             negate_values(r, direct.m);
             const T residual = direct_residual_frames(direct, a, r);
             const bool converged = residual <= settings.tolerance;
-            const bool compatible
-                = converged || !direct_singular(direct) || direct.dense.solve.is_compatible(settings.tolerance);
+            const bool compatible = converged || !direct_singular(direct)
+                || direct.dense.solve.is_compatible(settings.tolerance);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!compatible) {
                 throw std::runtime_error(
@@ -321,8 +321,7 @@ namespace articulus
                     }
                     negate_values(r, direct.m);
                     // Populate direct.dense.solve.r = -rho_free = B2 - J_loc M^-1 (tau - h).
-                    direct.dense.solve.solve(
-                        h, T(1), r, T(1), 1, direct.dense.X, direct.dense.Y);
+                    direct.dense.solve.solve(h, T(1), r, T(1), 1, direct.dense.X, direct.dense.Y);
                     compatible = direct.dense.solve.is_compatible(settings.tolerance);
                 });
             return compatible;
@@ -331,8 +330,8 @@ namespace articulus
         template <class T>
         ConstraintResult<T> finalize_recursive_result(
             const algorithm_core::ConstraintStatus<T>& status, const ModelView<T>& model,
-            Workspace<T>& workspace, const ContactSet<T>& set, const T* q, const T* v,
-            const T* tau, const ConstraintSettings<T>& settings, const T* references,
+            Workspace<T>& workspace, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+            const ConstraintSettings<T>& settings, const T* references,
             const SpatialForce<T>* external_forces)
         {
             ConstraintResult<T> result = constraint_result(status, settings.tolerance);
@@ -362,6 +361,8 @@ namespace articulus
      * reference in the contact's coordinates (the position error of a point contact, the logarithm of
      * @f$M_{\mathrm{ref}}^{-1}M_f@f$ of a wrench contact).
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param set The contacts.
      * @param q Configuration, length `nq`.
      * @param v Velocity, length `nv`.
@@ -372,6 +373,8 @@ namespace articulus
      *        `settings.warm_start` also the recursive solver's initial forces. The outputs must not alias
      *        the inputs (`v` included) or each other.
      * @param references Optional reference placements, 7 values per contact: a unit quaternion
+     * @param external_forces Optional body-local wrenches, one per body, held constant in each body's frame;
+     *        `nullptr` for none.
      *        @f$(w,x,y,z)@f$ and a position in the world, as a free-flyer configuration (the rotation of a point
      *        contact is not read). Without them `Kp` is not used.
      * @return The refinements taken and the norm of the final constraint residual (in the contacts' frames).
@@ -442,7 +445,13 @@ namespace articulus
      * Solves @f$M(q)(v^+-v)-J_c(q)^{\mathsf T}\Lambda=0@f$ and @f$J_cv^+=-e\,J_cv@f$, with @f$J_cv@f$ the
      * contacts' velocities in their coordinates.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
      * @param restitution The coefficient @f$e@f$, 0 for an impact that stops the contacts.
+     * @param settings The iteration settings (solver, tolerances, warm start).
      * @param v_plus Output velocity after the impact, length `nv`.
      * @param impulse Output impulses @f$\Lambda@f$, `set.force_dimension()` values in the contacts'
      *        coordinates; with `settings.warm_start` also the recursive solver's initial impulses. The
@@ -515,6 +524,11 @@ namespace articulus
      * @brief The Delassus matrix @f$G=J_c(q)M(q)^{-1}J_c(q)^{\mathsf T}+\epsilon I@f$ in the contacts' coordinates,
      * `force_dimension() x force_dimension()`, column-major: `G[column * force_dimension() + row]`.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param G Output, `set.force_dimension()` squared values, column-major as above.
      * @param damping @f$\epsilon\ge0@f$, added to the diagonal.
      * @complexity `crba`, the tree-sparse factorization of @f$M@f$, and @f$O(n_vm^2)@f$ products at most.
      */

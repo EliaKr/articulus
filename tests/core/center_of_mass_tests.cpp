@@ -350,10 +350,8 @@ namespace articulus_test::scalar_center_of_mass
         articulus::Vec3<double> com_g, vel_g, acc_g;
         std::vector<articulus::Vec3<double>> dcom_g(k), dvel_g(k), dacc_g(k);
         articulus::center_of_mass_jvp(model, workspace, jvp, q0.data(), v0.data(), a0.data(),
-            articulus::TangentGroup<double>(k)
-                .with_dq(dq.data())
-                .with_dv(dv.data())
-                .with_da(da.data()),
+            articulus::TangentGroup<double>(k).with_dq(dq.data()).with_dv(dv.data()).with_da(
+                da.data()),
             com_g, vel_g, acc_g, dcom_g.data(), dvel_g.data(), dacc_g.data());
 
         // Position-only and position+velocity overloads

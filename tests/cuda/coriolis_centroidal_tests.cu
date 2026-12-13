@@ -16,7 +16,8 @@
 using namespace articulus_test;
 using namespace articulus_test::product_parity;
 
-namespace {
+namespace
+{
 
     namespace cu = articulus::cuda;
 
@@ -239,8 +240,7 @@ namespace {
         expect_results_match(expected, device_results(device, batch, model, in), label);
     }
 
-    template <class T>
-    void test_shared(const articulus::Model<T>& model, int size)
+    template <class T> void test_shared(const articulus::Model<T>& model, int size)
     {
         const Inputs<T> in(model, size, 91);
         cu::DeviceModel<T> device(model);
@@ -248,8 +248,7 @@ namespace {
         compare(model, device, batch, std::vector<articulus::Model<T>>(size, model), in, "shared");
     }
 
-    template <class T>
-    void test_per_robot(const articulus::Model<T>& model, int size)
+    template <class T> void test_per_robot(const articulus::Model<T>& model, int size)
     {
         const auto parameters = per_robot::make_parameters(model, size);
         const Inputs<T> in(model, size, 92);
@@ -274,8 +273,7 @@ namespace {
     }
 
     // The batch's external forces, as for RNEA.
-    template <class T>
-    void test_external_forces(const articulus::Model<T>& model, int size)
+    template <class T> void test_external_forces(const articulus::Model<T>& model, int size)
     {
         const Inputs<T> in(model, size, 94);
         cu::DeviceModel<T> device(model);
@@ -305,8 +303,7 @@ namespace {
         }
     }
 
-    template <class T>
-    void test_energy_jvp(const articulus::Model<T>& model, int size)
+    template <class T> void test_energy_jvp(const articulus::Model<T>& model, int size)
     {
         const Inputs<T> in(model, size, 95);
         const int nv = model.nv();
@@ -401,7 +398,8 @@ namespace {
             expect_near(v_out[r], v_ref, tolerance_of<T>(), "potential_energy_jvp V");
             expect_near(dv_out[r], dv_ref, tolerance_of<T>(), "potential_energy_jvp dV");
 
-            const T t_ref = articulus::kinetic_energy(model, ws, qr, vr, q_bar.data(), v_bar.data());
+            const T t_ref
+                = articulus::kinetic_energy(model, ws, qr, vr, q_bar.data(), v_bar.data());
             T dt_ref = T(0);
             for (int k = 0; k < nv; ++k) {
                 dt_ref += q_bar[k] * dqr[k] + v_bar[k] * dvr[k];
@@ -419,45 +417,42 @@ namespace {
         }
     }
 
-    template <class T>
-    void add_cases(TestCases& cases, const std::string& suffix)
+    template <class T> void add_cases(TestCases& cases, const std::string& suffix)
     {
-        cases.push_back({"external_forces" + suffix, [] {
+        cases.push_back({ "external_forces" + suffix, [] {
                              test_external_forces<T>(
                                  models::branching_tree<double>().template cast<T>(), 5);
-                         }});
-        cases.push_back({"branching" + suffix,
-            [] { test_shared<T>(models::branching_tree<double>().template cast<T>(), 7); }});
+                         } });
+        cases.push_back({ "branching" + suffix,
+            [] { test_shared<T>(models::branching_tree<double>().template cast<T>(), 7); } });
         cases.push_back(
-            {"massive_root" + suffix, [] {
+            { "massive_root" + suffix, [] {
                  test_shared<T>(
                      models::with_massive_root(models::branching_tree<double>()).template cast<T>(),
                      5);
-             }});
-        cases.push_back({"floating" + suffix,
-            [] { test_shared<T>(models::floating_hinge<double>().template cast<T>(), 33); }});
-        cases.push_back({"mimic" + suffix, [] {
+             } });
+        cases.push_back({ "floating" + suffix,
+            [] { test_shared<T>(models::floating_hinge<double>().template cast<T>(), 33); } });
+        cases.push_back({ "mimic" + suffix, [] {
                              test_shared<T>(
                                  cuda_mimic::make_mimic_model<double>(false).template cast<T>(), 7);
-                         }});
-        cases.push_back({"mimic_floating" + suffix, [] {
+                         } });
+        cases.push_back({ "mimic_floating" + suffix, [] {
                              test_shared<T>(
                                  cuda_mimic::make_mimic_model<double>(true).template cast<T>(), 5);
-                         }});
-        cases.push_back({"per_robot" + suffix,
-            [] { test_per_robot<T>(models::branching_tree<double>().template cast<T>(), 7); }});
-        cases.push_back({"per_robot_mimic" + suffix, [] {
+                         } });
+        cases.push_back({ "per_robot" + suffix,
+            [] { test_per_robot<T>(models::branching_tree<double>().template cast<T>(), 7); } });
+        cases.push_back({ "per_robot_mimic" + suffix, [] {
                              test_per_robot<T>(
                                  cuda_mimic::make_mimic_model<double>(false).template cast<T>(), 5);
-                         }});
-        cases.push_back({"per_robot_joint_dynamics" + suffix, [] {
+                         } });
+        cases.push_back({ "per_robot_joint_dynamics" + suffix, [] {
                              test_per_robot_joint_dynamics<T>(
                                  models::floating_hinge<double>().template cast<T>(), 7);
-                         }});
-        cases.push_back({"energy_jvp" + suffix, [] {
-                             test_energy_jvp<T>(
-                                 models::floating_hinge<double>().template cast<T>(), 9);
-                         }});
+                         } });
+        cases.push_back({ "energy_jvp" + suffix,
+            [] { test_energy_jvp<T>(models::floating_hinge<double>().template cast<T>(), 9); } });
     }
 
 } // namespace

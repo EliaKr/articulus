@@ -5,7 +5,7 @@
  * @file parameter_regressor.hpp
  * @brief Dense RNEA parameter Jacobians on scalar CPU:
  * - `joint_torque_regressor`: inertial regressor @f$Y(q,v,a) = \partial\tau/\partial\pi \in \mathbb{R}^{n_v \times 10 N_b}@f$
- *   (matching Pinocchio's `computeJointTorqueRegressor`), with optional body-placement Jacobian
+ *   (linear in the standard barycentric parameters), with optional body-placement Jacobian
  *   @f$\partial\tau/\partial\eta \in \mathbb{R}^{n_v \times 6 N_b}@f$, gravity Jacobian
  *   @f$\partial\tau/\partial g \in \mathbb{R}^{n_v \times 3}@f$, and joint-dynamics diagonals
  *   @f$\partial\tau/\partial(A_k, D_k, F_k) \in \mathbb{R}^{n_v}@f$ in the same pass.
@@ -305,8 +305,8 @@ namespace articulus
         joint_torque_regressor(model.view(), workspace, q, v, a, regressor);
     }
 
-    /** @overload @brief Multi-output regressor without placement Jacobian (no `DerivativeWorkspace`
-     * needed). */
+    /** @brief Multi-output regressor without placement Jacobian (no `DerivativeWorkspace`
+     * needed). @overload */
     template <class T>
     void joint_torque_regressor(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, const ParameterRegressorOutputs<T>& outputs,
@@ -328,8 +328,8 @@ namespace articulus
         joint_torque_regressor(model.view(), workspace, q, v, a, outputs, external_forces);
     }
 
-    /** @overload @brief Multi-output regressor supporting placement Jacobian via
-     * `DerivativeWorkspace`. */
+    /** @brief Multi-output regressor supporting placement Jacobian via
+     * `DerivativeWorkspace`. @overload */
     template <class T>
     void joint_torque_regressor(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,

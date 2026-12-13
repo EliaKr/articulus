@@ -165,6 +165,8 @@ namespace articulus::simd
      * @param dv Tangent directions for `v`.
      * @param q_next Output configurations (may alias `q`).
      * @param dq_next Output tangents of `q_next`, tangent layout.
+     * @param tangent_group Tangents per robot, @f$k@f$: `dq`, `dv` and `dq_next` then hold
+     * `batch * k` rows, tangent `j` of robot `r` at row `r * k + j`.
      *
      * @see articulus::integrate_jvp
      */

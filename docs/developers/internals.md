@@ -93,13 +93,16 @@ backends, with the same public layout (mimic joints add no coordinates):
 
 See [Python bindings](../guides/python.md) for the conventions.
 
-`python/src/` holds the nanobind sources (`viz.cpp` is the optional viewer module `_viz`; `cuda.cpp` is the optional
-`articulus._cuda` extension): `common.hpp` (the model wrapper, array helpers and `out=` handling),
-`model.cpp` (joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for
-both precisions by one template), `simd.cpp` (`articulus.batch`) and `manifold.cpp` (`articulus.manifold`, the
-model-free SE(3) pose algebra behind `articulus.torch`). To expose a new algorithm, add it to
-`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and `bind_cuda_precision<T>` in
-`cuda.cpp` when the algorithm has a CUDA backend), then add a test that checks an
-identity or a finite difference in `python/tests`. Type stubs are generated recursively at build time via
+`python/src/` holds the nanobind sources of three extension modules. `_core` is defined in `module.cpp` (the enums and
+settings types) and built from `common.hpp` (the model wrapper, array helpers and `out=` handling), `model.cpp`
+(joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for both
+precisions by one template), `simd.cpp` (`articulus.batch`) and `manifold.cpp` (`articulus.manifold`, the model-free
+SE(3) pose algebra behind `articulus.torch`). The optional `_cuda` extension is defined in `cuda_batch.cpp` (the
+`DeviceModel` and `Batch` types) and built from `cuda_common.hpp` (the shared CUDA array and launch helpers),
+`cuda_dynamics.cpp`, `cuda_contacts.cpp`, `cuda_kinematics.cpp` (kinematics and configuration operations) and
+`cuda_manifold.cpp`. `viz.cpp` is the optional viewer module `_viz`. To expose a new algorithm, add it to
+`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and to the
+`bind_cuda_*_precision<T>` of the matching `cuda_*.cpp` when the algorithm has a CUDA backend), then add a test that
+checks an identity or a finite difference in `python/tests`. Type stubs are generated recursively at build time via
 `nanobind_add_stub` into the `_core/` stub package (`_core/__init__.pyi`, `_core/batch.pyi`,
 `_core/manifold.pyi`), plus `_viz.pyi` and `_cuda.pyi` when those extensions are built.

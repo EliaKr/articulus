@@ -33,11 +33,11 @@
 #include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
-namespace articulus_test::simd_jvp {
+namespace articulus_test::simd_jvp
+{
     using articulus_test::set_batched_external_force;
 
-    template <class T, int Width>
-    void test_jvp_match_scalar()
+    template <class T, int Width> void test_jvp_match_scalar()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
         const int batch_size = Width + 1;
@@ -53,7 +53,8 @@ namespace articulus_test::simd_jvp {
         articulus::Workspace<T> scalar_workspace(model);
         articulus::JvpWorkspace<T> scalar_jvp(model);
 
-        struct Expected {
+        struct Expected
+        {
             std::vector<T> tau, dtau, a, da, Mx, z;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
@@ -63,9 +64,9 @@ namespace articulus_test::simd_jvp {
             std::vector<T> q_env(static_cast<std::size_t>(nq));
             articulus::neutral(model, q_env.data());
             const auto ball_rotation = articulus::Quaternion<T>::exp(
-                {T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale});
+                { T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
             const auto free_rotation = articulus::Quaternion<T>::exp(
-                {T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale});
+                { T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
             q_env[0] = T(0.1) * scale;
             q_env[1] = ball_rotation.w;
             q_env[2] = ball_rotation.x;
@@ -95,9 +96,9 @@ namespace articulus_test::simd_jvp {
             std::vector<articulus::SpatialForce<T>> external_tangent_env(
                 static_cast<std::size_t>(bodies));
             external_env[static_cast<std::size_t>(bodies - 1)]
-                = {{T(0.3), T(-0.2), T(0.1)}, {T(1.0), T(0.5), T(-0.7)}};
+                = { { T(0.3), T(-0.2), T(0.1) }, { T(1.0), T(0.5), T(-0.7) } };
             external_tangent_env[static_cast<std::size_t>(bodies - 1)]
-                = {{T(-0.1), T(0.2), T(0.05)}, {T(0.2), T(-0.3), T(0.1)}};
+                = { { T(-0.1), T(0.2), T(0.05) }, { T(0.2), T(-0.3), T(0.1) } };
 
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 q[static_cast<std::size_t>(environment) * nq + coordinate] = q_env[coordinate];
@@ -195,8 +196,7 @@ namespace articulus_test::simd_jvp {
 
     // Mimic model: rnea_jvp and aba_jvp (with external-force tangents), mass_matvec and
     // inverse_mass_matvec.
-    template <class T, int Width>
-    void test_mimic_jvp(int threads, bool floating = false)
+    template <class T, int Width> void test_mimic_jvp(int threads, bool floating = false)
     {
         const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
         const int batch_size = Width + 1;
@@ -257,8 +257,7 @@ namespace articulus_test::simd_jvp {
             inverse_mass_matvec_z, e_jvp, "SIMD mimic inverse_mass_matvec z");
     }
 
-    template <class T, int Width>
-    void test_simd_tangent_group_dynamics(bool floating)
+    template <class T, int Width> void test_simd_tangent_group_dynamics(bool floating)
     {
         const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
         const int B = 7;
@@ -308,7 +307,7 @@ namespace articulus_test::simd_jvp {
         ws.upload_damping(damp);
         ws.upload_friction(fric, fvel);
 
-        for (int count : {1, 3, 5}) {
+        for (int count : { 1, 3, 5 }) {
             const std::size_t bk_nv = b_nv * static_cast<std::size_t>(count);
             std::vector<T> dq(bk_nv), dv(bk_nv), da(bk_nv), dtau(bk_nv), dx(bk_nv);
             std::vector<T> d_ext(static_cast<std::size_t>(B) * count * nb * 6);
@@ -482,8 +481,7 @@ namespace articulus_test::simd_jvp {
         }
     }
 
-    template <class T, int Width>
-    void test_simd_tangent_group_com_and_products()
+    template <class T, int Width> void test_simd_tangent_group_com_and_products()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
         const int nq = model.nq();
@@ -491,7 +489,7 @@ namespace articulus_test::simd_jvp {
         const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
 
         // Test B=1 (sub-width) and B=Width+1 (multi-pack with trailing partial pack).
-        for (int B : {1, Width + 1}) {
+        for (int B : { 1, Width + 1 }) {
             constexpr int count = 4;
             const std::size_t total = static_cast<std::size_t>(B) * count;
             std::vector<T> q(static_cast<std::size_t>(B) * nq);
@@ -571,8 +569,7 @@ namespace articulus_test::simd_jvp {
         }
     }
 
-    template <class T, int Width>
-    void test_simd_tangent_group_standardized_headers()
+    template <class T, int Width> void test_simd_tangent_group_standardized_headers()
     {
         auto model = models::branching_tree<T>();
         if (model.num_frames() < 2) {
@@ -743,8 +740,8 @@ namespace articulus_test::simd_jvp {
         // 3. contacts_jvp: contact_jacobian_transpose_matvec_jvp & contact_acceleration_jvp
         {
             articulus::ContactSet<T> set(model,
-                {articulus::Contact{model.num_frames() - 1, articulus::ContactKind::Point,
-                    articulus::ReferenceFrame::LocalWorldAligned}});
+                { articulus::Contact { model.num_frames() - 1, articulus::ContactKind::Point,
+                    articulus::ReferenceFrame::LocalWorldAligned } });
             const int m = set.force_dimension();
             std::vector<T> lambda(static_cast<std::size_t>(B) * m);
             std::vector<T> dlambda(total * m);
@@ -754,7 +751,7 @@ namespace articulus_test::simd_jvp {
             for (std::size_t i = 0; i < dlambda.size(); ++i) {
                 dlambda[i] = T(0.18) * T(static_cast<int>((i * 5) % 9) - 4);
             }
-            articulus::ContactForces<T> cf{&set, lambda.data(), nullptr};
+            articulus::ContactForces<T> cf { &set, lambda.data(), nullptr };
             const auto tg_c = articulus::TangentGroup<T>(count)
                                   .with_dq(dq.data())
                                   .with_dv(dv.data())
@@ -768,9 +765,9 @@ namespace articulus_test::simd_jvp {
                 model, simd_ws, set, q.data(), v.data(), a.data(), tg_c, r.data(), dr.data());
 
             for (int b = 0; b < B; ++b) {
-                articulus::ContactForces<T> s_cf{&set,
+                articulus::ContactForces<T> s_cf { &set,
                     lambda.data() + static_cast<std::size_t>(b) * m,
-                    dlambda.data() + static_cast<std::size_t>(b) * count * m};
+                    dlambda.data() + static_cast<std::size_t>(b) * count * m };
                 const auto b_tg
                     = articulus::TangentGroup<T>(count)
                           .with_dq(dq.data() + static_cast<std::size_t>(b) * count * nv)
@@ -797,8 +794,8 @@ namespace articulus_test::simd_jvp {
 
         // 4. frame_kinematics_jvp & frame/body_jacobian_jvp (single and multi)
         {
-            const int frames[2] = {0, model.num_frames() - 1};
-            const int bodies[2] = {1, model.num_bodies() - 1};
+            const int frames[2] = { 0, model.num_frames() - 1 };
+            const int bodies[2] = { 1, model.num_bodies() - 1 };
             const auto tg_f
                 = articulus::TangentGroup<T>(count).with_dq(dq.data()).with_dv(dv.data()).with_da(
                     da.data());
@@ -901,57 +898,57 @@ namespace articulus_test::simd_jvp {
     TestCases cases()
     {
         return {
-            {"jvp_match_scalar<float, native>",
-                [] { test_jvp_match_scalar<float, articulus::simd::native_width_v<float>>(); }},
-            {"jvp_match_scalar<double, native>",
-                [] { test_jvp_match_scalar<double, articulus::simd::native_width_v<double>>(); }},
-            {"jvp_match_scalar<double, 1>", [] { test_jvp_match_scalar<double, 1>(); }},
-            {"mimic<float, native>(1)",
-                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1); }},
-            {"mimic<double, native>(1)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(1); }},
-            {"mimic<double, native>(2)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2); }},
-            {"mimic<double, 1>(1)", [] { test_mimic_jvp<double, 1>(1); }},
-            {"mimic<float, native>(1, true)",
-                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1, true); }},
-            {"mimic<double, native>(2, true)",
-                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2, true); }},
-            {"tangent_group<float, native>(fixed)",
+            { "jvp_match_scalar<float, native>",
+                [] { test_jvp_match_scalar<float, articulus::simd::native_width_v<float>>(); } },
+            { "jvp_match_scalar<double, native>",
+                [] { test_jvp_match_scalar<double, articulus::simd::native_width_v<double>>(); } },
+            { "jvp_match_scalar<double, 1>", [] { test_jvp_match_scalar<double, 1>(); } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_jvp<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1, true); } },
+            { "mimic<double, native>(2, true)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2, true); } },
+            { "tangent_group<float, native>(fixed)",
                 [] {
                     test_simd_tangent_group_dynamics<float, articulus::simd::native_width_v<float>>(
                         false);
-                }},
-            {"tangent_group<double, native>(fixed)",
+                } },
+            { "tangent_group<double, native>(fixed)",
                 [] {
                     test_simd_tangent_group_dynamics<double,
                         articulus::simd::native_width_v<double>>(false);
-                }},
-            {"tangent_group<double, native>(floating)",
+                } },
+            { "tangent_group<double, native>(floating)",
                 [] {
                     test_simd_tangent_group_dynamics<double,
                         articulus::simd::native_width_v<double>>(true);
-                }},
-            {"tangent_group_com_and_products<float, native>",
+                } },
+            { "tangent_group_com_and_products<float, native>",
                 [] {
                     test_simd_tangent_group_com_and_products<float,
                         articulus::simd::native_width_v<float>>();
-                }},
-            {"tangent_group_com_and_products<double, native>",
+                } },
+            { "tangent_group_com_and_products<double, native>",
                 [] {
                     test_simd_tangent_group_com_and_products<double,
                         articulus::simd::native_width_v<double>>();
-                }},
-            {"tangent_group_standardized_headers<float, native>",
+                } },
+            { "tangent_group_standardized_headers<float, native>",
                 [] {
                     test_simd_tangent_group_standardized_headers<float,
                         articulus::simd::native_width_v<float>>();
-                }},
-            {"tangent_group_standardized_headers<double, native>",
+                } },
+            { "tangent_group_standardized_headers<double, native>",
                 [] {
                     test_simd_tangent_group_standardized_headers<double,
                         articulus::simd::native_width_v<double>>();
-                }},
+                } },
         };
     }
 

@@ -18,6 +18,13 @@ namespace articulus
      * @brief The gradients of @f$\operatorname{tr}(\bar C^{\mathsf T} C(q,v))@f$, for a dense row-major cotangent
      * @f$\bar C@f$: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param C_bar Cotangent of `C`, @f$n_v\times n_v@f$ row-major.
+     * @param q_bar Output, `nv` values.
      * @param v_bar Output, or null.
      * @complexity One forward and one backward pass of `coriolis_matrix`, and one more of each
      * over 6-vectors.

@@ -76,9 +76,8 @@ namespace articulus
         std::vector<T> articulated_u;
 
         // CRBA subtree-force storage.  The force for a global velocity column
-        // is kept at every body while the reverse pass walks the tree.  This
-        // is the scalar equivalent of Pinocchio's Fcrb matrix: descendants
-        // are transformed into their parent once, instead of each descendant
+        // is kept at every body while the reverse pass walks the tree, so
+        // descendants are transformed into their parent once, instead of each descendant
         // walking all the way to every ancestor independently.
         std::vector<SpatialForce<T>> crba_subtree_force;
         std::vector<SpatialInertia<T>> crba_composite_inertia;

@@ -238,11 +238,26 @@ namespace articulus
     /**
      * @brief `constrained_aba` and its tangent along @f$(\delta q,\delta v,\delta\tau)@f$.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Velocity, length `nv`.
+     * @param tau Joint torques, length `nv`.
      * @param dq Configuration tangent, length `nv`.
      * @param dv Velocity tangent, length `nv`.
      * @param dtau Torque tangent, length `nv`.
+     * @param settings The iteration and the Baumgarte gains, as `constrained_aba`'s.
+     * @param a Output accelerations, length `nv`, as `constrained_aba`'s.
+     * @param lambda Output contact forces, `set.force_dimension()` values, as `constrained_aba`'s (with
+     *        `settings.warm_start` also the initial forces).
      * @param da Output tangent of `a`, length `nv`.
      * @param dlambda Output tangent of `lambda`, `set.force_dimension()` values.
+     * @param references Optional Baumgarte references, as `constrained_aba`'s (or null).
+     * @param external_forces Optional body-local wrenches, one per body, held constant in each body's frame;
+     *        `nullptr` for none.
+     * @param external_force_tangents Optional tangent of `external_forces`, same layout; `nullptr` for zero.
      * @return The primal's iteration.
      * @complexity Two constrained solves.
      */
@@ -279,7 +294,7 @@ namespace articulus
             settings, a, lambda, da, dlambda, references, external_forces, external_force_tangents);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T>
     ConstraintResult<T> constrained_aba_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
@@ -458,6 +473,18 @@ namespace articulus
     /**
      * @brief `impulse_dynamics` and its tangent along @f$(\delta q,\delta v)@f$.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param restitution The coefficient @f$e@f$, as `impulse_dynamics`'s.
+     * @param dq Tangent of `q`, length `nv`.
+     * @param dv Tangent of `v`, length `nv`.
+     * @param settings The iteration settings, as `impulse_dynamics`'s.
+     * @param v_plus Output velocity after the impact, length `nv`.
+     * @param impulse Output impulses, `set.force_dimension()` values, as `impulse_dynamics`'s.
      * @param dv_plus Output tangent of `v_plus`, length `nv`.
      * @param dimpulse Output tangent of `impulse`, `set.force_dimension()` values.
      */
@@ -490,7 +517,7 @@ namespace articulus
             settings, v_plus, impulse, dv_plus, dimpulse);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv` may be null). @overload */
     template <class T>
     ConstraintResult<T> impulse_dynamics_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, T restitution,

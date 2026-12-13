@@ -63,8 +63,7 @@ namespace articulus::cuda
      */
     template <class T>
     void difference_jvp(const DeviceModel<T>& model, Batch<T>& batch, const T* q_from,
-        const T* q_to, const TangentGroup<T>& tangents, T* v, T* dv,
-        cudaStream_t stream = nullptr);
+        const T* q_to, const TangentGroup<T>& tangents, T* v, T* dv, cudaStream_t stream = nullptr);
 
     /**
      * @brief Multi-tangent `interpolate_jvp` for `tangents.count` directions per robot.

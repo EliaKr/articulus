@@ -1034,13 +1034,13 @@ namespace articulus_test::scalar_derivatives
             }
             return buf;
         };
-        const auto check_same = [](const std::vector<T>& clean, const std::vector<T>& from_dirty,
-                                    const char* label) {
-            expect(clean.size() == from_dirty.size(), label);
-            for (std::size_t i = 0; i < clean.size(); ++i) {
-                expect_near(from_dirty[i], clean[i], 1e-12, label);
-            }
-        };
+        const auto check_same
+            = [](const std::vector<T>& clean, const std::vector<T>& from_dirty, const char* label) {
+                  expect(clean.size() == from_dirty.size(), label);
+                  for (std::size_t i = 0; i < clean.size(); ++i) {
+                      expect_near(from_dirty[i], clean[i], 1e-12, label);
+                  }
+              };
 
         articulus::Workspace<T> ws(model);
         articulus::DerivativeWorkspace<T> dws(model);

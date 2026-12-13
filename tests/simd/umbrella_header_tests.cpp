@@ -6,9 +6,11 @@
 
 #include "../support/test_runner.hpp"
 
-namespace articulus_test::simd_umbrella_header {
+namespace articulus_test::simd_umbrella_header
+{
 
-    namespace {
+    namespace
+    {
 
         void check(bool condition, const char* message)
         {
@@ -22,8 +24,8 @@ namespace articulus_test::simd_umbrella_header {
             articulus::Model<double> model;
             model.add_root();
             const auto inertia = articulus::SpatialInertia<double>::from_com(
-                1.0, {0.5, 0.0, 0.0}, articulus::Mat3<double>::identity());
-            model.add_body("link", 0, articulus::JointModel<double>::revolute({0.0, 1.0, 0.0}),
+                1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity());
+            model.add_body("link", 0, articulus::JointModel<double>::revolute({ 0.0, 1.0, 0.0 }),
                 articulus::SE3<double>::identity(), inertia);
             return model;
         }
@@ -103,7 +105,7 @@ namespace articulus_test::simd_umbrella_header {
     TestCases cases()
     {
         return {
-            {"exposes_full_algorithm_surface", &test_exposes_full_algorithm_surface},
+            { "exposes_full_algorithm_surface", &test_exposes_full_algorithm_surface },
         };
     }
 

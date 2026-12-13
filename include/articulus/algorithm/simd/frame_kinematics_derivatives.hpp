@@ -100,7 +100,7 @@ namespace articulus::simd
             static_cast<T*>(nullptr), reference);
     }
 
-    /** @overload @brief Single frame overload. */
+    /** @brief Single frame overload. @overload */
     template <class T, int Width = native_width_v<T>>
     void frame_velocity_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, int frame, T* dv_dq, T* dv_dv, T* velocity = nullptr,
@@ -121,7 +121,7 @@ namespace articulus::simd
             static_cast<T*>(nullptr), acceleration, reference);
     }
 
-    /** @overload @brief Single frame overload. */
+    /** @brief Single frame overload. @overload */
     template <class T, int Width = native_width_v<T>>
     void frame_acceleration_derivatives(const Model<T>& model, Workspace<T, Width>& workspace,
         const T* q, const T* v, const T* a, int frame, T* da_dq, T* da_dv, T* da_da,

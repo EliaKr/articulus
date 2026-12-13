@@ -28,7 +28,8 @@
 #include <pthread.h>
 #endif
 
-namespace articulus::simd {
+namespace articulus::simd
+{
 
     // clang-format off
     /**
@@ -40,16 +41,18 @@ namespace articulus::simd {
      * It is always called with `flags == 0`.
      */
     // clang-format on
-    struct ExternalThreadTeam {
+    struct ExternalThreadTeam
+    {
         using Parallel = void (*)(void (*job)(void*), void* data, unsigned threads, unsigned flags);
 
-        Parallel parallel{nullptr};
-        int threads{0};
+        Parallel parallel { nullptr };
+        int threads { 0 };
     };
 
 } // namespace articulus::simd
 
-namespace articulus::simd::detail {
+namespace articulus::simd::detail
+{
 
     // Waits on a busy loop, at least one cycle and as cheaply for the sibling hyperthread as the
     // CPU allows.
@@ -63,8 +66,7 @@ namespace articulus::simd::detail {
     }
 
     // Spins on `ready` for at most `spin_time`, then returns whether it became true.
-    template <class Ready>
-    bool spin_until(Ready&& ready, std::chrono::nanoseconds spin_time)
+    template <class Ready> bool spin_until(Ready&& ready, std::chrono::nanoseconds spin_time)
     {
         if (spin_time <= std::chrono::nanoseconds::zero()) {
             return ready();
@@ -87,7 +89,7 @@ namespace articulus::simd::detail {
     // count belong to a parent process, and their threads do not exist in this one.
     inline std::atomic<unsigned>& fork_count_storage()
     {
-        static std::atomic<unsigned> count{0};
+        static std::atomic<unsigned> count { 0 };
         return count;
     }
 
@@ -117,7 +119,8 @@ namespace articulus::simd::detail {
     // fork() copies the pool but not its workers, and a lock a worker held stays held in the
     // child. A pool used in a forked child (multiprocessing, a DataLoader's workers) starts workers
     // of its own at its first parallel call, over fresh synchronization objects.
-    class ThreadPool {
+    class ThreadPool
+    {
     public:
         // ARTICULUS_SPIN_US overrides the default, read once per process (0 never spins).
         static std::chrono::nanoseconds spin_time()
@@ -130,7 +133,8 @@ namespace articulus::simd::detail {
             return time;
         }
 
-        explicit ThreadPool(int thread_count, ExternalThreadTeam team = {}) : thread_count_(thread_count), team_(team)
+        explicit ThreadPool(int thread_count, ExternalThreadTeam team = { }) :
+            thread_count_(thread_count), team_(team)
         {
             if (thread_count_ < 1) {
                 throw std::invalid_argument("SIMD thread pool needs at least one thread");
@@ -149,8 +153,7 @@ namespace articulus::simd::detail {
         {
             if (fork_count_ == fork_count()) {
                 shutdown();
-            }
-            else {
+            } else {
                 forget_parent_workers();
             }
         }
@@ -167,16 +170,14 @@ namespace articulus::simd::detail {
         // where worker in [0, thread_count()) identifies the executing thread
         // (no two concurrent jobs share a worker), so per-thread scratch can
         // be indexed by it.
-        template <class Function>
-        void parallel_for(int count, Function&& function)
+        template <class Function> void parallel_for(int count, Function&& function)
         {
             parallel_for_impl<false>(count, std::forward<Function>(function));
         }
 
         // Dynamic 1-job work stealing for uneven per-job work (such as iterative constraint
         // solves).
-        template <class Function>
-        void parallel_for_dynamic(int count, Function&& function)
+        template <class Function> void parallel_for_dynamic(int count, Function&& function)
         {
             parallel_for_impl<true>(count, std::forward<Function>(function));
         }
@@ -217,11 +218,9 @@ namespace articulus::simd::detail {
             if constexpr (Dynamic) {
                 static_per_worker_ = 0;
                 next_job_.store(0, std::memory_order_relaxed);
-            }
-            else if (count <= 2 * thread_count_) {
+            } else if (count <= 2 * thread_count_) {
                 static_per_worker_ = -1;
-            }
-            else {
+            } else {
                 static_per_worker_ = (count * 3) / (4 * thread_count_);
                 next_job_.store(static_per_worker_ * thread_count_, std::memory_order_relaxed);
             }
@@ -268,8 +267,7 @@ namespace articulus::simd::detail {
                 for (int worker = 1; worker < thread_count_; ++worker) {
                     workers_.emplace_back([this, worker] { worker_loop(worker); });
                 }
-            }
-            catch (...) {
+            } catch (...) {
                 shutdown();
                 throw;
             }
@@ -310,19 +308,19 @@ namespace articulus::simd::detail {
         // The whole team is asked for even when fewer threads have work: OpenMP destroys the
         // threads of a team that shrinks, and the framework's next parallel region would have to
         // start them again. Threads beyond thread_count_ have no scratch, so they return at once.
-        template <class Callable>
-        void run_on_team(int count, Callable& function)
+        template <class Callable> void run_on_team(int count, Callable& function)
         {
-            struct Shared {
+            struct Shared
+            {
                 Callable* function;
                 int job_count;
                 int worker_limit;
-                alignas(64) std::atomic<int> next_job{0};
-                alignas(64) std::atomic<int> next_worker{0};
-                alignas(64) std::atomic<bool> cancelled{false};
-                alignas(64) std::mutex mutex{};
-                std::exception_ptr failure{};
-            } shared{std::addressof(function), count, thread_count_};
+                alignas(64) std::atomic<int> next_job { 0 };
+                alignas(64) std::atomic<int> next_worker { 0 };
+                alignas(64) std::atomic<bool> cancelled { false };
+                alignas(64) std::mutex mutex { };
+                std::exception_ptr failure { };
+            } shared { std::addressof(function), count, thread_count_ };
 
             team_.parallel(
                 [](void* data) {
@@ -339,8 +337,7 @@ namespace articulus::simd::detail {
                         }
                         try {
                             call(*state.function, job, worker);
-                        }
-                        catch (...) {
+                        } catch (...) {
                             std::lock_guard<std::mutex> lock(state.mutex);
                             if (!state.failure) {
                                 state.failure = std::current_exception();
@@ -355,13 +352,11 @@ namespace articulus::simd::detail {
             }
         }
 
-        template <class Callable>
-        static void call(Callable& function, int job, int worker)
+        template <class Callable> static void call(Callable& function, int job, int worker)
         {
             if constexpr (std::is_invocable_v<Callable&, int, int>) {
                 function(job, worker);
-            }
-            else {
+            } else {
                 (void)worker;
                 function(job);
             }
@@ -406,8 +401,7 @@ namespace articulus::simd::detail {
                 try {
                     task_call_(task_object_, job, worker);
                     return true;
-                }
-                catch (...) {
+                } catch (...) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (!failure_) {
                         failure_ = std::current_exception();
@@ -469,35 +463,35 @@ namespace articulus::simd::detail {
             }
         }
 
-        int thread_count_{1};
+        int thread_count_ { 1 };
         ExternalThreadTeam team_;
         std::vector<std::thread> workers_;
         // fork_count() when the workers started.
-        unsigned fork_count_{0};
+        unsigned fork_count_ { 0 };
         std::mutex mutex_;
         std::condition_variable start_condition_;
         std::condition_variable done_condition_;
         std::exception_ptr failure_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        std::atomic<bool> running_{false};
+        std::atomic<bool> running_ { false };
 #endif
         // Read-mostly dispatch line: written by the caller before generation_ moves and read by
         // every worker after it sees generation_ move, kept off the contended atomic lines below.
-        alignas(64) std::atomic<std::uint64_t> generation_{0};
-        std::atomic<bool> stopping_{false};
-        std::atomic<bool> cancelled_{false};
+        alignas(64) std::atomic<std::uint64_t> generation_ { 0 };
+        std::atomic<bool> stopping_ { false };
+        std::atomic<bool> cancelled_ { false };
         // < 0: pure static partition; 0: pure dynamic stealing; > 0: static prefix + dynamic tail.
-        int static_per_worker_{0};
-        int job_count_{};
-        void* task_object_{nullptr};
-        void (*task_call_)(void*, int, int){nullptr};
+        int static_per_worker_ { 0 };
+        int job_count_ { };
+        void* task_object_ { nullptr };
+        void (*task_call_)(void*, int, int) { nullptr };
         // Contended dynamic-stealing counter, on its own cache line.
-        alignas(64) std::atomic<int> next_job_{0};
+        alignas(64) std::atomic<int> next_job_ { 0 };
         // Completion counter spun on by the caller and decremented by each worker as it finishes.
-        alignas(64) std::atomic<int> remaining_workers_{0};
+        alignas(64) std::atomic<int> remaining_workers_ { 0 };
         // Sleep indicators, written only on the slow sleep/wake path.
-        alignas(64) std::atomic<int> sleeping_workers_{0};
-        std::atomic<bool> caller_sleeping_{false};
+        alignas(64) std::atomic<int> sleeping_workers_ { 0 };
+        std::atomic<bool> caller_sleeping_ { false };
     };
 
 } // namespace articulus::simd::detail

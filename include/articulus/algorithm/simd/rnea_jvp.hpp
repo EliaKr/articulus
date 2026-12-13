@@ -369,7 +369,7 @@ namespace articulus::simd
         rnea_jvp(model, workspace, q, v, a, tangents, static_cast<const T*>(nullptr), tau, dtau);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `da` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `da` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* dq, const T* dv, const T* da,

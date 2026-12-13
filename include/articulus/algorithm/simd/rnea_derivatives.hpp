@@ -163,6 +163,8 @@ namespace articulus::simd
      * out as `F[(env * num_bodies + body) * 6 + component]`, or `nullptr`.
      * @param dtau_dq Output, `dtau_dq[(env * nv + row) * nv + column]`, dense.
      * @param dtau_dv Output, same layout, dense.
+     * @param mass_matrix Optional output: the joint-space inertia @f$M(q)@f$ (armature included)
+     * of every environment, same layout, from the same pass; `nullptr` to skip it.
      *
      * Matrices use `out[(environment * nv + row) * nv + column]`.
      * The first call allocates derivative-only workspace storage.

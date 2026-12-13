@@ -52,7 +52,7 @@ namespace articulus::cuda
         const ParameterTangents<T>& param_tangents, T* q_next, T* v_next, T* dq_next, T* dv_next,
         cudaStream_t stream = nullptr);
 
-    /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
+    /** @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. @overload */
     template <class T>
     void step_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt,
         const TangentGroup<T>& tangents, T* q_next, T* v_next, T* dq_next, T* dv_next,

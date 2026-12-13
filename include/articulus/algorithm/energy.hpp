@@ -54,6 +54,9 @@ namespace articulus
     /**
      * @brief The potential energy @f$V(q)=-M\,g^{\mathsf T} c(q)@f$, and with `q_bar` its gradient, which is
      * @f$g(q)@f$.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param q_bar Output, `nv` values, or null.
      */
     // clang-format on
@@ -85,6 +88,10 @@ namespace articulus
     /**
      * @brief The kinetic energy @f$T(q,v)=\tfrac12v^{\mathsf T}M(q)v@f$, and with `q_bar` and `v_bar` its
      * gradients; @f$\partial T/\partial v=M(q)v@f$.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
      * @param q_bar Output, `nv` values, or null.
      * @param v_bar Output, `nv` values, or null.
      * @complexity @f$O(N_b)@f$, one pass and one more with a gradient.

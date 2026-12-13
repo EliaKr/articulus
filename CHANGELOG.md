@@ -32,7 +32,7 @@ robots on the GPU (CUDA).
 - Frame, body and center-of-mass Jacobians and their time derivatives; center of mass with velocity and
   acceleration.
 - Lie-group operations on `SO(2)`, `SO(3)`, `SE(2)` and `SE(3)`: exponential and logarithm maps, exponential
-  Jacobians, dense `SE(3)` log right Jacobian (`SE3::log_right_jacobian` / `se3_log6_jacobian`), Gram-Schmidt
+  Jacobians, dense `SE(3)` log right Jacobian (`SE3::log_right_jacobian` / `articulus.manifold.se3_log6_jacobian`), Gram-Schmidt
   decoders and their derivatives.
 - Configuration-space operations on the joint manifolds: `integrate`, `difference`, `interpolate`, random and
   neutral configurations, validity checks.

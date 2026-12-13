@@ -22,7 +22,12 @@ namespace articulus
      * Both are `array[column * 3 + component]`, in the world frame; pass `nullptr` for what is not
      * needed. The tangent is `center_of_mass_jacobian_time_derivative` at `v = dq`.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param dq Tangent of `q`, `nv` values; needed for `jacobian_tangent`.
+     * @param jacobian Output @f$3\times n_v@f$ Jacobian, or `nullptr`.
+     * @param jacobian_tangent Output tangent of `jacobian`, same layout, or `nullptr`.
      */
     // clang-format on
     template <class T>

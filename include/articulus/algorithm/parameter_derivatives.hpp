@@ -39,7 +39,7 @@ namespace articulus
      *   in `[xx, xy, xz, yy, yz, zz]` order, matching `CompactInertia`).
      * - Standard barycentric inertias (`inertial_params`, `10 * nb`):
      *   `[m, hx, hy, hz, Ixx^o, Ixy^o, Iyy^o, Ixz^o, Iyz^o, Izz^o]` with @f$h = m c@f$ and
-     *   @f$I_o = I_C - m [c]_\times^2@f$ (matches Pinocchio's `computeJointTorqueRegressor`).
+     *   @f$I_o = I_C - m [c]_\times^2@f$, the inertia about the body origin.
      *   Mutually exclusive with physical inertia pointers on tangents.
      * - Body placements (`Xtree`, child-to-parent at zero): `placements` (`6 * nb`) is a
      *   right-trivialized SE(3) twist @f$\delta\eta_i = (\delta\phi_i, \delta\rho_i)@f$ in

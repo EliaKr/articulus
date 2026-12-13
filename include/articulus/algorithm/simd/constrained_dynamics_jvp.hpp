@@ -775,7 +775,7 @@ namespace articulus::simd
             detail::ConstraintExternal<T> { external_forces, group.d_external_forces });
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T, int Width>
     ConstraintResult<T> constrained_aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
@@ -813,7 +813,7 @@ namespace articulus::simd
             settings, v_plus, impulse, dv_plus, dimpulse);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv` may be null). @overload */
     template <class T, int Width>
     ConstraintResult<T> impulse_dynamics_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, T restitution, const T* dq, const T* dv,

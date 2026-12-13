@@ -17,6 +17,13 @@ namespace articulus
     /**
      * @brief @f$C(q,v)@f$ and its tangent @f$dC=\partial_qC[dq]+C(q,dv)@f$, both dense and row-major.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param dq Tangent of `q`, length `nv`.
+     * @param dv Tangent of `v`, length `nv`.
      * @param C Output, @f$n_v\times n_v@f$, or null.
      * @param dC Output, @f$n_v\times n_v@f$.
      * @complexity One forward and one backward pass, @f$O(N_bd^2)@f$ for tree depth @f$d@f$, as

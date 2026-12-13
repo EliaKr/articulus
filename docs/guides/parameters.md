@@ -7,7 +7,7 @@ start.
 | Parameter | Per robot | Upload |
 |---|---|---|
 | inertias (mass, center of mass, rotational inertia) | one per body | `upload_inertias` |
-| body placements (`parent_to_child_at_zero`) | one `SE3` or 3D offset per body | `upload_placements`, `upload_translations` |
+| body placements (`child_to_parent_at_zero`) | one `SE3` or 3D offset per body | `upload_placements`, `upload_translations` |
 | gravity | a 3-vector | `upload_gravity` |
 | armature | `nv` values | `upload_armature` |
 | damping | `nv` values | `upload_damping` |
@@ -129,7 +129,7 @@ overhead when omitted:
   `[m, hx, hy, hz, I_o_xx, I_o_xy, I_o_yy, I_o_xz, I_o_yz, I_o_zz]`, matching Pinocchio and linear in
   the $4\times 4$ pseudo-inertia $\mathbf{J}_i \in \mathcal{S}_{++}^4$). Mutually exclusive with physical
   inertia keys in the same call.
-- **Body placements (`parent_to_child_at_zero`):** `placements` (`nb, 6`, right-trivialized $\mathrm{SE}(3)$
+- **Body placements (`child_to_parent_at_zero`):** `placements` (`nb, 6`, right-trivialized $\mathrm{SE}(3)$
   twist $\delta\boldsymbol{\eta}_i$ with $\mathbf{T}_i^0(\varepsilon) = \mathbf{T}_i^0\exp(\varepsilon\widehat{\delta\boldsymbol{\eta}}_i)$)
   or `translations` (`nb, 3`, 3D link-offset perturbation $\delta\mathbf{p}_i^0$).
 - **Global & joint dynamics:** `gravity` (`3`), `armature` (`nv`), `damping` (`nv`), `friction` (`nv`).

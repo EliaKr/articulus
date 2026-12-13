@@ -180,8 +180,8 @@ namespace articulus
             v_bar, tau_bar);
     }
 
-    /** @overload @brief With given contact forces (`contacts.cotangents` receives force
-     * cotangents). */
+    /** @brief With given contact forces (`contacts.cotangents` receives force
+     * cotangents). @overload */
     template <class T>
     void step_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* v, const T* tau, T dt, const T* v_next, const T* q_next_bar,
@@ -205,7 +205,8 @@ namespace articulus
             contacts, q_bar, v_bar, tau_bar);
     }
 
-    /** @overload @brief With body-local wrenches and optional contact forces (either may be null).
+    /** @brief With body-local wrenches and optional contact forces (either may be null).
+     * @overload
      */
     template <class T>
     void step_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
@@ -232,7 +233,7 @@ namespace articulus
             external_forces, contacts, q_bar, v_bar, tau_bar);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T>
     void step_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* v, const T* tau, T dt, const T* v_next, const T* q_next_bar,
@@ -293,7 +294,7 @@ namespace articulus
             applied, external_forces);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T>
     ConstraintResult<T> constrained_step_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt,

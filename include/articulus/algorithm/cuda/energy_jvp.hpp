@@ -10,7 +10,8 @@
 #include <articulus/algorithm/cuda/energy.hpp>
 #include <articulus/algorithm/tangent_group.hpp>
 
-namespace articulus::cuda {
+namespace articulus::cuda
+{
 
     // clang-format off
     /**

@@ -10,21 +10,21 @@
 #include <cstddef>
 #include <new>
 
-namespace articulus::simd::detail {
+namespace articulus::simd::detail
+{
 
-    template <class T, std::size_t Alignment>
-    struct AlignedAllocator {
+    template <class T, std::size_t Alignment> struct AlignedAllocator
+    {
         using value_type = T;
 
-        template <class U>
-        struct rebind {
+        template <class U> struct rebind
+        {
             using other = AlignedAllocator<U, Alignment>;
         };
 
         AlignedAllocator() noexcept = default;
 
-        template <class U>
-        AlignedAllocator(const AlignedAllocator<U, Alignment>&) noexcept {}
+        template <class U> AlignedAllocator(const AlignedAllocator<U, Alignment>&) noexcept { }
 
         T* allocate(std::size_t count)
         {
@@ -39,14 +39,12 @@ namespace articulus::simd::detail {
             ::operator delete(pointer, std::align_val_t(Alignment));
         }
 
-        template <class U>
-        bool operator==(const AlignedAllocator<U, Alignment>&) const noexcept
+        template <class U> bool operator==(const AlignedAllocator<U, Alignment>&) const noexcept
         {
             return true;
         }
 
-        template <class U>
-        bool operator!=(const AlignedAllocator<U, Alignment>&) const noexcept
+        template <class U> bool operator!=(const AlignedAllocator<U, Alignment>&) const noexcept
         {
             return false;
         }

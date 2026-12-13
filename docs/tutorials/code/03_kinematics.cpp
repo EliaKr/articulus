@@ -52,7 +52,8 @@ int main()
     const articulus::SpatialMotion<double> acceleration = articulus::frame_acceleration(
         model, workspace, foot, articulus::ReferenceFrame::LocalWorldAligned);
     tutorial::print("FL_foot angular acceleration", acceleration.angular); // rad/s^2, world axes
-    tutorial::print("FL_foot linear acceleration", acceleration.linear); // spatial linear acceleration
+    tutorial::print(
+        "FL_foot linear acceleration", acceleration.linear); // spatial linear acceleration
     // --8<-- [end:accelerations]
 
     // --8<-- [start:jacobian]

@@ -76,9 +76,12 @@ namespace articulus
     /**
      * @brief The dense @f$n_v\times n_v@f$ Coriolis matrix, row-major (`C[row * nv + column]`).
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
      * @param q Configuration, length `nq`.
      * @param v Generalized velocity, length `nv`.
+     * @param C Output, @f$n_v\times n_v@f$ row-major.
      * @math @f$\dot M-2C@f$ is skew-symmetric, and @f$C(q,v)v@f$ is the Coriolis term of RNEA.
      * @complexity @f$O(N_bd^2)@f$ for tree depth @f$d@f$.
      * @see coriolis_matvec, nonlinear_effects

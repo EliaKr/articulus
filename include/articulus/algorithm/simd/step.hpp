@@ -745,6 +745,8 @@ namespace articulus::simd
      * @brief One semi-implicit Euler step of the forward dynamics for every robot:
      * @f$v'=v+\Delta t\,\mathrm{ABA}(q,v,\tau)@f$, @f$q'=\mathrm{integrate}(q,v',\Delta t)@f$.
      *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace built for `model` and the batch size.
      * @param q,v,tau The state and torques, robot-major (`q[env * nq + coordinate]`).
      * @param dt The time step.
      * @param q_next,v_next The next state (they may be `q` and `v`).
@@ -818,7 +820,7 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @overload @brief With body-local wrenches and their tangents (same layout), and contacts; any may be null. */
+    /** @brief With body-local wrenches and their tangents (same layout), and contacts; any may be null. @overload */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
@@ -830,7 +832,7 @@ namespace articulus::simd
             external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
     }
 
-    /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
+    /** @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. @overload */
     template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const TangentGroup<T>& tangents, T dt, const T* external_forces,
@@ -851,7 +853,7 @@ namespace articulus::simd
             v_next, dq_next, dv_next);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     void step_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau,
@@ -894,9 +896,10 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @overload @brief With body-local wrenches and contacts (either null). The wrenches'
+     * @brief With body-local wrenches and contacts (either null). The wrenches'
      * cotangent is @f$J_i(q)\bar\tau@f$ per body, the bodies' local velocities at
      * @f$v=\bar\tau@f$ (`forward_velocities`).
+     * @overload
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
@@ -908,7 +911,7 @@ namespace articulus::simd
             external_forces, contacts, q_bar, v_bar, tau_bar);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     void step_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T dt, const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar,
@@ -925,8 +928,19 @@ namespace articulus::simd
      * @f$(a,\lambda)=\mathrm{constrained\_aba}(q,v,\tau+J_a^{\mathsf T}f_a;f_{\mathrm{ext}})@f$, then
      * @f$v'=v+\Delta t\,a@f$, @f$q'=\mathrm{integrate}(q,v',\Delta t)@f$.
      *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace built for `model` and the batch size.
      * @param set The constraints, solved for `lambda` (with `settings.warm_start`, `lambda` is
      * also the initial guess).
+     * @param q Configurations, `q[env * nq + coordinate]`.
+     * @param v Velocities, `v[env * nv + coordinate]`.
+     * @param tau Applied generalized forces, same layout as `v`.
+     * @param dt The time step.
+     * @param settings The iteration and the Baumgarte gains, as `constrained_aba`'s.
+     * @param q_next Output configurations (may be `q`).
+     * @param v_next Output velocities (may be `v`).
+     * @param lambda Output contact forces, `lambda[env * set.force_dimension() + i]`; with `settings.warm_start` also
+     *        the initial guess.
      * @param references Baumgarte references, as `constrained_aba`'s (or null).
      * @param applied Optional applied forces: a contact set with given forces, added to `tau`
      * as @f$J_a(q)^{\mathsf T}f_a@f$.
@@ -973,7 +987,7 @@ namespace articulus::simd
             external_forces);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
@@ -1009,7 +1023,7 @@ namespace articulus::simd
             applied, external_forces);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     ConstraintResult<T> constrained_step_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, T dt, const T* v_next,

@@ -18,8 +18,7 @@ namespace articulus::detail::algorithm_core
     // fill_inverse_mass_matrix() consumes - the bias half is pure waste for
     // it, several times the actual cost of the pieces it does need. These
     // two mirror initialize_aba()/backward_aba()'s structure exactly, minus
-    // every bias/u/tau touch point (Pinocchio's own computeMinverse backward
-    // step is similarly lean, for the same reason). Primal aba() and
+    // every bias/u/tau touch point. Primal aba() and
     // aba_derivatives() keep using the full, unmodified versions - they
     // still need the bias machinery.
     template <class Context> ARTICULUS_HD void initialize_aba_position_only(Context& context)
@@ -132,9 +131,8 @@ namespace articulus::detail::algorithm_core
     // Featherstone RBDA (2nd ed.) Table 6.5: the joint-space inertia matrix's
     // inverse, computed directly from the same articulated-inertia quantities
     // ABA's own backward pass produces - never a dense factorization or solve
-    // against the assembled nv x nv mass matrix M. Structurally the same
-    // algorithm Pinocchio implements as computeMinverse(), and like it the
-    // column passes run in the WORLD frame, so no per-(body, column) frame
+    // against the assembled nv x nv mass matrix M. The column passes run
+    // in the WORLD frame, so no per-(body, column) frame
     // transform is needed; Articulus does not guarantee DFS-contiguous subtree
     // numbering, so subtree/ancestor column sets are explicit lists. Stages:
     //

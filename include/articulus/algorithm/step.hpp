@@ -124,7 +124,7 @@ namespace articulus
         step(model.view(), workspace, q, v, tau, dt, q_next, v_next);
     }
 
-    /** @overload @brief With given contact forces. */
+    /** @brief With given contact forces. @overload */
     template <class T>
     void step(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, T dt, const ContactForces<T>& contacts, T* q_next, T* v_next)
@@ -144,7 +144,8 @@ namespace articulus
         step(model.view(), workspace, q, v, tau, dt, contacts, q_next, v_next);
     }
 
-    /** @overload @brief With body-local wrenches and optional contact forces (either may be null).
+    /** @brief With body-local wrenches and optional contact forces (either may be null).
+     * @overload
      */
     template <class T>
     void step(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,

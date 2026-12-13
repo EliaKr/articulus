@@ -47,6 +47,24 @@ inertias, and factorizations once per robot and reuses them across all $k$ tange
     a, da = articulus.batch.aba_jvp(ws, q, v, tau, dq, dv, dtau, tangent_group=k)
     ```
 
+=== "Python (`articulus.cuda`)"
+
+    ```python
+    # The primal state is uploaded to the batch; dq, dv, dtau and da are (B * k, nv) CUDA
+    # tensors in the same [b * k + j] layout, and da is written in place.
+    batch.upload(q=q, v=v, tau=tau)
+    a = articulus.cuda.aba_jvp_group_cuda(batch, k, dq, dv, dtau, da)
+    ```
+
+    The CUDA bindings have a multi-tangent `*_jvp_group_cuda` form of every JVP except the
+    configuration operations, `mass_matvec`, `inverse_mass_matvec` and the energies. The dynamics
+    (`rnea`, `aba`, `nonlinear_effects`, `generalized_gravity`, the steps, `constrained_aba`,
+    `impulse_dynamics`) and the Coriolis and centroidal products take the count after the batch
+    (after `dt` or `restitution` where there is one) and write the `(B * k, ...)` tangents into the
+    arrays they are given. The kinematics (`frame_kinematics`, `center_of_mass`, the frame, body,
+    center-of-mass and centroidal maps, `coriolis_matrix`, the contact products) take the count
+    after the tangents and return new tensors. See each function's docstring for its outputs.
+
 === "C++"
 
     ```cpp

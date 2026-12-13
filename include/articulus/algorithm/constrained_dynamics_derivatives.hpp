@@ -106,9 +106,23 @@ namespace articulus
      * `constrained_aba` with the same settings exactly (warm start included). For one direction,
      * `constrained_aba_jvp` and `_vjp` are much cheaper than a dense matrix.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param derivatives Scratch of `rnea_derivatives`.
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Velocity, length `nv`.
+     * @param tau Joint torques, length `nv`.
+     * @param settings The iteration and the Baumgarte gains, as `constrained_aba`'s.
+     * @param a Output accelerations, length `nv`, as `constrained_aba`'s.
+     * @param lambda Output contact forces, `set.force_dimension()` values, as `constrained_aba`'s (with
+     *        `settings.warm_start` also the initial forces).
      * @param da_dq,da_dv,da_dtau Outputs, `nv x nv` row-major; any may be null.
      * @param dlambda_dq,dlambda_dv,dlambda_dtau Outputs, `force_dimension() x nv` row-major; any may be null.
+     * @param references Optional Baumgarte references, as `constrained_aba`'s (or null).
+     * @param external_forces Optional body-local wrenches, one per body, held constant in each body's frame;
+     *        `nullptr` for none.
      * @complexity `crba`, `rnea_derivatives`, one pass with a walk to the root per contact, tree-sparse solves and
      * @f$O(n_v^2m+n_vm^2)@f$ dense products.
      */
@@ -222,6 +236,17 @@ namespace articulus
      * @hint As there, `Direct` is the cheaper choice: the factorization is built either way, and `Recursive` adds one
      * iterative solve for the primal.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param set The contacts.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param restitution The coefficient @f$e@f$, as `impulse_dynamics`'s.
+     * @param settings The iteration settings, as `impulse_dynamics`'s.
+     * @param v_plus Output velocity after the impact, length `nv`.
+     * @param impulse Output impulses, `set.force_dimension()` values, as `impulse_dynamics`'s.
      * @param dv_plus_dq,dv_plus_dv Outputs, `nv x nv` row-major; either may be null.
      * @param dimpulse_dq,dimpulse_dv Outputs, `force_dimension() x nv` row-major; either may be null.
      */

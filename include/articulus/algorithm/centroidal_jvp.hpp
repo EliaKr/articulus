@@ -365,7 +365,15 @@ namespace articulus
     /**
      * @brief @f$\dot A_G(q,v)@f$ and its tangent @f$\partial_q\dot A_G[dq]+\dot A_G(q,dv)@f$,
      * each `array[column * 6 + entry]`.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param dq Tangent of `q`, length `nv`.
+     * @param dv Tangent of `v`, length `nv`.
      * @param map_rate Output, or null.
+     * @param dmap_rate Output tangent of `map_rate`, same layout.
      * @complexity One forward and one backward pass, as `coriolis_matrix_jvp`.
      * @see centroidal_map_time_variation_matvec_jvp
      */

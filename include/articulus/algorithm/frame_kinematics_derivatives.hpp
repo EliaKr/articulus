@@ -109,7 +109,7 @@ namespace articulus
             model.view(), workspace, q, v, frames, frame_count, dv_dq, dv_dv, velocity, reference);
     }
 
-    /** @overload @brief Single frame overload. */
+    /** @brief Single frame overload. @overload */
     template <class T>
     void frame_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, int frame, T* dv_dq, T* dv_dv, T* velocity = nullptr,
@@ -154,7 +154,7 @@ namespace articulus
             da_dv, da_da, acceleration, reference);
     }
 
-    /** @overload @brief Single frame overload. */
+    /** @brief Single frame overload. @overload */
     template <class T>
     void frame_acceleration_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         const T* q, const T* v, const T* a, int frame, T* da_dq, T* da_dv, T* da_da,

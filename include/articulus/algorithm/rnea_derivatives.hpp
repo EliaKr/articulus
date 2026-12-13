@@ -187,6 +187,9 @@ namespace articulus
      *        each body's frame; `nullptr` for none.
      * @param dtau_dq Output @f$n_v\times n_v@f$, row-major: `dtau_dq[row * nv + col]`.
      * @param dtau_dv Output @f$n_v\times n_v@f$, row-major.
+     * @param mass_matrix Optional output: the joint-space inertia @f$M(q)=\partial\tau/\partial a@f$
+     *        (armature included), @f$n_v\times n_v@f$ row-major, from the same pass; `nullptr` to
+     *        skip it.
      *
      * Outputs are dense row-major @f$n_v\times n_v@f$ matrices. Configuration columns
      * use the same local tangent layout as `v`; @f$\partial \tau/\partial a=M(q)@f$ from

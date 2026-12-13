@@ -286,6 +286,11 @@ namespace articulus
     // clang-format off
     /**
      * @brief @f$A_G@f$ with the composite inertia and the momentum.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param map Output @f$A_G@f$, `map[column * 6 + entry]`.
      * @param inertia Output, the @f$6\times6@f$ inertia at the center of mass in world axes,
      * `inertia[row * 6 + column]`, angular first: `diag(I_G, m 1)`.
      * @param momentum Output, @f$h=A_Gv@f$, 6 values.

@@ -73,7 +73,7 @@ namespace articulus
         contact_jacobian_transpose_matvec_jvp(model.view(), workspace, contacts, q, dq, y, dy);
     }
 
-    /** @overload @brief With optional placement/parameter tangents. */
+    /** @brief With optional placement/parameter tangents. @overload */
     template <class T>
     void contact_jacobian_transpose_matvec_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         const ContactForces<T>& contacts, const T* q, const T* dq,

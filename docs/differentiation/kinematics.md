@@ -45,6 +45,11 @@ visited. `center_of_mass_jacobian_jvp` and
 `center_of_mass_jacobian_vjp` do the same for $\boldsymbol{J}_{\mathrm{com}}(\boldsymbol{q})$, over the whole tree: the tangent is
 `center_of_mass_jacobian_time_derivative` at `v = dq`, and the cotangent is one pass from the root and one back.
 
+On CUDA the center-of-mass cotangents are split by level: `center_of_mass_vjp` takes `com_bar` alone,
+`center_of_mass_velocity_vjp` takes `(com_bar, velocity_bar)` and returns `(q_bar, v_bar)`, and
+`center_of_mass_acceleration_vjp` takes `(com_bar, velocity_bar, acceleration_bar)` and returns
+`(q_bar, v_bar, a_bar)` (in Python, the same names with the `_cuda` suffix).
+
 A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes robot-major
 `(batch, dims)` arrays, and `cuda::` takes device arrays in the same layout. As for RNEA, the
 tangents are in `algorithm/frame_kinematics_jvp.hpp` and the cotangents in `algorithm/frame_kinematics_vjp.hpp`, with

@@ -167,6 +167,10 @@ namespace articulus
     /**
      * @brief The `q` cotangent of a frame's Jacobian in `reference`, without any second-order tensor.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param frame Frame index.
      * @param jacobian_bar `jacobian_bar[column * 6 + component]`.
      * @param q_bar Output, `nv` values.
      * @param reference Reference frame of the Jacobian (local by default).
@@ -272,6 +276,14 @@ namespace articulus
      * inner product of the cotangents with the output tangents equals
      * `q_bar . dq + v_bar . dv + a_bar . da`.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param vjp VJP scratch paired with `model` (see `VjpWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param a Generalized acceleration, length `nv`.
+     * @param frames The frames, `frame_count` indices.
+     * @param frame_count Number of frames.
      * @param pose_bar Cotangent or `nullptr`: `pose_bar[index * 6 + component]`, on the local twist.
      * @param velocity_bar Cotangent or `nullptr`: same layout, expressed in `reference`.
      * @param acceleration_bar Cotangent or `nullptr`: same layout, expressed in `reference`.

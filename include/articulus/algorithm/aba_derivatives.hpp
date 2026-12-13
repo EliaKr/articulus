@@ -251,8 +251,7 @@ namespace articulus
 
         // ABA derivatives are not a separate closed-form recursion: they
         // reuse RNEA's derivatives plus Minv (Carpentier & Mansard, RSS
-        // 2018 - the same relationship Pinocchio's own computeABADerivatives
-        // implements). Since a = Minv * (tau - h(q,v)) and dtau/da = M by
+        // 2018). Since a = Minv * (tau - h(q,v)) and dtau/da = M by
         // RNEA's own linearity in a:
         //
         //   da/dtau = Minv

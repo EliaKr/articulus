@@ -79,7 +79,7 @@ namespace articulus
             model.view(), workspace, contacts, q, y_bar, y, q_bar);
     }
 
-    /** @overload @brief With optional placement parameter cotangents. */
+    /** @brief With optional placement parameter cotangents. @overload */
     template <class T>
     void contact_jacobian_transpose_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace,
         const ContactForces<T>& contacts, const T* q, const T* y_bar, T* y, T* q_bar,

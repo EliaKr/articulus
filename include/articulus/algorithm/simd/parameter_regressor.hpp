@@ -254,8 +254,9 @@ namespace articulus::simd
         joint_torque_regressor(model, workspace, q, v, a, outputs, static_cast<const T*>(nullptr));
     }
 
-    /** @overload @brief Multi-output SIMD regressor (supports inertial, placements, gravity, and
-     * joint-dynamics diagonals in one pass; derivative scratch is lazily owned by `workspace`). */
+    /** @brief Multi-output SIMD regressor (supports inertial, placements, gravity, and
+     * joint-dynamics diagonals in one pass; derivative scratch is lazily owned by `workspace`).
+     * @overload */
     template <class T, int Width = native_width_v<T>>
     void joint_torque_regressor(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const ParameterRegressorOutputs<T>& outputs,

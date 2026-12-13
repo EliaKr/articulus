@@ -134,9 +134,13 @@ cmake --build build-cuda
 ctest --test-dir build-cuda --output-on-failure
 ```
 
-CUDA code targets the detected local GPU by default. Override this when
-cross-compiling or distributing binaries, for example with
-`-DCMAKE_CUDA_ARCHITECTURES=86`.
+CUDA code targets the detected local GPU by default
+(`ARTICULUS_CUDA_ARCHITECTURES=native`, used when `CMAKE_CUDA_ARCHITECTURES` is
+not set). Override this when cross-compiling or distributing binaries, for
+example with `-DCMAKE_CUDA_ARCHITECTURES=86`, or with
+`-DARTICULUS_CUDA_ARCHITECTURES=all-major` or a semicolon-separated list.
+`-DARTICULUS_CUDA_STATIC_RUNTIME=ON` links the CUDA runtime statically, so that
+only the NVIDIA driver is needed at run time (the Python wheels use it).
 
 ## Optimization and architecture flags
 
@@ -176,7 +180,13 @@ For an offline build, or one that must use only installed packages, set
 scalar transcendentals, a missing TinyXML2 skips the URDF loader and the
 viewer, each with a configure message) or `-DARTICULUS_DEPENDENCY_MODE=SYSTEM`
 (a missing dependency is an error). Use `-DARTICULUS_BUILD_IO=OFF` to disable
-the URDF loader.
+the URDF loader. Installed packages in non-standard locations are found through
+`ARTICULUS_EIGEN_DIR`, `ARTICULUS_TINYXML2_DIR`, `ARTICULUS_BOOST_DIR`,
+`ARTICULUS_PINOCCHIO_DIR`, and `ARTICULUS_SLEEF_DIR` (their CMake package
+directories). With TinyXML2 sources available (fetched, or given by
+`ARTICULUS_TINYXML2_SOURCE_DIR`), `ARTICULUS_HIDE_IO_DEPENDENCIES` (on by
+default) compiles TinyXML2 into the static `articulus_io` archive, so that
+consumers of the loader do not link TinyXML2 themselves.
 
 ### SLEEF (CPU SIMD transcendentals)
 
@@ -214,8 +224,10 @@ cmake --build build-fetch
 ctest --test-dir build-fetch --output-on-failure
 ```
 
-`FETCH` pins TinyXML2, Eigen, urdfdom, console_bridge, and Pinocchio to the
-versions declared in the top-level `CMakeLists.txt`. It searches for static
+`FETCH` pins TinyXML2, Eigen, urdfdom, console_bridge, Pinocchio, Boost, and
+SLEEF to the versions declared in the top-level `CMakeLists.txt`
+(`ARTICULUS_<NAME>_GIT_TAG` and `ARTICULUS_<NAME>_GIT_REPOSITORY` cache
+variables, which can be overridden). It searches for static
 Boost filesystem and serialization archives first; if they are unavailable,
 it fetches and builds only those Boost components statically. Eigen is
 header-only, so it is fetched as headers rather than compiled as a library.

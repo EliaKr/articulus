@@ -70,12 +70,14 @@ namespace articulus_test::viz_viewer
         struct TempDir
         {
             std::filesystem::path path;
+
             explicit TempDir(const std::string& name) :
                 path(std::filesystem::temp_directory_path()
                     / (name + "_" + std::to_string(static_cast<long>(getpid()))))
             {
                 std::filesystem::create_directories(path);
             }
+
             ~TempDir()
             {
                 std::error_code ec;

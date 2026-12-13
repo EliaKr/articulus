@@ -66,7 +66,6 @@ MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = YES
 PREDEFINED             = ARTICULUS_HD= \
                          ARTICULUS_FORCEINLINE= \
-                         ARTICULUS_CUDA_CONSTANT= \
                          __host__= \
                          __device__= \
                          __global__= \

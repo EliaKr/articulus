@@ -457,7 +457,7 @@ namespace articulus
             model, workspace, bodies, body_count, output, reference);
     }
 
-    /** @overload Computes poses and velocities for `(q, v)` once, then sweeps all bodies. */
+    /** Computes poses and velocities for `(q, v)` once, then sweeps all bodies. @overload */
     template <class T>
     void body_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
         const T* q, const T* v, const int* bodies, int body_count, T* output,
@@ -526,7 +526,7 @@ namespace articulus
             model, workspace, frames, frame_count, output, reference);
     }
 
-    /** @overload Computes poses and velocities for `(q, v)` once, then sweeps all frames. */
+    /** Computes poses and velocities for `(q, v)` once, then sweeps all frames. @overload */
     template <class T>
     void frame_jacobian_time_derivative(const ModelView<T>& model, Workspace<T>& workspace,
         const T* q, const T* v, const int* frames, int frame_count, T* output,
@@ -639,7 +639,7 @@ namespace articulus
             model, workspace, body, -1, dv_dq, dv_dv, reference);
     }
 
-    /** @overload Computes poses and velocities for `(q, v)` first. */
+    /** Computes poses and velocities for `(q, v)` first. @overload */
     template <class T>
     void body_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, int body, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)
@@ -685,7 +685,7 @@ namespace articulus
             model, workspace, -1, frame, dv_dq, dv_dv, reference);
     }
 
-    /** @overload Computes poses and velocities for `(q, v)` first. */
+    /** Computes poses and velocities for `(q, v)` first. @overload */
     template <class T>
     void frame_velocity_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, int frame, T* dv_dq, T* dv_dv, ReferenceFrame reference = ReferenceFrame::Local)

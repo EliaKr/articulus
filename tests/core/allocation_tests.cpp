@@ -466,8 +466,7 @@ namespace articulus_test::scalar_allocations
             model, workspace, q.data(), static_cast<articulus::SE3<T>*>(nullptr), frames.data());
         std::vector<T> references(static_cast<std::size_t>(set.size()) * 7, T(0));
         for (int contact = 0; contact < set.size(); ++contact) {
-            const auto& world
-                = frames[static_cast<std::size_t>(set.contacts()[contact].frame)];
+            const auto& world = frames[static_cast<std::size_t>(set.contacts()[contact].frame)];
             const auto quat = world.rotation.quaternion();
             const std::size_t off = static_cast<std::size_t>(contact) * 7;
             references[off + 0] = quat.w;

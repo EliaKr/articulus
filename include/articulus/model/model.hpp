@@ -640,10 +640,17 @@ namespace articulus
          * `mimic_positions`, `mimic_velocities`, and `mimic_accelerations` to read the implied
          * values.
          *
+         * @param name Unique, non-empty body name.
+         * @param parent Index of an already-added parent body.
+         * @param joint Scalar joint that connects the new body to its parent.
+         * @param child_to_parent_at_zero Pose of the new body's frame relative to the parent frame
+         *        when the joint coordinate is zero.
          * @param source_body Existing body whose scalar joint drives this one. It may itself be a
          *        mimic body; the chain is resolved to the underlying independent joint.
          * @param multiplier @f$\kappa@f$ (any finite value, including zero or negative).
          * @param offset @f$\beta@f$, in joint units.
+         * @param inertia Link inertia (mass, COM in the body frame, rotational inertia about the COM).
+         * @param joint_info Optional name, limits, damping, friction, and effort metadata.
          * @throws std::invalid_argument If `joint` or the resolved source is not a scalar
          *         (one-coordinate) joint, or `multiplier`/`offset` is not finite.
          * @throws std::out_of_range If `source_body` is not an existing body.
@@ -665,7 +672,7 @@ namespace articulus
         // clang-format off
         /** @copydoc Model::add_mimic_body(std::string, int, const JointModel<T>&, const SE3<T>&, int, T, T, const SpatialInertia<T>&, JointInfo<T>) */
         // clang-format on
-        int add_mimic_body(std::string name, int parent, const JointModelView<T>& view,
+        int add_mimic_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero, int source_body, T multiplier, T offset,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
             JointInfo<T> joint_info = JointInfo<T> { })
@@ -679,7 +686,7 @@ namespace articulus
             if (!std::isfinite(multiplier) || !std::isfinite(offset)) {
                 throw std::invalid_argument("Articulus mimic multiplier and offset must be finite");
             }
-            if (view.nq() != 1 || view.nv() != 1) {
+            if (joint.nq() != 1 || joint.nv() != 1) {
                 throw std::invalid_argument("Articulus mimic joints must be scalar joints");
             }
             const std::size_t source = static_cast<std::size_t>(source_body);
@@ -694,7 +701,7 @@ namespace articulus
             } else if (joint_nq_[source] != 1 || joint_nv_[source] != 1) {
                 throw std::invalid_argument("Articulus mimic source must be a scalar joint");
             }
-            const int index = add_body_internal(std::move(name), parent, view,
+            const int index = add_body_internal(std::move(name), parent, joint,
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
                 std::move(joint_info), resolved_source, resolved_multiplier, resolved_offset);
             register_mimic_cluster(index, resolved_source, resolved_multiplier);

@@ -14,7 +14,8 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/motion.hpp>
 
-namespace articulus::detail::algorithm_core {
+namespace articulus::detail::algorithm_core
+{
 
     template <class Value>
     ARTICULUS_HD inline bool unchecked_factor_joint_matrix(
@@ -48,8 +49,7 @@ namespace articulus::detail::algorithm_core {
             [tolerance](T value) { return value > tolerance; });
     }
 
-    template <class T>
-    ARTICULUS_HD inline bool cluster_pivot_positive(T value)
+    template <class T> ARTICULUS_HD inline bool cluster_pivot_positive(T value)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         return value > T(0);

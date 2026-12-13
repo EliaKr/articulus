@@ -479,8 +479,7 @@ class SO3:
     """A differentiable SO(3) rotation: a `(..., 4)` quaternion value plus a `(..., 3)` autograd
     carrier -- the same carrier mechanism as `SE3`, with no translation. `.exp(xi)` is the
     exponential-coordinate decoder; `.compose`/`@`, `.inverse()` and `.act()` operate on `SO3`s;
-    `log3()` is the SO(3) logarithm (3 numbers -- "log3"/"log6" is Pinocchio's own convention for
-    SO(3) vs. SE(3), and the only place it applies here, since SO(3) is the rotation-only case)."""
+    `log3()` is the SO(3) logarithm (3 numbers, as `log6()` gives 6 for `SE3`)."""
 
     value: Any
     carrier: Any

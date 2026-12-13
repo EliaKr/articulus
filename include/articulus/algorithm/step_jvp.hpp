@@ -256,7 +256,7 @@ namespace articulus
             dv_next);
     }
 
-    /** @overload @brief With given contact forces and optional tangents. */
+    /** @brief With given contact forces and optional tangents. @overload */
     template <class T>
     void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
@@ -282,7 +282,7 @@ namespace articulus
             v_next, dq_next, dv_next);
     }
 
-    /** @overload @brief With body-local wrenches, their tangents, and optional contact forces. */
+    /** @brief With body-local wrenches, their tangents, and optional contact forces. @overload */
     template <class T>
     void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T dt,
@@ -308,7 +308,7 @@ namespace articulus
             external_force_tangents, contacts, q_next, v_next, dq_next, dv_next);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T>
     void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
@@ -338,7 +338,7 @@ namespace articulus
             v_next, dq_next, dv_next, external_forces, external_force_tangents, contacts);
     }
 
-    /** @overload @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. */
+    /** @brief Multi-tangent `step_jvp` using a `TangentGroup<T>`. @overload */
     template <class T>
     void step_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* v, const T* tau, const TangentGroup<T>& tangents, T dt,
@@ -423,7 +423,7 @@ namespace articulus
             external_forces, external_force_tangents);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T>
     ConstraintResult<T> constrained_step_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
@@ -457,7 +457,7 @@ namespace articulus
             references, applied, external_forces, external_force_tangents);
     }
 
-    /** @overload @brief Multi-tangent `constrained_step_jvp` using a `TangentGroup<T>`. */
+    /** @brief Multi-tangent `constrained_step_jvp` using a `TangentGroup<T>`. @overload */
     template <class T>
     ConstraintResult<T> constrained_step_jvp(const ModelView<T>& model, Workspace<T>& workspace,
         JvpWorkspace<T>& jvp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,

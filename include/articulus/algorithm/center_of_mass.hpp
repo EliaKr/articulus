@@ -157,6 +157,9 @@ namespace articulus
      * @brief Center-of-mass position in the world frame for configuration `q`.
      *
      * Computes the body poses (and caches them in `workspace`).
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param com Output, world position of the COM.
      * @math @f$p_{\mathrm{com}}=\frac1M\sum_i m_i({}^{W}t_i+{}^{W}R_ic_i)@f$.
      * @complexity @f$O(N_b)@f$.
@@ -180,6 +183,11 @@ namespace articulus
     /**
      * @overload
      * @brief Center-of-mass position and velocity for `(q, v)`.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param com Output, world position of the COM.
      * @param vcom Output, world velocity of the COM, @f$\dot p_{\mathrm{com}}=J_{\mathrm{com}}v@f$.
      */
     // clang-format on
@@ -204,6 +212,13 @@ namespace articulus
     /**
      * @overload
      * @brief Center-of-mass position, velocity and acceleration for `(q, v, a)`.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param a Generalized acceleration, length `nv`.
+     * @param com Output, world position of the COM.
+     * @param vcom Output, world velocity of the COM.
      * @param acom Output, world *classical* acceleration of the COM,
      * @f$\ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v@f$. The universe is at
      * rest (no gravity offset).
@@ -276,6 +291,8 @@ namespace articulus
     // clang-format off
     /**
      * @brief Center-of-mass Jacobian from body poses already in `workspace`.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param output Dense @f$3\times n_v@f$ column-major output (`output[3 * k + r]`).
      *
      * Requires valid body poses. A valid joint-Jacobian cache (`compute_jacobians`) is reused.
@@ -319,6 +336,8 @@ namespace articulus
     // clang-format off
     /**
      * @brief Time derivative of the center-of-mass Jacobian from cached poses and velocities.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param output Dense @f$3\times n_v@f$ column-major output.
      *
      * Requires valid body poses and velocities (`forward_velocities`).

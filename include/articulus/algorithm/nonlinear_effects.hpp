@@ -25,6 +25,8 @@ namespace articulus
     /**
      * @brief Compute @f$h(q,v)=\mathrm{RNEA}(q,v,0)@f$.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
      * @param q Configuration, length `nq`.
      * @param v Generalized velocity, length `nv`.
      * @param external_forces Optional array of one body-frame wrench per body; `nullptr` for none.

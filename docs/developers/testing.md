@@ -8,6 +8,11 @@ The dependency-free tests cover scalar CPU and CPU SIMD:
 ctest --test-dir build --output-on-failure
 ```
 
+`-DARTICULUS_BUILD_SIMD_TESTS=OFF` leaves out the CPU SIMD tests (the Python
+package build does so). The asset tests, examples and benchmarks read the robot fixtures from
+`ARTICULUS_ASSET_DIR` (default `assets/`, with `ARTICULUS_URDF_ASSET_DIR` and `ARTICULUS_MJCF_ASSET_DIR`
+under it).
+
 With CUDA enabled, the same command adds `articulus_cuda_tests`. The CUDA test
 is marked skippable when no usable device is available. The backend tests
 compare batched results against scalar CPU results, including RNEA and ABA,

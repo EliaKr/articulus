@@ -527,7 +527,7 @@ namespace articulus::simd
             detail::ConstraintExternal<T> { external_forces });
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T, int Width>
     ConstraintResult<T> constrained_aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, const T* tau, const T* a_bar,
@@ -574,7 +574,7 @@ namespace articulus::simd
             impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T, int Width>
     ConstraintResult<T> impulse_dynamics_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
         const ContactSet<T>& set, const T* q, const T* v, T restitution, const T* v_plus_bar,

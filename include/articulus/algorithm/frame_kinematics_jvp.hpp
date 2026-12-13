@@ -182,7 +182,14 @@ namespace articulus
      * Both are `array[column * 6 + component]`, angular first, a layout chosen so that the columns
      * are contiguous; pass `nullptr` for what is not needed.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param dq Tangent of `q`, `nv` values; needed for `jacobian_tangent`.
+     * @param frame Frame index.
+     * @param jacobian Output @f$6\times n_v@f$ Jacobian, or `nullptr`.
+     * @param jacobian_tangent Output tangent of `jacobian`, same layout, or `nullptr`.
+     * @param reference Reference frame of the Jacobian (local by default).
      */
     // clang-format on
     template <class T>
@@ -294,15 +301,24 @@ namespace articulus
      * @brief Directional derivatives of `frame_kinematics` along `(dq, dv, da)`, with optional
      * primal outputs computed in the same support pass.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param a Generalized acceleration, length `nv`.
      * @param dq Tangent of `q`, `nv` values. A pose's tangent is the frame's local twist `J(q) dq`.
      * @param dv Tangent of `v`, `nv` values; needed for the velocity and acceleration tangents.
      * @param da Tangent of `a`, `nv` values, or `nullptr` for zero.
+     * @param frames The frames, `frame_count` indices.
+     * @param frame_count Number of frames.
      * @param pose_tangent Output or `nullptr`: `pose_tangent[index * 6 + component]`, angular first.
      * @param velocity_tangent Output or `nullptr`: same layout, expressed in `reference`.
      * @param acceleration_tangent Output or `nullptr`: same layout, expressed in `reference`.
      * @param pose Optional primal output, layout of `frame_kinematics`.
      * @param velocity Optional primal output in `reference`, layout of `frame_kinematics`.
      * @param acceleration Optional primal output in `reference`, layout of `frame_kinematics`.
+     * @param reference Axes of the velocities and accelerations (local by default).
      */
     // clang-format on
     template <class T>

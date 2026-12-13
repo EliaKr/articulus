@@ -267,6 +267,13 @@ namespace articulus
     /**
      * @brief The gradients of @f$\operatorname{tr}(\bar D^{\mathsf T}\dot A_G(q,v))@f$, for a cotangent
      * `map_rate_bar[column * 6 + entry]`: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param map_rate_bar Cotangent of @f$\dot A_G@f$, `map_rate_bar[column * 6 + entry]`.
+     * @param q_bar Output, `nv` values.
      * @param v_bar Output, or null.
      * @complexity As `centroidal_map_vjp`.
      * @see centroidal_map_time_variation_matvec_vjp

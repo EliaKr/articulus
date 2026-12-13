@@ -153,8 +153,8 @@ namespace articulus_test::simd_pack
                                    < rhs_values[static_cast<std::size_t>(lane)])
                 ? true_values[static_cast<std::size_t>(lane)]
                 : false_values[static_cast<std::size_t>(lane)];
-            expect_near(selected[static_cast<std::size_t>(lane)], expected, T(0),
-                "SIMD select mismatch");
+            expect_near(
+                selected[static_cast<std::size_t>(lane)], expected, T(0), "SIMD select mismatch");
         }
 
         // NaN comparisons must evaluate to false in every lane.

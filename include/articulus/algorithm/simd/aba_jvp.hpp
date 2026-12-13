@@ -453,7 +453,7 @@ namespace articulus::simd
         aba_jvp(model, workspace, q, v, tau, tangents, static_cast<const T*>(nullptr), a, da);
     }
 
-    /** @overload @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). */
+    /** @brief With optional model parameter tangents (`dq`, `dv`, `dtau` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau,

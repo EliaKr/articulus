@@ -1337,7 +1337,8 @@ namespace articulus_test::scalar_constrained
         }
         Vector pure_null(f.m, 0.0);
         {
-            auto direct = articulus::detail::constraint_direct(arm2.view(), ws, set, cold, f.q.data());
+            auto direct
+                = articulus::detail::constraint_direct(arm2.view(), ws, set, cold, f.q.data());
             articulus::detail::constraint_run(arm2.view(), ws, nullptr, nullptr, set, f.q.data(),
                 v_zero.data(), nullptr, [&](auto& context) {
                     articulus::detail::algorithm_core::contact_world_transforms(context);
@@ -1379,14 +1380,16 @@ namespace articulus_test::scalar_constrained
             const auto res_jvp = articulus::constrained_aba_jvp(arm2, ws, jvp, set, f.q.data(),
                 v_zero.data(), f.tau.data(), dq.data(), dv.data(), dtau.data(), warm, a_w.data(),
                 lam_w.data(), da_w.data(), dlam_w.data());
-            expect(res_jvp.converged && res_jvp.compatible, name + ": JVP converged and compatible");
+            expect(
+                res_jvp.converged && res_jvp.compatible, name + ": JVP converged and compatible");
 
             // 2. VJP with warm start.
             Vector a_v(f.n), lam_v = guess, q_bar_w(f.n), v_bar_w(f.n), tau_bar_w(f.n);
             const auto res_vjp = articulus::constrained_aba_vjp(arm2, ws, vjp, set, f.q.data(),
                 v_zero.data(), f.tau.data(), a_bar.data(), lam_bar.data(), warm, a_v.data(),
                 lam_v.data(), q_bar_w.data(), v_bar_w.data(), tau_bar_w.data());
-            expect(res_vjp.converged && res_vjp.compatible, name + ": VJP converged and compatible");
+            expect(
+                res_vjp.converged && res_vjp.compatible, name + ": VJP converged and compatible");
 
             // 3. Dense derivatives with warm start.
             Vector a_d(f.n), lam_d = guess;
@@ -1402,7 +1405,8 @@ namespace articulus_test::scalar_constrained
                 expect_vectors_near(dlam_w, dlam_cold, 1e-10, "zero warm-start dlambda == cold");
                 expect_vectors_near(q_bar_w, q_bar_cold, 1e-10, "zero warm-start q_bar == cold");
                 expect_vectors_near(v_bar_w, v_bar_cold, 1e-10, "zero warm-start v_bar == cold");
-                expect_vectors_near(tau_bar_w, tau_bar_cold, 1e-10, "zero warm-start tau_bar == cold");
+                expect_vectors_near(
+                    tau_bar_w, tau_bar_cold, 1e-10, "zero warm-start tau_bar == cold");
             }
 
             // 5. JVP / VJP adjoint pairing under redundant warm start.
@@ -1439,14 +1443,15 @@ namespace articulus_test::scalar_constrained
                 dlam_fd[c] = (lam_p[c] - lam_m[c]) / (2.0 * h);
             }
             expect_vectors_near(da_w, da_fd, 1e-5, name + ": JVP da matches fixed-guess FD");
-            expect_vectors_near(dlam_w, dlam_fd, 1e-5, name + ": JVP dlambda matches fixed-guess FD");
+            expect_vectors_near(
+                dlam_w, dlam_fd, 1e-5, name + ": JVP dlambda matches fixed-guess FD");
 
             // 7. Dense derivatives match JVP directional product.
             Vector dlam_from_dense(f.m, 0.0);
             for (std::size_t c = 0; c < f.m; ++c) {
                 for (std::size_t i = 0; i < f.n; ++i) {
-                    dlam_from_dense[c] += dl_dq[c * f.n + i] * dq[i]
-                        + dl_dv[c * f.n + i] * dv[i] + dl_dtau[c * f.n + i] * dtau[i];
+                    dlam_from_dense[c] += dl_dq[c * f.n + i] * dq[i] + dl_dv[c * f.n + i] * dv[i]
+                        + dl_dtau[c * f.n + i] * dtau[i];
                 }
             }
             expect_vectors_near(
@@ -1473,8 +1478,20 @@ namespace articulus_test::scalar_constrained
         ConstraintSettings<double> ok_settings = defaults();
         ok_settings.Kp = 10.0;
         const std::vector<double> refs_ok {
-            1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3,
-            1.0, 0.0, 0.0, 0.0, 0.1, 0.2, 0.3,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.1,
+            0.2,
+            0.3,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.1,
+            0.2,
+            0.3,
         };
         const auto res_ok = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
             f.tau.data(), ok_settings, a.data(), lambda.data(), refs_ok.data());
@@ -1490,14 +1507,27 @@ namespace articulus_test::scalar_constrained
             const auto res_no_iter = articulus::constrained_aba(model, ws, set, f.q.data(),
                 f.v.data(), f.tau.data(), no_iter, a.data(), lambda.data(), refs_ok.data());
             expect(!res_no_iter.converged, "max_iterations = 0 reports converged = false");
-            expect(res_no_iter.compatible, "compatible max_iterations = 0 reports compatible = true");
+            expect(
+                res_no_iter.compatible, "compatible max_iterations = 0 reports compatible = true");
         }
 
         // Incompatible Baumgarte targets (two contacts on the same frame with different target
         // positions): throws std::runtime_error when runtime validation is enabled.
         const std::vector<double> refs_bad {
-            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
         };
         ConstraintSettings<double> bad_settings = ok_settings;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -1573,12 +1603,14 @@ namespace articulus_test::scalar_constrained
             1.2, { 0.25, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.04);
         const int b1 = model.add_body("b1", 0, articulus::JointModel<double>::revolute({ 0, 0, 1 }),
             articulus::SE3<double>::identity(), inertia);
-        const int b2 = model.add_body("b2", b1, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
-            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
-            inertia);
-        const int b3 = model.add_body("b3", b2, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
-            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
-            inertia);
+        const int b2
+            = model.add_body("b2", b1, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
+                articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
+                inertia);
+        const int b3
+            = model.add_body("b3", b2, articulus::JointModel<double>::revolute({ 0, 1, 0 }),
+                articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } },
+                inertia);
         const int tip = model.add_frame("tip", b3,
             articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.5, 0.0, 0.0 } });
         model = model.with_gravity({ 0.0, 0.0, -9.81 });
@@ -1607,8 +1639,8 @@ namespace articulus_test::scalar_constrained
         tight.max_iterations = 200;
 
         Vector a(f.n), lambda(f.m);
-        const auto res = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
-            f.tau.data(), tight, a.data(), lambda.data());
+        const auto res = articulus::constrained_aba(
+            model, ws, set, f.q.data(), f.v.data(), f.tau.data(), tight, a.data(), lambda.data());
         expect(res.converged && res.compatible, "nearly redundant primal converged");
 
         const Vector dq = random_vector(f.n, 84), dv = random_vector(f.n, 85),
@@ -1695,8 +1727,8 @@ namespace articulus_test::scalar_constrained
         Vector qb_ref(f.n), vb_ref(f.n), tb_ref(f.n);
         Vector dadq_ref(f.n * f.n), dadv_ref(f.n * f.n), dadtau_ref(f.n * f.n);
         Vector dldq_ref(f.m * f.n), dldv_ref(f.m * f.n), dldtau_ref(f.m * f.n);
-        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(),
-            direct_cfg, a_ref.data(), lam_ref.data());
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), direct_cfg,
+            a_ref.data(), lam_ref.data());
         articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(), f.tau.data(),
             dq.data(), dv.data(), dtau.data(), direct_cfg, a_ref.data(), lam_ref.data(),
             da_ref.data(), dlam_ref.data());
@@ -1729,24 +1761,24 @@ namespace articulus_test::scalar_constrained
             Vector qb(f.n), vb(f.n), tb(f.n);
             Vector dadq(f.n * f.n), dadv(f.n * f.n), dadtau(f.n * f.n);
             Vector dldq(f.m * f.n), dldv(f.m * f.n), dldtau(f.m * f.n);
-            articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(), f.tau.data(),
-                dq.data(), dv.data(), dtau.data(), prox, a.data(), lam.data(), da.data(),
-                dlam.data());
-            articulus::constrained_aba_vjp(model, ws, vws, set, f.q.data(), f.v.data(), f.tau.data(),
-                a_bar.data(), lam_bar.data(), prox, a.data(), lam.data(), qb.data(), vb.data(),
-                tb.data());
+            articulus::constrained_aba_jvp(model, ws, jws, set, f.q.data(), f.v.data(),
+                f.tau.data(), dq.data(), dv.data(), dtau.data(), prox, a.data(), lam.data(),
+                da.data(), dlam.data());
+            articulus::constrained_aba_vjp(model, ws, vws, set, f.q.data(), f.v.data(),
+                f.tau.data(), a_bar.data(), lam_bar.data(), prox, a.data(), lam.data(), qb.data(),
+                vb.data(), tb.data());
             articulus::constrained_aba_derivatives(model, ws, dws, jws, set, f.q.data(), f.v.data(),
                 f.tau.data(), prox, a.data(), lam.data(), dadq.data(), dadv.data(), dadtau.data(),
                 dldq.data(), dldv.data(), dldtau.data());
 
             const double jvp_err = std::max(max_err(da, da_ref), max_err(dlam, dlam_ref));
-            const double vjp_err = std::max(
-                { max_err(qb, qb_ref), max_err(vb, vb_ref), max_err(tb, tb_ref) });
-            const double dense_err
-                = std::max({ max_err(dadq, dadq_ref), max_err(dldq, dldq_ref) });
+            const double vjp_err
+                = std::max({ max_err(qb, qb_ref), max_err(vb, vb_ref), max_err(tb, tb_ref) });
+            const double dense_err = std::max({ max_err(dadq, dadq_ref), max_err(dldq, dldq_ref) });
             expect(jvp_err <= prev_jvp + 1e-12, "proximal JVP error decreases with tolerance");
             expect(vjp_err <= prev_vjp + 1e-12, "proximal VJP error decreases with tolerance");
-            expect(dense_err <= prev_dense + 1e-12, "proximal dense error decreases with tolerance");
+            expect(
+                dense_err <= prev_dense + 1e-12, "proximal dense error decreases with tolerance");
             prev_jvp = jvp_err;
             prev_vjp = vjp_err;
             prev_dense = dense_err;
@@ -1772,7 +1804,8 @@ namespace articulus_test::scalar_constrained
             { "warm_start", [] { test_warm_start(); } },
             { "redundant_small_cotangent_vjp", [] { test_redundant_small_cotangent_vjp(); } },
             { "redundant_warm_start_derivatives", [] { test_redundant_warm_start_derivatives(); } },
-            { "incompatible_constraints", [] { test_incompatible_constraints_result_and_validation(); } },
+            { "incompatible_constraints",
+                [] { test_incompatible_constraints_result_and_validation(); } },
             { "multiple_distinct_points_one_body",
                 [] { test_multiple_distinct_points_on_one_body(); } },
             { "nearly_redundant_contacts", [] { test_nearly_redundant_contacts(); } },

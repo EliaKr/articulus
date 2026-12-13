@@ -251,7 +251,7 @@ namespace articulus::simd
             q_bar, v_bar, contacts);
     }
 
-    /** @overload @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). */
+    /** @brief With optional model parameter cotangents (`q_bar`, `v_bar` may be null). @overload */
     template <class T, int Width = native_width_v<T>>
     void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar,

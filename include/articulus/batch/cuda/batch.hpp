@@ -862,6 +862,8 @@ namespace articulus::cuda
          * @param inertia_com About the center of mass, row-major:
          * `inertia_com[(i * num_bodies + body) * 9 + entry]`.
          * @param robots `count` device robot indices, or null.
+         * @param count Number of rows to upload.
+         * @param stream Stream the copy is enqueued on.
          */
         // clang-format on
         void upload_inertias_device(const T* mass, const T* com, const T* inertia_com,

@@ -237,8 +237,7 @@ namespace articulus
      * @overload
      * @brief Body Jacobian from a configuration: computes only the support path.
      *
-     * Comparable to Pinocchio's `computeJointJacobian(q)`: the cost includes the
-     * support-path forward kinematics, so it is the right call when no poses are cached.
+     * The cost includes the support-path forward kinematics, so it is the right call when no poses are cached.
      */
     // clang-format on
     template <class T>

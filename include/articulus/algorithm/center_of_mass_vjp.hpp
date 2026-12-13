@@ -22,6 +22,9 @@ namespace articulus
      * The JVP needs no function of its own: `J_com(q) dq` is the center-of-mass velocity at
      * `v = dq`, which `center_of_mass` computes.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param com_bar World-frame cotangent, 3 values.
      * @param q_bar Output, `nv` values.
      */
@@ -70,6 +73,10 @@ namespace articulus
      *
      * Either `com_bar` or `velocity_bar` may be `nullptr` (treated as zero).
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
      * @param com_bar World-frame position cotangent, 3 values (or `nullptr`).
      * @param velocity_bar World-frame velocity cotangent, 3 values (or `nullptr`).
      * @param q_bar Output, `nv` values.
@@ -188,6 +195,9 @@ namespace articulus
     /**
      * @brief The `q` cotangent of the center-of-mass Jacobian, without any second-order tensor.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
      * @param jacobian_bar `jacobian_bar[column * 3 + component]`.
      * @param q_bar Output, `nv` values.
      */

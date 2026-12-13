@@ -17,7 +17,16 @@ namespace articulus
     /**
      * @brief @f$h@f$ and its tangent along @f$(\delta q,\delta v)@f$, through `rnea_jvp` at
      * @f$a=0@f$.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param dq Tangent of `q`, length `nv`.
+     * @param dv Tangent of `v`, length `nv`.
      * @param external_forces Optional wrenches, held constant in each body's frame.
+     * @param h Output @f$h(q,v)@f$, length `nv`.
+     * @param dh Output tangent of `h`, length `nv`.
      */
     // clang-format on
     template <class T>
@@ -63,7 +72,7 @@ namespace articulus
     }
 
     // clang-format off
-    /** @overload @brief With contacts, `contacts.tangents` their forces' tangent (or null). */
+    /** @brief With contacts, `contacts.tangents` their forces' tangent (or null). @overload */
     // clang-format on
     template <class T>
     void nonlinear_effects_jvp(const ModelView<T>& model, Workspace<T>& workspace,
