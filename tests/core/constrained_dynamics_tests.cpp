@@ -1788,6 +1788,129 @@ namespace articulus_test::scalar_constrained
         expect(prev_dense < 1e-8, "proximal dense derivatives converge to Direct equilibrium");
     }
 
+    // T04: Unit vertical prismatic mass under gravity g=-1, pinned with J=1, tau=0, no
+    // stabilization. With penalty k=9 (mu=1/9): the first proximal iterate gives a=-0.1,
+    // lambda=0.9; the converged limit (both Recursive and Direct) gives a=0, lambda=1.
+    void test_gravity_and_penalty_scalar()
+    {
+        Model<double> model;
+        model.add_root();
+        const int slider = model.add_body("slider", 0,
+            articulus::JointModel<double>::prismatic({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity(),
+            articulus::SpatialInertia<double>::from_com(
+                1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1));
+        const int pin = model.add_frame("pin", slider, articulus::SE3<double>::identity());
+        model = model.with_gravity({ 0.0, 0.0, -1.0 });
+
+        const ContactSet<double> set(
+            model, { { pin, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        Workspace<double> ws(model);
+        const double q[1] = { 0.0 }, v[1] = { 0.0 }, tau[1] = { 0.0 };
+
+        // Initial penalized solve (0 refinement iterations) with mu = 1/9 (k = 9): a = -0.1, lambda_z = 0.9.
+        // After 1 refinement iteration: a = -0.01, lambda_z = 0.99.
+        ConstraintSettings<double> step_cfg;
+        step_cfg.solver = articulus::ConstraintSolver::Recursive;
+        step_cfg.mu = 1.0 / 9.0;
+        step_cfg.max_iterations = 0;
+        step_cfg.tolerance = 0.0;
+        double a0[1] = { }, lam0[3] = { };
+        articulus::constrained_aba(model, ws, set, q, v, tau, step_cfg, a0, lam0);
+        expect_near(a0[0], -0.1, 1e-12, "T04 penalized solve a=-0.1");
+        expect_near(lam0[2], 0.9, 1e-12, "T04 penalized solve lambda_z=0.9");
+
+        step_cfg.max_iterations = 1;
+        double a1[1] = { }, lam1[3] = { };
+        articulus::constrained_aba(model, ws, set, q, v, tau, step_cfg, a1, lam1);
+        expect_near(a1[0], -0.01, 1e-12, "T04 1st proximal refinement a=-0.01");
+        expect_near(lam1[2], 0.99, 1e-12, "T04 1st proximal refinement lambda_z=0.99");
+
+        // Converged Recursive and Direct limits: a = 0, lambda_z = 1.
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            ConstraintSettings<double> cfg;
+            cfg.solver = solver;
+            cfg.mu = 1.0 / 9.0;
+            cfg.tolerance = 1e-13;
+            cfg.max_iterations = 200;
+            double a[1] = { }, lam[3] = { };
+            articulus::constrained_aba(model, ws, set, q, v, tau, cfg, a, lam);
+            expect_near(a[0], 0.0, 1e-11, "T04 converged limit a=0");
+            expect_near(lam[2], 1.0, 1e-11, "T04 converged limit lambda_z=1");
+        }
+    }
+
+    // T05: Non-identity pose rotation Rz(pi/2) with Baumgarte position stabilization and local
+    // error g_c = (1,0,0). Verifies constrained ABA JVP and VJP against central finite differences
+    // on the manifold for local rotation direction dq_omega = (0,0,1).
+    void test_nonidentity_baumgarte_turn()
+    {
+        Model<double> model;
+        model.add_root();
+        const int body = model.add_body("free", 0, articulus::JointModel<double>::se3(),
+            articulus::SE3<double>::identity(),
+            articulus::SpatialInertia<double>::from_com(
+                1.5, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.4));
+        const int pt = model.add_frame("pt", body, articulus::SE3<double>::identity());
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
+
+        const ContactSet<double> set(
+            model, { { pt, ContactKind::Point, ReferenceFrame::Local } });
+        Workspace<double> ws(model);
+        articulus::JvpWorkspace<double> jws(model);
+        articulus::VjpWorkspace<double> vws(model);
+
+        const double s = 0.7071067811865476; // sin(pi/4) = cos(pi/4) -> Rz(pi/2)
+        const Vector q = { s, 0.0, 0.0, s, 0.0, 1.0, 0.0 }; // Rz(pi/2), p=(0,1,0) -> local g_c=(1,0,0) vs ref p=0
+        const Vector v(6, 0.0), tau(6, 0.0);
+        const Vector dq = { 0.0, 0.0, 1.0, 0.0, 0.0, 0.0 }; // local rotation about z
+        const Vector dv(6, 0.0), dtau(6, 0.0);
+        const double ref_pose[7] = { 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+
+        ConstraintSettings<double> cfg;
+        cfg.solver = articulus::ConstraintSolver::Direct;
+        cfg.Kp = 4.0;
+        cfg.Kd = 1.0;
+
+        Vector a(6), lam(3), da(6), dlam(3);
+        articulus::constrained_aba_jvp(model, ws, jws, set, q.data(), v.data(), tau.data(),
+            dq.data(), dv.data(), dtau.data(), cfg, a.data(), lam.data(), da.data(), dlam.data(),
+            ref_pose);
+
+        const double h = 1e-6;
+        Vector qp(7), qm(7), ap(6), am(6), lamp(3), lamm(3);
+        articulus::integrate(model, q.data(), dq.data(), h, qp.data());
+        articulus::integrate(model, q.data(), dq.data(), -h, qm.data());
+        articulus::constrained_aba(model, ws, set, qp.data(), v.data(), tau.data(), cfg, ap.data(),
+            lamp.data(), ref_pose);
+        articulus::constrained_aba(model, ws, set, qm.data(), v.data(), tau.data(), cfg, am.data(),
+            lamm.data(), ref_pose);
+        for (std::size_t i = 0; i < 6; ++i) {
+            expect_near(da[i], (ap[i] - am[i]) / (2.0 * h), 1e-6, "T05 Baumgarte turn da vs FD");
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            expect_near(
+                dlam[i], (lamp[i] - lamm[i]) / (2.0 * h), 1e-6, "T05 Baumgarte turn dlam vs FD");
+        }
+
+        const Vector a_bar = { 0.3, -0.2, 0.5, 1.0, -0.7, 0.4 };
+        const Vector lam_bar = { 0.8, -0.5, 0.2 };
+        Vector q_bar(6), v_bar(6), tau_bar(6);
+        articulus::constrained_aba_vjp(model, ws, vws, set, q.data(), v.data(), tau.data(),
+            a_bar.data(), lam_bar.data(), cfg, a.data(), lam.data(), q_bar.data(), v_bar.data(),
+            tau_bar.data(), ref_pose);
+        double lhs = 0.0, rhs = 0.0;
+        for (std::size_t i = 0; i < 6; ++i) {
+            lhs += a_bar[i] * da[i];
+            rhs += q_bar[i] * dq[i];
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            lhs += lam_bar[i] * dlam[i];
+        }
+        expect_near(lhs, rhs, 1e-10, "T05 Baumgarte turn VJP/JVP pairing");
+    }
+
     TestCases cases()
     {
         TestCases cases {
@@ -1839,6 +1962,10 @@ namespace articulus_test::scalar_constrained
         cases.push_back({ "indefinite_inertia_throws", [] { test_indefinite_inertia_throws(); } });
         cases.push_back(
             { "proximal_tolerance_convergence", [] { test_proximal_tolerance_convergence(); } });
+        cases.push_back(
+            { "gravity_and_penalty_scalar", [] { test_gravity_and_penalty_scalar(); } });
+        cases.push_back(
+            { "nonidentity_baumgarte_turn", [] { test_nonidentity_baumgarte_turn(); } });
         return cases;
     }
 

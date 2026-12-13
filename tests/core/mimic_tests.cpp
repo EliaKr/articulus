@@ -1015,6 +1015,44 @@ namespace articulus_test::scalar_mimic
         check_inverse_mass_matvec(model, "world_root_lca");
     }
 
+    // T06: Root-0 LCA mimic cluster analytic oracle. Two root-children prismatic masses m1=1, m2=3
+    // with mimic ratio kappa=2 and torque tau=13: M_r = 1 + 4*3 = 13, leader accel = 1,
+    // follower accel = 2. With leader armature A1=2: M_r = 15, M_r^-1 = 1/15, leader accel = 13/15.
+    void test_root_lca_mimic_analytic()
+    {
+        using T = double;
+        Model<T> model;
+        model.add_root();
+        const int leader = model.add_body("leader", 0,
+            articulus::JointModel<T>::prismatic({ T(1.0), T(0.0), T(0.0) }),
+            articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(
+                T(1.0), { T(0.0), T(0.0), T(0.0) }, articulus::Mat3<T>::identity() * T(0.1)));
+        model.add_mimic_body("follower", 0,
+            articulus::JointModel<T>::prismatic({ T(1.0), T(0.0), T(0.0) }),
+            articulus::SE3<T>::identity(), leader, T(2.0), T(0.0),
+            articulus::SpatialInertia<T>::from_com(
+                T(3.0), { T(0.0), T(0.0), T(0.0) }, articulus::Mat3<T>::identity() * T(0.1)));
+        model = model.with_gravity({ T(0.0), T(0.0), T(0.0) });
+
+        const auto check_case = [](const Model<T>& m, T expected_M, T expected_a) {
+            articulus::Workspace<T> ws(m);
+            const T q[1] = { T(0.0) }, v[1] = { T(0.0) }, tau[1] = { T(13.0) };
+            T M[1] = { }, Minv[1] = { }, a[1] = { }, ma[1] = { };
+            articulus::crba(m, ws, q, M);
+            articulus::inverse_mass_matrix(m, ws, q, Minv);
+            articulus::aba(m, ws, q, v, tau, a);
+            articulus::mimic_accelerations(m, a, ma);
+            expect_near(M[0], expected_M, T(1e-12), "T06 root-LCA M_r");
+            expect_near(Minv[0], T(1.0) / expected_M, T(1e-12), "T06 root-LCA M_r^-1");
+            expect_near(a[0], expected_a, T(1e-12), "T06 root-LCA leader accel");
+            expect_near(ma[0], T(2.0) * expected_a, T(1e-12), "T06 root-LCA follower accel");
+        };
+
+        check_case(model, T(13.0), T(1.0));
+        check_case(model.with_armature({ T(2.0) }), T(15.0), T(13.0 / 15.0));
+    }
+
     TestCases cases()
     {
         return {
@@ -1028,6 +1066,7 @@ namespace articulus_test::scalar_mimic
                 [] { test_aba_and_minv_match_reduced_dynamics(); } },
             { "complex_clusters", [] { test_complex_clusters(); } },
             { "world_root_lca_mimic", [] { test_world_root_lca_mimic(); } },
+            { "root_lca_mimic_analytic", [] { test_root_lca_mimic_analytic(); } },
             { "random_trees", [] { test_random_trees(); } },
             { "cast_keeps_mimics", [] { test_cast_keeps_mimics(); } },
         };

@@ -590,6 +590,74 @@ namespace articulus_test::scalar_contacts
 #endif
     }
 
+    // T02: Displaced World point contact on a revolute link. A world-aligned point force (0,1,0)
+    // applied at tip f=(1,0,0) on a link rotating about z must produce generalized torque tau=1
+    // (not 0), point Jacobian linear y=1, and agree identically with LocalWorldAligned.
+    void test_displaced_world_point_contact()
+    {
+        Model<double> model;
+        model.add_root();
+        const int link = model.add_body("link", 0,
+            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity(),
+            articulus::SpatialInertia<double>::from_com(
+                1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1));
+        const int tip = model.add_frame(
+            "tip", link, articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
+        model = model.with_gravity({ 0.0, 0.0, 0.0 });
+
+        const ContactSet<double> world_set(model, { { tip, ContactKind::Point, ReferenceFrame::World } });
+        const ContactSet<double> lwa_set(
+            model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        Workspace<double> ws(model);
+        const double q[1] = { 0.0 }, v[1] = { 0.0 }, a[1] = { 0.0 };
+        const double lambda[3] = { 0.0, 1.0, 0.0 };
+
+        double J_w[3] = { }, J_lwa[3] = { };
+        articulus::contact_jacobian(model, ws, world_set, q, J_w);
+        articulus::contact_jacobian(model, ws, lwa_set, q, J_lwa);
+        expect_near(J_w[0], 0.0, tight, "T02 World point Jx=0");
+        expect_near(J_w[1], 1.0, tight, "T02 World point Jy=1");
+        expect_near(J_w[2], 0.0, tight, "T02 World point Jz=0");
+        for (int i = 0; i < 3; ++i) {
+            expect_near(J_w[i], J_lwa[i], tight, "T02 World point J matches LWA");
+        }
+
+        double jt_w[1] = { }, tau_w[1] = { };
+        const ContactForces<double> cf_w { &world_set, lambda };
+        articulus::contact_jacobian_transpose_matvec(model, ws, cf_w, q, jt_w);
+        articulus::rnea(model, ws, q, v, a, none, cf_w, tau_w);
+        expect_near(jt_w[0], 1.0, tight, "T02 Jc^T lambda = 1");
+        expect_near(tau_w[0], -1.0, tight, "T02 RNEA torque = -Jc^T lambda = -1");
+    }
+
+    // T03: Moving Local point classical acceleration. Free body with omega=(0,0,1), nu=(1,0,0),
+    // spatial acceleration a=0: the physical classical acceleration of the body-fixed origin is
+    // omega x nu = (0,1,0), not zero.
+    void test_moving_local_point_classical_accel()
+    {
+        Model<double> model;
+        model.add_root();
+        const int body = model.add_body("free", 0, articulus::JointModel<double>::se3(),
+            articulus::SE3<double>::identity(),
+            articulus::SpatialInertia<double>::from_com(
+                1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>::identity()));
+        const int origin = model.add_frame("origin", body, articulus::SE3<double>::identity());
+        model = model.with_gravity({ 0.0, 0.0, 0.0 });
+
+        const ContactSet<double> local_pt(
+            model, { { origin, ContactKind::Point, ReferenceFrame::Local } });
+        Workspace<double> ws(model);
+        const double q[7] = { 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }; // w,x,y,z, px,py,pz
+        const double v[6] = { 0.0, 0.0, 1.0, 1.0, 0.0, 0.0 };       // omega_z=1, nu_x=1
+        const double a[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+        double r[3] = { };
+        articulus::contact_acceleration(model, ws, local_pt, q, v, a, r);
+        expect_near(r[0], 0.0, tight, "T03 Local point classical ax=0");
+        expect_near(r[1], 1.0, tight, "T03 Local point classical ay=1 (omega x nu)");
+        expect_near(r[2], 0.0, tight, "T03 Local point classical az=0");
+    }
+
     TestCases cases()
     {
         return {
@@ -600,6 +668,9 @@ namespace articulus_test::scalar_contacts
             { "mimic_floating", [] { test_mimic(true); } },
             { "joint_dynamics_and_root", [] { test_joint_dynamics_and_root(); } },
             { "validation", [] { test_validation(); } },
+            { "displaced_world_point_contact", [] { test_displaced_world_point_contact(); } },
+            { "moving_local_point_classical_accel",
+                [] { test_moving_local_point_classical_accel(); } },
         };
     }
 

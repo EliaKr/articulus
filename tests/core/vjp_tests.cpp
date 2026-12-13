@@ -586,6 +586,45 @@ namespace articulus_test::scalar_vjp
         check(make_jvp_test_model());
     }
 
+    // T01: Single revolute root-child under gravity. At q = pi/2 (arm pointing along +y, gravity
+    // along -y, m = l = g = 1), torque is tau = m*g*l*cos(q) = 0, and its derivative is
+    // dtau/dq = -m*g*l*sin(pi/2) = -1 (not zero). Checks root-edge gravity pullback in both
+    // RNEA-VJP and ABA-VJP against the closed-form scalar oracle.
+    void test_root_gravity_pullback()
+    {
+        using T = double;
+        articulus::Model<T> model;
+        model.add_root();
+        const auto inertia = articulus::SpatialInertia<T>::from_com(
+            T(1.0), articulus::Vec3<T> { T(1.0), T(0.0), T(0.0) },
+            articulus::Mat3<T>::identity() * T(0.01));
+        model.add_body("link", 0, articulus::JointModel<T>::revolute({ T(0.0), T(0.0), T(1.0) }),
+            articulus::SE3<T>::identity(), inertia);
+        model = model.with_gravity({ T(0.0), T(-1.0), T(0.0) });
+
+        articulus::Workspace<T> ws(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        const T q[1] = { T(1.5707963267948966) }; // pi/2
+        const T v[1] = { T(0.0) };
+        const T a[1] = { T(0.0) };
+        const T tau_bar[1] = { T(1.0) };
+        T tau[1] = { }, q_bar[1] = { }, v_bar[1] = { }, a_bar[1] = { };
+        articulus::rnea_vjp(model, ws, vjp, q, v, a, tau_bar, tau, q_bar, v_bar, a_bar);
+        expect_near(tau[0], T(0.0), T(1e-12), "T01 RNEA tau at q=pi/2");
+        expect_near(q_bar[0], T(-1.0), T(1e-12), "T01 RNEA-VJP root gravity pullback q_bar=-1");
+        expect_near(v_bar[0], T(0.0), T(1e-12), "T01 RNEA-VJP v_bar=0");
+        expect_near(a_bar[0], T(1.01), T(1e-12), "T01 RNEA-VJP a_bar=M=1.01");
+
+        const T tau_in[1] = { T(0.0) };
+        const T a_seed[1] = { T(1.0) };
+        T a_out[1] = { }, aq_bar[1] = { }, av_bar[1] = { }, atau_bar[1] = { };
+        articulus::aba_vjp(model, ws, vjp, q, v, tau_in, a_seed, a_out, atau_bar, aq_bar, av_bar);
+        expect_near(a_out[0], T(0.0), T(1e-12), "T01 ABA a=0 at q=pi/2");
+        expect_near(aq_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP root gravity pullback");
+        expect_near(av_bar[0], T(0.0), T(1e-12), "T01 ABA-VJP v_bar=0");
+        expect_near(atau_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP tau_bar=1/M");
+    }
+
     TestCases cases()
     {
         return {
@@ -598,6 +637,7 @@ namespace articulus_test::scalar_vjp
                 [] { test_inverse_mass_matvec_vjp_from_factors(); } },
             { "centroidal_momentum_vjp_from_center",
                 [] { test_centroidal_momentum_vjp_from_center(); } },
+            { "root_gravity_pullback", [] { test_root_gravity_pullback(); } },
         };
     }
 

@@ -139,6 +139,33 @@ namespace articulus_test::scalar_energy
             plain.with_armature(armature).with_damping(damping).with_friction(friction, scale));
     }
 
+    // T10: Free rigid body with anisotropic COM inertia diag(2,3,4), angular velocity (1,1,0),
+    // zero linear velocity. Body-frame kinetic energy T = 1/2 v^T I v = 2.5 is completely
+    // independent of pose q, so dT/dq == 0 identically (not -v x* (I v)).
+    void test_anisotropic_free_body_kinetic_gradient()
+    {
+        Model<double> model;
+        model.add_root();
+        articulus::Mat3<double> Ic = articulus::Mat3<double>::zero();
+        Ic(0, 0) = 2.0;
+        Ic(1, 1) = 3.0;
+        Ic(2, 2) = 4.0;
+        model.add_body("free", 0, articulus::JointModel<double>::se3(),
+            articulus::SE3<double>::identity(),
+            articulus::SpatialInertia<double>::from_com(1.0, { 0.0, 0.0, 0.0 }, Ic));
+        Workspace<double> ws(model);
+        const Vector q = random_configuration(model, 77);
+        const Vector v = { 1.0, 1.0, 0.0, 0.0, 0.0, 0.0 };
+        Vector q_bar(6), v_bar(6);
+        const double T = articulus::kinetic_energy(
+            model, ws, q.data(), v.data(), q_bar.data(), v_bar.data());
+        expect_near(T, 2.5, tight, "T10 kinetic energy T=2.5");
+        expect_vectors_near(
+            q_bar, Vector(6, 0.0), tight, "T10 free-body anisotropic dT/dq is identically zero");
+        expect_vectors_near(
+            v_bar, Vector { 2.0, 3.0, 0.0, 0.0, 0.0, 0.0 }, tight, "T10 dT/dv = I v");
+    }
+
     TestCases cases()
     {
         return {
@@ -156,6 +183,8 @@ namespace articulus_test::scalar_energy
                         models::hinge_ball_free_chain<double>().with_gravity({ 1.2, -0.4, -9.1 }));
                 } },
             { "joint_dynamics", [] { test_joint_dynamics(); } },
+            { "anisotropic_free_body_kinetic_gradient",
+                [] { test_anisotropic_free_body_kinetic_gradient(); } },
         };
     }
 
