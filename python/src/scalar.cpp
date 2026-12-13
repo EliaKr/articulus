@@ -3476,7 +3476,7 @@ namespace articulus_py
                 "q_next_bar"_a = none, "v_next_bar"_a = none, "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "param_grads"_a = none,
                 "workspace"_a = none,
-                "(q_bar, v_bar, tau_bar[, contact_force_bar][, param_grads]): cotangents of "
+                "`(q_bar, v_bar, tau_bar[, contact_force_bar][, param_grads])`: cotangents of "
                 "step's inputs.");
             m.def(
                 "step_derivatives",

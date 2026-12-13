@@ -56,7 +56,7 @@ pass them directly as keyword arguments (`mass`/`com`/`inertia_com` or `inertial
 `gravity`, `armature`, `damping`, `friction`) to `at.rnea`, `at.aba`, `at.constrained_aba`,
 `at.impulse_dynamics`, `at.step`, or `at.constrained_step` — optionally parameterizing full 10-DoF
 inertias through `at.log_cholesky_to_inertial_params` ([Log-Cholesky](../concepts/log-cholesky.md),
-[Per-robot parameters](../guides/parameters.md#differentiating-with-respect-to-parameters)).
+[Per-robot parameters](../guides/parameters.md#parameter-differentiation-jvp-vjp)).
 [Per-robot parameters](../benchmarks/parameters.md) measures what uploads cost on each backend.
 
 ## Removing the overhead

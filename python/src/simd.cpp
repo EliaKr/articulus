@@ -3687,7 +3687,7 @@ namespace articulus_py
                     "contacts"_a = none, "contact_forces"_a = none, "param_grads"_a = none,
                     "release_gil"_a = true,
                     (std::string(shapes)
-                        + " (q_bar, v_bar, tau_bar[, contact_forces_bar][, param_grads]).")
+                        + " `(q_bar, v_bar, tau_bar[, contact_forces_bar][, param_grads])`.")
                         .c_str());
                 // Private (articulus.torch): step also returning ABA's kept factorization, a
                 // and the parameter version in one array (as _aba_keep_factors), and step_vjp
@@ -4632,8 +4632,8 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
                 "param_grads"_a = none, "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar[, lambda_bar][, "
-                "param_grads]).");
+                "Reverse-mode (VJP) companion to rnea: `(tau, q_bar, v_bar, a_bar[, lambda_bar][, "
+                "param_grads])`.");
             sub.def(
                 "aba_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
@@ -4679,8 +4679,8 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
                 "param_grads"_a = none, "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar[, lambda_bar][, "
-                "param_grads]).");
+                "Reverse-mode (VJP) companion to aba: `(a, tau_bar, q_bar, v_bar[, lambda_bar][, "
+                "param_grads])`.");
             // Private (articulus.torch): aba also returning its factorization, a and the
             // parameter version in one array (see KeptBuffer; _aba_factors_layout gives the
             // factors' entries per group of `width` robots, and `width`), and aba_vjp from it.
