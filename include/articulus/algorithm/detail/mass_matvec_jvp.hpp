@@ -15,6 +15,7 @@
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/tangent_group.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -52,40 +53,35 @@ namespace articulus::detail
         }
     }
 
+    // The gravity-free context of a position-only ABA factorization of M(q), on the workspace's
+    // articulated-body buffers and the JVP scratch; v reads `zero` and RNEA writes `scratch_tau`.
     template <bool HasMimic, class T>
-    void inverse_mass_matvec_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace,
-        JvpWorkspace<T>& jvp, const T* x, const T* dq, const T* dx, T* z, T* dz)
+    DynamicsContext<T, HasMimic> inverse_mass_jvp_context(const ModelView<T>& model,
+        Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* zero, T* scratch_tau)
     {
-        const int nv = model.nv;
-        const std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
-        std::vector<T> scratch_tau(static_cast<std::size_t>(nv));
-        DynamicsContext<T, HasMimic> context { model, zero.data(), nullptr, workspace.Xup.data(),
+        DynamicsContext<T, HasMimic> context { model, zero, nullptr, workspace.Xup.data(),
             workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-            workspace.frame_a.data(), workspace.f.data(), nullptr, scratch_tau.data() };
+            workspace.frame_a.data(), workspace.f.data(), nullptr, scratch_tau };
         context.articulated_inertia_data = workspace.articulated_inertia.data();
         context.articulated_U_data = workspace.articulated_U.data();
         context.articulated_D_factor_data = workspace.articulated_D_factor.data();
         context.articulated_D_inverse_scalar_data = workspace.articulated_D_inverse_scalar.data();
         context.articulated_u_data = workspace.articulated_u.data();
         if constexpr (HasMimic) {
-            auto& scratch = workspace.mimic_aba;
-            context.mimic_ub_data = scratch.ub.data();
-            context.mimic_ustar_data = scratch.ustar.data();
-            context.mimic_dacc_data = scratch.dacc.data();
-            context.mimic_dstar_data = scratch.dstar.data();
-            context.mimic_eacc_data = scratch.eacc.data();
-            context.mimic_estar_data = scratch.estar.data();
-            context.mimic_value_data = scratch.value.data();
-            context.mimic_tmp_data = scratch.tmp.data();
-            context.mimic_sq_offset_data = scratch.sq_offset.data();
+            attach_mimic_aba_scratch(context, workspace.mimic_aba);
         }
         context.tangent_velocity_data = jvp.tangent_velocity_data();
         context.tangent_acceleration_data = jvp.tangent_acceleration_data();
         context.tangent_force_data = jvp.tangent_force_data();
+        return context;
+    }
 
+    // The position-only ABA factorization of M(q) into the context's buffers.
+    template <class Context> void factor_mass(Context& context)
+    {
         algorithm_core::initialize_aba_position_only(context);
         bool ok;
-        if constexpr (HasMimic) {
+        if constexpr (Context::has_mimic) {
             algorithm_core::initialize_mimic_clusters(context);
             ok = algorithm_core::backward_aba_clustered<false>(context);
         } else {
@@ -94,20 +90,37 @@ namespace articulus::detail
         if (!ok) {
             context.handle_aba_failure(0);
         }
+    }
 
-        for (int dof = 0; dof < nv; ++dof) {
-            z[dof] = x[dof];
-        }
-        context.dtau_output = z;
-        context.ddq_output = z;
+    // w <- M(q)^-1 w on the factors of factor_mass().
+    template <class Context>
+    void solve_mass_in_place(Context& context, typename Context::value_type* w)
+    {
+        using T = typename Context::value_type;
+        context.dtau_output = w;
+        context.ddq_output = w;
         for (int body = 0; body < context.body_count(); ++body) {
             context.tangent_force(body) = SpatialForce<T> { };
         }
-        if constexpr (HasMimic) {
+        if constexpr (Context::has_mimic) {
             algorithm_core::solve_mass_clustered_from_aba_factors(context);
         } else {
             algorithm_core::solve_mass_from_aba_factors(context);
         }
+    }
+
+    template <bool HasMimic, class T>
+    void inverse_mass_matvec_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace,
+        JvpWorkspace<T>& jvp, const T* x, const T* dq, const T* dx, T* z, T* dz)
+    {
+        const int nv = model.nv;
+        const std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
+        std::vector<T> scratch_tau(static_cast<std::size_t>(nv));
+        auto context = inverse_mass_jvp_context<HasMimic>(
+            model, workspace, jvp, zero.data(), scratch_tau.data());
+        factor_mass(context);
+        std::copy_n(x, nv, z);
+        solve_mass_in_place(context, z);
 
         context.a_input = z;
         context.dq_input = dq;
@@ -119,16 +132,7 @@ namespace articulus::detail
         for (int dof = 0; dof < nv; ++dof) {
             dz[dof] = dx[dof] - dz[dof];
         }
-        context.dtau_output = dz;
-        context.ddq_output = dz;
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.tangent_force(body) = SpatialForce<T> { };
-        }
-        if constexpr (HasMimic) {
-            algorithm_core::solve_mass_clustered_from_aba_factors(context);
-        } else {
-            algorithm_core::solve_mass_from_aba_factors(context);
-        }
+        solve_mass_in_place(context, dz);
     }
 
     template <class T>
@@ -189,55 +193,11 @@ namespace articulus::detail
         const std::size_t nv_size = static_cast<std::size_t>(nv);
         const std::vector<T> zero(nv_size, T(0));
         std::vector<T> scratch_tau(nv_size);
-        DynamicsContext<T, HasMimic> context { model, zero.data(), nullptr, workspace.Xup.data(),
-            workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-            workspace.frame_a.data(), workspace.f.data(), nullptr, scratch_tau.data() };
-        context.articulated_inertia_data = workspace.articulated_inertia.data();
-        context.articulated_U_data = workspace.articulated_U.data();
-        context.articulated_D_factor_data = workspace.articulated_D_factor.data();
-        context.articulated_D_inverse_scalar_data = workspace.articulated_D_inverse_scalar.data();
-        context.articulated_u_data = workspace.articulated_u.data();
-        if constexpr (HasMimic) {
-            auto& scratch = workspace.mimic_aba;
-            context.mimic_ub_data = scratch.ub.data();
-            context.mimic_ustar_data = scratch.ustar.data();
-            context.mimic_dacc_data = scratch.dacc.data();
-            context.mimic_dstar_data = scratch.dstar.data();
-            context.mimic_eacc_data = scratch.eacc.data();
-            context.mimic_estar_data = scratch.estar.data();
-            context.mimic_value_data = scratch.value.data();
-            context.mimic_tmp_data = scratch.tmp.data();
-            context.mimic_sq_offset_data = scratch.sq_offset.data();
-        }
-        context.tangent_velocity_data = jvp.tangent_velocity_data();
-        context.tangent_acceleration_data = jvp.tangent_acceleration_data();
-        context.tangent_force_data = jvp.tangent_force_data();
-
-        algorithm_core::initialize_aba_position_only(context);
-        bool ok;
-        if constexpr (HasMimic) {
-            algorithm_core::initialize_mimic_clusters(context);
-            ok = algorithm_core::backward_aba_clustered<false>(context);
-        } else {
-            ok = algorithm_core::backward_aba_position_only(context);
-        }
-        if (!ok) {
-            context.handle_aba_failure(0);
-        }
-
-        for (int dof = 0; dof < nv; ++dof) {
-            z[dof] = x[dof];
-        }
-        context.dtau_output = z;
-        context.ddq_output = z;
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.tangent_force(body) = SpatialForce<T> { };
-        }
-        if constexpr (HasMimic) {
-            algorithm_core::solve_mass_clustered_from_aba_factors(context);
-        } else {
-            algorithm_core::solve_mass_from_aba_factors(context);
-        }
+        auto context = inverse_mass_jvp_context<HasMimic>(
+            model, workspace, jvp, zero.data(), scratch_tau.data());
+        factor_mass(context);
+        std::copy_n(x, nv, z);
+        solve_mass_in_place(context, z);
 
         // Primal RNEA at (q, v=0, a=z, gravity=0) once for all tangents.
         context.a_input = z;
@@ -256,16 +216,7 @@ namespace articulus::detail
             for (int dof = 0; dof < nv; ++dof) {
                 dz_j[dof] = (dx_j != nullptr ? dx_j[dof] : T(0)) - dz_j[dof];
             }
-            context.dtau_output = dz_j;
-            context.ddq_output = dz_j;
-            for (int body = 0; body < context.body_count(); ++body) {
-                context.tangent_force(body) = SpatialForce<T> { };
-            }
-            if constexpr (HasMimic) {
-                algorithm_core::solve_mass_clustered_from_aba_factors(context);
-            } else {
-                algorithm_core::solve_mass_from_aba_factors(context);
-            }
+            solve_mass_in_place(context, dz_j);
         }
     }
 

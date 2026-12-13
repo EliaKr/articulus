@@ -9,31 +9,11 @@ namespace articulus_py
         {
             using DM = PyDeviceModel<T>;
             using B = PyCudaBatch<T>;
-            (void)sizeof(DM);
             const auto none = nb::none();
-            (void)none;
             const ReferenceFrame local = ReferenceFrame::Local;
-            (void)local;
-            const auto sync = [](B& b, bool release) { cuda_sync(b, release); };
-            const auto launch = [](B& b, bool release, auto&& fn) {
-                cuda_launch(b, release, std::forward<decltype(fn)>(fn));
-            };
-            const auto simple = [&](const char* fn, auto launcher, auto fetch, const char* doc) {
-                m.def(
-                    fn,
-                    [=](B& b, bool download, bool release) -> nb::object {
-                        launch(b, release, [&] { launcher(b); });
-                        if (!download) {
-                            return nb::none();
-                        }
-                        sync(b, release);
-                        return fetch(b, release);
-                    },
-                    "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true, doc);
-            };
 
-            simple(
-                "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau<T>,
+            def_batch_call<T>(
+                m, "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau<T>,
                 "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (batch, "
                 "nv).");
             m.def(
@@ -130,8 +110,8 @@ namespace articulus_py
                 nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(tau, q_bar, v_bar, a_bar[, param_grads]) of the given q, v, a and tau_bar.");
-            simple(
-                "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc<T>,
+            def_batch_call<T>(
+                m, "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc<T>,
                 "Forward dynamics (uses q, v, tau and any external forces): accelerations (batch, "
                 "nv).");
             m.def(
@@ -2725,24 +2705,24 @@ namespace articulus_py
                 },
                 "batch"_a, "kept"_a, "entries"_a, "dh_bar"_a, nb::kw_only(), "stream"_a = 0,
                 nb::arg("out").none() = nb::none());
-            simple(
-                "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass<T>,
+            def_batch_call<T>(
+                m, "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass<T>,
                 "Mass matrices, (batch, nv, nv).");
-            simple(
-                "inverse_mass_matrix",
+            def_batch_call<T>(
+                m, "inverse_mass_matrix",
                 [](B& b) { cu::inverse_mass_matrix(b.model.device, b.batch); }, fetch_minv<T>,
                 "Inverse mass matrices, (batch, nv, nv).");
-            simple(
-                "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
+            def_batch_call<T>(
+                m, "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
                 fetch_rnea_derivatives<T>, "(dtau/dq, dtau/dv), each (batch, nv, nv).");
             m.def(
                 "aba_derivatives",
                 [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::aba_derivatives(b.model.device, b.batch); });
+                    cuda_launch(b, release, [&] { cu::aba_derivatives(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     Uninitialized<T> dq(b.nv() * b.nv() * b.robots()),
                         dv(b.nv() * b.nv() * b.robots()), dtau(b.nv() * b.nv() * b.robots());
                     run_on_device(b, release, [&] {
@@ -2762,7 +2742,7 @@ namespace articulus_py
                 [=](B& b, bool download, nb::handle param_tangents, bool release) -> nb::object {
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::rnea_jvp(b.model.device, b.batch, params.get());
                         } else {
@@ -2772,15 +2752,15 @@ namespace articulus_py
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return nb::make_tuple(
                         fetch_tau<T>(b, release), fetch_rnea_jvp_dtau<T>(b, release));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(),
                 nb::arg("param_tangents").none() = nb::none(), "release_gil"_a = true,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau).");
-            simple(
-                "mass_matvec", [](B& b) { cu::mass_matvec(b.model.device, b.batch); },
+            def_batch_call<T>(
+                m, "mass_matvec", [](B& b) { cu::mass_matvec(b.model.device, b.batch); },
                 fetch_mass_matvec_Mx<T>,
                 "M(q) @ x directly, without assembling M, (batch, nv). Needs x uploaded via "
                 "upload_tangents(da=...).");
@@ -2858,7 +2838,7 @@ namespace articulus_py
                 [=](B& b, bool download, nb::handle param_tangents, bool release) -> nb::object {
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::aba_jvp(b.model.device, b.batch, params.get());
                         } else {
@@ -2868,15 +2848,15 @@ namespace articulus_py
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return nb::make_tuple(
                         fetch_acc<T>(b, release), fetch_aba_jvp_da<T>(b, release));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(),
                 nb::arg("param_tangents").none() = nb::none(), "release_gil"_a = true,
                 "Forward-mode (JVP) companion to aba: (a, da).");
-            simple(
-                "inverse_mass_matvec",
+            def_batch_call<T>(
+                m, "inverse_mass_matvec",
                 [](B& b) { cu::inverse_mass_matvec(b.model.device, b.batch); },
                 fetch_inverse_mass_matvec_z<T>,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (batch, nv). "
@@ -2958,7 +2938,7 @@ namespace articulus_py
                 [=](B& b, bool download, nb::handle param_grads, bool release) -> nb::object {
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::rnea_vjp(b.model.device, b.batch, pgrads.get());
                         } else {
@@ -2968,7 +2948,7 @@ namespace articulus_py
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     Uninitialized<T> q_bar(b.nv() * b.robots()), v_bar(b.nv() * b.robots()),
                         a_bar(b.nv() * b.robots());
                     run_on_device(b, release, [&] {
@@ -2991,7 +2971,7 @@ namespace articulus_py
                 [=](B& b, bool download, nb::handle param_grads, bool release) -> nb::object {
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::aba_vjp(b.model.device, b.batch, pgrads.get());
                         } else {
@@ -3001,7 +2981,7 @@ namespace articulus_py
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     Uninitialized<T> tau_bar(b.nv() * b.robots()), q_bar(b.nv() * b.robots()),
                         v_bar(b.nv() * b.robots());
                     run_on_device(b, release, [&] {
@@ -3022,11 +3002,11 @@ namespace articulus_py
             m.def(
                 "mass_matvec_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::mass_matvec_vjp(b.model.device, b.batch); });
+                    cuda_launch(b, release, [&] { cu::mass_matvec_vjp(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     Uninitialized<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
                     run_on_device(b, release, [&] {
                         b.batch.download(b.batch.mass_matvec_vjp_q_bar_device(), q_bar.data());
@@ -3043,12 +3023,12 @@ namespace articulus_py
             m.def(
                 "inverse_mass_matvec_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {
-                    launch(
+                    cuda_launch(
                         b, release, [&] { cu::inverse_mass_matvec_vjp(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
                     run_on_device(b, release, [&] {
                         b.batch.download(
@@ -3069,7 +3049,7 @@ namespace articulus_py
                 [=](B& b, const std::optional<In2<T>>& y_bar, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     maybe_upload_tau_bar(b, y_bar);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::nonlinear_effects_vjp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_vjp_q_bar_device(), release),
@@ -3083,7 +3063,7 @@ namespace articulus_py
                 [=](B& b, const std::optional<In2<T>>& y_bar, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     maybe_upload_tau_bar(b, y_bar);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::generalized_gravity_vjp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_vjp_q_bar_device(), release));
@@ -3100,7 +3080,7 @@ namespace articulus_py
                             "energy_bar must be (batch, 1)");
                     }
                     T* energy = b.scratch_device_locked(0, b.robots());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::potential_energy(b.model.device, b.batch, energy, true, nullptr);
                     });
                     Owned<T> e_host = download_device(b, energy, b.robots(), release);
@@ -3129,7 +3109,7 @@ namespace articulus_py
                             "energy_bar must be (batch, 1)");
                     }
                     T* energy = b.scratch_device_locked(0, b.robots());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::kinetic_energy(b.model.device, b.batch, energy, true, nullptr);
                     });
                     Owned<T> e_host = download_device(b, energy, b.robots(), release);
@@ -3162,7 +3142,7 @@ namespace articulus_py
                         "C_bar must be (batch, nv, nv)");
                     T* bar = b.scratch_device_locked(0, C_bar.size());
                     cu::detail::copy_to_device(bar, C_bar.data(), C_bar.size());
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::coriolis_matrix_vjp(b.model.device, b.batch, bar, nullptr); });
                     return nb::make_tuple(download_nv(b, b.batch.rnea_vjp_q_bar_device(), release),
                         download_nv(b, b.batch.rnea_vjp_v_bar_device(), release));
@@ -3174,7 +3154,7 @@ namespace articulus_py
                 [=](B& b, const std::optional<In2<T>>& y_bar, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     maybe_upload_tau_bar(b, y_bar);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::coriolis_matvec_vjp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_vjp_q_bar_device(), release),
@@ -3189,7 +3169,7 @@ namespace articulus_py
                 [=](B& b, const std::optional<In2<T>>& y_bar, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
                     maybe_upload_tau_bar(b, y_bar);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::coriolis_transpose_matvec_vjp(b.model.device, b.batch, nullptr);
                     });
                     return nb::make_tuple(fetch_tau<T>(b, release),
@@ -3207,7 +3187,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
                     T* h_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_momentum_vjp(b.model.device, b.batch, bar, h_out, nullptr);
                     });
                     Owned<T> h_host = download_device(b, h_out, b.robots() * 6, release);
@@ -3224,7 +3204,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, dh_bar, 6, "dh_bar must be (batch, 6)");
                     T* dh_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_momentum_time_variation_vjp(
                             b.model.device, b.batch, bar, dh_out, nullptr);
                     });
@@ -3243,7 +3223,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
                     T* h_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_matvec_vjp(b.model.device, b.batch, bar, h_out, nullptr);
                     });
                     Owned<T> h_host = download_device(b, h_out, b.robots() * 6, release);
@@ -3260,7 +3240,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* f_dev = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* f_bar_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_transpose_matvec_vjp(
                             b.model.device, b.batch, f_dev, f_bar_out, nullptr);
                     });
@@ -3278,7 +3258,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, h_bar, 6, "h_bar must be (batch, 6)");
                     T* h_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_matvec_vjp(
                             b.model.device, b.batch, bar, h_out, nullptr);
                     });
@@ -3297,7 +3277,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* f_dev = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* f_bar_out = b.scratch_device_locked(1, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_transpose_matvec_vjp(
                             b.model.device, b.batch, f_dev, f_bar_out, nullptr);
                     });
@@ -3331,7 +3311,7 @@ namespace articulus_py
                         ibar = b.scratch_device_locked(1, inertia_bar->size());
                         cu::detail::copy_to_device(ibar, inertia_bar->data(), inertia_bar->size());
                     }
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_vjp(b.model.device, b.batch, mbar, ibar, nullptr);
                     });
                     Owned<T> q_bar = download_device(
@@ -3342,7 +3322,7 @@ namespace articulus_py
                     T* hbar = upload_required_bar(
                         b, 2, *momentum_bar, 6, "momentum_bar must be (batch, 6)");
                     T* h_out = b.scratch_device_locked(3, b.robots() * 6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_momentum_vjp(b.model.device, b.batch, hbar, h_out, nullptr);
                     });
                     Owned<T> mq_bar = download_device(
@@ -3365,7 +3345,7 @@ namespace articulus_py
                         map_rate_bar, b.robots(), 6, b.nv(), "map_rate_bar must be (batch, 6, nv)");
                     T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_vjp(
                             b.model.device, b.batch, bar, nullptr);
                     });
@@ -3391,7 +3371,7 @@ namespace articulus_py
                     T* tau_bar = b.scratch_device_locked(5, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
                                 tau_bar, pgrads.get(), nullptr);
@@ -3415,7 +3395,7 @@ namespace articulus_py
                 "nonlinear_effects_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::nonlinear_effects_jvp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
@@ -3426,7 +3406,7 @@ namespace articulus_py
                 "generalized_gravity_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::generalized_gravity_jvp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
@@ -3437,7 +3417,7 @@ namespace articulus_py
                 "mass_matvec_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::detail::mass_matvec_jvp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
@@ -3448,7 +3428,7 @@ namespace articulus_py
                 "inverse_mass_matvec_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::detail::inverse_mass_matvec_jvp(b.model.device, b.batch, nullptr);
                     });
                     return nb::make_tuple(fetch_acc<T>(b, release),
@@ -3466,7 +3446,7 @@ namespace articulus_py
                     T* denergy = b.scratch_device_locked(2, b.robots());
                     articulus::TangentGroup<T> tangents(1);
                     tangents.dq = dq_dev;
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::potential_energy_jvp(
                             b.model.device, b.batch, tangents, energy, denergy, nullptr);
                     });
@@ -3489,7 +3469,7 @@ namespace articulus_py
                     articulus::TangentGroup<T> tangents(1);
                     tangents.dq = dq_dev;
                     tangents.dv = dv_dev;
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::kinetic_energy_jvp(
                             b.model.device, b.batch, tangents, energy, denergy, nullptr);
                     });
@@ -3508,7 +3488,7 @@ namespace articulus_py
                     const std::size_t count = b.robots() * b.nv() * b.nv();
                     T* C = b.scratch_device_locked(0, count);
                     T* dC = b.scratch_device_locked(1, count);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::coriolis_matrix_jvp(b.model.device, b.batch, C, dC, nullptr); });
                     Owned<T> c_h = download_device(b, C, count, release);
                     Owned<T> dc_h = download_device(b, dC, count, release);
@@ -3521,7 +3501,7 @@ namespace articulus_py
                 "coriolis_matvec_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::coriolis_matvec_jvp(b.model.device, b.batch, nullptr); });
                     return nb::make_tuple(fetch_tau<T>(b, release),
                         download_nv(b, b.batch.rnea_jvp_dtau_device(), release));
@@ -3532,7 +3512,7 @@ namespace articulus_py
                 "coriolis_transpose_matvec_jvp",
                 [=](B& b, bool release) {
                     const DeviceGuard device_guard(b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::coriolis_transpose_matvec_jvp(b.model.device, b.batch, nullptr);
                     });
                     return nb::make_tuple(fetch_tau<T>(b, release),
@@ -3548,7 +3528,7 @@ namespace articulus_py
                     const std::size_t n6 = b.robots() * 6;
                     T* h = b.scratch_device_locked(0, n6);
                     T* dh = b.scratch_device_locked(1, n6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_momentum_jvp(b.model.device, b.batch, h, dh, nullptr);
                     });
                     Owned<T> h_h = download_device(b, h, n6, release);
@@ -3566,7 +3546,7 @@ namespace articulus_py
                     const std::size_t n6 = b.robots() * 6;
                     T* dh = b.scratch_device_locked(0, n6);
                     T* ddh = b.scratch_device_locked(1, n6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_momentum_time_variation_jvp(
                             b.model.device, b.batch, dh, ddh, nullptr);
                     });
@@ -3586,7 +3566,7 @@ namespace articulus_py
                     T* map = b.scratch_device_locked(0, nm);
                     T* dmap = b.scratch_device_locked(1, nm);
                     if (!velocity) {
-                        launch(b, release, [&] {
+                        cuda_launch(b, release, [&] {
                             cu::centroidal_map_jvp(b.model.device, b.batch, map, dmap,
                                 static_cast<T*>(nullptr), static_cast<T*>(nullptr), nullptr);
                         });
@@ -3601,7 +3581,7 @@ namespace articulus_py
                     T* dinertia = b.scratch_device_locked(3, n36);
                     T* momentum = b.scratch_device_locked(4, n6);
                     T* dmomentum = b.scratch_device_locked(5, n6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_jvp(
                             b.model.device, b.batch, map, dmap, inertia, dinertia, nullptr);
                         cu::centroidal_momentum_jvp(
@@ -3630,7 +3610,7 @@ namespace articulus_py
                     const std::size_t nm = b.robots() * b.nv() * 6;
                     T* rate = b.scratch_device_locked(0, nm);
                     T* drate = b.scratch_device_locked(1, nm);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_jvp(
                             b.model.device, b.batch, rate, drate, nullptr);
                     });
@@ -3649,7 +3629,7 @@ namespace articulus_py
                     const std::size_t n6 = b.robots() * 6;
                     T* h = b.scratch_device_locked(0, n6);
                     T* dh = b.scratch_device_locked(1, n6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_matvec_jvp(b.model.device, b.batch, h, dh, nullptr);
                     });
                     Owned<T> h_h = download_device(b, h, n6, release);
@@ -3666,7 +3646,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_transpose_matvec_jvp(
                             b.model.device, b.batch, pf, pdf, nullptr);
                     });
@@ -3683,7 +3663,7 @@ namespace articulus_py
                     const std::size_t n6 = b.robots() * 6;
                     T* h = b.scratch_device_locked(0, n6);
                     T* dh = b.scratch_device_locked(1, n6);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_matvec_jvp(
                             b.model.device, b.batch, h, dh, nullptr);
                     });
@@ -3702,7 +3682,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     T* pf = upload_required_bar(b, 0, f, 6, "f must be (batch, 6)");
                     T* pdf = upload_required_bar(b, 1, df, 6, "df must be (batch, 6)");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::centroidal_map_time_variation_transpose_matvec_jvp(
                             b.model.device, b.batch, pf, pdf, nullptr);
                     });
@@ -3723,7 +3703,7 @@ namespace articulus_py
                     T* dv_next = b.scratch_device_locked(3, b.robots() * nv);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::step_jvp(b.model.device, b.batch, dt, params.get(), q_next, v_next,
                                 dq_next, dv_next, nullptr);
@@ -3757,7 +3737,7 @@ namespace articulus_py
                     T* dv_dtau = b.scratch_device_locked(5, robots * nv2);
                     T* q_next = b.scratch_device_locked(6, robots * nq);
                     T* v_next = b.scratch_device_locked(7, robots * nv);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::step_derivatives(b.model.device, b.batch, dt, q_next, v_next, dq_dq,
                             dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, nullptr);
                     });
@@ -3810,7 +3790,7 @@ namespace articulus_py
                     outs.armature = d_a;
                     outs.damping = d_d;
                     outs.friction = d_f;
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::joint_torque_regressor(b.model.device, b.batch, outs); });
                     Owned<T> y_h = download_device(b, d_y, y_count, release);
                     nb::object y_arr = make_tensor(y_h, robots, nv, bodies * 10);
@@ -3945,7 +3925,7 @@ namespace articulus_py
                     const DeviceGuard device_guard(b.model.device_id);
                     const std::size_t robots = b.robots(), nv = b.nv();
                     T* d_g = b.scratch_device_locked(0, robots * nv * 3);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::rnea_gravity_jacobian(b.model.device, b.batch, d_g); });
                     Owned<T> g_h = download_device(b, d_g, robots * nv * 3, release);
                     return make_tensor(g_h, robots, nv, 3);
@@ -3996,7 +3976,7 @@ namespace articulus_py
                     T* d_a = armature ? b.scratch_device_locked(0, robots * nv) : nullptr;
                     T* d_d = damping ? b.scratch_device_locked(1, robots * nv) : nullptr;
                     T* d_f = friction ? b.scratch_device_locked(2, robots * nv) : nullptr;
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::rnea_joint_dynamics_jacobian(b.model.device, b.batch, d_a, d_d, d_f);
                     });
                     nb::object o_a = nb::none(), o_d = nb::none(), o_f = nb::none();

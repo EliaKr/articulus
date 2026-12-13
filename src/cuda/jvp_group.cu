@@ -82,12 +82,6 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            return SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) };
-        }
-
         // ---- Primal kept-state / kept-factors kernels (B threads)
         // ------------------------------
 
@@ -120,9 +114,10 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_velocities(context);
             if constexpr (HasMimic) {
                 articulus::detail::algorithm_core::aba_clustered(
-                    context, root_acceleration(model, env));
+                    context, detail::root_acceleration(model, env));
             } else {
-                articulus::detail::algorithm_core::aba(context, root_acceleration(model, env));
+                articulus::detail::algorithm_core::aba(
+                    context, detail::root_acceleration(model, env));
             }
             T* kept_a = factor_layout.a(factor_kept) + static_cast<std::size_t>(env) * model.nv;
             const T* robot_a = a + static_cast<std::size_t>(env) * model.nv;
@@ -395,7 +390,7 @@ namespace articulus::cuda
                 scratch = detail::tangent_global_scratch_view(
                     global_scratch, model, total_rows, static_cast<int>(row), false, false, false);
             }
-            const SpatialMotion<T> root = root_acceleration(model, primal_env);
+            const SpatialMotion<T> root = detail::root_acceleration(model, primal_env);
             const SpatialTransform<T>* xup_base = state_layout.Xup(const_cast<T*>(state_kept));
             const std::size_t B = static_cast<std::size_t>(state_layout.batch);
             const auto xup_of = [&](int body) -> const SpatialTransform<T>& {

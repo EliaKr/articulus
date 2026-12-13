@@ -27,56 +27,8 @@ namespace articulus::simd::detail
         ARTICULUS_FORCEINLINE SpatialTransform<Pack<T, Width>> compose_joint_transform(
             int body) const
         {
-            const int qi = model.q_index()[body];
-            const auto& xtree = workspace.xtree_transform(body, packed_robot);
-            if constexpr (HasMimic) {
-                const int source = model.mimic_source()[body];
-                if (source >= 0) {
-                    Pack<T, Width> mimic_q[7] { };
-                    mimic_q[0] = Pack<T, Width>(model.mimic_multiplier()[body])
-                            * load_pack_coordinate<T, Width>(q, model.q_index()[source])
-                        + Pack<T, Width>(model.mimic_offset()[body]);
-                    return joint_xup(body, xtree, mimic_q);
-                }
-            }
-            if (qi < 0) {
-                return xtree;
-            }
-
-            Pack<T, Width> joint_q[7] { };
-            for (int coordinate = 0; coordinate < model.joint_models()[body].nq(); ++coordinate) {
-                joint_q[coordinate] = load_pack_coordinate<T, Width>(q, qi + coordinate);
-            }
-
-            const auto& joint_model = model.joint_models()[body];
-            if (std::holds_alternative<RevoluteJoint<T>>(joint_model.model)) {
-                return packed_joint_xup<T, Width>(
-                    std::get<RevoluteJoint<T>>(joint_model.model), xtree, joint_q);
-            }
-            if (std::holds_alternative<ContinuousRotationJoint<T>>(joint_model.model)) {
-                return packed_joint_xup<T, Width>(
-                    std::get<ContinuousRotationJoint<T>>(joint_model.model), xtree, joint_q);
-            }
-            if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
-                return packed_joint_xup<T, Width>(
-                    std::get<PrismaticJoint<T>>(joint_model.model), xtree, joint_q);
-            }
-            return std::visit(
-                [&](const auto& joint) {
-                    return packed_joint_xup<T, Width>(joint, xtree, joint_q);
-                },
-                joint_model.model);
-        }
-
-        // The joint's Xup for coordinates `joint_q` (mimic bodies only).
-        SpatialTransform<Pack<T, Width>> joint_xup(int body,
-            const SpatialTransform<Pack<T, Width>>& xtree, const Pack<T, Width>* joint_q) const
-        {
-            return std::visit(
-                [&](const auto& joint) {
-                    return packed_joint_xup<T, Width>(joint, xtree, joint_q);
-                },
-                model.joint_models()[body].model);
+            return packed_joint_transform<HasMimic, T, Width>(
+                model, q, workspace.xtree_transform(body, packed_robot), body);
         }
 
         SpatialTransform<Pack<T, Width>>& xup(int body)

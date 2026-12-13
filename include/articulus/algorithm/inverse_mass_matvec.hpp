@@ -55,16 +55,7 @@ namespace articulus
             context.tangent_force_data = tangent_force;
             context.tangent_acceleration_data = tangent_acceleration;
             if constexpr (HasMimic) {
-                auto& scratch = workspace.mimic_aba;
-                context.mimic_ub_data = scratch.ub.data();
-                context.mimic_ustar_data = scratch.ustar.data();
-                context.mimic_dacc_data = scratch.dacc.data();
-                context.mimic_dstar_data = scratch.dstar.data();
-                context.mimic_eacc_data = scratch.eacc.data();
-                context.mimic_estar_data = scratch.estar.data();
-                context.mimic_value_data = scratch.value.data();
-                context.mimic_tmp_data = scratch.tmp.data();
-                context.mimic_sq_offset_data = scratch.sq_offset.data();
+                attach_mimic_aba_scratch(context, workspace.mimic_aba);
             }
             return context;
         }

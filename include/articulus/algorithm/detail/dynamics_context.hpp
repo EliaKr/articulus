@@ -1399,4 +1399,38 @@ namespace articulus::detail
         }
     };
 
+    // Points a mimic model's context at the constraint-embedding scratch of
+    // algorithm/detail/core/aba_mimic.hpp.
+    template <class Context, class Scratch>
+    void attach_mimic_aba_scratch(Context& context, Scratch& scratch)
+    {
+        context.mimic_ub_data = scratch.ub.data();
+        context.mimic_ustar_data = scratch.ustar.data();
+        context.mimic_dacc_data = scratch.dacc.data();
+        context.mimic_dstar_data = scratch.dstar.data();
+        context.mimic_eacc_data = scratch.eacc.data();
+        context.mimic_estar_data = scratch.estar.data();
+        context.mimic_value_data = scratch.value.data();
+        context.mimic_tmp_data = scratch.tmp.data();
+        context.mimic_sq_offset_data = scratch.sq_offset.data();
+    }
+
+    // The ABA context on the workspace's buffers; a mimic model's also gets the
+    // constraint-embedding scratch.
+    template <bool HasMimic, class T>
+    DynamicsContext<T, HasMimic> aba_context(const ModelView<T>& model, Workspace<T>& workspace,
+        const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+    {
+        DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
+            workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
+            workspace.frame_a.data(), workspace.f.data(), external_forces, nullptr, tau, a,
+            workspace.articulated_inertia.data(), workspace.articulated_U.data(),
+            workspace.articulated_bias.data(), workspace.articulated_D_factor.data(),
+            workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+        if constexpr (HasMimic) {
+            attach_mimic_aba_scratch(context, workspace.mimic_aba);
+        }
+        return context;
+    }
+
 } // namespace articulus::detail

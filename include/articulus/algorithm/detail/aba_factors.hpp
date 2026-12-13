@@ -48,16 +48,10 @@ namespace articulus::detail
         context.articulated_D_factor_data = factors.D_factor.data();
         context.articulated_D_inverse_scalar_data = factors.D_inverse_scalar.data();
         if constexpr (Context::has_mimic) {
-            auto& scratch = workspace.mimic_aba;
+            attach_mimic_aba_scratch(context, workspace.mimic_aba);
             context.mimic_ub_data = factors.mimic_ub.data();
             context.mimic_ustar_data = factors.mimic_ustar.data();
-            context.mimic_dacc_data = scratch.dacc.data();
             context.mimic_dstar_data = factors.mimic_dstar.data();
-            context.mimic_eacc_data = scratch.eacc.data();
-            context.mimic_estar_data = scratch.estar.data();
-            context.mimic_value_data = scratch.value.data();
-            context.mimic_tmp_data = scratch.tmp.data();
-            context.mimic_sq_offset_data = scratch.sq_offset.data();
         }
     }
 

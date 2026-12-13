@@ -35,9 +35,8 @@ namespace articulus::cuda::detail
             || Product == DynamicsProduct::nonlinear_effects_vjp) {
             attach_contacts(context);
         }
-        const Vec3<T> gravity = model.gravity_of(env);
         articulus::detail::algorithm_core::run_dynamics_product<Product>(
-            context, arguments, SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } });
+            context, arguments, root_acceleration(model, env));
     }
 
     // Reaches the Batch's private caches and scratch.

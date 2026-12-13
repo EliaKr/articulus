@@ -70,16 +70,7 @@ namespace articulus
             try {
                 bool succeeded;
                 if constexpr (HasMimic) {
-                    auto& clusters = workspace.mimic_aba;
-                    context.mimic_ub_data = clusters.ub.data();
-                    context.mimic_ustar_data = clusters.ustar.data();
-                    context.mimic_dacc_data = clusters.dacc.data();
-                    context.mimic_dstar_data = clusters.dstar.data();
-                    context.mimic_eacc_data = clusters.eacc.data();
-                    context.mimic_estar_data = clusters.estar.data();
-                    context.mimic_value_data = clusters.value.data();
-                    context.mimic_tmp_data = clusters.tmp.data();
-                    context.mimic_sq_offset_data = clusters.sq_offset.data();
+                    attach_mimic_aba_scratch(context, workspace.mimic_aba);
                     auto& minv = workspace.mimic_minv;
                     context.mimic_minv_e_data = minv.e.data();
                     context.mimic_minv_y_data = minv.y.data();

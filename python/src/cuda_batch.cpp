@@ -16,8 +16,6 @@ namespace articulus_py
             // (default True): the GIL is released while the native work runs so other Python
             // threads proceed. A batch is used by one thread at a time; a lock only keeps
             // concurrent misuse from crashing.
-            const auto sync
-                = [](B& b, bool release) { run_on_device(b, release, [] { synchronize(); }); };
 
             nb::class_<DM>(m, name("DeviceModel").c_str(),
                 "A model copied to the GPU. It is a snapshot: later changes to the host Model are "
@@ -912,7 +910,7 @@ namespace articulus_py
                 cls.def(
                     method,
                     [=](B& b, bool release) {
-                        sync(b, release);
+                        cuda_sync(b, release);
                         return fetch(b, release);
                     },
                     nb::kw_only(), "release_gil"_a = true, doc);
@@ -948,22 +946,22 @@ namespace articulus_py
                 "(batch, 3, nv).");
             cls.def(
                    "download_body_poses",
-                   [sync](B& b, bool release) {
-                       sync(b, release);
+                   [](B& b, bool release) {
+                       cuda_sync(b, release);
                        return download_poses(b, release);
                    },
                    nb::kw_only(), "release_gil"_a = true, "Body poses, (batch, num_bodies, 4, 4).")
                 .def(
                     "download_body_velocities",
-                    [sync](B& b, ReferenceFrame reference, bool release) {
-                        sync(b, release);
+                    [](B& b, ReferenceFrame reference, bool release) {
+                        cuda_sync(b, release);
                         return download_motions(b, false, reference, release);
                     },
                     "reference"_a = local, nb::kw_only(), "release_gil"_a = true)
                 .def(
                     "download_body_accelerations",
-                    [sync](B& b, ReferenceFrame reference, bool release) {
-                        sync(b, release);
+                    [](B& b, ReferenceFrame reference, bool release) {
+                        cuda_sync(b, release);
                         return download_motions(b, true, reference, release);
                     },
                     "reference"_a = local, nb::kw_only(), "release_gil"_a = true);

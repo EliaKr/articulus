@@ -20,13 +20,6 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            const Vec3<T> gravity = model.gravity_of(env);
-            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
-        }
-
         // out_q = -Minv * dtau_q and out_v = -Minv * dtau_v for one robot,
         // over the structural nonzeros of dtau (see the scalar backend in
         // algorithm/aba_derivatives.hpp). Eight result rows at a time keep the
@@ -125,7 +118,7 @@ namespace articulus::cuda
                     context, SpatialMotion<T> { });
             } else {
                 articulus::detail::algorithm_core::rnea_derivatives<false, WithMass>(
-                    context, root_acceleration(model, env));
+                    context, detail::root_acceleration(model, env));
             }
         }
 
@@ -204,7 +197,7 @@ namespace articulus::cuda
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             if (!articulus::detail::algorithm_core::aba_derivatives(
-                    context, root_acceleration(model, env), ddq_dtau)) {
+                    context, detail::root_acceleration(model, env), ddq_dtau)) {
                 context.poison_matrix(ddq_dtau);
                 context.poison_matrix(ddq_dq);
                 context.poison_matrix(ddq_dv);

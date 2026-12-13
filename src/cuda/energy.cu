@@ -98,10 +98,8 @@ namespace articulus::cuda
             DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env, nullptr,
                 nullptr };
             context.frame_blocks = 1;
-            const Vec3<T> gravity = model.gravity_of(env);
-            articulus::detail::algorithm_core::potential_energy_jvp(context,
-                SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } }, dq, energy,
-                denergy, q_bar_scratch, count);
+            articulus::detail::algorithm_core::potential_energy_jvp(
+                context, root_acceleration(model, env), dq, energy, denergy, q_bar_scratch, count);
         }
 
         template <class T, bool HasMimic>

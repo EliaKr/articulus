@@ -27,7 +27,7 @@ namespace articulus::cuda
                 external_forces, tau };
             detail::attach_contacts(motion_context);
             articulus::detail::algorithm_core::rnea(
-                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+                motion_context, detail::root_acceleration(model, env));
         }
 
         // Same as rnea_kernel, but with mimic-joint resolution compiled in; separate so
@@ -48,7 +48,7 @@ namespace articulus::cuda
                 external_forces, tau };
             detail::attach_contacts(motion_context);
             articulus::detail::algorithm_core::rnea(
-                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+                motion_context, detail::root_acceleration(model, env));
         }
 
     } // namespace

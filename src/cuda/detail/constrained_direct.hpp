@@ -13,6 +13,37 @@ namespace articulus::cuda::detail
 
         // The direct solver: the free dynamics (or the impulses' free residual) and the maps,
         // each robot's dense solve, then its tangent or cotangent.
+        // The kept dense factors of robot `kept_robot`, copied into robot `env`'s own scratch (the
+        // kept copy stays immutable), and the four solve vectors after them.
+        template <class T> struct KeptDirect
+        {
+            dense::ConstraintDirect<T> direct;
+            T* b1;
+            T* b2;
+            T* x;
+            T* y;
+        };
+
+        template <class T>
+        __device__ KeptDirect<T> load_kept_direct(const ModelView<T>& model,
+            const BatchWorkspaceView<T>& workspace, const ConstraintArguments<T>& arguments,
+            int env, int kept_robot)
+        {
+            const int nv = model.nv;
+            const int m = workspace.contact_set.force_dimension;
+            T* own = workspace.constraint_dense
+                + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
+            auto scratch = dense::constraint_dense_layout(
+                own, model, workspace.contact_set, arguments.settings);
+            dense::copy_direct_factors_soa<false>(
+                scratch, arguments.direct_layout, arguments.kept, kept_robot);
+            T* b1 = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
+            T* b2 = b1 + nv;
+            T* x = b2 + m;
+            T* y = x + nv;
+            return { dense::ConstraintDirect<T> { scratch, nv, m }, b1, b2, x, y };
+        }
+
         template <class T, bool HasMimic, ConstraintOperation Kind>
         __global__ void direct_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, ConstraintArguments<T> arguments)
@@ -26,7 +57,7 @@ namespace articulus::cuda::detail
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
             const std::size_t N = static_cast<std::size_t>(nv), K = static_cast<std::size_t>(m);
             const auto& settings = arguments.settings;
-            const auto root = constraint_root_of(model, env);
+            const auto root = root_acceleration(model, env);
             constexpr bool impulse = Kind == constraint_impulses || Kind == constraint_impulses_jvp
                 || Kind == constraint_impulses_vjp || Kind == constraint_impulses_vjp_solution
                 || Kind == constraint_impulses_direct_keep
@@ -43,19 +74,12 @@ namespace articulus::cuda::detail
             if constexpr (is_direct_vjp_kept) {
                 // Kept dense factors: load directly into per-robot scratch (kept stays immutable),
                 // run the cotangent solve, then build the kinematics context for the pullback.
-                T* own = workspace.constraint_dense
-                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
-                auto scratch
-                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
-                dense::copy_direct_factors_soa<false>(
-                    scratch, arguments.direct_layout, arguments.kept, env);
-                dense::ConstraintDirect<T> direct { scratch, nv, m };
-                T* vectors
-                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
-                T* b1 = vectors;
-                T* b2 = b1 + N;
-                T* x = b2 + K;
-                T* y = x + N;
+                auto kept = load_kept_direct(model, workspace, arguments, env, env);
+                auto& direct = kept.direct;
+                T* b1 = kept.b1;
+                T* b2 = kept.b2;
+                T* x = kept.x;
+                T* y = kept.y;
                 constraint_gather(arguments.a_bar, N, B, env, b1);
                 T* eta = direct.dense.R2v;
                 bool has_eta = false;
@@ -145,19 +169,13 @@ namespace articulus::cuda::detail
             if constexpr (Kind == constraint_dynamics_direct_jvp_kept) {
                 // One tangent per row on the kept dense factors of robot row / kept_group (a
                 // tangent batch), with the row's own kinematics; a and lambda are the rows'.
-                T* own = workspace.constraint_dense
-                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
-                auto scratch
-                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
-                dense::copy_direct_factors_soa<false>(scratch, arguments.direct_layout,
-                    arguments.kept, arguments.kept_group == 1 ? env : env / arguments.kept_group);
-                dense::ConstraintDirect<T> direct { scratch, nv, m };
-                T* vectors
-                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
-                T* b1 = vectors;
-                T* b2 = b1 + N;
-                T* x = b2 + K;
-                T* y = x + N;
+                auto kept = load_kept_direct(model, workspace, arguments, env,
+                    arguments.kept_group == 1 ? env : env / arguments.kept_group);
+                auto& direct = kept.direct;
+                T* b1 = kept.b1;
+                T* b2 = kept.b2;
+                T* x = kept.x;
+                T* y = kept.y;
                 auto context = make_constraint_context<T, HasMimic>(model, workspace, q, env, v,
                     arguments.tau, arguments.a, arguments.references, &arguments);
                 core::forward_velocities(context);
@@ -190,19 +208,13 @@ namespace articulus::cuda::detail
             }
 
             if constexpr (Kind == constraint_impulses_direct_jvp_kept) {
-                T* own = workspace.constraint_dense
-                    + static_cast<std::size_t>(env) * workspace.constraint_dense_size;
-                auto scratch
-                    = dense::constraint_dense_layout(own, model, workspace.contact_set, settings);
-                dense::copy_direct_factors_soa<false>(scratch, arguments.direct_layout,
-                    arguments.kept, arguments.kept_group == 1 ? env : env / arguments.kept_group);
-                dense::ConstraintDirect<T> direct { scratch, nv, m };
-                T* vectors
-                    = own + dense::constraint_dense_size<T>(nv, m, workspace.contact_set.count);
-                T* b1 = vectors;
-                T* b2 = b1 + N;
-                T* x = b2 + K;
-                T* y = x + N;
+                auto kept = load_kept_direct(model, workspace, arguments, env,
+                    arguments.kept_group == 1 ? env : env / arguments.kept_group);
+                auto& direct = kept.direct;
+                T* b1 = kept.b1;
+                T* b2 = kept.b2;
+                T* x = kept.x;
+                T* y = kept.y;
                 auto context = make_constraint_context<T, HasMimic>(
                     model, workspace, q, env, v, nullptr, nullptr, nullptr);
                 core::forward_velocities(context);

@@ -48,8 +48,7 @@ namespace articulus::cuda
                 external_forces, tau };
             use_kept_state(context, layout, kept);
             detail::attach_contacts(context);
-            articulus::detail::algorithm_core::rnea(
-                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+            articulus::detail::algorithm_core::rnea(context, detail::root_acceleration(model, env));
         }
 
         template <class T, bool HasMimic>
@@ -100,8 +99,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::ZeroAccelerationContext<
                 detail::DynamicsContext<T, HasMimic>>
                 context(base);
-            articulus::detail::algorithm_core::rnea(
-                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+            articulus::detail::algorithm_core::rnea(context, detail::root_acceleration(model, env));
         }
 
         template <class T, bool HasMimic>
@@ -148,7 +146,7 @@ namespace articulus::cuda
             detail::DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr };
             use_kept_state(context, layout, kept);
-            const SpatialMotion<T> root { Vec3<T> { }, -model.gravity_of(env) };
+            const SpatialMotion<T> root = detail::root_acceleration(model, env);
             for (int body = 0; body < context.body_count(); ++body) {
                 const int parent = context.parent(body);
                 const auto m = context.xup(body).apply_motion(

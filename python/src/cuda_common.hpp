@@ -1490,6 +1490,25 @@ namespace articulus_py
             run_on_device(b, release, [&] { function(); });
         }
 
+        // Binds `name(batch, download=True, *, release_gil=True)`: runs `launcher(batch)` and, with
+        // `download`, synchronizes and returns `fetch(batch, release)`, else None.
+        template <class T, class Launcher, class Fetch>
+        void def_batch_call(
+            nb::module_& m, const char* name, Launcher launcher, Fetch fetch, const char* doc)
+        {
+            m.def(
+                name,
+                [=](PyCudaBatch<T>& b, bool download, bool release) -> nb::object {
+                    cuda_launch(b, release, [&] { launcher(b); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    cuda_sync(b, release);
+                    return fetch(b, release);
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true, doc);
+        }
+
         template <class T> nb::object fetch_tau(PyCudaBatch<T>& b, bool release)
         {
             Uninitialized<T> d(b.nv() * b.robots());

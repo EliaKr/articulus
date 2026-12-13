@@ -48,7 +48,7 @@ namespace articulus::cuda
             detail::attach_contacts(dynamics_context);
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba(
-                dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+                dynamics_context, detail::root_acceleration(model, env));
         }
 
         // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp); separate so
@@ -70,7 +70,7 @@ namespace articulus::cuda
             detail::attach_contacts(dynamics_context);
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba_clustered(
-                dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
+                dynamics_context, detail::root_acceleration(model, env));
         }
 
     } // namespace

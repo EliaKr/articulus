@@ -28,7 +28,7 @@ namespace articulus::cuda::detail
                     <= settings.tolerance * settings.tolerance) {
                 return;
             }
-            const auto root = constraint_root_of(model, env);
+            const auto root = root_acceleration(model, env);
             if constexpr (Kind == constraint_dynamics || Kind == constraint_dynamics_jvp
                 || Kind == constraint_dynamics_vjp || Kind == constraint_dynamics_keep
                 || Kind == constraint_dynamics_vjp_kept || Kind == constraint_dynamics_jvp_kept) {

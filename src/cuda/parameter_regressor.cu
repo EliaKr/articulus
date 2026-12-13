@@ -16,13 +16,6 @@ namespace articulus::cuda
     {
 
         template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            const Vec3<T> gravity = model.gravity_of(env);
-            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
-        }
-
-        template <class T>
         __device__ void write_joint_dynamics_for_env(const ModelView<T>& model, int env, const T* v,
             const T* a, T* d_armature, T* d_damping, T* d_friction)
         {
@@ -132,7 +125,7 @@ namespace articulus::cuda
                 CudaRegressorEmitter<MimicProject, T> emitter { out_Y, out_P, out_G, inertial_cols,
                     placement_cols, row_map, row_weight };
                 articulus::detail::algorithm_core::joint_torque_regressor_core(context,
-                    root_acceleration(tree_model, env), want_inertial, want_placements,
+                    detail::root_acceleration(tree_model, env), want_inertial, want_placements,
                     want_gravity, emitter);
             }
 

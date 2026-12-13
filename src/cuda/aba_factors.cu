@@ -18,12 +18,6 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            return SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) };
-        }
-
         // BlockScratch: the per-body scratch other than the kept factors in shared
         // memory, as in aba_kernel / aba_vjp_kernel (detail/block_scratch.hpp).
         template <class T, bool HasMimic, bool PrecomputedInertia, bool BlockScratch,
@@ -59,9 +53,10 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_velocities(context);
             if constexpr (HasMimic) {
                 articulus::detail::algorithm_core::aba_clustered(
-                    context, root_acceleration(model, env));
+                    context, detail::root_acceleration(model, env));
             } else {
-                articulus::detail::algorithm_core::aba(context, root_acceleration(model, env));
+                articulus::detail::algorithm_core::aba(
+                    context, detail::root_acceleration(model, env));
             }
             T* kept_a = layout.a(kept) + static_cast<std::size_t>(env) * model.nv;
             const T* robot_a = a + static_cast<std::size_t>(env) * model.nv;
@@ -116,7 +111,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::contact_wrenches_hook(context);
             articulus::detail::algorithm_core::forward_accelerations(
-                context, root_acceleration(model, env));
+                context, detail::root_acceleration(model, env));
 
             context.acceleration_bar_input = a_bar;
             context.tau_output = tau_bar;

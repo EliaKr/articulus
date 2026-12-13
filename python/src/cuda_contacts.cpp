@@ -7,16 +7,8 @@ namespace articulus_py
 
         template <class T> void bind_cuda_contacts_precision(nb::module_& m)
         {
-            using DM = PyDeviceModel<T>;
             using B = PyCudaBatch<T>;
-            (void)sizeof(DM);
             const auto none = nb::none();
-            (void)none;
-            const ReferenceFrame local = ReferenceFrame::Local;
-            (void)local;
-            const auto launch = [](B& b, bool release, auto&& fn) {
-                cuda_launch(b, release, std::forward<decltype(fn)>(fn));
-            };
 
             m.def(
                 "contact_jacobian",
@@ -26,7 +18,8 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.nv() * b.robots();
                     T* Jc = b.scratch_device_locked(0, count);
-                    launch(b, release, [&] { cu::contact_jacobian(b.model.device, b.batch, Jc); });
+                    cuda_launch(
+                        b, release, [&] { cu::contact_jacobian(b.model.device, b.batch, Jc); });
                     Owned<T> d = download_device(b, Jc, count, release);
                     return column_major_batch(d, rows, b.nv(), b.robots());
                 },
@@ -40,7 +33,7 @@ namespace articulus_py
                     contact_dimension(b);
                     const std::size_t count = b.nv() * b.robots();
                     T* y = b.scratch_device_locked(0, count);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::contact_jacobian_transpose_matvec(b.model.device, b.batch, y); });
                     Owned<T> d = download_device(b, y, count, release);
                     return rows_by_batch(d, b.nv(), b.robots());
@@ -58,7 +51,7 @@ namespace articulus_py
                     T* dy = b.scratch_device_locked(1, count);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::contact_jacobian_transpose_matvec_jvp(
                                 b.model.device, b.batch, params.get(), y, dy);
@@ -88,7 +81,7 @@ namespace articulus_py
                     T* bar = b.scratch_device_locked(1, y_bar.size());
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), b.nv(), b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::detail::copy_to_device(bar, y_bar.data(), y_bar.size());
                         if (pgrads.active()) {
                             cu::contact_jacobian_transpose_matvec_vjp(
@@ -120,7 +113,7 @@ namespace articulus_py
                     const std::size_t rows = contact_dimension(b);
                     const std::size_t count = rows * b.robots();
                     T* r = b.scratch_device_locked(0, count);
-                    launch(
+                    cuda_launch(
                         b, release, [&] { cu::contact_acceleration(b.model.device, b.batch, r); });
                     Owned<T> d = download_device(b, r, count, release);
                     return rows_by_batch(d, rows, b.robots());
@@ -138,7 +131,7 @@ namespace articulus_py
                     const std::size_t count = rows * b.robots();
                     T* r = b.scratch_device_locked(0, count);
                     T* dr = b.scratch_device_locked(1, count);
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::contact_acceleration_jvp(b.model.device, b.batch, r, dr); });
                     Owned<T> r_host = download_device(b, r, count, release);
                     Owned<T> dr_host = download_device(b, dr, count, release);
@@ -158,7 +151,7 @@ namespace articulus_py
                     const std::size_t count = rows * b.robots();
                     T* r = b.scratch_device_locked(0, count);
                     T* bar = b.scratch_device_locked(1, r_bar.size());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::detail::copy_to_device(bar, r_bar.data(), r_bar.size());
                         cu::contact_acceleration_vjp(b.model.device, b.batch, bar, r);
                     });
@@ -1183,7 +1176,7 @@ namespace articulus_py
                     T* tau_bar = b.scratch_device_locked(7, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::constrained_aba_vjp(b.model.device, b.batch, s, abar, lbar, a,
                                 lambda, q_bar, v_bar, tau_bar, pgrads.get(), refs, nullptr);
@@ -1235,7 +1228,7 @@ namespace articulus_py
                     T* v_bar = b.scratch_device_locked(5, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
                                 ibar, v_plus, impulse, q_bar, v_bar, pgrads.get(), nullptr);
@@ -1294,7 +1287,7 @@ namespace articulus_py
                     T* tau_bar = b.scratch_device_locked(8, b.robots() * n);
                     CudaHostParameterCotangents<T> pgrads(
                         param_grads, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (pgrads.active()) {
                             cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv,
                                 pl, lambda, q_bar, v_bar, tau_bar, pgrads.get(), refs, nullptr);
@@ -1345,7 +1338,7 @@ namespace articulus_py
                     T* dlambda = b.scratch_device_locked(4, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::constrained_aba_jvp(b.model.device, b.batch, s, params.get(), a,
                                 lambda, da, dlambda, refs, nullptr);
@@ -1388,7 +1381,7 @@ namespace articulus_py
                     T* dimpulse = b.scratch_device_locked(3, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), n, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s,
                                 params.get(), v_plus, impulse, dv_plus, dimpulse, nullptr);
@@ -1432,7 +1425,7 @@ namespace articulus_py
                     T* q_next = b.scratch_device_locked(10, robots * nq);
                     T* v_next = b.scratch_device_locked(11, robots * nv);
                     T* lambda = b.scratch_device_locked(12, robots * rows);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::constrained_step_derivatives(b.model.device, b.batch,
                             constraint_settings<T>(settings), dt, q_next, v_next, lambda, dq_dq,
                             dq_dv, dq_dtau, dv_dq, dv_dv, dv_dtau, dl_dq, dl_dv, dl_dtau, refs,
@@ -1496,7 +1489,7 @@ namespace articulus_py
                     T* dlambda = b.scratch_device_locked(6, b.robots() * rows);
                     CudaHostParameterTangents<T> params(
                         param_tangents, b.robots(), b.bodies(), nv, b.model.device_id);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (params.active()) {
                             cu::constrained_step_jvp(b.model.device, b.batch, s, dt, params.get(),
                                 q_next, v_next, lambda, dq_next, dv_next, dlambda, refs, nullptr);

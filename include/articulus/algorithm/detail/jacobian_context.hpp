@@ -33,36 +33,7 @@ namespace articulus::detail
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_joint_transform(
             int body) const
         {
-            if constexpr (HasMimic) {
-                if (is_mimic(model, body)) {
-                    T mimic_q[7] { };
-                    mimic_q[0] = mimic_position(model, body, q);
-                    return model.joint_models[body].compose_transform(model.Xtree[body], mimic_q);
-                }
-            }
-            const int qi = model.q_index[body];
-            if (qi < 0) {
-                return model.Xtree[body];
-            }
-
-            // Same fast path as KinematicsContext::compose_joint_transform (see
-            // detail/kinematics_context.hpp): avoid the out-of-line std::visit call for the
-            // common URDF joint cases.
-            const auto& joint_model = model.joint_models[body];
-            const T* joint_q = q + qi;
-            if (std::holds_alternative<RevoluteJoint<T>>(joint_model.model)) {
-                return std::get<RevoluteJoint<T>>(joint_model.model)
-                    .compose(model.Xtree[body], joint_q);
-            }
-            if (std::holds_alternative<ContinuousRotationJoint<T>>(joint_model.model)) {
-                return std::get<ContinuousRotationJoint<T>>(joint_model.model)
-                    .compose(model.Xtree[body], joint_q);
-            }
-            if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
-                return SpatialTransform<T>::compose_joint(model.Xtree[body],
-                    std::get<PrismaticJoint<T>>(joint_model.model).pose(joint_q));
-            }
-            return joint_model.compose_transform(model.Xtree[body], joint_q);
+            return joint_transform<HasMimic>(model, q, body);
         }
 
         ARTICULUS_HD SpatialTransform<T>& xup(int body) { return xup_data[body]; }

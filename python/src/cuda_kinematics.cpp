@@ -9,28 +9,8 @@ namespace articulus_py
         {
             using DM = PyDeviceModel<T>;
             using B = PyCudaBatch<T>;
-            (void)sizeof(DM);
             const auto none = nb::none();
-            (void)none;
             const ReferenceFrame local = ReferenceFrame::Local;
-            (void)local;
-            const auto sync = [](B& b, bool release) { cuda_sync(b, release); };
-            const auto launch = [](B& b, bool release, auto&& fn) {
-                cuda_launch(b, release, std::forward<decltype(fn)>(fn));
-            };
-            const auto simple = [&](const char* fn, auto launcher, auto fetch, const char* doc) {
-                m.def(
-                    fn,
-                    [=](B& b, bool download, bool release) -> nb::object {
-                        launch(b, release, [&] { launcher(b); });
-                        if (!download) {
-                            return nb::none();
-                        }
-                        sync(b, release);
-                        return fetch(b, release);
-                    },
-                    "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true, doc);
-            };
 
             // ---- configuration: integrate, difference, interpolate and their derivatives ----
             // CUDA (batch, nq) configurations and (batch, nv) tangents, transposed on the device
@@ -1986,18 +1966,20 @@ namespace articulus_py
                 "(q_bar, v_bar, a_bar) cotangents of (com, com_velocity, com_acceleration) on "
                 "CUDA (DeviceModel overload).");
 
-            simple(
-                "forward_kinematics", [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
+            def_batch_call<T>(
+                m, "forward_kinematics",
+                [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
                 [](B& b, bool release) { return download_poses(b, release); },
                 "Body poses, (batch, num_bodies, 4, 4).");
             m.def(
                 "forward_velocities",
                 [=](B& b, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::forward_velocities(b.model.device, b.batch); });
+                    cuda_launch(
+                        b, release, [&] { cu::forward_velocities(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return download_motions(b, false, reference, release);
                 },
                 "batch"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2005,11 +1987,12 @@ namespace articulus_py
             m.def(
                 "forward_accelerations",
                 [=](B& b, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::forward_accelerations(b.model.device, b.batch); });
+                    cuda_launch(
+                        b, release, [&] { cu::forward_accelerations(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return download_motions(b, true, reference, release);
                 },
                 "batch"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2021,12 +2004,12 @@ namespace articulus_py
                 "body_jacobian",
                 [=](B& b, int body, ReferenceFrame reference, bool download,
                     bool release) -> nb::object {
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::body_jacobian(b.model.device, b.batch, body, reference); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return fetch_jac<T>(b, release);
                 },
                 "batch"_a, "body"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2035,12 +2018,12 @@ namespace articulus_py
                 "frame_jacobian",
                 [=](B& b, int frame, ReferenceFrame reference, bool download,
                     bool release) -> nb::object {
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::frame_jacobian(b.model.device, b.batch, frame, reference); });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return fetch_jac<T>(b, release);
                 },
                 "batch"_a, "frame"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2048,7 +2031,8 @@ namespace articulus_py
             m.def(
                 "compute_jacobians",
                 [=](B& b, bool release) {
-                    launch(b, release, [&] { cu::compute_jacobians(b.model.device, b.batch); });
+                    cuda_launch(
+                        b, release, [&] { cu::compute_jacobians(b.model.device, b.batch); });
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
                 "Cache the world-frame columns of every joint on the device (computing the poses "
@@ -2059,13 +2043,13 @@ namespace articulus_py
                 "body_jacobian_time_derivative",
                 [=](B& b, int body, ReferenceFrame reference, bool download,
                     bool release) -> nb::object {
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::body_jacobian_time_derivative(b.model.device, b.batch, body, reference);
                     });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return fetch_jdot<T>(b, release);
                 },
                 "batch"_a, "body"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2076,14 +2060,14 @@ namespace articulus_py
                 "frame_jacobian_time_derivative",
                 [=](B& b, int frame, ReferenceFrame reference, bool download,
                     bool release) -> nb::object {
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::frame_jacobian_time_derivative(
                             b.model.device, b.batch, frame, reference);
                     });
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     return fetch_jdot<T>(b, release);
                 },
                 "batch"_a, "frame"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
@@ -2091,7 +2075,7 @@ namespace articulus_py
             m.def(
                 "compute_jacobians_time_derivative",
                 [=](B& b, bool release) {
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::compute_jacobians_time_derivative(b.model.device, b.batch); });
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
@@ -2100,12 +2084,12 @@ namespace articulus_py
                 "Jacobian-derivative calls (any target, and the center of mass) reuse it while the "
                 "state "
                 "is unchanged.");
-            simple(
-                "center_of_mass_jacobian",
+            def_batch_call<T>(
+                m, "center_of_mass_jacobian",
                 [](B& b) { cu::center_of_mass_jacobian(b.model.device, b.batch); },
                 fetch_com_jac<T>, "Center-of-mass Jacobians, (batch, 3, nv).");
-            simple(
-                "center_of_mass_jacobian_time_derivative",
+            def_batch_call<T>(
+                m, "center_of_mass_jacobian_time_derivative",
                 [](B& b) { cu::center_of_mass_jacobian_time_derivative(b.model.device, b.batch); },
                 fetch_com_jdot<T>,
                 "Time derivative of the center-of-mass Jacobians, (batch, 3, nv).");
@@ -2114,7 +2098,7 @@ namespace articulus_py
                 [=](B& b, bool velocity, bool acceleration, bool download,
                     bool release) -> nb::object {
                     require(!acceleration || velocity, "the acceleration needs the velocity too");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         if (acceleration) {
                             cu::center_of_mass_acceleration(b.model.device, b.batch);
                         } else if (velocity) {
@@ -2126,7 +2110,7 @@ namespace articulus_py
                     if (!download) {
                         return nb::none();
                     }
-                    sync(b, release);
+                    cuda_sync(b, release);
                     if (acceleration) {
                         return nb::make_tuple(fetch_com<T>(b, release), fetch_vcom<T>(b, release),
                             fetch_acom<T>(b, release));
@@ -2148,7 +2132,7 @@ namespace articulus_py
                     const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     T* bar = upload_required_bar(b, 0, com_bar, 3, "com_bar must be (batch, 3)");
-                    launch(b, release,
+                    cuda_launch(b, release,
                         [&] { cu::center_of_mass_vjp(b.model.device, b.batch, bar, nullptr); });
                     return download_nv(b, b.batch.rnea_vjp_q_bar_device(), release);
                 },
@@ -2163,7 +2147,7 @@ namespace articulus_py
                     T* cbar = upload_optional_bar(b, 0, com_bar, 3, "com_bar must be (batch, 3)");
                     T* vbar = upload_optional_bar(
                         b, 1, velocity_bar, 3, "velocity_bar must be (batch, 3)");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::center_of_mass_velocity_vjp(
                             b.model.device, b.batch, cbar, vbar, nullptr);
                     });
@@ -2185,7 +2169,7 @@ namespace articulus_py
                         b, 1, velocity_bar, 3, "velocity_bar must be (batch, 3)");
                     T* abar = upload_optional_bar(
                         b, 2, acceleration_bar, 3, "acceleration_bar must be (batch, 3)");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::center_of_mass_acceleration_vjp(
                             b.model.device, b.batch, cbar, vbar, abar, nullptr);
                     });
@@ -2206,7 +2190,7 @@ namespace articulus_py
                         jacobian_bar, b.robots(), 3, b.nv(), "jacobian_bar must be (batch, 3, nv)");
                     T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::center_of_mass_jacobian_vjp(b.model.device, b.batch, bar, nullptr);
                     });
                     return download_nv(b, b.batch.rnea_vjp_q_bar_device(), release);
@@ -2238,7 +2222,7 @@ namespace articulus_py
                         = upload_fbar(1, velocity_bar, "velocity_bar must be (batch, frames, 6)");
                     T* abar = upload_fbar(
                         2, acceleration_bar, "acceleration_bar must be (batch, frames, 6)");
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::frame_kinematics_vjp(
                             b.model.device, b.batch, frames, pbar, vbar, abar, reference, nullptr);
                     });
@@ -2260,7 +2244,7 @@ namespace articulus_py
                         jacobian_bar, b.robots(), 6, b.nv(), "jacobian_bar must be (batch, 6, nv)");
                     T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::frame_jacobian_vjp(
                             b.model.device, b.batch, frame, bar, reference, nullptr);
                     });
@@ -2279,7 +2263,7 @@ namespace articulus_py
                         jacobian_bar, b.robots(), 6, b.nv(), "jacobian_bar must be (batch, 6, nv)");
                     T* bar = b.scratch_device_locked(0, cols.size());
                     cu::detail::copy_to_device(bar, cols.data(), cols.size());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::body_jacobian_vjp(
                             b.model.device, b.batch, body, bar, reference, nullptr);
                     });
@@ -2301,7 +2285,7 @@ namespace articulus_py
                         b, 2, q_next_bar, n, "q_next_bar must be (batch, nv)");
                     T* q_bar = b.scratch_device_locked(3, b.robots() * n);
                     T* v_bar = b.scratch_device_locked(4, b.robots() * n);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::integrate_vjp(
                             b.model.device, b.batch, pq, pv, dt, bar, q_bar, v_bar, nullptr);
                     });
@@ -2323,7 +2307,7 @@ namespace articulus_py
                     T* bar = upload_required_bar(b, 2, v_bar, n, "v_bar must be (batch, nv)");
                     T* q0_bar = b.scratch_device_locked(3, b.robots() * n);
                     T* q1_bar = b.scratch_device_locked(4, b.robots() * n);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::difference_vjp(
                             b.model.device, b.batch, p0, p1, bar, q0_bar, q1_bar, nullptr);
                     });
@@ -2347,7 +2331,7 @@ namespace articulus_py
                     T* q0_bar = b.scratch_device_locked(3, b.robots() * n);
                     T* q1_bar = b.scratch_device_locked(4, b.robots() * n);
                     T* alpha_bar = b.scratch_device_locked(5, b.robots());
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::interpolate_vjp(b.model.device, b.batch, p0, p1, alpha, bar, q0_bar,
                             q1_bar, alpha_bar, nullptr);
                     });
@@ -2368,9 +2352,9 @@ namespace articulus_py
                     const auto call_lock = b.lock_scratch_call();
                     const DeviceGuard device_guard(b.model.device_id);
                     if (!velocity) {
-                        launch(b, release,
+                        cuda_launch(b, release,
                             [&] { cu::center_of_mass_jvp(b.model.device, b.batch, nullptr); });
-                        sync(b, release);
+                        cuda_sync(b, release);
                         return nb::make_tuple(fetch_com<T>(b, release), fetch_vcom<T>(b, release));
                     }
                     articulus::TangentGroup<T> tangents;
@@ -2385,7 +2369,7 @@ namespace articulus_py
                     T* dvel = b.scratch_device_locked(3, n3);
                     T* acc = acceleration ? b.scratch_device_locked(4, n3) : nullptr;
                     T* dacc = acceleration ? b.scratch_device_locked(5, n3) : nullptr;
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::center_of_mass_jvp(b.model.device, b.batch, tangents, com, dcom, vel,
                             dvel, acc, dacc, nullptr);
                     });
@@ -2420,7 +2404,7 @@ namespace articulus_py
                     const std::size_t count = b.robots() * b.nv() * 3;
                     T* J = zero_scratch(b, 0, count);
                     T* dJ = zero_scratch(b, 1, count);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::center_of_mass_jacobian_jvp(b.model.device, b.batch, J, dJ, nullptr);
                     });
                     Owned<T> j_h = download_device(b, J, count, release);
@@ -2441,7 +2425,7 @@ namespace articulus_py
                     T* dp = b.scratch_device_locked(0, count);
                     T* dv = velocity ? b.scratch_device_locked(1, count) : nullptr;
                     T* da = acceleration ? b.scratch_device_locked(2, count) : nullptr;
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::frame_kinematics_jvp(b.model.device, b.batch, frames, dp, dv, da,
                             static_cast<T*>(nullptr), static_cast<T*>(nullptr),
                             static_cast<T*>(nullptr), reference, nullptr);
@@ -2470,7 +2454,7 @@ namespace articulus_py
                     const std::size_t count = b.robots() * b.nv() * 6;
                     T* J = zero_scratch(b, 0, count);
                     T* dJ = zero_scratch(b, 1, count);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::frame_jacobian_jvp(
                             b.model.device, b.batch, frame, J, dJ, reference, nullptr);
                     });
@@ -2489,7 +2473,7 @@ namespace articulus_py
                     const std::size_t count = b.robots() * b.nv() * 6;
                     T* J = zero_scratch(b, 0, count);
                     T* dJ = zero_scratch(b, 1, count);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::body_jacobian_jvp(
                             b.model.device, b.batch, body, J, dJ, reference, nullptr);
                     });
@@ -2509,7 +2493,7 @@ namespace articulus_py
                                         dims = fcount * nv * 6;
                       T* dv_dq = b.scratch_device_locked(0, robots * dims);
                       T* dv_dv = b.scratch_device_locked(1, robots * dims);
-                      launch(b, release, [&] {
+                      cuda_launch(b, release, [&] {
                           cu::frame_velocity_derivatives(b.model.device, b.batch, frames, dv_dq,
                               dv_dv, static_cast<T*>(nullptr), reference, nullptr);
                       });
@@ -2557,7 +2541,7 @@ namespace articulus_py
                       T* da_dq = b.scratch_device_locked(0, robots * dims);
                       T* da_dv = b.scratch_device_locked(1, robots * dims);
                       T* da_da = b.scratch_device_locked(2, robots * dims);
-                      launch(b, release, [&] {
+                      cuda_launch(b, release, [&] {
                           cu::frame_acceleration_derivatives(b.model.device, b.batch, frames, da_dq,
                               da_dv, da_da, static_cast<T*>(nullptr), reference, nullptr);
                       });
@@ -2610,7 +2594,7 @@ namespace articulus_py
                     T* pdv = upload_required_bar(b, 3, dv, nv, "dv must be (batch, nv)");
                     T* next = b.scratch_device_locked(4, b.robots() * nq);
                     T* dnext = b.scratch_device_locked(5, b.robots() * nv);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::integrate_jvp(
                             b.model.device, b.batch, pq, pv, dt, pdq, pdv, next, dnext, nullptr);
                     });
@@ -2634,7 +2618,7 @@ namespace articulus_py
                     T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
                     T* v_out = b.scratch_device_locked(4, b.robots() * nv);
                     T* dv_out = b.scratch_device_locked(5, b.robots() * nv);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::difference_jvp(
                             b.model.device, b.batch, p0, p1, pd0, pd1, v_out, dv_out, nullptr);
                     });
@@ -2658,7 +2642,7 @@ namespace articulus_py
                     T* pd1 = upload_required_bar(b, 3, dq1, nv, "dq1 must be (batch, nv)");
                     T* q_out = b.scratch_device_locked(4, b.robots() * nq);
                     T* dq_out = b.scratch_device_locked(5, b.robots() * nv);
-                    launch(b, release, [&] {
+                    cuda_launch(b, release, [&] {
                         cu::interpolate_jvp(b.model.device, b.batch, p0, p1, alpha, pd0, pd1,
                             dalpha, q_out, dq_out, nullptr);
                     });

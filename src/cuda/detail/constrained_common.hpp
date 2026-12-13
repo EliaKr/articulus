@@ -169,13 +169,6 @@ namespace articulus::cuda::detail
         ParameterCotangents<T> param_cotangents { };
     };
 
-    template <class T>
-    inline __device__ SpatialMotion<T> constraint_root_of(const ModelView<T>& model, int env)
-    {
-        const Vec3<T> gravity = model.gravity_of(env);
-        return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
-    }
-
     template <class T, bool HasMimic>
     inline __device__ DynamicsContext<T, HasMimic> make_constraint_context(
         const ModelView<T>& model, const BatchWorkspaceView<T>& workspace, const T* q, int env,

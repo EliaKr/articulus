@@ -13,18 +13,12 @@
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
+#include "detail/primal_aba.hpp"
 
 namespace articulus::cuda
 {
     namespace
     {
-
-        template <class T>
-        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
-        {
-            const Vec3<T> gravity = model.gravity_of(env);
-            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
-        }
 
         // rnea_jvp(): one forward+backward tree pass on top of rnea() itself, in each
         // thread's own local frame (see detail/core/rnea_jvp.hpp). Mimic gets a
@@ -51,7 +45,8 @@ namespace articulus::cuda
             context.da_input = da;
             context.external_force_tangents = external_force_tangents;
             context.dtau_output = dtau;
-            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model, env));
+            articulus::detail::algorithm_core::rnea_jvp(
+                context, detail::root_acceleration(model, env));
         }
 
         template <class T>
@@ -75,7 +70,8 @@ namespace articulus::cuda
             context.da_input = da;
             context.external_force_tangents = external_force_tangents;
             context.dtau_output = dtau;
-            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model, env));
+            articulus::detail::algorithm_core::rnea_jvp(
+                context, detail::root_acceleration(model, env));
         }
 
         // mass_matvec(): M(q) . x directly (see detail/core/mass_matvec.hpp),
@@ -162,15 +158,7 @@ namespace articulus::cuda
             }
             detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
-            articulus::detail::algorithm_core::initialize_aba(context);
-            const bool ok = articulus::detail::algorithm_core::backward_aba(context);
-            if (!ok) {
-                context.handle_aba_failure(0);
-            } else {
-                articulus::detail::algorithm_core::forward_aba(
-                    context, root_acceleration(model, env));
-            }
-            context.finish_aba();
+            const bool ok = detail::primal_aba(context, model, env);
 
             context.a_input = a;
             context.dq_input = dq;
@@ -207,17 +195,7 @@ namespace articulus::cuda
                 external_forces, nullptr, tau, a };
             detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
-            articulus::detail::algorithm_core::initialize_aba(context);
-            articulus::detail::algorithm_core::initialize_mimic_clusters(context);
-            const bool ok
-                = articulus::detail::algorithm_core::backward_aba_clustered<true>(context);
-            if (!ok) {
-                context.handle_aba_failure(0);
-            } else {
-                articulus::detail::algorithm_core::forward_aba_clustered(
-                    context, root_acceleration(model, env));
-            }
-            context.finish_aba();
+            const bool ok = detail::primal_aba(context, model, env);
 
             context.a_input = a;
             context.dq_input = dq;
@@ -336,7 +314,8 @@ namespace articulus::cuda
             context.external_force_tangents = external_force_tangents;
             context.dtau_output = dtau;
             context.param_tangents = &param_tangents;
-            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model, env));
+            articulus::detail::algorithm_core::rnea_jvp(
+                context, detail::root_acceleration(model, env));
         }
 
         template <class T, bool HasMimic, bool HasMultiDof = true>
@@ -358,27 +337,7 @@ namespace articulus::cuda
             };
             detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
-            articulus::detail::algorithm_core::initialize_aba(context);
-            bool ok = false;
-            if constexpr (HasMimic) {
-                articulus::detail::algorithm_core::initialize_mimic_clusters(context);
-                ok = articulus::detail::algorithm_core::backward_aba_clustered<true>(context);
-                if (!ok) {
-                    context.handle_aba_failure(0);
-                } else {
-                    articulus::detail::algorithm_core::forward_aba_clustered(
-                        context, root_acceleration(model, env));
-                }
-            } else {
-                ok = articulus::detail::algorithm_core::backward_aba(context);
-                if (!ok) {
-                    context.handle_aba_failure(0);
-                } else {
-                    articulus::detail::algorithm_core::forward_aba(
-                        context, root_acceleration(model, env));
-                }
-            }
-            context.finish_aba();
+            const bool ok = detail::primal_aba(context, model, env);
 
             context.a_input = a;
             context.dq_input = dq;

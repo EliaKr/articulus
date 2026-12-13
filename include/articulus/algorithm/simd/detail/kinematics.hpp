@@ -100,6 +100,49 @@ namespace articulus::simd::detail
         return SpatialTransform<P>::compose_joint(Xtree, packed_joint_pose<T, Width>(joint, q));
     }
 
+    // The packed Xup of `body` on `xtree`, at its own coordinates or (for a mimic body) the implied
+    // one. The common URDF joints skip the out-of-line std::visit call.
+    template <bool HasMimic, class T, int Width>
+    ARTICULUS_FORCEINLINE SpatialTransform<SimdPack<T, Width>> packed_joint_transform(
+        const Model<T>& model, const T* q, const SpatialTransform<SimdPack<T, Width>>& xtree,
+        int body)
+    {
+        const int qi = model.q_index()[body];
+        SimdPack<T, Width> joint_q[7] { };
+        bool mimic_body = false;
+        if constexpr (HasMimic) {
+            const int source = model.mimic_source()[body];
+            if (source >= 0) {
+                mimic_body = true;
+                joint_q[0] = SimdPack<T, Width>(model.mimic_multiplier()[body])
+                        * load_pack_coordinate<T, Width>(q, model.q_index()[source])
+                    + SimdPack<T, Width>(model.mimic_offset()[body]);
+            }
+        }
+        if (qi >= 0 && !mimic_body) {
+            for (int coordinate = 0; coordinate < model.joint_models()[body].nq(); ++coordinate) {
+                joint_q[coordinate] = load_pack_coordinate<T, Width>(q, qi + coordinate);
+            }
+        }
+
+        const auto& joint_model = model.joint_models()[body];
+        if (std::holds_alternative<RevoluteJoint<T>>(joint_model.model)) {
+            return packed_joint_xup<T, Width>(
+                std::get<RevoluteJoint<T>>(joint_model.model), xtree, joint_q);
+        }
+        if (std::holds_alternative<ContinuousRotationJoint<T>>(joint_model.model)) {
+            return packed_joint_xup<T, Width>(
+                std::get<ContinuousRotationJoint<T>>(joint_model.model), xtree, joint_q);
+        }
+        if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
+            return packed_joint_xup<T, Width>(
+                std::get<PrismaticJoint<T>>(joint_model.model), xtree, joint_q);
+        }
+        return std::visit(
+            [&](const auto& joint) { return packed_joint_xup<T, Width>(joint, xtree, joint_q); },
+            joint_model.model);
+    }
+
     template <class T, int Width>
     SE3<T> unpack_pose(const SE3<SimdPack<T, Width>>& packed, int lane)
     {

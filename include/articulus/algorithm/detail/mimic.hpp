@@ -7,6 +7,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace articulus::detail
 {
@@ -59,5 +60,40 @@ namespace articulus::detail
         : std::bool_constant<Context::maps_pairs>
     {
     };
+
+    // A body's Xup, Xtree g(q), at its own coordinates or (for a mimic body) the implied one. The
+    // common URDF joints skip the out-of-line std::visit call; the general visitor stays for the
+    // others so that their code does not inflate the hot loops' instruction footprint.
+    template <bool HasMimic, class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> joint_transform(
+        const ModelView<T>& model, const T* q, int body)
+    {
+        if constexpr (HasMimic) {
+            if (is_mimic(model, body)) {
+                T mimic_q[7] { };
+                mimic_q[0] = mimic_position(model, body, q);
+                return model.joint_models[body].compose_transform(model.Xtree[body], mimic_q);
+            }
+        }
+        const int qi = model.q_index[body];
+        if (qi < 0) {
+            return model.Xtree[body];
+        }
+        const auto& joint_model = model.joint_models[body];
+        const T* joint_q = q + qi;
+        if (std::holds_alternative<RevoluteJoint<T>>(joint_model.model)) {
+            return std::get<RevoluteJoint<T>>(joint_model.model)
+                .compose(model.Xtree[body], joint_q);
+        }
+        if (std::holds_alternative<ContinuousRotationJoint<T>>(joint_model.model)) {
+            return std::get<ContinuousRotationJoint<T>>(joint_model.model)
+                .compose(model.Xtree[body], joint_q);
+        }
+        if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
+            return SpatialTransform<T>::compose_joint(
+                model.Xtree[body], std::get<PrismaticJoint<T>>(joint_model.model).pose(joint_q));
+        }
+        return joint_model.compose_transform(model.Xtree[body], joint_q);
+    }
 
 } // namespace articulus::detail
