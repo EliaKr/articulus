@@ -366,40 +366,30 @@ The cost is three $3\times3$ rotations of blocks and two products with the skew
 matrix $\boldsymbol{C}$, instead of two $6\times6$ products.
 
 
-\begin{workedexample}{forward dynamics of the planar arm}
-Configuration $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$: the arm is released from a horizontal
-first link with a vertical second link and falls under gravity. With $\boldsymbol{v}=0$ we have
-$\boldsymbol{\mathcal{C}}_i=0$ and $\boldsymbol{\mathcal{B}}_i=0$, and the gravity acts through $\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$.
+\begin{workedexample}{forward dynamics of the planar 3R arm}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$, $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{\tau}=\boldsymbol{0}$: the 3R arm is released
+from rest at the Z-pose and falls under gravity $\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$ (with $\boldsymbol{\mathcal{C}}_i=\boldsymbol{0}$ and $\boldsymbol{\mathcal{B}}_i=\boldsymbol{0}$).
 
-\textbf{Backward pass, body 2 (leaf).} $\boldsymbol{I}^A_2=\boldsymbol{I}_2$, $\boldsymbol{\mathcal{B}}^A_2=0$, $\boldsymbol{\mathcal{U}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_2=\tfrac{1}{3}$,
-$\boldsymbol{u}_2=\tau_2-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{B}}_2^A=0$. Then
+\textbf{Backward pass (articulated-inertia Schur complements).}
+Starting at leaf body~3: $\boldsymbol{\mathcal{I}}^A_3=\boldsymbol{\mathcal{I}}_3$, $\boldsymbol{\mathcal{U}}_3=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$,
+and $D_3=\tfrac{1}{3}$. Eliminating joint~3 leaves $\boldsymbol{\mathcal{I}}^r_3=\boldsymbol{\mathcal{I}}_3-\boldsymbol{\mathcal{U}}_3 D_3^{-1}\boldsymbol{\mathcal{U}}_3\transpose$
+(zero rotational resistance about $\boldsymbol{z}$). Folding $\boldsymbol{\mathcal{I}}^r_3$ into body~2 gives effective pivot
+$D_2=\tfrac{4}{3}$ (matching the 2R sub-arm Schur complement $\tfrac{5}{3}-\tfrac{(1/3)^2}{1/3}=\tfrac{4}{3}$).
+Eliminating joint~2 and folding $\boldsymbol{\mathcal{I}}^r_2$ into body~1 yields the root pivot
+\begin{equation*}
+  D_1 = \tfrac{19}{12} \approx 1.5833,
+\end{equation*}
+smaller than the locked-arm rigid inertia $M_{11}=5$ because joints~2 and~3 yield freely. Note that
+$D_1^{-1}=\tfrac{12}{19}=\tfrac{48}{76}=(\boldsymbol{M}^{-1})_{11}$.
+
+\textbf{Forward pass.} Propagating $\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$ down the chain and reading off
+$a_i = D_i^{-1}(u_i - \boldsymbol{\mathcal{U}}_i\transpose\boldsymbol{\mathcal{A}}_i^{\mathrm{lock}})$ yields
 \begin{equation}
-  \boldsymbol{I}^r_2=\boldsymbol{I}_2-\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose,\qquad \boldsymbol{\mathcal{B}}^r_2=0 .
+  \boldsymbol{a}^* = (-10.8426,\; 10.8426,\; 1.5489)\transpose\ \mathrm{rad/s^2}.
 \end{equation}
-Notice that the entry of $\boldsymbol{I}^r_2$ corresponding to rotation about $\boldsymbol{z}$ has become
-zero: after the joint is allowed to rotate, the body offers no resistance to
-rotation about the joint axis. The reduced inertia is folded into body~1:
-$\boldsymbol{\mathcal{I}}^A_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{I}^r_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$, $\boldsymbol{\mathcal{B}}^A_1=0$.
-
-\textbf{Body 1.} $\boldsymbol{\mathcal{U}}_1=\boldsymbol{\mathcal{I}}^A_1\boldsymbol{\mathcal{S}}=(0,0,\tfrac{4}{3};\,0,\tfrac{3}{2},0)$ and
-$\boldsymbol{D}_1=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{\mathcal{U}}_1=\tfrac{4}{3}$. This is the \emph{effective inertia at joint~1 when
-joint~2 is free}. It is smaller than the rigid value $\tfrac{5}{3}$ that CRBA gives
-for the same joint: with $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$
-(computed in the CRBA example), a free joint~2 ($\tau_2=0$) has
-$\boldsymbol{M}_{21}\ddot{q}_1+\boldsymbol{M}_{22}\ddot{q}_2+\boldsymbol{h}_2=0$ with $\boldsymbol{h}_2=0$ here, i.e.\ $\ddot{q}_2=-\boldsymbol{M}_{21}\ddot{q}_1/\boldsymbol{M}_{22}$, so the first equation
-$\boldsymbol{M}_{11}\ddot{q}_1+\boldsymbol{M}_{12}\ddot{q}_2=\tau_1-\boldsymbol{h}_1$ reads
-$(\boldsymbol{M}_{11}-\boldsymbol{M}_{12}^2/\boldsymbol{M}_{22})\ddot{q}_1=\tfrac{4}{3}\ddot{q}_1=\tau_1-\boldsymbol{h}_1$. The elimination in ABA has
-found the same Schur complement without ever forming $\boldsymbol{M}$.
-
-\textbf{Forward pass.} $\boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\Ad{{}^{1}\!\boldsymbol{T}_0}\boldsymbol{\mathcal{A}}_0=(0;\,0,9.81,0)$ and
-$\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1=\tfrac{3}{2}(9.81)=14.715$, so
-\begin{equation}
-  \ddot{q}_1=\boldsymbol{D}_1^{-1}(\boldsymbol{u}_1-\boldsymbol{\mathcal{U}}_1\transpose \boldsymbol{\mathcal{A}}^{\mathrm{lock}}_1)=\tfrac{3}{4}(0-14.715)=-11.036 .
-\end{equation}
-Body~2: $\ddot{q}_2=+11.036$ (from $\ddot{q}_2=-\boldsymbol{M}_{21}\ddot{q}_1/\boldsymbol{M}_{22}=-\tfrac{1/3}{1/3}\ddot{q}_1$).
-Consistency with the other algorithms: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$
-and the gravity torques computed by RNEA are $\boldsymbol{h}=(14.715,0)$, so
-$\boldsymbol{a}=\boldsymbol{M}^{-1}(\boldsymbol{\tau}-\boldsymbol{h})=(-11.036,\;11.036)$. \checkmark
+Consistency with RNEA and $\boldsymbol{M}^{-1}$: with $\boldsymbol{h}=(29.43,\,4.905,\,4.905)\transpose$ and
+$\boldsymbol{M}^{-1}=\tfrac{1}{76}\bigl[\begin{smallmatrix}48 & -48 & -72 \\ -48 & 105 & 15 \\ -72 & 15 & 393\end{smallmatrix}\bigr]$,
+we recover $\boldsymbol{M}^{-1}(\boldsymbol{0}-\boldsymbol{h}) = (-10.8426,\,10.8426,\,1.5489)\transpose$ identically. \checkmark
 \end{workedexample}
 
 

@@ -287,25 +287,24 @@ order, and ``visit in decreasing index'' is child-before-parent. Every recursion
 of this part is one loop in one of these two directions; no recursion in the
 sense of function calls is needed.
 
-\begin{workedexample}{local transforms of the running example}
-Take $\boldsymbol{q}=(0,\pi/2)$ (Figure~\ref{fig:running-example}). For body~1 the joint
+\begin{workedexample}{local transforms of the running 3R example}
+Take $\boldsymbol{q}=(0,\pi/2,-\pi/2)$ (Figure~\ref{fig:running-example}). For body~1 the joint
 rotation is the identity and the placement is trivial, so $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$.
 For body~2 the placement translation is $t_{\mathrm{tree}}=(1,0,0)$ with
 $\boldsymbol{R}_{\mathrm{tree}}=\boldsymbol{I}$, and the joint pose is $(\boldsymbol{R}_z(\pi/2),0)$. Hence
 \begin{equation}
-  \boldsymbol{E}={}^{2}\!\boldsymbol{R}_1=\boldsymbol{R}_z(\pi/2)\transpose=\begin{bmatrix}0&1&0\\-1&0&0\\0&0&1\end{bmatrix},
-  \qquad \boldsymbol{r}={}^{1}\!\boldsymbol{r}_2=(1,0,0)\transpose,
+  \boldsymbol{E}_2={}^{2}\!\boldsymbol{R}_1=\boldsymbol{R}_z(\pi/2)\transpose=\begin{bmatrix}0&1&0\\-1&0&0\\0&0&1\end{bmatrix},
+  \qquad \boldsymbol{r}=(1,0,0)\transpose,
 \end{equation}
 and, with $\skewmat{\boldsymbol{r}}=\bigl[\begin{smallmatrix}0&0&0\\0&0&-1\\0&1&0\end{smallmatrix}\bigr]$
-and $-\boldsymbol{E}\skewmat{\boldsymbol{r}}=\bigl[\begin{smallmatrix}0&0&1\\0&0&0\\0&-1&0\end{smallmatrix}\bigr]$,
+and $-\boldsymbol{E}_2\skewmat{\boldsymbol{r}}=\bigl[\begin{smallmatrix}0&0&1\\0&0&0\\0&-1&0\end{smallmatrix}\bigr]$,
 \begin{equation}
-  \Ad{{}^{2}\!\boldsymbol{T}_1}=\begin{bmatrix}\boldsymbol{E}&0\\-\boldsymbol{E}\skewmat{\boldsymbol{r}}&\boldsymbol{E}\end{bmatrix}.
+  \Ad{{}^{2}\!\boldsymbol{T}_1}=\begin{bmatrix}\boldsymbol{E}_2&0\\-\boldsymbol{E}_2\skewmat{\boldsymbol{r}}&\boldsymbol{E}_2\end{bmatrix}.
 \end{equation}
-Apply it to the motion ``body~1 rotates about $\boldsymbol{z}$ at $1\,$rad/s'',
-$\boldsymbol{\mathcal{V}}_1=(0,0,1;0,0,0)$. The angular part is $\boldsymbol{E}\boldsymbol{\mathcal{V}}_{1,\omega}=(0,0,1)$; the linear part
-is $(-\boldsymbol{E}\skewmat{\boldsymbol{r}})\,\boldsymbol{\omega}=(1,0,0)$. So body~2 rotates at the same rate and its
-origin moves with speed $1$ along its own $\boldsymbol{x}$ axis. That is correct: body~2's
-$\boldsymbol{x}$ axis points along the world $\boldsymbol{y}$ axis, and its origin, one unit from the
-pivot, moves in the $+\boldsymbol{y}$ direction. We will reuse $\Ad{{}^{2}\!\boldsymbol{T}_1}$ in every later
-worked example.
+Similarly, body~3 has $q_3=-\pi/2$, so $\boldsymbol{E}_3={}^{3}\!\boldsymbol{R}_2=\boldsymbol{R}_z(-\pi/2)\transpose=\boldsymbol{R}_z(\pi/2)=\bigl[\begin{smallmatrix}0&-1&0\\1&0&0\\0&0&1\end{smallmatrix}\bigr]$
+and $-\boldsymbol{E}_3\skewmat{\boldsymbol{r}}=\bigl[\begin{smallmatrix}0&0&-1\\0&0&0\\0&-1&0\end{smallmatrix}\bigr]$.
+Applying $\Ad{{}^{2}\!\boldsymbol{T}_1}$ to ``body~1 rotates about $\boldsymbol{z}$ at $1\,$rad/s'',
+$\boldsymbol{\mathcal{V}}_1=(0,0,1;0,0,0)$, gives $\boldsymbol{\mathcal{V}}_2=(0,0,1;\,1,0,0)$ (moving at speed $1$
+along $+\boldsymbol{x}_2=+\boldsymbol{y}_0$). Applying $\Ad{{}^{3}\!\boldsymbol{T}_2}$ to $\boldsymbol{\mathcal{V}}_2$ then gives
+$\boldsymbol{\mathcal{V}}_3=(0,0,1;\,-1,1,0)$ in body-3 (world-aligned) axes, matching $\hat{\boldsymbol{z}}\times O_3=\hat{\boldsymbol{z}}\times(1,1,0)=(-1,1,0)$. \checkmark
 \end{workedexample}

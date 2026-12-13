@@ -210,14 +210,13 @@ for each contact $c = 1, \dots, N_c$ at frame $f$ on body $b = b(c)$:
     write $\boldsymbol{r}_c \in \mathbb{R}^{d_c}$ by contact type and coordinate frame
 \end{lstlisting}
 
-\begin{workedexample}{a point contact at the tip of the planar arm}
-Place a single world-aligned point contact ($N_c=1$, $d_1=n_c=3$) at the tip of link~2, ${}^{f}\!\boldsymbol{p}_2=(1,0,0)$ in link~2's frame. At $\boldsymbol{q}=(0,\pi/2)$, the tip sits at world position $\boldsymbol{p}_f=(1,1,0)$ and link~2's rotation is ${}^{W}\!\boldsymbol{R}_2 = R_z(\pi/2)$.
+\begin{workedexample}{a point contact at the tip of the planar 3R arm}
+Place a single world-aligned point contact ($N_c=1$, $d_1=n_c=3$) at the tip of link~3, ${}^{3}\!\boldsymbol{p}_T=(1,0,0)$ in link~3's frame. At $\boldsymbol{q}=(0,\pi/2,-\pi/2)$, the tip sits at world position $\boldsymbol{p}_f=(2,1,0)$ with ${}^{W}\!\boldsymbol{R}_3 = \boldsymbol{I}_3$.
 
-\textbf{Contact Jacobian and $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$.} The planar $(x,y)$ rows of $\boldsymbol{J}_c$ are the tip velocity sensitivity to $(\dot{q}_1,\dot{q}_2)$: joint~1 turns $(1,1)$ into $(-1,1)$, while joint~2 turns $(0,1)$ into $(-1,0)$, so
-$\boldsymbol{J}_c^{\mathrm{planar}} = \bigl[\begin{smallmatrix}-1 & -1 \\ 1 & 0\end{smallmatrix}\bigr]$.
-Applying a world contact force $\boldsymbol{\lambda} = (0, 10, 0)\in\mathbb{R}^3$ (10\,N upward at the tip) gives $\boldsymbol{J}_c\transpose\boldsymbol{\lambda} = (10, 0)$: a $+10\,\mathrm{N\cdot m}$ torque on joint~1 (lever arm $1$) and $0$ on joint~2 (force passes through joint~2). \checkmark
+\textbf{Contact Jacobian and $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$.} The planar $(x,y)$ rows of $\boldsymbol{J}_c$ are $\boldsymbol{J}_c^{\mathrm{planar}} = \bigl[\begin{smallmatrix}-1 & -1 & 0 \\ 2 & 1 & 1\end{smallmatrix}\bigr]$.
+Applying a world contact force $\boldsymbol{\lambda} = (0, 10, 0)\in\mathbb{R}^3$ (10\,N upward at the tip) gives $\boldsymbol{J}_c\transpose\boldsymbol{\lambda} = (20, 10, 10)$ (lever arms $2$, $1$, and $1$ about joints~1, 2, and~3). \checkmark
 
-\textbf{Acceleration residual.} With $\boldsymbol{v}=(1,0)$ and $\boldsymbol{a}=(0,0)$, the tip rotates rigidly about $W$ at $\omega=1$, so its centripetal (classical) acceleration is $\boldsymbol{r} = \boldsymbol{R}\transpose\boldsymbol{a}_{\mathrm{cl},f} = -\omega^2\boldsymbol{p}_f = (-1, -1, 0)\in\mathbb{R}^3$. \checkmark
+\textbf{Acceleration residual.} With $\boldsymbol{v}=(1,0,0)$ and $\boldsymbol{a}=(0,0,0)$, the tip rotates rigidly about $W$ at $\omega=1$, so its centripetal (classical) acceleration is $\boldsymbol{r} = \boldsymbol{R}\transpose\boldsymbol{a}_{\mathrm{cl},f} = -\omega^2\boldsymbol{p}_f = (-2, -1, 0)\in\mathbb{R}^3$. \checkmark
 \end{workedexample}
 
 Tangents, cotangents, and dense derivatives of contact wrenches, $\boldsymbol{J}_c\transpose\boldsymbol{\lambda}$, and contact accelerations (including the world-frame rotation term) are derived in Section~\ref{sec:contact-derivatives}.

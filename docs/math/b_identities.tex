@@ -130,7 +130,7 @@ Derivations are in Section~\ref{sec:guide-mimic}.
 \subsection{Center of mass and Jacobian time derivatives}
 
 Each quantity is checked against an independent oracle, on random trees (fixed and floating base, every joint
-family, mimic joints) and on a hand-checked two-link chain:
+family, mimic joints) and on the hand-checked planar 3R arm:
 \begin{itemize}
   \item the COM equals the mass-weighted mean of the body-frame COMs mapped by the body poses;
   \item central differences along $\boldsymbol{q}(t)=\operatorname{integrate}(\boldsymbol{q},t\boldsymbol{v})$ reproduce $\dot{\boldsymbol{x}}_{\mathrm{com}}$,

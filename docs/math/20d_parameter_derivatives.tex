@@ -152,7 +152,7 @@ so $\delta\boldsymbol{\mathcal{A}}_0=(\boldsymbol{0},-\delta\boldsymbol{g})$ in 
 $\bar{\boldsymbol{\mathcal{A}}}_0 = \sum_{\pi(i)=0}\Ad{\boldsymbol{T}_i}\transpose\bar{\boldsymbol{\mathcal{A}}}_i$
 yields $\bar{\boldsymbol{g}} = -(\bar{\boldsymbol{\mathcal{A}}}_0)_{\mathrm{lin}}$.
 For joint-level armature $A_k$, viscous damping $D_k$, and smoothed Coulomb friction
-$F_k\,v_k / \sqrt{v_k^2 + s_k^2}$,
+$F_k\,v_k / \sqrt{v_k^2 + s_k^2}$ (with fixed smoothing scale $s_k$; if differentiated, $\partial\tau_k/\partial s_k = -F_k v_k s_k/(v_k^2 + s_k^2)^{3/2}$),
 \begin{align}
   \delta\tau_k &\mathrel{+}= \delta A_k\,a_k + \delta D_k\,v_k
     + \delta F_k\,\frac{v_k}{\sqrt{v_k^2 + s_k^2}},

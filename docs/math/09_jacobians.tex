@@ -245,35 +245,28 @@ $\boldsymbol{\mathcal{F}}_T$ use the same convention. It is the exact mechanism 
 wrenches and contact forces enter RNEA, ABA, and constrained dynamics in Parts~\ref{part:dynamics}
 and~\ref{part:extensions}.
 
-\begin{workedexample}{the tip Jacobian of the planar arm}
-Configuration $\boldsymbol{q}=(0,\pi/2)$; target: the tip frame $T$ at world position
-$\boldsymbol{o}_T=(1,1,0)$ with axes parallel to body~2. Joint origins:
-$\boldsymbol{o}_1=0$, $\boldsymbol{o}_2=(1,0,0)$; both axes are $\hat{\boldsymbol{z}}$.
+\begin{workedexample}{the tip Jacobian of the planar 3R arm}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$; target: the tip frame $T$ at world position
+$\boldsymbol{o}_T=(2,1,0)$ with axes aligned with world (${}^{W}\!\boldsymbol{R}_T=\boldsymbol{I}_3$). Joint origins:
+$\boldsymbol{o}_1=(0,0,0)$, $\boldsymbol{o}_2=(1,0,0)$, $\boldsymbol{o}_3=(1,1,0)$; all axes are $\hat{\boldsymbol{z}}$.
 
-\textbf{Local columns} ($\Ad{{}^{T}\!\boldsymbol{T}_j}\boldsymbol{\mathcal{S}}$). Joint~2 sits one unit behind the tip along the tip
-$\boldsymbol{x}$ axis; a unit rotation there moves the tip by $\hat{\boldsymbol{z}}\times(1,0,0)=(0,1,0)$
-in tip axes. Joint~1, at the pivot, moves the tip with velocity
-$\hat{\boldsymbol{z}}\times(1,1,0)=(-1,1,0)$ in world axes, which is $(1,1,0)$ in tip axes:
+\textbf{Local and LWA columns} (identical here since ${}^{W}\!\boldsymbol{R}_T=\boldsymbol{I}_3$). Each joint $j$
+moves the tip by $(\boldsymbol{o}_j-\boldsymbol{o}_T)\times\hat{\boldsymbol{z}} = \hat{\boldsymbol{z}}\times(\boldsymbol{o}_T-\boldsymbol{o}_j)$:
+joint~1 gives $(-1,2,0)$, joint~2 gives $(-1,1,0)$, and joint~3 gives $(0,1,0)$:
 \begin{equation}
-  \boldsymbol{J}_{\mathrm{local}}=\begin{bmatrix}
-    0&0\\0&0\\1&1\\1&0\\1&1\\0&0\end{bmatrix}.
+  \boldsymbol{J}_{\mathrm{local}} = \boldsymbol{J}_{\mathrm{LWA}} = \begin{bmatrix}
+    0&0&0\\0&0&0\\1&1&1\\-1&-1&0\\2&1&1\\0&0&0\end{bmatrix}.
 \end{equation}
-Check with the velocity of the previous example, $\boldsymbol{v}=(1,0)$: $\boldsymbol{J}_{\mathrm{local}}\boldsymbol{v}
-=(0,0,1;\,1,1,0)=\boldsymbol{\mathcal{V}}_T$. \checkmark
+Check with the velocity of the previous example, $\boldsymbol{v}=(1,0,0)$: $\boldsymbol{J}_{\mathrm{local}}\boldsymbol{v}
+=(0,0,1;\,-1,2,0)=\boldsymbol{\mathcal{V}}_T$. \checkmark
 
-\textbf{Local-world-aligned columns} (rotate by $\boldsymbol{R}_z(\pi/2)$): the linear parts
-become $(-1,1,0)$ and $(-1,0,0)$. Using equation~\eqref{eq:world-jacobian-column}: joint~1 gives
-$(\boldsymbol{o}_1-\boldsymbol{o}_T)\times\hat{\boldsymbol{z}}=(-1,-1,0)\times(0,0,1)=(-1,1,0)$; joint~2 gives
-$(\boldsymbol{o}_2-\boldsymbol{o}_T)\times\hat{\boldsymbol{z}}=(0,-1,0)\times(0,0,1)=(-1,0,0)$. \checkmark
-
-\textbf{World columns}: $\boldsymbol{o}_j\times\hat{\boldsymbol{z}}$, i.e.\ $(0,0,0)$ for joint~1
-and $(1,0,0)\times(0,0,1)=(0,-1,0)$ for joint~2:
+\textbf{World columns}: $\boldsymbol{o}_j\times\hat{\boldsymbol{z}}$, i.e.\ $(0,0,0)$ for joint~1,
+$(0,-1,0)$ for joint~2, and $(1,-1,0)$ for joint~3:
 \begin{equation}
   \boldsymbol{J}_{\mathrm{world}}=\begin{bmatrix}
-    0&0\\0&0\\1&1\\0&0\\0&-1\\0&0\end{bmatrix}.
+    0&0&0\\0&0&0\\1&1&1\\0&0&1\\0&-1&-1\\0&0&0\end{bmatrix}.
 \end{equation}
-For $\boldsymbol{v}=(1,0)$ this gives $(0,0,1;\,0,0,0)$: the world-origin point of the tip's
-body does not move, consistent with the world output of the previous
+For $\boldsymbol{v}=(1,0,0)$ this gives $(0,0,1;\,0,0,0)$, consistent with the world output of the previous
 example.
 \end{workedexample}
 
@@ -306,17 +299,19 @@ $\boldsymbol{q}_m=\kappa \boldsymbol{q}_s+\beta$. Its column is computed exactly
 columns. This is the same folding as in the body and frame Jacobians, and is the transpose
 of the reduced-dynamics map $\boldsymbol{G}$ of Section~\ref{sec:guide-mimic}.
 
-\begin{workedexample}{COM Jacobian of the planar arm}
-For the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$ with link masses $m=1$,
-link COMs are at $(\tfrac{1}{2},0)$ and $(1,\tfrac{1}{2})$, giving $M=2$ and $\boldsymbol{x}_{\mathrm{com}}=(\tfrac{3}{4},\tfrac{1}{4})$.
-Joint~1 moves both links: $m_1=2$, $\boldsymbol{h}_1=(\tfrac{3}{2},\tfrac{1}{2})$, and its
-world column is $(\hat{\boldsymbol{z}},0)$, so $\boldsymbol{J}_{\mathrm{com},1}=\tfrac{1}{2}\,\hat{\boldsymbol{z}}\times\boldsymbol{h}_1
-=(-\tfrac{1}{4},\tfrac{3}{4})$. Joint~2 moves link~2 only: $m_2=1$, $\boldsymbol{h}_2=(1,\tfrac{1}{2})$, and its
-world column is $(\hat{\boldsymbol{z}},\;\boldsymbol{o}_2\times\hat{\boldsymbol{z}})=(\hat{\boldsymbol{z}},(0,-1,0))$, so
-$\boldsymbol{J}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((0,-1)+\hat{\boldsymbol{z}}\times(1,\tfrac{1}{2})\bigr)
-=\tfrac{1}{2}\bigl((0,-1)+(-\tfrac{1}{2},1)\bigr)=(-\tfrac{1}{4},0)$. Differentiating
-$\boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl(\boldsymbol{\ell}_1+\boldsymbol{\ell}_2\bigr)$ directly, $\partial \boldsymbol{x}/\partial q_2
-=\tfrac{1}{4}(-\sin(q_1+q_2),\cos(q_1+q_2))=(-\tfrac{1}{4},0)$. \checkmark
+\begin{workedexample}{COM Jacobian of the planar 3R arm}
+For the 3R arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$ with $m_i=1$,
+link COMs are $(\tfrac{1}{2},0)$, $(1,\tfrac{1}{2})$, $(\tfrac{3}{2},1)$, giving $M=3$ and $\boldsymbol{x}_{\mathrm{com}}=(1,\tfrac{1}{2})$.
+Subtree masses and moments are $(m_1,\boldsymbol{h}_1)=(3,(3,\tfrac{3}{2}))$, $(m_2,\boldsymbol{h}_2)=(2,(\tfrac{5}{2},\tfrac{3}{2}))$,
+and $(m_3,\boldsymbol{h}_3)=(1,(\tfrac{3}{2},1))$. Evaluating equation~\eqref{eq:com-jacobian} with world columns
+$(\hat{\boldsymbol{z}},(0,0))$, $(\hat{\boldsymbol{z}},(0,-1))$, and $(\hat{\boldsymbol{z}},(1,-1))$ gives
+\begin{equation*}
+  \boldsymbol{J}_{\mathrm{com}} = \begin{bmatrix}
+    -\tfrac{1}{2} & -\tfrac{1}{2} & 0 \\
+    1 & \tfrac{1}{6} & \tfrac{1}{6}
+  \end{bmatrix}.
+\end{equation*}
+Check with $\boldsymbol{v}=(1,0,0)$: $\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{1}{2},1)=\dot{\boldsymbol{x}}_{\mathrm{com}}$. \checkmark
 \end{workedexample}
 
 \subsection{Jacobian pseudocode}

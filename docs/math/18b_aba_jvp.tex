@@ -104,13 +104,13 @@ $\boldsymbol{g} \leftarrow \mathrm{RNEA\text{-}JVP}(\boldsymbol{q}, \boldsymbol{
 return $\delta\boldsymbol{a} \leftarrow \mathrm{MassSolve}(\boldsymbol{r} = \delta\boldsymbol{\tau} - \boldsymbol{g};\, \boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$
 \end{lstlisting}
 
-\begin{workedexample}{One ABA direction for the planar arm}
-On the planar two-link arm (Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2)$,
-$\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$ (where ABA gives $\boldsymbol{a}^*=(-11.03625,11.03625)$ and
-$\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}3/4&-3/4\\-3/4&15/4\end{smallmatrix}\bigr]$), take
-$\delta \boldsymbol{q}=(0,1)$, $\delta \boldsymbol{v}=\delta\boldsymbol{\tau}=0$. RNEA-JVP at $\boldsymbol{a}^*$ gives
-$\boldsymbol{g}=(0.613125,0.613125)$. With $\boldsymbol{M}^{-1}$,
-$\delta \boldsymbol{a}=-\boldsymbol{M}^{-1}\boldsymbol{g}=(0,-1.839375)$, matching the second column of the dense
-forward-dynamics derivative (Section~\ref{sec:aba-derivatives}). Using RNEA at $\boldsymbol{a}=0$ would omit
-$(\delta \boldsymbol{M})\boldsymbol{a}^*$ and give a different result.
+\begin{workedexample}{One ABA direction for the 3R arm}
+On the planar 3R arm (Section~\ref{sec:running-example}) at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$,
+$\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{\tau}=\boldsymbol{0}$ (where ABA gives
+$\boldsymbol{a}^*\approx(-10.8426,\,10.8426,\,1.5489)\transpose$), take
+$\delta\boldsymbol{q}=(0,1,0)\transpose$, $\delta\boldsymbol{v}=\delta\boldsymbol{\tau}=\boldsymbol{0}$. RNEA-JVP at $\boldsymbol{a}^*$ gives
+$\boldsymbol{g}=(1.548947,\,1.548947,\,0)\transpose$. Solving with $\boldsymbol{M}^{-1}$ yields
+$\delta\boldsymbol{a}=-\boldsymbol{M}^{-1}\boldsymbol{g}=(0,\,-1.161711,\,1.161711)\transpose$, matching the second column of the dense
+forward-dynamics derivative (Section~\ref{sec:aba-derivatives}). Using RNEA at $\boldsymbol{a}=\boldsymbol{0}$ would omit
+$(\delta\boldsymbol{M})\boldsymbol{a}^*$ and give a different result.
 \end{workedexample}

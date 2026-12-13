@@ -330,30 +330,24 @@ The implementation classifies each column once at model-build time (`angular`, `
 `general`) and dispatches directly to the corresponding half-width contraction.
 
 
-\begin{workedexample}{the mass matrix of the planar arm}
-Configuration $\boldsymbol{q}=(0,\pi/2)$. Only the $\boldsymbol{z}$ components matter, so we track them.
+\begin{workedexample}{the mass matrix of the planar 3R arm}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$. Accumulating composite inertias from leaf~3 to root~1:
+$\boldsymbol{\mathcal{I}}^c_3=\boldsymbol{\mathcal{I}}_3$,
+$\boldsymbol{\mathcal{I}}^c_2=\boldsymbol{\mathcal{I}}_2+(\Ad{{}^{3}\!\boldsymbol{T}_2})\transpose \boldsymbol{\mathcal{I}}^c_3\,\Ad{{}^{3}\!\boldsymbol{T}_2}$,
+and $\boldsymbol{\mathcal{I}}^c_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{\mathcal{I}}^c_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$.
 
-\textbf{Composite inertias.} $\boldsymbol{I}^c_2=\boldsymbol{I}_2$ (leaf) and
-$\boldsymbol{\mathcal{I}}^c_1=\boldsymbol{\mathcal{I}}_1+(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose \boldsymbol{I}_2\,\Ad{{}^{2}\!\boldsymbol{T}_1}$.
+\textbf{Diagonal entries.} By the parallel-axis theorem about each joint origin:
+$M_{33}=\tfrac{1}{12}+(\tfrac{1}{2})^2=\tfrac{1}{3}$;
+$M_{22}=\tfrac{1}{3}+(\tfrac{1}{12}+(\tfrac{1}{2})^2+1^2)=\tfrac{5}{3}$; and
+$M_{11}=\tfrac{1}{3}+(\tfrac{1}{12}+1^2+(\tfrac{1}{2})^2)+(\tfrac{1}{12}+(\tfrac{3}{2})^2+1^2)=\tfrac{1}{3}+\tfrac{4}{3}+\tfrac{10}{3}=5$.
 
-\textbf{Diagonal blocks.} $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}\transpose \boldsymbol{I}_2\boldsymbol{\mathcal{S}}=\boldsymbol{I}_C+m\boldsymbol{c}_x^2=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$.
-For $\boldsymbol{M}_{11}$ use the parallel-axis theorem on the welded arm: link~1 about its
-joint contributes $\tfrac{1}{3}$; link~2 (center of mass at $(1,\tfrac{1}{2})$, distance$^2$ $=\tfrac{5}{4}$ from
-the pivot) contributes $\tfrac{1}{12}+\tfrac{5}{4}=\tfrac{4}{3}$. So $\boldsymbol{M}_{11}=\tfrac{5}{3}$.
-
-\textbf{Off-diagonal block.} $\boldsymbol{\mathcal{F}}_2=\boldsymbol{I}_2\boldsymbol{\mathcal{S}}=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$. Carry it to
-the frame of body~1 with $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$: force
-$\boldsymbol{E}\transpose(0,\tfrac{1}{2},0)=(-\tfrac{1}{2},0,0)$ and moment $\tfrac{1}{3}\hat{\boldsymbol{z}}+\boldsymbol{r}\times \boldsymbol{f}
-=\tfrac{1}{3}\hat{\boldsymbol{z}}+(1,0,0)\times(-\tfrac{1}{2},0,0)=\tfrac{1}{3}\hat{\boldsymbol{z}}$. Reading off the
-$\boldsymbol{z}$ component with $\boldsymbol{\mathcal{S}}_1$: $\boldsymbol{M}_{12}=\boldsymbol{M}_{21}=\tfrac{1}{3}$. Hence
+\textbf{Off-diagonal entries.} Transporting $\boldsymbol{\mathcal{F}}_3=\boldsymbol{\mathcal{I}}^c_3\boldsymbol{\mathcal{S}}_3$ up to
+joints~2 and~1 gives $M_{23}=\tfrac{1}{3}$ and $M_{13}=\tfrac{5}{6}$, while transporting
+$\boldsymbol{\mathcal{F}}_2=\boldsymbol{\mathcal{I}}^c_2\boldsymbol{\mathcal{S}}_2$ up to joint~1 gives $M_{12}=\tfrac{13}{6}$. Hence
 \begin{equation}
-  \boldsymbol{M}=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},
+  \boldsymbol{M}=\begin{bmatrix}5 & 13/6 & 5/6 \\ 13/6 & 5/3 & 1/3 \\ 5/6 & 1/3 & 1/3\end{bmatrix},
 \end{equation}
-which agrees with the closed form for a planar two-link arm,
-$M_{11}=I_1+I_2+m_1c_1^2+m_2(l_1^2+c_2^2+2l_1c_2\cos q_2)$,
-$M_{12}=I_2+m_2(c_2^2+l_1c_2\cos q_2)$, $M_{22}=I_2+m_2c_2^2$ with $\cos q_2=0$.
-The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac{5}{3}(1)+14.715$)
-confirms $M_{11}$ and $M_{21}$ independently.
+symmetric positive definite, with the trailing 2R sub-arm occupying the lower-right $2\times 2$ block. \checkmark
 \end{workedexample}
 
 
@@ -616,27 +610,21 @@ $\boldsymbol{\mathcal{S}}_k$ are generally nonzero (a revolute axis rotated into
 purely angular, but the \emph{linear} block of a world column carries the
 lever arm), so the world path always uses the full six terms.
 
-\begin{workedexample}{the world-frame mass matrix of the planar arm}
-Configuration $\boldsymbol{q}=(0,\pi/2)$. The world center of mass of link~1 is $\boldsymbol{c}_1=(\tfrac{1}{2},0,0)$ and of
-link~2 is $\boldsymbol{c}_2=(1,\tfrac{1}{2},0)$; both have mass $1$ and $\boldsymbol{I}_C^W=\operatorname{diag}(0,0,\tfrac{1}{12})$ (rotation about $\boldsymbol{z}$
-does not change a $\boldsymbol{z}\boldsymbol{z}$-only inertia).
+\begin{workedexample}{the world-frame mass matrix of the planar 3R arm}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$. The link world COMs are $\boldsymbol{c}_1=(\tfrac{1}{2},0,0)$,
+$\boldsymbol{c}_2=(1,\tfrac{1}{2},0)$, $\boldsymbol{c}_3=(\tfrac{3}{2},1,0)$ with $m_i=1$ and $I_{C,zz}=\tfrac{1}{12}$.
 
-\textbf{World inertias.} $\boldsymbol{h}_1=(\tfrac{1}{2},0,0)$, $\boldsymbol{h}_2=(1,\tfrac{1}{2},0)$, and the $\boldsymbol{z}\boldsymbol{z}$ entries
-$\boldsymbol{\mathcal{I}}_{o,1,zz}=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$, $\boldsymbol{\mathcal{I}}_{o,2,zz}=\tfrac{1}{12}+\tfrac{5}{4}=\tfrac{4}{3}$ (from
-$m\norm{\boldsymbol{c}}^2$ minus $mc_z^2=0$).
+\textbf{World inertias (about $W$).} $I_{o,1,zz}=\tfrac{1}{12}+\tfrac{1}{4}=\tfrac{1}{3}$,
+$I_{o,2,zz}=\tfrac{1}{12}+\tfrac{5}{4}=\tfrac{4}{3}$, and $I_{o,3,zz}=\tfrac{1}{12}+\tfrac{13}{4}=\tfrac{10}{3}$.
 
-\textbf{Composites.} Subtree of body~2: just itself. Subtree of body~1: $m=2$, $\boldsymbol{h}=(\tfrac{3}{2},\tfrac{1}{2},0)$, $\boldsymbol{\mathcal{I}}_{o,zz}=\tfrac{5}{3}$.
+\textbf{Composites (direct sums).} Subtree~3: $(m,\boldsymbol{h},I_{o,zz})=(1,(\tfrac{3}{2},1),\tfrac{10}{3})$;
+subtree~2: $(2,(\tfrac{5}{2},\tfrac{3}{2}),\tfrac{14}{3})$;
+subtree~1: $(3,(3,\tfrac{3}{2}),5)$.
 
-\textbf{World columns.} $\boldsymbol{\mathcal{S}}_1=(0,0,1;\,0,0,0)$ and $\boldsymbol{\mathcal{S}}_2=(0,0,1;\,0,-1,0)$ (Section~\ref{sec:local-world-dictionary}).
-
-\textbf{Diagonal.} $\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1=(\boldsymbol{I}_o\hat{\boldsymbol{z}},\;-\boldsymbol{h}\times\hat{\boldsymbol{z}})=\bigl(0,0,\tfrac{5}{3};\,-\tfrac{1}{2},\tfrac{3}{2},0\bigr)$ with $-\boldsymbol{h}\times\hat{\boldsymbol{z}}=-(\tfrac{1}{2},-\tfrac{3}{2},0)$, so $\boldsymbol{M}_{11}=\boldsymbol{\mathcal{S}}_1\transpose(\boldsymbol{\mathcal{I}}^c_1\boldsymbol{\mathcal{S}}_1)=\tfrac{5}{3}$.
-For body~2: $\boldsymbol{I}^c_2\boldsymbol{\mathcal{S}}_2$ has angular part $\boldsymbol{I}_o\hat{\boldsymbol{z}}+\boldsymbol{h}_2\times \boldsymbol{\nu}=(0,0,\tfrac{4}{3})+(1,\tfrac{1}{2},0)\times(0,-1,0)=(0,0,\tfrac{4}{3}-1)=(0,0,\tfrac{1}{3})$ and linear part
-$m\boldsymbol{\nu}-\boldsymbol{h}_2\times\hat{\boldsymbol{z}}=(0,-1,0)-(\tfrac{1}{2},-1,0)=(-\tfrac{1}{2},0,0)$, so $\boldsymbol{\mathcal{F}}_2^W=(0,0,\tfrac{1}{3};\,-\tfrac{1}{2},0,0)$ and $\boldsymbol{M}_{22}=\boldsymbol{\mathcal{S}}_2\transpose \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}+0=\tfrac{1}{3}$.
-
-\textbf{Off-diagonal.} $\boldsymbol{M}_{12}=\boldsymbol{\mathcal{S}}_1\transpose \boldsymbol{\mathcal{F}}_2^W=\tfrac{1}{3}$.
-
-Thus $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$, identical to the local-frame result of
-the local-frame example above, with no transform applied to any force. The composite force $\boldsymbol{\mathcal{F}}^W_2=(0,0,\tfrac{1}{3};-\tfrac{1}{2},0,0)$ is also
-the local $\boldsymbol{\mathcal{F}}_2=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$ carried to the world by $(\Ad{{}^{2}\!\boldsymbol{T}_W})\transpose$, as
-Step~2 predicts.
+\textbf{World columns.} $\boldsymbol{\mathcal{S}}_1^W=(0,0,1;\,0,0,0)$,
+$\boldsymbol{\mathcal{S}}_2^W=(0,0,1;\,0,-1,0)$, and $\boldsymbol{\mathcal{S}}_3^W=(0,0,1;\,1,-1,0)$
+(Section~\ref{sec:local-world-dictionary}). Forming $\boldsymbol{\mathcal{F}}_j^W=\boldsymbol{\mathcal{I}}_j^{c,W}\boldsymbol{\mathcal{S}}_j^W$
+and taking dot products $M_{ij}=(\boldsymbol{\mathcal{S}}_i^W)\transpose\boldsymbol{\mathcal{F}}_j^W$ with no frame transforms
+reproduces the exact matrix $\boldsymbol{M}=\tfrac{1}{6}\bigl[\begin{smallmatrix}30 & 13 & 5 \\ 13 & 10 & 2 \\ 5 & 2 & 2\end{smallmatrix}\bigr]$
+from the local-frame example above. \checkmark
 \end{workedexample}

@@ -125,18 +125,19 @@ for each column $c = 1, \dots, n_v$:
 \end{lstlisting}
 
 
-\begin{workedexample}{ABA derivatives of the planar arm}
-Release the arm from rest: $\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$. ABA gives $\boldsymbol{a}^*=(-11.036,\;11.036)$. Evaluating the RNEA
-derivatives at $\boldsymbol{a}^*$ (not at $\boldsymbol{a}=0$) gives $\partial\boldsymbol{\tau}/\partial \boldsymbol{v}=0$ and
+\begin{workedexample}{ABA derivatives of the 3R arm}
+Release the arm from rest: $\boldsymbol{q}=(0,\pi/2,-\pi/2)$, $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{\tau}=\boldsymbol{0}$. ABA gives
+$\boldsymbol{a}^*=\bigl(-\tfrac{21}{19}g,\,\tfrac{21}{19}g,\,\tfrac{3}{19}g\bigr)\transpose\approx(-10.8426,\;10.8426,\;1.5489)\transpose$.
+Evaluating the RNEA derivatives at $\boldsymbol{a}^*$ (not at $\boldsymbol{a}=\boldsymbol{0}$) gives $\partial\boldsymbol{\tau}/\partial\boldsymbol{v}=\boldsymbol{0}$ and
 \begin{equation}
-  \frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{a^*}=\begin{bmatrix}-4.905&0.6131\\-4.905&0.6131\end{bmatrix}.
+  \frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{\boldsymbol{a}^*}=\begin{bmatrix}-14.715&1.5489&0.7745\\-14.715&1.5489&0.7745\\0&0&0\end{bmatrix}.
 \end{equation}
-The second column differs from the previous example because $\boldsymbol{c}_{0,2}$ contains the acceleration. With
-$\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$,
+The second and third columns differ from $\boldsymbol{a}=\boldsymbol{0}$ because $\boldsymbol{\mathcal{C}}_{0,k}$ contains the parent acceleration.
+Multiplying by $-\boldsymbol{M}^{-1}=-\tfrac{1}{76}\bigl[\begin{smallmatrix}48&-48&-72\\-48&105&15\\-72&15&393\end{smallmatrix}\bigr]$,
 \begin{equation}
-  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{a^*}=\begin{bmatrix}0&0\\14.715&-1.8394\end{bmatrix},
-  \qquad\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=0 .
+  \frac{\partial \boldsymbol{a}}{\partial \boldsymbol{q}}=-\boldsymbol{M}^{-1}\frac{\partial\boldsymbol{\tau}}{\partial \boldsymbol{q}}\Big|_{\boldsymbol{a}^*}=\begin{bmatrix}0&0&0\\11.0363&-1.1617&-0.5809\\-11.0363&1.1617&0.5809\end{bmatrix},
+  \qquad\frac{\partial \boldsymbol{a}}{\partial \boldsymbol{v}}=\boldsymbol{0} .
 \end{equation}
-Central differences of ABA on $\boldsymbol{q}$ give $\bigl[\begin{smallmatrix}0&0\\14.715&-1.8394\end{smallmatrix}\bigr]$. \checkmark
-(The first row vanishes because the two rows of $\partial\boldsymbol{\tau}/\partial \boldsymbol{q}$ are equal and the first row of $\boldsymbol{M}^{-1}$ is $(0.75,-0.75)$.)
+Central differences of ABA on $\boldsymbol{q}$ match to $10^{-9}$. \checkmark
+(The first row vanishes because the first two rows of $\partial\boldsymbol{\tau}/\partial\boldsymbol{q}|_{\boldsymbol{a}^*}$ are equal, its third row is zero, and $(\boldsymbol{M}^{-1})_{1,1}+(\boldsymbol{M}^{-1})_{1,2}=0$.)
 \end{workedexample}

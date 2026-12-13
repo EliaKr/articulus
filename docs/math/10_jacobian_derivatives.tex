@@ -115,28 +115,22 @@ for each joint coordinate $k$ on body $j = b(k)$:
     $\dot{\boldsymbol{J}}_{\mathrm{com},k} = (m_j^{\mathrm{sub}} \dot{\boldsymbol{\nu}}_{0,k} + \dot{\boldsymbol{\omega}}_k \times \boldsymbol{h}_j + \boldsymbol{\omega}_k \times \dot{\boldsymbol{h}}_j) / m_{\mathrm{tot}}$
 \end{lstlisting}
 
-\begin{workedexample}{Jacobian time derivatives of the planar arm}
-Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$ with link masses $m=1$.
+\begin{workedexample}{Jacobian time derivatives of the planar 3R arm}
+Take the 3R arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$ with $m_i=1$.
 
-\textbf{COM Jacobian rate for $\boldsymbol{v}=(1,0)$} (link~1 turns, joint~2 frozen). Every body rotates about
-the origin with $\omega=1$: $\boldsymbol{\mathcal{V}}_1=\boldsymbol{\mathcal{V}}_2=(\hat{\boldsymbol{z}},0)$. Column~1 is $\hat{\boldsymbol{z}}\times\dot{\boldsymbol{h}}_1/M=\hat{\boldsymbol{z}}\times\dot{\boldsymbol{x}}_{\mathrm{com}}$, and $\dot{\boldsymbol{x}}_{\mathrm{com}}=\boldsymbol{J}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{1}{4},
-\tfrac{3}{4})$, so $\dot{\boldsymbol{J}}_{\mathrm{com},1}=(-\tfrac{3}{4},-\tfrac{1}{4})$. For column~2,
-$\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=(0,\;\hat{\boldsymbol{z}}\times(0,-1,0))=(0,(1,0,0))$ and $\dot{\boldsymbol{h}}_2=m\,\dot{\boldsymbol{x}}_{\mathrm{com},2}=(-\tfrac{1}{2},1)$, so
-$\dot{\boldsymbol{J}}_{\mathrm{com},2}=\tfrac{1}{2}\bigl((1,0)+\hat{\boldsymbol{z}}\times(-\tfrac{1}{2},1)\bigr)
-=\tfrac{1}{2}\bigl((1,0)+(-1,-\tfrac{1}{2})\bigr)=(0,-\tfrac{1}{4})$, which matches
-$\tfrac{d}{dt}\tfrac{1}{4}(-\sin,\cos)=\tfrac{1}{4}(-\cos,-\sin)=(0,-\tfrac{1}{4})$. \checkmark
-The COM acceleration is $\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}=(-\tfrac{3}{4},-\tfrac{1}{4})$: the mean of the
-centripetal accelerations $-\omega^2\boldsymbol{x}_i$, $\tfrac{1}{2}\bigl((-\tfrac{1}{2},0)+(-1,-\tfrac{1}{2})\bigr)$.
-\checkmark
+\textbf{COM Jacobian rate for $\boldsymbol{v}=(1,0,0)$} (link~1 turns, joints~2 and~3 frozen). Every body rotates about
+the origin with $\omega=1$: $\boldsymbol{\mathcal{V}}_i^W=(\hat{\boldsymbol{z}},0)$. Column~1 is
+$\hat{\boldsymbol{z}}\times\dot{\boldsymbol{x}}_{\mathrm{com}}=\hat{\boldsymbol{z}}\times(-\tfrac{1}{2},1)=(-1,-\tfrac{1}{2})$.
+Thus the COM acceleration is $\dot{\boldsymbol{J}}_{\mathrm{com}}\boldsymbol{v}=(-1,-\tfrac{1}{2})=-\omega^2\boldsymbol{x}_{\mathrm{com}}$,
+matching Section~\ref{sec:com}. \checkmark
 
-\textbf{Tip frame, local, $\boldsymbol{v}=(0,1)$} (joint~2 turns). The tip frame axes rotate by
-$q_2$, and the local column of joint~1 is $(\hat{\boldsymbol{z}},\;(\sin q_2,\,1+\cos q_2,\,0))$, whose
-linear part has the derivative $(\cos q_2,-\sin q_2)$ along $\dot{q}_2=1$, i.e.\ $(0,-1)$ at
-$q_2=\pi/2$.
-Equation~\eqref{eq:local-rate} gives the same: joint~1's body does not move ($\boldsymbol{\mathcal{V}}_1=0$), the
-tip velocity at its origin in tip axes is ${}^{T}\!\boldsymbol{\mathcal{V}}_T=(\hat{\boldsymbol{z}},(0,1,0))$, and
-$-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_1=-\bigl(\hat{\boldsymbol{z}}\times(1,1,0)+(0,1,0)\times\hat{\boldsymbol{z}}\bigr)=-(-1,1,0)-(1,0,0)
-=(0,-1,0)$. Column~2 gives $({}^{T}\!\boldsymbol{\mathcal{V}}_2-{}^{T}\!\boldsymbol{\mathcal{V}}_T)\times \boldsymbol{J}_2=0$ because joint~2's body is
-the target's own body. In the world convention every column is constant here
-($\dot{\boldsymbol{\mathcal{S}}}_1=0$ because $\boldsymbol{\mathcal{V}}_1=0$, and $\dot{\boldsymbol{\mathcal{S}}}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}_2=0$), so $\dot{\boldsymbol{J}}=0$. \checkmark
+\textbf{Tip frame, local, $\boldsymbol{v}=(0,0,1)$} (wrist joint~3 turns, links~1 and~2 stationary).
+Here $\boldsymbol{\mathcal{V}}_1=\boldsymbol{\mathcal{V}}_2=\boldsymbol{0}$ and the tip velocity in tip axes is
+${}^{T}\!\boldsymbol{\mathcal{V}}_T=(\hat{\boldsymbol{z}},(0,1,0))$. Equation~\eqref{eq:local-rate} gives
+for column~1:
+$-{}^{T}\!\boldsymbol{\mathcal{V}}_T\times \boldsymbol{J}_1
+=-\bigl(\hat{\boldsymbol{z}}\times(-1,2,0)+(0,1,0)\times\hat{\boldsymbol{z}}\bigr)
+=-(-2,-1,0)-(1,0,0)=(1,1,0)$,
+and column~3 vanishes because joint~3's body is the target's own body. In the world convention
+every column is constant here ($\dot{\boldsymbol{\mathcal{S}}}_i^W=\boldsymbol{0}$), so $\dot{\boldsymbol{J}}_{\mathrm{world}}=\boldsymbol{0}$. \checkmark
 \end{workedexample}

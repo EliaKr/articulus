@@ -238,26 +238,21 @@ for $i = 1$ to $N_b - 1$:
 mirror upper triangle to lower triangle
 \end{lstlisting}
 
-\begin{workedexample}{$\boldsymbol{M}^{-1}$ of the planar arm by the three passes}
-Configuration $\boldsymbol{q}=(0,\pi/2)$. From the ABA example of Section~\ref{sec:aba}: $\boldsymbol{\mathcal{U}}_2=(0,0,\tfrac{1}{3};\,0,\tfrac{1}{2},0)$, $\boldsymbol{D}_2=\tfrac{1}{3}$,
-$\boldsymbol{D}_1=\tfrac{4}{3}$, $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, and ${}^{2}\!\boldsymbol{R}_1$ rotates by $+\pi/2$ about $z$ with translation $\boldsymbol{p}=(1,0,0)$. The arithmetic is shown in local coordinates; the world-frame form performs the same operations without the transforms.
+\begin{workedexample}{$\boldsymbol{M}^{-1}$ of the planar 3R arm by the three passes}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$. From the ABA factorization of Section~\ref{sec:aba}, the
+position-only pivots are $D_3=\tfrac{1}{3}$, $D_2=\tfrac{4}{3}$, and $D_1=\tfrac{19}{12}$.
 
-\textbf{Column $c=2$ ($\boldsymbol{\tau}=\boldsymbol{e}_2$).} Body~2: $\boldsymbol{G}_2^{(2)}=\boldsymbol{0}$, $u_2=1$, $(\boldsymbol{M}^{-1})^{\downarrow}_{22}=\boldsymbol{D}_2^{-1}=3$, and
-$\boldsymbol{\mathcal{B}}_2^{r,(2)}=\boldsymbol{\mathcal{U}}_2\boldsymbol{D}_2^{-1}u_2=(0,0,1;\,0,\tfrac{3}{2},0)$. Transporting this wrench to body~1 through $(\Ad{{}^{2}\!\boldsymbol{T}_1})\transpose$ gives
-force $({}^{2}\!\boldsymbol{R}_1)\transpose(0,\tfrac{3}{2},0)=(-\tfrac{3}{2},0,0)$ and moment $(0,0,1)+(1,0,0)\times(-\tfrac{3}{2},0,0)=(0,0,1)$, so
-$\boldsymbol{G}_1^{(2)}=(0,0,1;\,-\tfrac{3}{2},0,0)$. Body~1: $u_1=0-\boldsymbol{\mathcal{S}}\transpose \boldsymbol{G}_1^{(2)}=-1$, and since no ancestor moves,
-$(\boldsymbol{M}^{-1})_{12}=\boldsymbol{D}_1^{-1}u_1=-\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1^{(2)}=-\tfrac{3}{4}\boldsymbol{\mathcal{S}}$, so
-$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=(0,0,-\tfrac{3}{4};\,-\tfrac{3}{4},0,0)$ and $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=-\tfrac{1}{4}$; hence
+\textbf{Pass~1--2 (leaves to root).} Column $c=1$ carries no descendant torque, so body~1 immediately gives
+$(\boldsymbol{M}^{-1})_{11}=D_1^{-1}=\tfrac{12}{19}=\tfrac{48}{76}$. Columns $c=2,3$ propagate their unit
+torques up through $(\boldsymbol{\mathcal{K}}_3^W, \boldsymbol{\mathcal{K}}_2^W)$ to yield the first row
+$(\boldsymbol{M}^{-1})_{1,:}=\tfrac{1}{76}(48,\,-48,\,-72)$.
+
+\textbf{Pass~3 (root to leaves) and mirroring.} Sweeping root-to-leaves over the upper triangle
+($c \ge i$) via equation~\eqref{eq:guide-minv-fwd} corrects the lower-right entries and mirrors to the
+lower triangle, producing
 \begin{equation}
-  (\boldsymbol{M}^{-1})_{22}=\boldsymbol{D}_2^{-1}u_2-\boldsymbol{D}_2^{-1}\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(2)}=3-3\bigl(-\tfrac{1}{4}\bigr)=3.75 .
+  \boldsymbol{M}^{-1} = \frac{1}{76}\begin{bmatrix} 48 & -48 & -72 \\ -48 & 105 & 15 \\ -72 & 15 & 393 \end{bmatrix},
 \end{equation}
-
-\textbf{Column $c=1$ ($\boldsymbol{\tau}=\boldsymbol{e}_1$).} Body~2 carries neither a torque nor a descendant torque: $(\boldsymbol{M}^{-1})^{\downarrow}_{21}=0$ and
-$\boldsymbol{\mathcal{B}}_2^{r,(1)}=\boldsymbol{0}$, so $\boldsymbol{G}_1^{(1)}=\boldsymbol{0}$ and body~1 gives $(\boldsymbol{M}^{-1})_{11}=\boldsymbol{D}_1^{-1}=\tfrac{3}{4}$. Forward: $\boldsymbol{\mathcal{A}}_1^{(1)}=\tfrac{3}{4}\boldsymbol{\mathcal{S}}$,
-$\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(1)}=(0,0,\tfrac{3}{4};\,\tfrac{3}{4},0,0)$, $\boldsymbol{\mathcal{U}}_2\transpose\,\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1^{(1)}=\tfrac{1}{4}$, and therefore
-$(\boldsymbol{M}^{-1})_{21}=0-3\bigl(\tfrac{1}{4}\bigr)=-\tfrac{3}{4}$.
-
-Result: $\boldsymbol{M}^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$, symmetric as required,
-and equal to the inverse of $\boldsymbol{M}=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$. \checkmark\
-Here $(\boldsymbol{M}^{-1})_{12}\neq 0$ because joints~$1$ and~$2$ are in a chain; on a branched robot the same forward-pass mechanism produces the sibling fill-in of Figure~\ref{fig:minv-fillin}.
+symmetric and satisfying $\boldsymbol{M}\boldsymbol{M}^{-1}=\boldsymbol{I}_3$ identically. \checkmark\
+On a branched robot the same Pass~3 forward sweep produces the sibling fill-in of Figure~\ref{fig:minv-fillin}.
 \end{workedexample}

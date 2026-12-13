@@ -81,13 +81,14 @@ $(\bar{\boldsymbol{q}}^{\mathrm{RNEA}}, \bar{\boldsymbol{v}}^{\mathrm{RNEA}}, \_
 return $\bar{\boldsymbol{\tau}} \leftarrow \boldsymbol{z}$,   $\bar{\boldsymbol{q}} \leftarrow -\bar{\boldsymbol{q}}^{\mathrm{RNEA}}$,   $\bar{\boldsymbol{v}} \leftarrow -\bar{\boldsymbol{v}}^{\mathrm{RNEA}}$
 \end{lstlisting}
 
-\begin{workedexample}{One ABA pullback for the planar arm}
-On the same planar-arm release state ($\boldsymbol{q}=(0,\pi/2)$, $\boldsymbol{v}=0$, $\boldsymbol{\tau}=0$)
-seed $\bar{\boldsymbol{a}}=(0,1)$. Solving gives $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}=(-0.75,3.75)$.
+\begin{workedexample}{One ABA pullback for the 3R arm}
+On the same 3R release state ($\boldsymbol{q}=(0,\pi/2,-\pi/2)$, $\boldsymbol{v}=\boldsymbol{0}$, $\boldsymbol{\tau}=\boldsymbol{0}$)
+seed $\bar{\boldsymbol{a}}=(0,1,0)\transpose$. Solving gives $\boldsymbol{z}=\boldsymbol{M}^{-1}\bar{\boldsymbol{a}}=\tfrac{1}{76}(-48,\,105,\,15)\transpose\approx(-0.631579,\,1.381579,\,0.197368)\transpose$.
 RNEA-VJP at $\boldsymbol{a}^*$ followed by negation gives
-$\bar{\boldsymbol{q}}=(14.715,-1.839375)$, $\bar{\boldsymbol{v}}=0$, and $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$.
-For the direction $\delta \boldsymbol{q}=(0,1)$ with the other inputs fixed,
-ABA-JVP gives $\delta \boldsymbol{a}=(0,-1.839375)$, so both pairings are
-$-1.839375$. This checks the tangent/adjoint relation for the worked
+$\bar{\boldsymbol{q}}=(11.03625,\,-1.161711,\,-0.580855)\transpose$, $\bar{\boldsymbol{v}}=\boldsymbol{0}$, and $\bar{\boldsymbol{\tau}}=\boldsymbol{z}$.
+For the direction $\delta\boldsymbol{q}=(0,1,0)\transpose$ with the other inputs fixed,
+ABA-JVP gives $\delta\boldsymbol{a}=(0,\,-1.161711,\,1.161711)\transpose$, so both pairings
+$\bar{\boldsymbol{a}}\transpose\delta\boldsymbol{a}$ and $\bar{\boldsymbol{q}}\transpose\delta\boldsymbol{q}$ equal
+$-1.161711$. This checks the tangent/adjoint relation for the worked
 example without choosing a finite-difference step.
 \end{workedexample}

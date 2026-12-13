@@ -74,17 +74,17 @@ for $i = 1$ to $N_b - 1$:
 $\boldsymbol{x}_{\mathrm{com}} = \boldsymbol{p} / M$,   $\dot{\boldsymbol{x}}_{\mathrm{com}} = \dot{\boldsymbol{p}} / M$,   $\ddot{\boldsymbol{x}}_{\mathrm{com}} = \ddot{\boldsymbol{p}} / M$
 \end{lstlisting}
 
-\begin{workedexample}{center of mass of the planar arm}
-Take the arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2)$: masses $m=1$, link COMs at
-$(\tfrac{1}{2},0)$ in the world for link~1 and $(1,\tfrac{1}{2})$ for link~2. Then $M=2$ and
+\begin{workedexample}{center of mass of the planar 3R arm}
+Take the 3R arm of Section~\ref{sec:running-example} at $\boldsymbol{q}=(0,\pi/2,-\pi/2)$: masses $m_i=1$,
+link COMs at $(\tfrac{1}{2},0)$, $(1,\tfrac{1}{2})$, and $(\tfrac{3}{2},1)$ in world coordinates. Then $m_{\mathrm{tot}}=3$ and
 \begin{equation}
-  \boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{2}\bigl((\tfrac{1}{2},0)+(1,\tfrac{1}{2})\bigr)=(\tfrac{3}{4},\tfrac{1}{4}).
+  \boldsymbol{x}_{\mathrm{com}}=\tfrac{1}{3}\bigl((\tfrac{1}{2},0)+(1,\tfrac{1}{2})+(\tfrac{3}{2},1)\bigr)=(1,\tfrac{1}{2}).
 \end{equation}
-For $\boldsymbol{v}=(1,0)$ and $\boldsymbol{a}=(0,0)$ (link~1 turns about the origin with $\omega=1$, joint~2 frozen),
+For $\boldsymbol{v}=(1,0,0)$ and $\boldsymbol{a}=(0,0,0)$ (link~1 turns about the origin with $\omega=1$, joints~2 and~3 frozen),
 every point rotates rigidly about the origin, so $\dot{\boldsymbol{x}}_i = \hat{\boldsymbol{z}} \times \boldsymbol{x}_i$ and
 $\ddot{\boldsymbol{x}}_i = -\omega^2 \boldsymbol{x}_i$:
 \begin{equation}
-  \dot{\boldsymbol{x}}_{\mathrm{com}} = \hat{\boldsymbol{z}} \times \boldsymbol{x}_{\mathrm{com}} = (-\tfrac{1}{4}, \tfrac{3}{4}),\qquad
-  \ddot{\boldsymbol{x}}_{\mathrm{com}} = \tfrac{1}{2}\bigl((-\tfrac{1}{2},0)+(-1,-\tfrac{1}{2})\bigr) = (-\tfrac{3}{4}, -\tfrac{1}{4}).
+  \dot{\boldsymbol{x}}_{\mathrm{com}} = \hat{\boldsymbol{z}} \times \boldsymbol{x}_{\mathrm{com}} = (-\tfrac{1}{2}, 1),\qquad
+  \ddot{\boldsymbol{x}}_{\mathrm{com}} = -\boldsymbol{x}_{\mathrm{com}} = (-1, -\tfrac{1}{2}).
 \end{equation}
 \end{workedexample}

@@ -245,46 +245,42 @@ ${}^{W}\!\boldsymbol{T}_F = {}^{W}\!\boldsymbol{T}_b \, {}^{b}\!\boldsymbol{T}_F
 ${}^{F}\!\boldsymbol{\mathcal{V}}_F = \Ad{({}^{b}\!\boldsymbol{T}_F)^{-1}} \, {}^{b}\!\boldsymbol{\mathcal{V}}_b$,   ${}^{F}\!\boldsymbol{\mathcal{A}}_F = \Ad{({}^{b}\!\boldsymbol{T}_F)^{-1}} \, {}^{b}\!\boldsymbol{\mathcal{A}}_b$
 \end{lstlisting}
 
-\begin{workedexample}{kinematics of the planar two-link arm}
-Configuration $\boldsymbol{q}=(0,\pi/2)$, velocity $\boldsymbol{v}=(1,0)$, acceleration $\boldsymbol{a}=(2,0)$, zero root
-acceleration. The local transforms are $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$ and $\Ad{{}^{2}\!\boldsymbol{T}_1}$ from
+\begin{workedexample}{kinematics of the planar 3R arm}
+Configuration $\boldsymbol{q}=(0,\pi/2,-\pi/2)$, velocity $\boldsymbol{v}=(1,0,0)$, acceleration $\boldsymbol{a}=(2,0,0)$, zero root
+acceleration. The local transforms $\Ad{{}^{1}\!\boldsymbol{T}_0}=\boldsymbol{I}_6$, $\Ad{{}^{2}\!\boldsymbol{T}_1}$, and $\Ad{{}^{3}\!\boldsymbol{T}_2}$ are from
 Section~\ref{sec:xup-derivation}.
 
-\textbf{Poses.} Body~1 is at the origin with identity rotation. Body~2's origin
-is at $(1,0,0)$ and its rotation is $\boldsymbol{R}_z(\pi/2)$, i.e.\ its $\boldsymbol{x}$ axis is the world
-$\boldsymbol{y}$ axis. The tip frame $T$ is at $(1,0,0)+\boldsymbol{R}_z(\pi/2)(1,0,0)=(1,1,0)$.
+\textbf{Poses.} Body~1 is at $(0,0,0)$ with identity rotation; body~2 is at $(1,0,0)$ with
+$\boldsymbol{R}_z(\pi/2)$; body~3 is at $(1,1,0)$ with identity rotation; and the tip frame $T$ is
+at $(2,1,0)$ with axes aligned with world.
 
 \textbf{Velocities.}
 \begin{align*}
   \boldsymbol{\mathcal{V}}_1&=\Ad{{}^{1}\!\boldsymbol{T}_0}\boldsymbol{\mathcal{V}}_0+\boldsymbol{\mathcal{S}}\,v_1=(0,0,1;\,0,0,0),\\
-  \boldsymbol{\mathcal{V}}_2&=\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{V}}_1+\boldsymbol{\mathcal{S}}\,v_2=(0,0,1;\,1,0,0)+0=(0,0,1;\,1,0,0).
+  \boldsymbol{\mathcal{V}}_2&=\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{V}}_1+\boldsymbol{\mathcal{S}}\,v_2=(0,0,1;\,1,0,0),\\
+  \boldsymbol{\mathcal{V}}_3&=\Ad{{}^{3}\!\boldsymbol{T}_2}\boldsymbol{\mathcal{V}}_2+\boldsymbol{\mathcal{S}}\,v_3=(0,0,1;\,-1,1,0).
 \end{align*}
-The tip frame is at $\boldsymbol{r}=(1,0,0)$ in body-2 axes with parallel axes, so
-$\boldsymbol{\mathcal{V}}_T=\Ad{{}^{T}\!\boldsymbol{T}_2}\boldsymbol{\mathcal{V}}_2$: angular $(0,0,1)$, linear
-$(1,0,0)-\boldsymbol{r}\times\boldsymbol{\omega}=(1,0,0)-(0,-1,0)=(1,1,0)$. Check by hand: the tip is
-at world $(1,1)$ and rotates about the origin at $1\,$rad/s, so its world velocity is
-$\hat{\boldsymbol{z}}\times(1,1,0)=(-1,1,0)$; in the tip axes (rotated by $\pi/2$) this is
-$(1,1,0)$. \checkmark
+The tip frame $T$ sits at $\boldsymbol{r}=(1,0,0)$ in body-3 axes with parallel axes, so
+$\boldsymbol{\mathcal{V}}_T=\Ad{{}^{T}\!\boldsymbol{T}_3}\boldsymbol{\mathcal{V}}_3$: angular $(0,0,1)$, linear
+$(-1,1,0)-\boldsymbol{r}\times\boldsymbol{\omega}=(-1,1,0)-(0,-1,0)=(-1,2,0)$. Check by hand: the tip is
+at world $(2,1)$ and rotates rigidly about the origin at $1\,$rad/s, giving
+$\hat{\boldsymbol{z}}\times(2,1,0)=(-1,2,0)$. \checkmark
 
-\textbf{Accelerations.} $\boldsymbol{c}_1=\boldsymbol{\mathcal{V}}_1\times \boldsymbol{\mathcal{S}} v_1=0$ and $\boldsymbol{c}_2=\boldsymbol{\mathcal{V}}_2\times \boldsymbol{\mathcal{S}}v_2=0$ (since
-$v_2=0$). Then
+\textbf{Accelerations.} $\boldsymbol{c}_1=\boldsymbol{c}_2=\boldsymbol{c}_3=\boldsymbol{0}$ (since $v_2=v_3=0$). Then
 \begin{align*}
-  \boldsymbol{\mathcal{A}}_1&=\boldsymbol{\mathcal{S}}\,a_1+\boldsymbol{c}_1=(0,0,2;\,0,0,0),\\
-  \boldsymbol{\mathcal{A}}_2&=\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1+\boldsymbol{\mathcal{S}}\,a_2+\boldsymbol{c}_2=(0,0,2;\,2,0,0),
+  \boldsymbol{\mathcal{A}}_1&=\boldsymbol{\mathcal{S}}\,a_1=(0,0,2;\,0,0,0),\\
+  \boldsymbol{\mathcal{A}}_2&=\Ad{{}^{2}\!\boldsymbol{T}_1}\boldsymbol{\mathcal{A}}_1=(0,0,2;\,2,0,0),\\
+  \boldsymbol{\mathcal{A}}_3&=\Ad{{}^{3}\!\boldsymbol{T}_2}\boldsymbol{\mathcal{A}}_2=(0,0,2;\,-2,2,0).
 \end{align*}
-because $-\boldsymbol{E}\skewmat{\boldsymbol{r}}$ maps the angular acceleration $(0,0,2)$ to the linear part
-$(2,0,0)$. Body~2's origin accelerates tangentially at $2$ along its $\boldsymbol{x}$ axis.
 
 \textbf{Spatial versus classical acceleration.} The classical acceleration of
 body~2's origin, in body-2 axes, is $\boldsymbol{a}_{\mathrm{lin}}+\boldsymbol{\omega}\times \boldsymbol{\nu}
-=(2,0,0)+(0,0,1)\times(1,0,0)=(2,1,0)$. In world axes (rotate by $\pi/2$) this is
-$(-1,2,0)$: a tangential part $2$ along $+\boldsymbol{y}$ and a centripetal part $1$ toward the pivot, exactly
-what $\ddot{\theta}\,\boldsymbol{r}$ and $\dot{\theta}^2\boldsymbol{r}$ predict. The spatial acceleration
-$(2,0,0)$ contains only the first of these.
+=(2,0,0)+(0,0,1)\times(1,0,0)=(2,1,0)$, which in world axes is $(-1,2,0)$: tangential $2$ along $+\boldsymbol{y}$
+plus centripetal $1$ toward the pivot. The spatial acceleration $(2,0,0)$ contains only the tangential part.
 
-\textbf{World outputs of $\boldsymbol{\mathcal{V}}_2$.} With ${}^{W}\!\boldsymbol{R}_2=\boldsymbol{R}_z(\pi/2)$ and origin
-${}^{W}\!t=(1,0,0)$: local-world-aligned gives
-$(0,0,1;\,0,1,0)$. world adds ${}^{W}\!t\times\boldsymbol{\omega}_W=(1,0,0)\times(0,0,1)=(0,-1,0)$
-to the linear part, giving $(0,0,1;\,0,0,0)$: the point of body~2 that coincides
-with the world origin is the fixed pivot of joint~1, and it does not move.
+\textbf{World outputs of $\boldsymbol{\mathcal{V}}_3$.} Since ${}^{W}\!\boldsymbol{R}_3=\boldsymbol{I}_3$ and origin
+${}^{W}\!t_3=(1,1,0)$, local-world-aligned gives $(0,0,1;\,-1,1,0)$; world adds
+${}^{W}\!t_3\times\boldsymbol{\omega}_W=(1,1,0)\times(0,0,1)=(1,-1,0)$ to the linear part, giving
+$(0,0,1;\,0,0,0)$: the point of body~3 instantaneously coincident with the world origin is the fixed
+pivot of joint~1, which does not move.
 \end{workedexample}
