@@ -10,7 +10,7 @@ namespace articulus::cuda::detail
     // A body's Xup, Xtree g(q), for robot `environment` of a robot-major q, at the body's own
     // coordinates or (for a mimic body) the implied one.
     template <bool HasMimic, class T>
-    __device__ SpatialTransform<T> joint_transform(
+    __device__ __forceinline__ SpatialTransform<T> joint_transform(
         const ModelView<T>& model, const T* q, int environment, int body)
     {
         const int qi = model.q_index[body];

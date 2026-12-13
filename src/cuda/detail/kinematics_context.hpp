@@ -39,7 +39,7 @@ namespace articulus::cuda::detail
         __device__ int parent(int body) const { return model.parent[body]; }
         __device__ int frame_parent(int frame) const { return model.frames[frame].parent_body; }
 
-        __device__ SpatialTransform<T> compose_joint_transform(int body) const
+        __device__ __forceinline__ SpatialTransform<T> compose_joint_transform(int body) const
         {
             return joint_transform<HasMimic>(model, q, environment, body);
         }

@@ -32,7 +32,7 @@ namespace articulus::cuda::detail
         __device__ int joint_dimension(int body) const { return model.joint_nv[body]; }
         __device__ int velocity_index(int body) const { return model.v_index[body]; }
 
-        __device__ SpatialTransform<T> compose_joint_transform(int body) const
+        __device__ __forceinline__ SpatialTransform<T> compose_joint_transform(int body) const
         {
             return joint_transform<HasMimic>(model, q, environment, body);
         }
