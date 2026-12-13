@@ -99,6 +99,104 @@ namespace articulus_test::simd_pack
         }
     }
 
+    template <class T, int Width> void test_pack_mask_and_select()
+    {
+        using Pack = articulus::simd::Pack<T, Width>;
+        using Mask = articulus::simd::Mask<T, Width>;
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+
+        // Default-constructed Mask is all-false.
+        const Mask empty { };
+        expect(!articulus::simd::any(empty), "default-constructed Mask must have no true lanes");
+        for (int lane = 0; lane < Width; ++lane) {
+            expect(!empty[lane], "default-constructed Mask lane must be false");
+        }
+
+        std::vector<T> lhs_values(static_cast<std::size_t>(Width));
+        std::vector<T> rhs_values(static_cast<std::size_t>(Width));
+        std::vector<T> true_values(static_cast<std::size_t>(Width));
+        std::vector<T> false_values(static_cast<std::size_t>(Width));
+        for (int lane = 0; lane < Width; ++lane) {
+            lhs_values[static_cast<std::size_t>(lane)] = T(lane % 3) - T(1);
+            rhs_values[static_cast<std::size_t>(lane)] = T(0);
+            true_values[static_cast<std::size_t>(lane)] = T(100 + lane);
+            false_values[static_cast<std::size_t>(lane)] = T(-200 - lane);
+        }
+        const Pack lhs = Pack::load(lhs_values.data());
+        const Pack rhs = Pack::load(rhs_values.data());
+        const Pack when_true = Pack::load(true_values.data());
+        const Pack when_false = Pack::load(false_values.data());
+
+        const Mask lt = lhs < rhs;
+        const Mask gt = lhs > rhs;
+        const Mask eq = lhs == rhs;
+        const Mask not_lt = !lt;
+        const Mask lt_or_eq = lt || eq;
+        const Mask not_lt_and_not_gt = !lt && !gt;
+
+        for (int lane = 0; lane < Width; ++lane) {
+            const T l = lhs_values[static_cast<std::size_t>(lane)];
+            const T r = rhs_values[static_cast<std::size_t>(lane)];
+            expect(lt[lane] == (l < r), "Mask operator< mismatch");
+            expect(gt[lane] == (l > r), "Mask operator> mismatch");
+            expect(eq[lane] == (l == r), "Mask operator== mismatch");
+            expect(not_lt[lane] == !(l < r), "Mask operator! mismatch");
+            expect(lt_or_eq[lane] == ((l < r) || (l == r)), "Mask operator|| mismatch");
+            expect(not_lt_and_not_gt[lane] == (!(l < r) && !(l > r)), "Mask operator&& mismatch");
+        }
+
+        // select must pick when_true on true lanes and when_false on false lanes.
+        std::vector<T> selected(static_cast<std::size_t>(Width));
+        articulus::simd::select(lt, when_true, when_false).store(selected.data());
+        for (int lane = 0; lane < Width; ++lane) {
+            const T expected = (lhs_values[static_cast<std::size_t>(lane)]
+                                   < rhs_values[static_cast<std::size_t>(lane)])
+                ? true_values[static_cast<std::size_t>(lane)]
+                : false_values[static_cast<std::size_t>(lane)];
+            expect_near(selected[static_cast<std::size_t>(lane)], expected, T(0),
+                "SIMD select mismatch");
+        }
+
+        // NaN comparisons must evaluate to false in every lane.
+        for (int lane = 0; lane < Width; ++lane) {
+            std::vector<T> nan_left(static_cast<std::size_t>(Width), T(0));
+            std::vector<T> nan_right(static_cast<std::size_t>(Width), T(0));
+            nan_left[static_cast<std::size_t>(lane)] = nan;
+            nan_right[static_cast<std::size_t>(lane)] = nan;
+            const Pack left_pack = Pack::load(nan_left.data());
+            const Pack right_pack = Pack::load(nan_right.data());
+            const Pack zero(T(0));
+            expect(!(left_pack < zero)[lane], "NaN < 0 must be false");
+            expect(!(left_pack > zero)[lane], "NaN > 0 must be false");
+            expect(!(left_pack == zero)[lane], "NaN == 0 must be false");
+            expect(!(zero < right_pack)[lane], "0 < NaN must be false");
+            expect(!(zero > right_pack)[lane], "0 > NaN must be false");
+            expect(!(zero == right_pack)[lane], "0 == NaN must be false");
+            expect(!(left_pack == left_pack)[lane], "NaN == NaN must be false");
+        }
+
+        // any(mask) must detect every individual lane and stay false when none are set.
+        for (int lane = 0; lane < Width; ++lane) {
+            std::vector<T> probe(static_cast<std::size_t>(Width), T(0));
+            probe[static_cast<std::size_t>(lane)] = T(1);
+            const Mask single = Pack::load(probe.data()) > Pack(T(0));
+            expect(articulus::simd::any(single), "any(mask) failed to detect single true lane");
+        }
+        expect(!articulus::simd::any(Pack(T(0)) > Pack(T(1))),
+            "any(mask) must be false when all lanes are false");
+
+        // reduce_sum matches scalar sum within floating-point tolerance.
+        std::vector<T> sum_input(static_cast<std::size_t>(Width));
+        T expected_sum = T(0);
+        for (int lane = 0; lane < Width; ++lane) {
+            const T value = T(lane + 1) * T(0.375) - T(0.5);
+            sum_input[static_cast<std::size_t>(lane)] = value;
+            expected_sum += value;
+        }
+        expect_near(articulus::simd::reduce_sum(Pack::load(sum_input.data())), expected_sum,
+            T(16) * std::numeric_limits<T>::epsilon(), "SIMD reduce_sum mismatch");
+    }
+
     template <class T, int Width> void test_pack_transcendental_math()
     {
         const T pi = articulus::math::constants<T>::pi;
@@ -199,6 +297,17 @@ namespace articulus_test::simd_pack
             { "pack_any_not_greater<float, 1>", [] { test_pack_any_not_greater<float, 1>(); } },
             { "pack_any_not_greater<double, 1>", [] { test_pack_any_not_greater<double, 1>(); } },
             { "pack_any_not_greater<float, 3>", [] { test_pack_any_not_greater<float, 3>(); } },
+            { "pack_mask_and_select<float, native>",
+                [] {
+                    test_pack_mask_and_select<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "pack_mask_and_select<double, native>",
+                [] {
+                    test_pack_mask_and_select<double, articulus::simd::native_width_v<double>>();
+                } },
+            { "pack_mask_and_select<float, 1>", [] { test_pack_mask_and_select<float, 1>(); } },
+            { "pack_mask_and_select<double, 1>", [] { test_pack_mask_and_select<double, 1>(); } },
+            { "pack_mask_and_select<float, 3>", [] { test_pack_mask_and_select<float, 3>(); } },
             { "pack_transcendental_math<float, native>",
                 [] {
                     test_pack_transcendental_math<float, articulus::simd::native_width_v<float>>();

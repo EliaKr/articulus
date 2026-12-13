@@ -36,18 +36,86 @@ namespace articulus::simd
     };
 #endif
 
+    template <class T, int Width> struct mask_storage
+    {
+        using type = std::array<bool, Width>;
+        static constexpr bool avx_float = false;
+        static constexpr bool avx_double = false;
+    };
+
+#if defined(__AVX2__)
+    template <> struct mask_storage<float, 8>
+    {
+        using type = __m256;
+        static constexpr bool avx_float = true;
+        static constexpr bool avx_double = false;
+    };
+
+    template <> struct mask_storage<double, 4>
+    {
+        using type = __m256d;
+        static constexpr bool avx_float = false;
+        static constexpr bool avx_double = true;
+    };
+#endif
+
     template <class T, int Width> struct Mask
     {
-        std::array<bool, Width> lanes { };
+        static_assert(Width > 0, "SIMD mask width must be positive");
+        static constexpr int width = Width;
 
-        bool operator[](int lane) const { return lanes[static_cast<std::size_t>(lane)]; }
+        static constexpr bool avx_float = mask_storage<T, Width>::avx_float;
+        static constexpr bool avx_double = mask_storage<T, Width>::avx_double;
+        using storage_type = typename mask_storage<T, Width>::type;
+
+        storage_type value { };
+
+        bool operator[](int lane) const
+        {
+#if defined(__AVX2__)
+            if constexpr (avx_float) {
+                return ((_mm256_movemask_ps(value) >> lane) & 1) != 0;
+            } else if constexpr (avx_double) {
+                return ((_mm256_movemask_pd(value) >> lane) & 1) != 0;
+            } else
+#endif
+            {
+                return value[static_cast<std::size_t>(lane)];
+            }
+        }
     };
+
+    template <class T, int Width> bool any(const Mask<T, Width>& mask)
+    {
+#if defined(__AVX2__)
+        if constexpr (Mask<T, Width>::avx_float) {
+            return _mm256_movemask_ps(mask.value) != 0;
+        } else if constexpr (Mask<T, Width>::avx_double) {
+            return _mm256_movemask_pd(mask.value) != 0;
+        }
+#endif
+        for (int lane = 0; lane < Width; ++lane) {
+            if (mask[lane]) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     template <class T, int Width> Mask<T, Width> operator!(const Mask<T, Width>& mask)
     {
         Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Mask<T, Width>::avx_float) {
+            result.value = _mm256_xor_ps(mask.value, _mm256_castsi256_ps(_mm256_set1_epi32(-1)));
+            return result;
+        } else if constexpr (Mask<T, Width>::avx_double) {
+            result.value = _mm256_xor_pd(mask.value, _mm256_castsi256_pd(_mm256_set1_epi64x(-1)));
+            return result;
+        }
+#endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = !mask[lane];
+            result.value[static_cast<std::size_t>(lane)] = !mask[lane];
         }
         return result;
     }
@@ -56,8 +124,17 @@ namespace articulus::simd
     Mask<T, Width> operator&&(const Mask<T, Width>& lhs, const Mask<T, Width>& rhs)
     {
         Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Mask<T, Width>::avx_float) {
+            result.value = _mm256_and_ps(lhs.value, rhs.value);
+            return result;
+        } else if constexpr (Mask<T, Width>::avx_double) {
+            result.value = _mm256_and_pd(lhs.value, rhs.value);
+            return result;
+        }
+#endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs[lane] && rhs[lane];
+            result.value[static_cast<std::size_t>(lane)] = lhs[lane] && rhs[lane];
         }
         return result;
     }
@@ -66,8 +143,17 @@ namespace articulus::simd
     Mask<T, Width> operator||(const Mask<T, Width>& lhs, const Mask<T, Width>& rhs)
     {
         Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Mask<T, Width>::avx_float) {
+            result.value = _mm256_or_ps(lhs.value, rhs.value);
+            return result;
+        } else if constexpr (Mask<T, Width>::avx_double) {
+            result.value = _mm256_or_pd(lhs.value, rhs.value);
+            return result;
+        }
+#endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs[lane] || rhs[lane];
+            result.value[static_cast<std::size_t>(lane)] = lhs[lane] || rhs[lane];
         }
         return result;
     }
@@ -304,21 +390,15 @@ namespace articulus::simd
         Mask<T, Width> result;
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_LT_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_LT_OQ);
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_LT_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_LT_OQ);
             return result;
         }
 #endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) < rhs.lane(lane);
+            result.value[static_cast<std::size_t>(lane)] = lhs.lane(lane) < rhs.lane(lane);
         }
         return result;
     }
@@ -329,21 +409,15 @@ namespace articulus::simd
         Mask<T, Width> result;
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_GT_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_GT_OQ);
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_GT_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_GT_OQ);
             return result;
         }
 #endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) > rhs.lane(lane);
+            result.value[static_cast<std::size_t>(lane)] = lhs.lane(lane) > rhs.lane(lane);
         }
         return result;
     }
@@ -354,21 +428,15 @@ namespace articulus::simd
         Mask<T, Width> result;
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            const int bits = _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_EQ_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_EQ_OQ);
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            const int bits = _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_EQ_OQ));
-            for (int lane = 0; lane < Width; ++lane) {
-                result.lanes[static_cast<std::size_t>(lane)] = (bits & (1 << lane)) != 0;
-            }
+            result.value = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_EQ_OQ);
             return result;
         }
 #endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) == rhs.lane(lane);
+            result.value[static_cast<std::size_t>(lane)] = lhs.lane(lane) == rhs.lane(lane);
         }
         return result;
     }
@@ -416,22 +484,12 @@ namespace articulus::simd
     {
 #if defined(__AVX2__)
         if constexpr (Pack<T, Width>::avx_float) {
-            std::array<float, Width> mask_values { };
-            for (int lane = 0; lane < Width; ++lane) {
-                mask_values[static_cast<std::size_t>(lane)] = mask[lane] ? -1.0F : 0.0F;
-            }
-            const __m256 mask_register = _mm256_loadu_ps(mask_values.data());
             Pack<T, Width> result;
-            result.value = _mm256_blendv_ps(when_false.value, when_true.value, mask_register);
+            result.value = _mm256_blendv_ps(when_false.value, when_true.value, mask.value);
             return result;
         } else if constexpr (Pack<T, Width>::avx_double) {
-            std::array<double, Width> mask_values { };
-            for (int lane = 0; lane < Width; ++lane) {
-                mask_values[static_cast<std::size_t>(lane)] = mask[lane] ? -1.0 : 0.0;
-            }
-            const __m256d mask_register = _mm256_loadu_pd(mask_values.data());
             Pack<T, Width> result;
-            result.value = _mm256_blendv_pd(when_false.value, when_true.value, mask_register);
+            result.value = _mm256_blendv_pd(when_false.value, when_true.value, mask.value);
             return result;
         }
 #endif

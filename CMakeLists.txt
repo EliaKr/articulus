@@ -291,7 +291,7 @@ if(ARTICULUS_SLEEF_TARGET)
         target_compile_options(articulus_private_simd_math PRIVATE /arch:AVX2)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC"
         AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|i.86)$")
-        target_compile_options(articulus_private_simd_math PRIVATE -mavx2)
+        target_compile_options(articulus_private_simd_math PRIVATE -mavx2 -mfma)
     endif()
 
     # SLEEF remains an implementation dependency: no SLEEF headers or types

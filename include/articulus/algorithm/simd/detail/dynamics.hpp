@@ -195,12 +195,7 @@ namespace articulus::simd::detail
 
     template <class T, int Width> bool any_mask(const Mask<T, Width>& mask)
     {
-        for (int lane = 0; lane < Width; ++lane) {
-            if (mask[lane]) {
-                return true;
-            }
-        }
-        return false;
+        return any(mask);
     }
 
     // Factor a small SPD joint-space matrix lane-wise. Each SIMD lane is an
