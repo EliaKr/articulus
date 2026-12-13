@@ -169,16 +169,33 @@ namespace articulus::benchmarks
                     "Constrained-ABA-direct",
                     [&] { cu::constrained_aba(model, batch, direct, a.data, lambda.data); },
                     lambda.data, dim);
-                // A simulation loop's steady state: each call starts from the forces the last
-                // left.
+                // A simulation loop's steady state: every call starts from the same guess, the
+                // converged forces of a cold solve, copied in untimed (on the same stream) so that
+                // every call does the same work.
                 ConstraintSettings<T> warm { };
                 warm.warm_start = true;
-                DeviceVector<T> lambda_warm(dim * robots);
-                cu::constrained_aba(model, batch, recursive, a.data, lambda_warm.data);
-                row(
-                    "Constrained-ABA-warm",
-                    [&] { cu::constrained_aba(model, batch, warm, a.data, lambda_warm.data); },
-                    lambda_warm.data, dim);
+                DeviceVector<T> lambda_guess(dim * robots), lambda_warm(dim * robots);
+                cu::constrained_aba(model, batch, recursive, a.data, lambda_guess.data);
+                const auto reset_guess = [&] {
+                    articulus::cuda::detail::check(
+                        cudaMemcpyAsync(lambda_warm.data, lambda_guess.data,
+                            dim * robots * sizeof(T), cudaMemcpyDeviceToDevice, nullptr),
+                        "benchmark warm-start guess");
+                };
+                const auto warm_solve
+                    = [&] { cu::constrained_aba(model, batch, warm, a.data, lambda_warm.data); };
+                cuda_rows_prepared<T>(
+                    options, "Constrained-ABA-warm", reset_guess, warm_solve,
+                    [&] {
+                        batch.upload_state(state);
+                        batch.upload_tau(state);
+                        warm_solve();
+                        fetch(lambda_warm.data, dim);
+                    },
+                    [&] {
+                        fetch(lambda_warm.data, dim);
+                        return setup.robot0(host, dim);
+                    });
                 row(
                     "Constrained-ABA-jvp",
                     [&] {

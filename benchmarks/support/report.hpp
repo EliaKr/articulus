@@ -293,6 +293,23 @@ namespace articulus::benchmarks
         });
     }
 
+    // time_host with an untimed `prepare()` before every call (e.g. resetting an in-out
+    // argument): the clock is read around each call alone.
+    template <class Prepare, class Function>
+    double time_host_prepared(const Options& options, Prepare&& prepare, Function&& function)
+    {
+        return time_samples(options, [&](long long calls) {
+            std::chrono::steady_clock::duration total { };
+            for (long long call = 0; call < calls; ++call) {
+                prepare();
+                const auto start = std::chrono::steady_clock::now();
+                call_and_sink(function);
+                total += std::chrono::steady_clock::now() - start;
+            }
+            return std::chrono::duration<double>(total).count();
+        });
+    }
+
     // Times `compute` on the host and reports one row whose checksum is `checksum()`, read
     // after timing. Rows the --filter does not select are skipped untimed.
     // Returns the time per call, or NaN for a skipped row.
@@ -305,6 +322,20 @@ namespace articulus::benchmarks
             return no_checksum;
         }
         const double ns = time_host(options, compute);
+        report().row(backend, robots, mode, algorithm, ns, checksum());
+        return ns;
+    }
+
+    // host_row with an untimed `prepare()` before every call (see time_host_prepared).
+    template <class Prepare, class Compute, class Checksum>
+    double host_row_prepared(const Options& options, std::string_view backend, int robots,
+        std::string_view mode, std::string_view algorithm, Prepare&& prepare, Compute&& compute,
+        Checksum&& checksum)
+    {
+        if (!report().wants(algorithm) || !report().wants_backend(backend)) {
+            return no_checksum;
+        }
+        const double ns = time_host_prepared(options, prepare, compute);
         report().row(backend, robots, mode, algorithm, ns, checksum());
         return ns;
     }

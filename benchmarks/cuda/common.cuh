@@ -60,6 +60,44 @@ namespace articulus::benchmarks
         return ns;
     }
 
+    // time_cuda with an untimed `prepare()` enqueued before every call: CUDA events around each
+    // call alone, read after the sample.
+    template <class Prepare, class Function>
+    double time_cuda_prepared(const Options& options, Prepare&& prepare, Function&& function)
+    {
+        std::vector<cudaEvent_t> events;
+        const double ns = time_samples(options, [&](long long calls) {
+            const std::size_t needed = 2 * static_cast<std::size_t>(calls);
+            while (events.size() < needed) {
+                cudaEvent_t event = nullptr;
+                articulus::cuda::detail::check(cudaEventCreate(&event), "cudaEventCreate");
+                events.push_back(event);
+            }
+            for (std::size_t call = 0; call < needed; call += 2) {
+                prepare();
+                articulus::cuda::detail::check(cudaEventRecord(events[call]), "cudaEventRecord");
+                function();
+                articulus::cuda::detail::check(
+                    cudaEventRecord(events[call + 1]), "cudaEventRecord");
+            }
+            articulus::cuda::detail::check(
+                cudaEventSynchronize(events[needed - 1]), "cudaEventSynchronize");
+            double seconds = 0.0;
+            for (std::size_t call = 0; call < needed; call += 2) {
+                float milliseconds = 0.0F;
+                articulus::cuda::detail::check(
+                    cudaEventElapsedTime(&milliseconds, events[call], events[call + 1]),
+                    "cudaEventElapsedTime");
+                seconds += static_cast<double>(milliseconds) * 1e-3;
+            }
+            return seconds;
+        });
+        for (cudaEvent_t event : events) {
+            articulus::cuda::detail::check(cudaEventDestroy(event), "cudaEventDestroy");
+        }
+        return ns;
+    }
+
     // Nanoseconds per call on the host clock, synchronized after every sample; `function` must
     // end with a synchronizing download.
     template <class Function> double time_end_to_end(const Options& options, Function&& function)
@@ -72,6 +110,26 @@ namespace articulus::benchmarks
             }
             synchronize("CUDA benchmark end-to-end");
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        });
+    }
+
+    // time_end_to_end with an untimed `prepare()` before every call, finished before the clock
+    // starts.
+    template <class Prepare, class Function>
+    double time_end_to_end_prepared(const Options& options, Prepare&& prepare, Function&& function)
+    {
+        synchronize("CUDA benchmark end-to-end");
+        return time_samples(options, [&](long long calls) {
+            std::chrono::steady_clock::duration total { };
+            for (long long call = 0; call < calls; ++call) {
+                prepare();
+                synchronize("CUDA benchmark end-to-end prepare");
+                const auto start = std::chrono::steady_clock::now();
+                function();
+                synchronize("CUDA benchmark end-to-end");
+                total += std::chrono::steady_clock::now() - start;
+            }
+            return std::chrono::duration<double>(total).count();
         });
     }
 
@@ -103,6 +161,20 @@ namespace articulus::benchmarks
     {
         cuda_compute_row<T>(options, algorithm, compute, checksum);
         cuda_end_to_end_row<T>(options, algorithm, end_to_end, checksum);
+    }
+
+    // cuda_rows with an untimed `prepare()` before every call of either row.
+    template <class T, class Prepare, class Compute, class EndToEnd, class Checksum>
+    void cuda_rows_prepared(const Options& options, std::string_view algorithm, Prepare&& prepare,
+        Compute&& compute, EndToEnd&& end_to_end, Checksum&& checksum)
+    {
+        if (!report().wants(algorithm)) {
+            return;
+        }
+        double ns = time_cuda_prepared(options, prepare, compute);
+        report().row(cuda_backend<T>(), options.robots, "compute", algorithm, ns, checksum());
+        ns = time_end_to_end_prepared(options, prepare, end_to_end);
+        report().row(cuda_backend<T>(), options.robots, "end-to-end", algorithm, ns, checksum());
     }
 
     inline articulus::cuda::LaunchConfig launch_config(const Options& options)

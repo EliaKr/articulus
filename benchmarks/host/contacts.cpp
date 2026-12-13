@@ -8,7 +8,7 @@
 //   JcT, JcT-jvp, JcT-vjp                Jc^T lambda without Jc, and its derivatives
 //   Contact-acc, -jvp, -vjp              the contact residual and its derivatives in (q, v, a)
 //   Constrained-ABA, -direct             constrained_aba, recursive and direct solvers
-//   Constrained-ABA-warm                 the recursive solver warm-started from its own forces
+//   Constrained-ABA-warm                 the recursive solver warm-started from converged forces
 //   Constrained-ABA-jvp, -vjp, -deriv    its derivatives (recursive solver)
 //   Constrained-deriv-direct             the dense derivatives with the direct solver's primal
 //   Impulse, Delassus                    impulse_dynamics and the Delassus matrix
@@ -209,19 +209,22 @@ namespace articulus::benchmarks
                         model, ws, set, q, v, tau, direct, y.data(), lambda_out.data());
                 },
                 lambda_out);
-            // A simulation loop's steady state: each call starts from the forces the last left.
+            // A simulation loop's steady state: every call starts from the same guess, the
+            // converged forces of a cold solve, copied in untimed so that every call does the same
+            // work.
             ConstraintSettings<T> warm { };
             warm.warm_start = true;
-            std::vector<T> lambda_warm(dim);
+            std::vector<T> lambda_guess(dim), lambda_warm(dim);
             articulus::constrained_aba(
-                model, ws, set, q, v, tau, recursive, y.data(), lambda_warm.data());
-            row(
-                "Constrained-ABA-warm",
+                model, ws, set, q, v, tau, recursive, y.data(), lambda_guess.data());
+            host_row_prepared(
+                options, "CPU", 1, "compute", "Constrained-ABA-warm",
+                [&] { std::copy(lambda_guess.begin(), lambda_guess.end(), lambda_warm.begin()); },
                 [&] {
                     articulus::constrained_aba(
                         model, ws, set, q, v, tau, warm, y.data(), lambda_warm.data());
                 },
-                lambda_warm);
+                [&] { return checksum_all(lambda_warm); });
             row(
                 "Constrained-ABA-jvp",
                 [&] {
@@ -480,19 +483,22 @@ namespace articulus::benchmarks
                         model, ws, set, q, v, tau, direct, y.data(), lambda_out.data());
                 },
                 lambda_out, dim);
-            // A simulation loop's steady state: each call starts from the forces the last left.
+            // A simulation loop's steady state: every call starts from the same guess, the
+            // converged forces of a cold solve, copied in untimed so that every call does the same
+            // work.
             ConstraintSettings<T> warm { };
             warm.warm_start = true;
-            std::vector<T> lambda_warm(dim * count);
+            std::vector<T> lambda_guess(dim * count), lambda_warm(dim * count);
             simd::constrained_aba(
-                model, ws, set, q, v, tau, recursive, y.data(), lambda_warm.data());
-            row(
-                "Constrained-ABA-warm",
+                model, ws, set, q, v, tau, recursive, y.data(), lambda_guess.data());
+            host_row_prepared(
+                options, "SIMD", robots, "compute", "Constrained-ABA-warm",
+                [&] { std::copy(lambda_guess.begin(), lambda_guess.end(), lambda_warm.begin()); },
                 [&] {
                     simd::constrained_aba(
                         model, ws, set, q, v, tau, warm, y.data(), lambda_warm.data());
                 },
-                lambda_warm, dim);
+                [&] { return checksum_entries(lambda_warm.data(), dim); });
             row(
                 "Constrained-ABA-jvp",
                 [&] {

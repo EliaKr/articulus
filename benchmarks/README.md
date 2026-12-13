@@ -53,7 +53,9 @@ the [benchmark report](../docs/benchmarks/index.md) the published results, which
 - A family runs every selected precision, model and pose (`for_each_precision`,
   `for_each_model_pose`) and reports rows through `report()`: `host_row` / `host_rows`
   (`compute` and `end-to-end`) on the host, `cuda_compute_row` / `cuda_rows` on the device.
-  A row the `--filter` does not select is skipped untimed.
+  A row the `--filter` does not select is skipped untimed. `host_row_prepared` /
+  `cuda_rows_prepared` run an untimed `prepare` before every call (the warm-started rows reset
+  their initial guess there) and time each call alone.
 - Every row's checksum is robot 0's whole output, `sum(x + x^2)`, read once after timing, and
   every robot's input depends only on its index. One algorithm therefore reports the same
   checksum on every backend, in every process and at every batch size; `make_tables.py`
