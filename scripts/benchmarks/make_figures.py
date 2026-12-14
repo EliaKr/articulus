@@ -25,6 +25,7 @@ swap them. Cells are medians over the repetitions, exactly as in make_tables.py.
   overhead   what the Python bindings and PyTorch add to the C++ call
 """
 import argparse
+import csv
 import math
 import os
 import statistics
@@ -196,8 +197,15 @@ class Run:
     """Medians of the result directories (see make_tables.Store and make_tables.Cells). A row
     is a model variant at its nominal pose."""
 
-    def __init__(self, results, cross=None, problems=None):
+    def __init__(self, results=None, cross=None, problems=None, data=None):
         store = make_tables.Store()
+        if data:
+            with open(data, newline="") as handle:
+                for row in csv.DictReader(handle):
+                    key = (row["family"], row["model"], row["pose"], row["backend"],
+                           int(row["robots"]), row["algorithm"], row["mode"])
+                    store.values[key].append((float(row["median"]),
+                                              float(row["median_ns_per_batch"])))
         if results:
             store.read(results, "C++")
         if cross:
@@ -827,18 +835,21 @@ def save(fig, out, name, theme_name, png):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--results", required=True, help="run_benchmarks.sh's directory")
+    parser.add_argument("--results", help="run_benchmarks.sh's directory")
     parser.add_argument("--cross", help="run_cross_library.sh's directory")
     parser.add_argument("--problems", help="run_problems.sh's directory")
+    parser.add_argument("--data", help="aggregated benchmarks_data.csv from make_tables.py")
     parser.add_argument("--out", required=True, help="output directory")
     parser.add_argument("--only", help="comma-separated figure names")
     parser.add_argument("--png", action="store_true", help="also write PNG previews")
     args = parser.parse_args()
+    if not (args.results or args.data):
+        parser.error("one of --results or --data is required")
     os.makedirs(args.out, exist_ok=True)
     plt.rcParams.update({"font.family": "DejaVu Sans", "svg.fonttype": "none",
                          "pdf.fonttype": 42, "axes.titleweight": "normal"})
     only = set(args.only.split(",")) if args.only else None
-    run = Run(args.results, args.cross, args.problems)
+    run = Run(args.results, args.cross, args.problems, args.data)
     for name, build in FIGURES:
         if only and name not in only:
             continue
