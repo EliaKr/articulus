@@ -5,12 +5,61 @@ namespace articulus_py
     namespace
     {
 
+        // Opaque device-side ABA factorization handle for reuse in `aba_vjp_cuda(..., factors=...)`
+        // and `step_vjp_cuda(..., factors=...)`.
+        template <class T> struct CudaAbaFactorsHandle
+        {
+            T* device_ptr { nullptr };
+            std::size_t entries { };
+            std::size_t robots { };
+            std::size_t nv { };
+            int device_id { 0 };
+
+            CudaAbaFactorsHandle(
+                std::size_t n_entries, std::size_t n_robots, std::size_t n_nv, int dev_id)
+                : entries(n_entries), robots(n_robots), nv(n_nv), device_id(dev_id)
+            {
+                const DeviceGuard guard(device_id);
+                articulus::cuda::detail::check(
+                    cudaMalloc(&device_ptr, sizeof(T) * entries), "AbaFactors cudaMalloc");
+            }
+
+            ~CudaAbaFactorsHandle()
+            {
+                if (device_ptr) {
+                    int prev = 0;
+                    if (cudaGetDevice(&prev) == cudaSuccess) {
+                        if (prev != device_id) {
+                            cudaSetDevice(device_id);
+                        }
+                        cudaFree(device_ptr);
+                        if (prev != device_id) {
+                            cudaSetDevice(prev);
+                        }
+                    }
+                }
+            }
+
+            CudaAbaFactorsHandle(const CudaAbaFactorsHandle&) = delete;
+            CudaAbaFactorsHandle& operator=(const CudaAbaFactorsHandle&) = delete;
+        };
+
         template <class T> void bind_cuda_dynamics_precision(nb::module_& m)
         {
             using DM = PyDeviceModel<T>;
             using B = PyCudaBatch<T>;
+            using FactorsHandle = CudaAbaFactorsHandle<T>;
             const auto none = nb::none();
             const ReferenceFrame local = ReferenceFrame::Local;
+            const char* suffix = std::is_same_v<T, float> ? "32" : "";
+
+            nb::class_<FactorsHandle>(m, (std::string("AbaFactors") + suffix).c_str(),
+                "Opaque CUDA ABA factorization returned by `aba_cuda(..., keep_factors=True)` or "
+                "`step_cuda(..., keep_factors=True)` for reuse in `aba_vjp_cuda` / "
+                "`step_vjp_cuda`.")
+                .def_ro("robots", &FactorsHandle::robots)
+                .def_ro("nv", &FactorsHandle::nv)
+                .def_ro("device_id", &FactorsHandle::device_id);
 
             def_batch_call<T>(
                 m, "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau<T>,
@@ -116,38 +165,70 @@ namespace articulus_py
                 "nv).");
             m.def(
                 "aba_cuda",
-                [](B& b, std::uintptr_t stream, nb::handle out) {
-                    return run_given<T>(
+                [](B& b, bool keep_factors, std::uintptr_t stream, nb::handle out) -> nb::object {
+                    if (!keep_factors) {
+                        return run_given<T>(
+                            b, { }, { cu::BatchArray::a },
+                            [](auto& device, auto& batch, cudaStream_t s) {
+                                cu::aba(device, batch, s);
+                            },
+                            stream, out);
+                    }
+                    const std::size_t entries = cu::detail::aba_factor_layout(b.batch).entries();
+                    auto handle = std::make_unique<FactorsHandle>(
+                        entries, b.robots(), b.nv(), b.model.device_id);
+                    T* kept = handle->device_ptr;
+                    nb::object a = run_given<T>(
                         b, { }, { cu::BatchArray::a },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba(device, batch, s);
+                        [kept](auto& device, auto& batch, cudaStream_t s) {
+                            cu::detail::aba_keep_factors(device, batch, kept, s);
                         },
                         stream, out);
+                    return nb::make_tuple(a, nb::cast(std::move(handle)));
                 },
-                "batch"_a, nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "batch"_a, nb::kw_only(), "keep_factors"_a = false, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "Forward dynamics, entirely on the device (uses q/v/tau uploaded via "
                 "upload_cuda): a fresh CUDA (batch, nv) tensor, enqueued on `stream` (no "
                 "backward yet).");
             m.def(
                 "aba_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau,
-                    nb::handle external_forces, std::uintptr_t stream, nb::handle out) {
+                    nb::handle external_forces, bool keep_factors, std::uintptr_t stream,
+                    nb::handle out) -> nb::object {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
-                    return run_given<T>(
+                    if (!keep_factors) {
+                        return run_given<T>(
+                            b,
+                            { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
+                                { cu::BatchArray::tau, tau },
+                                { cu::BatchArray::external_forces, external_forces } },
+                            { cu::BatchArray::a },
+                            [](auto& device, auto& batch, cudaStream_t s) {
+                                cu::aba(device, batch, s);
+                            },
+                            stream, out);
+                    }
+                    const std::size_t entries = cu::detail::aba_factor_layout(b.batch).entries();
+                    auto handle = std::make_unique<FactorsHandle>(
+                        entries, b.robots(), b.nv(), b.model.device_id);
+                    T* kept = handle->device_ptr;
+                    nb::object a = run_given<T>(
                         b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::v, v },
                             { cu::BatchArray::tau, tau },
                             { cu::BatchArray::external_forces, external_forces } },
                         { cu::BatchArray::a },
-                        [](auto& device, auto& batch, cudaStream_t s) {
-                            cu::aba(device, batch, s);
+                        [kept](auto& device, auto& batch, cudaStream_t s) {
+                            cu::detail::aba_keep_factors(device, batch, kept, s);
                         },
                         stream, out);
+                    return nb::make_tuple(a, nb::cast(std::move(handle)));
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
-                nb::arg("external_forces").none() = nb::none(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
+                nb::arg("external_forces").none() = nb::none(), "keep_factors"_a = false,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "The accelerations (batch, nv) of the given q, v and tau, read in place, written "
                 "into out= or fresh tensors (no copy in or out); computed in a batch the "
                 "DeviceModel keeps per batch size (shared parameters). external_forces, (batch, "
@@ -362,7 +443,8 @@ namespace articulus_py
             // ---- semi-implicit Euler steps (cu::step, cu::constrained_step) ------------------
             m.def(
                 "step_cuda",
-                [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
+                [=](B& b, T dt, bool keep_factors, std::uintptr_t stream,
+                    nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const DeviceGuard device_guard(b.model.device_id);
                     const auto lock = b.lock_call();
@@ -371,10 +453,19 @@ namespace articulus_py
                     DirectArrays<T> direct(b, outputs, cuda_stream);
                     T* q_next = direct.output(0, 0, b.nq());
                     T* v_next = direct.output(1, 1, b.nv());
-                    cu::step(b.model.device, b.batch, dt, q_next, v_next, cuda_stream);
-                    return nb::make_tuple(direct.result(0), direct.result(1));
+                    if (!keep_factors) {
+                        cu::step(b.model.device, b.batch, dt, q_next, v_next, cuda_stream);
+                        return nb::make_tuple(direct.result(0), direct.result(1));
+                    }
+                    const std::size_t entries = cu::detail::aba_factor_layout(b.batch).entries();
+                    auto handle = std::make_unique<FactorsHandle>(
+                        entries, b.robots(), b.nv(), b.model.device_id);
+                    cu::detail::step_keep_factors(b.model.device, b.batch, dt, q_next, v_next,
+                        handle->device_ptr, cuda_stream);
+                    return nb::make_tuple(
+                        direct.result(0), direct.result(1), nb::cast(std::move(handle)));
                 },
-                "batch"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                "batch"_a, "dt"_a, nb::kw_only(), "keep_factors"_a = false, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(q_next, v_next), CUDA (batch, nq) and (batch, nv) tensors: one semi-implicit "
                 "Euler "
@@ -470,7 +561,7 @@ namespace articulus_py
                 [=](B& b, T dt, const CudaIn2<T>& v_next,
                     const std::optional<CudaIn2<T>>& q_next_bar,
                     const std::optional<CudaIn2<T>>& v_next_bar, nb::handle param_grads,
-                    std::uintptr_t stream, nb::handle out) {
+                    const FactorsHandle* kept_factors, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
                         b.model.device_id, cuda_stream);
@@ -485,7 +576,17 @@ namespace articulus_py
                     T* q_bar = direct.output(0, 3, b.nv());
                     T* v_bar = direct.output(1, 4, b.nv());
                     T* tau_bar = direct.output(2, 5, b.nv());
-                    if (pgrads.active()) {
+                    if (kept_factors && !pgrads.active()) {
+                        const std::size_t entries
+                            = cu::detail::aba_factor_layout(b.batch).entries();
+                        require(kept_factors->device_id == b.model.device_id
+                                && kept_factors->robots == b.robots()
+                                && kept_factors->nv == b.nv()
+                                && kept_factors->entries == entries,
+                            "factors: does not match this batch");
+                        cu::detail::step_vjp_from_factors(b.model.device, b.batch, dt, next, pq, pv,
+                            q_bar, v_bar, tau_bar, kept_factors->device_ptr, cuda_stream);
+                    } else if (pgrads.active()) {
                         cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar,
                             tau_bar, pgrads.get(), cuda_stream);
                     } else {
@@ -497,8 +598,8 @@ namespace articulus_py
                     return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
-                "v_next_bar"_a = none, nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
+                "v_next_bar"_a = none, nb::arg("param_grads").none() = nb::none(),
+                "factors"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "(q_bar, v_bar, tau_bar[, param_grads]) for the CUDA cotangents of q_next and "
                 "v_next.");
             // Private (articulus.torch): step_cuda also writing its ABA's factorization and a into
@@ -2307,7 +2408,8 @@ namespace articulus_py
                 "Multi-tangent JVP of centroidal_map (with optional state) on CUDA.");
             m.def(
                 "aba_vjp_cuda",
-                [](B& b, nb::handle param_grads, std::uintptr_t stream, nb::handle out) {
+                [](B& b, nb::handle param_grads, const FactorsHandle* kept_factors,
+                    std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     CudaParameterCotangents<T> pgrads(param_grads, b.robots(), b.bodies(), b.nv(),
                         b.model.device_id, cuda_stream);
@@ -2316,7 +2418,18 @@ namespace articulus_py
                         { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
                             cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
                         [&](auto& device, auto& batch, cudaStream_t s) {
-                            if (pgrads.active()) {
+                            if (kept_factors && !pgrads.active()) {
+                                const auto layout = cu::detail::aba_factor_layout(batch);
+                                require(kept_factors->device_id == b.model.device_id
+                                        && kept_factors->robots == b.robots()
+                                        && kept_factors->nv == b.nv()
+                                        && kept_factors->entries == layout.entries(),
+                                    "factors: does not match this batch");
+                                cu::detail::aba_vjp_from_factors(
+                                    device, batch, kept_factors->device_ptr, s);
+                                copy_rows(batch.a_data(), layout.a(kept_factors->device_ptr),
+                                    static_cast<int>(b.nv()), static_cast<int>(b.robots()), s);
+                            } else if (pgrads.active()) {
                                 cu::aba_vjp(device, batch, pgrads.get(), s);
                             } else {
                                 cu::aba_vjp(device, batch, s);
@@ -2326,14 +2439,14 @@ namespace articulus_py
                     return pgrads.active() ? append_to_tuple(res, pgrads.result) : res;
                 },
                 "batch"_a, nb::kw_only(), nb::arg("param_grads").none() = nb::none(),
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "factors"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "Reverse-mode (VJP) companion to aba_cuda: (a, tau_bar, q_bar, v_bar[, "
                 "param_grads]).");
             m.def(
                 "aba_vjp_cuda",
                 [](DM& model, nb::handle q, nb::handle v, nb::handle tau, nb::handle a_bar,
-                    nb::handle external_forces, nb::handle param_grads, std::uintptr_t stream,
-                    nb::handle out) {
+                    nb::handle external_forces, nb::handle param_grads,
+                    const FactorsHandle* kept_factors, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const std::lock_guard<std::mutex> guard(b.scratch_call);
                     const cudaStream_t cuda_stream = to_stream(stream);
@@ -2347,7 +2460,18 @@ namespace articulus_py
                         { cu::BatchArray::a, cu::BatchArray::aba_vjp_tau_bar,
                             cu::BatchArray::aba_vjp_q_bar, cu::BatchArray::aba_vjp_v_bar },
                         [&](auto& device, auto& batch, cudaStream_t s) {
-                            if (pgrads.active()) {
+                            if (kept_factors && !pgrads.active()) {
+                                const auto layout = cu::detail::aba_factor_layout(batch);
+                                require(kept_factors->device_id == b.model.device_id
+                                        && kept_factors->robots == b.robots()
+                                        && kept_factors->nv == b.nv()
+                                        && kept_factors->entries == layout.entries(),
+                                    "factors: does not match this batch");
+                                cu::detail::aba_vjp_from_factors(
+                                    device, batch, kept_factors->device_ptr, s);
+                                copy_rows(batch.a_data(), layout.a(kept_factors->device_ptr),
+                                    static_cast<int>(b.nv()), static_cast<int>(b.robots()), s);
+                            } else if (pgrads.active()) {
                                 cu::aba_vjp(device, batch, pgrads.get(), s);
                             } else {
                                 cu::aba_vjp(device, batch, s);
@@ -2358,7 +2482,7 @@ namespace articulus_py
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 nb::arg("external_forces").none() = nb::none(),
-                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
+                nb::arg("param_grads").none() = nb::none(), "factors"_a = none, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(a, tau_bar, q_bar, v_bar[, param_grads]) of the given q, v, tau and a_bar.");
             // Private (articulus.torch): aba also writing its factorization and a into a
