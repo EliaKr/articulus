@@ -372,7 +372,6 @@ namespace articulus_py::jax_ffi
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
                     FfiBatchBinder<T> binder(slot.batch, stream);
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
-                    zero_async(J_out->typed_data(), J_out->element_count(), stream);
                     if constexpr (IsFrame) {
                         cu::frame_jacobian_jvp(dev, slot.batch, tvec, J_out->typed_data(),
                             static_cast<T*>(nullptr), ref, stream);
@@ -448,8 +447,6 @@ namespace articulus_py::jax_ffi
                     const std::size_t j_elems
                         = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
                     T* J_tmp = slot.ensure_scratch(0, j_elems);
-                    zero_async(J_tmp, j_elems, stream);
-                    zero_async(dJ_out->typed_data(), dJ_out->element_count(), stream);
                     articulus::TangentGroup<T> tg;
                     tg.count = static_cast<int>(group_count);
                     tg.dq = dq.typed_data();
