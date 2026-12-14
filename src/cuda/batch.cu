@@ -66,8 +66,8 @@ namespace articulus::cuda
                     for (int body = 0; body < bodies; ++body) {
                         const CompactInertia<T>& ci = robot_in[body];
                         const T m = fabs(ci.mass);
-                        const T c = math::sqrt(ci.center.x * ci.center.x
-                            + ci.center.y * ci.center.y + ci.center.z * ci.center.z);
+                        const T c = math::sqrt(ci.center.x * ci.center.x + ci.center.y * ci.center.y
+                            + ci.center.z * ci.center.z);
                         A[body] = fabs(ci.xx + ci.yy + ci.zz) + m * c * c;
                         G[body] = m * c;
                         L[body] = m;
@@ -79,8 +79,7 @@ namespace articulus::cuda
                             const T angular = entry[3 + 2 * column];
                             const T linear = entry[4 + 2 * column];
                             const T column_scale = angular * angular * A[slot]
-                                + T(2) * angular * linear * G[slot]
-                                + linear * linear * L[slot];
+                                + T(2) * angular * linear * G[slot] + linear * linear * L[slot];
                             largest = column_scale > largest ? column_scale : largest;
                         }
                         floor[slot] = scale * largest;

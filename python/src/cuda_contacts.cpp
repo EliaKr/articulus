@@ -21,9 +21,13 @@ namespace articulus_py
             int device_id { 0 };
 
             CudaConstrainedFactorsHandle(std::size_t n_entries, std::size_t n_robots,
-                std::size_t n_nv, std::size_t fdim, bool is_direct, bool store_a, int dev_id)
-                : entries(n_entries), robots(n_robots), nv(n_nv), force_dimension(fdim),
-                  direct(is_direct), device_id(dev_id)
+                std::size_t n_nv, std::size_t fdim, bool is_direct, bool store_a, int dev_id) :
+                entries(n_entries),
+                robots(n_robots),
+                nv(n_nv),
+                force_dimension(fdim),
+                direct(is_direct),
+                device_id(dev_id)
             {
                 const DeviceGuard guard(device_id);
                 articulus::cuda::detail::check(cudaMalloc(&device_ptr, sizeof(T) * entries),
@@ -32,8 +36,7 @@ namespace articulus_py
                     cudaMalloc(&lambda_ptr, sizeof(T) * robots * force_dimension),
                     "ConstrainedAbaFactors lambda cudaMalloc");
                 if (store_a) {
-                    articulus::cuda::detail::check(
-                        cudaMalloc(&a_ptr, sizeof(T) * robots * nv),
+                    articulus::cuda::detail::check(cudaMalloc(&a_ptr, sizeof(T) * robots * nv),
                         "ConstrainedAbaFactors a cudaMalloc");
                 }
             }
@@ -71,8 +74,8 @@ namespace articulus_py
             const auto none = nb::none();
             const char* suffix = std::is_same_v<T, float> ? "32" : "";
 
-            nb::class_<ConstrainedHandle>(
-                m, (std::string("ConstrainedAbaFactors") + suffix).c_str(),
+            nb::class_<ConstrainedHandle>(m,
+                (std::string("ConstrainedAbaFactors") + suffix).c_str(),
                 "Opaque CUDA constrained ABA factorization returned by "
                 "`constrained_aba_cuda(..., keep_factors=True)` or "
                 "`constrained_step_cuda(..., keep_factors=True)` for reuse in "
@@ -481,8 +484,8 @@ namespace articulus_py
                         entries, b.robots(), n, rows, is_direct, true, b.model.device_id);
                     cu::detail::constrained_aba_keep_factors(b.model.device, b.batch, s, a, lambda,
                         refs, handle->device_ptr, cuda_stream);
-                    copy_rows(handle->a_ptr, a, static_cast<int>(n),
-                        static_cast<int>(b.robots()), cuda_stream);
+                    copy_rows(handle->a_ptr, a, static_cast<int>(n), static_cast<int>(b.robots()),
+                        cuda_stream);
                     copy_rows(handle->lambda_ptr, lambda, static_cast<int>(rows),
                         static_cast<int>(b.robots()), cuda_stream);
                     return nb::make_tuple(
@@ -609,8 +612,7 @@ namespace articulus_py
                     if (kept_factors && !pgrads.active()) {
                         const bool is_direct = s.solver == articulus::ConstraintSolver::Direct;
                         require(kept_factors->device_id == b.model.device_id
-                                && kept_factors->robots == b.robots()
-                                && kept_factors->nv == n
+                                && kept_factors->robots == b.robots() && kept_factors->nv == n
                                 && kept_factors->force_dimension == rows
                                 && kept_factors->direct == is_direct
                                 && kept_factors->entries == constrained_kept_entries(b, s)
@@ -776,8 +778,8 @@ namespace articulus_py
                     T* v_next = direct.output(1, 2, b.nv());
                     T* lambda = direct.guessed(2, 3, s, lambda_guess, rows);
                     if (!keep_factors) {
-                        cu::constrained_step(b.model.device, b.batch, s, dt, q_next, v_next,
-                            lambda, refs, cuda_stream);
+                        cu::constrained_step(b.model.device, b.batch, s, dt, q_next, v_next, lambda,
+                            refs, cuda_stream);
                         return nb::make_tuple(direct.result(0), direct.result(1), direct.result(2));
                     }
                     const std::size_t entries = constrained_kept_entries(b, s);
@@ -927,8 +929,7 @@ namespace articulus_py
                     if (kept_factors && !pgrads.active()) {
                         const bool is_direct = s.solver == articulus::ConstraintSolver::Direct;
                         require(kept_factors->device_id == b.model.device_id
-                                && kept_factors->robots == b.robots()
-                                && kept_factors->nv == b.nv()
+                                && kept_factors->robots == b.robots() && kept_factors->nv == b.nv()
                                 && kept_factors->force_dimension == rows
                                 && kept_factors->direct == is_direct
                                 && kept_factors->entries == constrained_kept_entries(b, s),
@@ -1110,8 +1111,8 @@ namespace articulus_py
                     T* v_plus = direct.output(0, 0, n);
                     T* impulse = direct.guessed(1, 1, s, impulse_guess, rows);
                     if (!keep_factors) {
-                        cu::impulse_dynamics(b.model.device, b.batch, restitution, s, v_plus,
-                            impulse, cuda_stream);
+                        cu::impulse_dynamics(
+                            b.model.device, b.batch, restitution, s, v_plus, impulse, cuda_stream);
                         return nb::make_tuple(direct.result(0), direct.result(1));
                     }
                     const std::size_t entries = constrained_kept_entries(b, s);
@@ -1228,8 +1229,7 @@ namespace articulus_py
                     if (kept_factors && !pgrads.active()) {
                         const bool is_direct = s.solver == articulus::ConstraintSolver::Direct;
                         require(kept_factors->device_id == b.model.device_id
-                                && kept_factors->robots == b.robots()
-                                && kept_factors->nv == n
+                                && kept_factors->robots == b.robots() && kept_factors->nv == n
                                 && kept_factors->force_dimension == rows
                                 && kept_factors->direct == is_direct
                                 && kept_factors->entries == constrained_kept_entries(b, s)

@@ -307,10 +307,9 @@ namespace articulus_py
             std::uint64_t parameter_version { };
 
             KeptFactorsHandle(std::size_t entries, std::size_t p, std::size_t r, std::size_t n,
-                std::uint64_t ver)
-                : storage(entries), packs(p), robots(r), nv(n), parameter_version(ver)
-            {
-            }
+                std::uint64_t ver) :
+                storage(entries), packs(p), robots(r), nv(n), parameter_version(ver)
+            { }
         };
 
         // Opaque handle holding a kept constrained ABA factorization (Recursive or Direct),
@@ -329,11 +328,16 @@ namespace articulus_py
             articulus::ConstraintResult<T> result { };
 
             ConstrainedKeptFactorsHandle(std::size_t entries, std::size_t p, std::size_t r,
-                std::size_t n, std::size_t fdim, bool is_direct, std::uint64_t ver)
-                : storage(entries), lambda(r * fdim), packs(p), robots(r), nv(n),
-                  force_dimension(fdim), direct(is_direct), parameter_version(ver)
-            {
-            }
+                std::size_t n, std::size_t fdim, bool is_direct, std::uint64_t ver) :
+                storage(entries),
+                lambda(r * fdim),
+                packs(p),
+                robots(r),
+                nv(n),
+                force_dimension(fdim),
+                direct(is_direct),
+                parameter_version(ver)
+            { }
         };
 
         // A pack-aligned view of `kept`: borrows `kept.data()` when already aligned and copies into
@@ -588,8 +592,8 @@ namespace articulus_py
                 .def_ro("robots", &KeptFactorsHandle<T>::robots)
                 .def_ro("nv", &KeptFactorsHandle<T>::nv);
 
-            nb::class_<ConstrainedKeptFactorsHandle<T>>(
-                sub, (std::string("ConstrainedAbaFactors") + suffix).c_str(),
+            nb::class_<ConstrainedKeptFactorsHandle<T>>(sub,
+                (std::string("ConstrainedAbaFactors") + suffix).c_str(),
                 "Opaque constrained ABA factorization returned by "
                 "`constrained_aba(..., keep_factors=True)` or "
                 "`constrained_step(..., keep_factors=True)` for reuse in "
@@ -3063,8 +3067,8 @@ namespace articulus_py
                                            : Kept::packs(b.model(), b.workspace);
                         });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
-                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(entries,
-                            packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
+                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(
+                            entries, packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
                         run_native(b.mutex, release_gil, [&] {
                             if (direct) {
                                 DirectKept factors(b.model(), contacts, b.workspace,
@@ -3207,8 +3211,7 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if (kept_factors && !pgrads.active()) {
-                                const bool direct
-                                    = s.solver == articulus::ConstraintSolver::Direct;
+                                const bool direct = s.solver == articulus::ConstraintSolver::Direct;
                                 const std::size_t packs = direct
                                     ? DirectKept::packs(b.model(), contacts, b.workspace)
                                     : Kept::packs(b.model(), b.workspace);
@@ -3232,10 +3235,10 @@ namespace articulus_py
                                     DirectKept factors(b.model(), contacts, b.workspace,
                                         reinterpret_cast<typename DirectKept::pack_type*>(
                                             kept_factors->storage.values));
-                                    simd::detail::direct_constrained_aba_vjp_from_factors(
-                                        b.model(), b.workspace, contacts, pq, pv, saved_a,
-                                        lambda.data(), pa_bar, pl, s, factors, q_bar.data(),
-                                        v_bar.data(), tau_bar.data(), r,
+                                    simd::detail::direct_constrained_aba_vjp_from_factors(b.model(),
+                                        b.workspace, contacts, pq, pv, saved_a, lambda.data(),
+                                        pa_bar, pl, s, factors, q_bar.data(), v_bar.data(),
+                                        tau_bar.data(), r,
                                         simd::detail::ConstraintExternal<T> { wrenches });
                                 } else {
                                     Kept factors(b.model(), b.workspace,
@@ -3441,8 +3444,8 @@ namespace articulus_py
                                            : Kept::packs(b.model(), b.workspace);
                         });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
-                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(entries,
-                            packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
+                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(
+                            entries, packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
                         run_native(b.mutex, release_gil, [&] {
                             T* tail = handle->storage.values + packs * B::width;
                             if (direct) {
@@ -3552,8 +3555,7 @@ namespace articulus_py
                         const T* pi = bar_of(b, contacts, impulse_bar,
                             "impulse_bar must hold force_dimension values per robot");
                         const std::size_t fdim = rows_of(contacts);
-                        Out v_plus(b, b.nv()), impulse(b, fdim), q_bar(b, b.nv()),
-                            v_bar(b, b.nv());
+                        Out v_plus(b, b.nv()), impulse(b, fdim), q_bar(b, b.nv()), v_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, impulse_guess,
                             impulse.data(), "impulse_guess must have the shape of impulse");
                         HostParameterCotangents<T> pgrads(
@@ -3561,8 +3563,7 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if (kept_factors && !pgrads.active()) {
-                                const bool direct
-                                    = s.solver == articulus::ConstraintSolver::Direct;
+                                const bool direct = s.solver == articulus::ConstraintSolver::Direct;
                                 const std::size_t packs = direct
                                     ? DirectKept::packs(b.model(), contacts, b.workspace)
                                     : Kept::packs(b.model(), b.workspace);
@@ -3583,8 +3584,8 @@ namespace articulus_py
                                 for (std::size_t i = 0; i < total; ++i) {
                                     v_plus.data()[i] = pv[i] + jump[i];
                                 }
-                                std::copy_n(kept_factors->lambda.data(), b.robots() * fdim,
-                                    impulse.data());
+                                std::copy_n(
+                                    kept_factors->lambda.data(), b.robots() * fdim, impulse.data());
                                 if (direct) {
                                     DirectKept factors(b.model(), contacts, b.workspace,
                                         reinterpret_cast<typename DirectKept::pack_type*>(
@@ -4091,8 +4092,8 @@ namespace articulus_py
                                            : Kept::packs(b.model(), b.workspace);
                         });
                         const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
-                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(entries,
-                            packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
+                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(
+                            entries, packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
                         run_native(b.mutex, release_gil, [&] {
                             if (direct) {
                                 DirectKept factors(b.model(), contacts, b.workspace,
@@ -4260,8 +4261,7 @@ namespace articulus_py
                         const T* pl = bar_of(b, contacts, lambda_bar,
                             "lambda_bar must hold force_dimension values per robot");
                         const std::size_t fdim = rows_of(contacts);
-                        Out lambda(b, fdim), q_bar(b, b.nv()), v_bar(b, b.nv()),
-                            tau_bar(b, b.nv());
+                        Out lambda(b, fdim), q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         ContactArguments<T> given(
@@ -4278,8 +4278,7 @@ namespace articulus_py
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
                             if (kept_factors && !pgrads.active()) {
-                                const bool direct
-                                    = s.solver == articulus::ConstraintSolver::Direct;
+                                const bool direct = s.solver == articulus::ConstraintSolver::Direct;
                                 const std::size_t packs = direct
                                     ? DirectKept::packs(b.model(), contacts, b.workspace)
                                     : Kept::packs(b.model(), b.workspace);
@@ -4679,8 +4678,8 @@ namespace articulus_py
                     if (!keep_factors) {
                         run_native(b.mutex, release_gil, [&] {
                             contact.call([&](const auto&... forces) {
-                                simd::aba(b.model(), b.workspace, pq, pv, ptau, ext, forces...,
-                                    a.data());
+                                simd::aba(
+                                    b.model(), b.workspace, pq, pv, ptau, ext, forces..., a.data());
                             });
                         });
                         return a.object;
@@ -4706,8 +4705,7 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
                 "contacts"_a = none, "contact_forces"_a = none, "keep_factors"_a = false,
-                "release_gil"_a = true,
-                "Forward dynamics, shape (batch, nv).");
+                "release_gil"_a = true, "Forward dynamics, shape (batch, nv).");
             sub.def(
                 "crba",
                 [](B& b, const In2<T>& q, bool release_gil) {
@@ -5057,8 +5055,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         if (kept_factors && !pgrads.active() && !contact) {
                             const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
-                            require(kept_factors->robots == b.robots()
-                                    && kept_factors->nv == b.nv()
+                            require(kept_factors->robots == b.robots() && kept_factors->nv == b.nv()
                                     && kept_factors->packs == packs,
                                 "factors: does not match this workspace");
                             if (kept_factors->parameter_version != b.parameter_version) {
@@ -5603,8 +5600,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         if (kept_factors) {
                             const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
-                            require(kept_factors->robots == b.robots()
-                                    && kept_factors->nv == b.nv()
+                            require(kept_factors->robots == b.robots() && kept_factors->nv == b.nv()
                                     && kept_factors->packs == packs,
                                 "factors: does not match this workspace");
                             if (kept_factors->parameter_version != b.parameter_version) {

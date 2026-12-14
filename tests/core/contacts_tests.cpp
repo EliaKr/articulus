@@ -597,16 +597,17 @@ namespace articulus_test::scalar_contacts
     {
         Model<double> model;
         model.add_root();
-        const int link = model.add_body("link", 0,
-            articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-            articulus::SE3<double>::identity(),
-            articulus::SpatialInertia<double>::from_com(
-                1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1));
-        const int tip = model.add_frame(
-            "tip", link, articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
+        const int link
+            = model.add_body("link", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+                articulus::SE3<double>::identity(),
+                articulus::SpatialInertia<double>::from_com(
+                    1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1));
+        const int tip = model.add_frame("tip", link,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
         model = model.with_gravity({ 0.0, 0.0, 0.0 });
 
-        const ContactSet<double> world_set(model, { { tip, ContactKind::Point, ReferenceFrame::World } });
+        const ContactSet<double> world_set(
+            model, { { tip, ContactKind::Point, ReferenceFrame::World } });
         const ContactSet<double> lwa_set(
             model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
         Workspace<double> ws(model);
@@ -649,7 +650,7 @@ namespace articulus_test::scalar_contacts
             model, { { origin, ContactKind::Point, ReferenceFrame::Local } });
         Workspace<double> ws(model);
         const double q[7] = { 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }; // w,x,y,z, px,py,pz
-        const double v[6] = { 0.0, 0.0, 1.0, 1.0, 0.0, 0.0 };       // omega_z=1, nu_x=1
+        const double v[6] = { 0.0, 0.0, 1.0, 1.0, 0.0, 0.0 }; // omega_z=1, nu_x=1
         const double a[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
         double r[3] = { };
         articulus::contact_acceleration(model, ws, local_pt, q, v, a, r);

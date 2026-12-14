@@ -995,7 +995,8 @@ namespace articulus::cuda
         /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides();
 
-        /** @brief Ensure static tolerance geometry is uploaded to the device (safe before capture). */
+        /** @brief Ensure static tolerance geometry is uploaded to the device (safe before capture).
+         */
         void ensure_tolerance_geometry()
         {
             if (tolerance_geometry_ == nullptr) {
@@ -1006,7 +1007,8 @@ namespace articulus::cuda
             }
         }
 
-        /** @brief Pack raw per-robot inertias / placements / translations into caller-owned device buffers. */
+        /** @brief Pack raw per-robot inertias / placements / translations into caller-owned device
+         * buffers. */
         void pack_model_params_device(CompactInertia<T>* dst_ci, SpatialTransform<T>* dst_xt,
             T* dst_tol, const T* mass, const T* com, const T* inertia_com, const T* poses,
             const T* translations, int count, cudaStream_t stream = { })

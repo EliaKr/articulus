@@ -42,8 +42,7 @@ namespace articulus_py::jax_ffi
             return buf->element_count() > 0 ? buf->typed_data() : nullptr;
         }
 
-        template <class T>
-        inline void zero_async(T* ptr, std::size_t elems, cudaStream_t stream)
+        template <class T> inline void zero_async(T* ptr, std::size_t elems, cudaStream_t stream)
         {
             if (ptr != nullptr && elems > 0) {
                 const cudaError_t err = cudaMemsetAsync(ptr, 0, elems * sizeof(T), stream);
@@ -270,8 +269,8 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_q_bar_device();
                         (void)slot.batch.rnea_vjp_v_bar_device();
                         (void)slot.batch.rnea_vjp_a_bar_device();
-                        T* zbar
-                            = slot.ensure_scratch(0, static_cast<std::size_t>(B) * fvec.size() * 6u);
+                        T* zbar = slot.ensure_scratch(
+                            0, static_cast<std::size_t>(B) * fvec.size() * 6u);
                         cu::frame_kinematics_vjp(
                             dev, slot.batch, fvec, zbar, zbar, zbar, ref, nullptr);
                     }
@@ -346,11 +345,11 @@ namespace articulus_py::jax_ffi
                             * static_cast<std::size_t>(dev.host_model().nv()) * 6u;
                         T* J = slot.ensure_scratch(0, elems);
                         if constexpr (IsFrame) {
-                            cu::frame_jacobian_jvp(dev, slot.batch, tvec, J,
-                                static_cast<T*>(nullptr), ref, nullptr);
+                            cu::frame_jacobian_jvp(
+                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, nullptr);
                         } else {
-                            cu::body_jacobian_jvp(dev, slot.batch, tvec, J,
-                                static_cast<T*>(nullptr), ref, nullptr);
+                            cu::body_jacobian_jvp(
+                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, nullptr);
                         }
                     }
                 });
@@ -405,8 +404,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.body_list_device(tvec, nullptr);
                     }
                     const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
-                    const std::size_t j_elems
-                        = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
+                    const std::size_t j_elems = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
                     T* J_tmp = slot.ensure_scratch(0, j_elems);
                     if (need_warm) {
                         const std::size_t rows
@@ -444,8 +442,7 @@ namespace articulus_py::jax_ffi
                     FfiBatchBinder<T> binder(slot.batch, stream);
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
                     const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
-                    const std::size_t j_elems
-                        = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
+                    const std::size_t j_elems = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
                     T* J_tmp = slot.ensure_scratch(0, j_elems);
                     articulus::TangentGroup<T> tg;
                     tg.count = static_cast<int>(group_count);
@@ -968,9 +965,8 @@ namespace articulus_py::jax_ffi
             const int B = batch_rows(q0);
             return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
-                    cu::difference(
-                        dev, slot.batch, q0.typed_data(), q1.typed_data(), v_out->typed_data(),
-                        stream);
+                    cu::difference(dev, slot.batch, q0.typed_data(), q1.typed_data(),
+                        v_out->typed_data(), stream);
                 });
         }
 
@@ -1148,8 +1144,7 @@ namespace articulus_py::jax_ffi
                     binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
                     binder.bind_output(cu::BatchArray::rnea_vjp_v_bar, v_bar->typed_data());
                     T* h_tmp = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                    cu::centroidal_momentum_vjp(
-                        dev, slot.batch, h_bar.typed_data(), h_tmp, stream);
+                    cu::centroidal_momentum_vjp(dev, slot.batch, h_bar.typed_data(), h_tmp, stream);
                     binder.flush_deferred_outputs();
                 });
         }
@@ -1469,9 +1464,8 @@ namespace articulus_py::jax_ffi
                     T* A_tmp = slot.ensure_scratch(0, a_elems);
                     T* I_tmp = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 36u);
                     T* h_tmp = slot.ensure_scratch(2, static_cast<std::size_t>(B) * 6u);
-                    cu::centroidal_map_jvp(
-                        dev, slot.batch, A_tmp, dA_out->typed_data(), I_tmp, dI_out->typed_data(),
-                        stream);
+                    cu::centroidal_map_jvp(dev, slot.batch, A_tmp, dA_out->typed_data(), I_tmp,
+                        dI_out->typed_data(), stream);
                     cu::centroidal_momentum_jvp(
                         dev, slot.batch, h_tmp, dh_out->typed_data(), stream);
                 });
@@ -2187,8 +2181,8 @@ namespace articulus_py::jax_ffi
                                       .with_dq(z)
                                       .with_dv(z)
                                       .with_dtau(z);
-                        cu::step_jvp(dev, slot.batch, static_cast<T>(dt), tg, qn, vn, dqn, dvn,
-                            nullptr);
+                        cu::step_jvp(
+                            dev, slot.batch, static_cast<T>(dt), tg, qn, vn, dqn, dvn, nullptr);
                     }
                 });
         }
@@ -2230,371 +2224,327 @@ namespace articulus_py::jax_ffi
 
         template <class T> void register_kinematics_precision(nb::dict& targets, const char* suffix)
         {
-            const auto add = [&](const char* base, XLA_FFI_Handler* init_h,
-                                 XLA_FFI_Handler* exec_h) {
-                targets[(std::string("articulus.") + base + "." + suffix).c_str()]
-                    = make_ffi_bundle(init_h, exec_h);
-            };
+            const auto add
+                = [&](const char* base, XLA_FFI_Handler* init_h, XLA_FFI_Handler* exec_h) {
+                      targets[(std::string("articulus.") + base + "." + suffix).c_str()]
+                          = make_ffi_bundle(init_h, exec_h);
+                  };
 
 #define REG_CU_MODEL(NAME, N_IN, N_OUT, INIT_FN, EXEC_FN)                                          \
     add(#NAME,                                                                                     \
         ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()                                                \
-                             .template Ctx<ffi::DeviceOrdinal>()                                   \
-                             ARTICULUS_FFI_TARGS(N_IN, T)                                          \
-                             ARTICULUS_FFI_TRETS(N_OUT, T)                                         \
-                             .template Attr<std::int64_t>("model_handle")                          \
-                             .template Attr<std::int64_t>("threads")                               \
-                             .To(INIT_FN<T>)),                                                     \
+                .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(N_IN, T)                   \
+                    ARTICULUS_FFI_TRETS(N_OUT, T)                                                  \
+                .template Attr<std::int64_t>("model_handle")                                       \
+                .template Attr<std::int64_t>("threads")                                            \
+                .To(INIT_FN<T>)),                                                                  \
         ARTICULUS_FFI_FN(ffi::Ffi::Bind()                                                          \
-                             .template Ctx<ffi::PlatformStream<cudaStream_t>>()                    \
-                             .template Ctx<ffi::DeviceOrdinal>()                                   \
-                             ARTICULUS_FFI_TARGS(N_IN, T)                                          \
-                             ARTICULUS_FFI_TRETS(N_OUT, T)                                         \
-                             .template Attr<std::int64_t>("model_handle")                          \
-                             .template Attr<std::int64_t>("threads")                               \
-                             .To(EXEC_FN<T>, { ffi::Traits::kCmdBufferCompatible })))
+                .template Ctx<ffi::PlatformStream<cudaStream_t>>()                                 \
+                .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(N_IN, T)                   \
+                    ARTICULUS_FFI_TRETS(N_OUT, T)                                                  \
+                .template Attr<std::int64_t>("model_handle")                                       \
+                .template Attr<std::int64_t>("threads")                                            \
+                .To(EXEC_FN<T>, { ffi::Traits::kCmdBufferCompatible })))
 
             // Frame kinematics
             add("frame_kinematics",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(frame_kinematics_jvp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(frame_kinematics_jvp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(frame_kinematics_jvp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(frame_kinematics_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_vjp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_vjp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_vjp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             // Frame & body Jacobians
             add("frame_jacobian",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_init<T, true>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_init<T, true>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_exec<T, true>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_exec<T, true>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_init<T, true>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(target_jacobian_jvp_init<T, true>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_exec<T, true>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(target_jacobian_jvp_exec<T, true>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_init<T, true>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_vjp_init<T, true>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_exec<T, true>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_vjp_exec<T, true>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_init<T, false>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_init<T, false>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_exec<T, false>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_exec<T, false>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_init<T, false>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(target_jacobian_jvp_init<T, false>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_exec<T, false>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(target_jacobian_jvp_exec<T, false>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_init<T, false>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_vjp_init<T, false>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_exec<T, false>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_vjp_exec<T, false>,
+                            { ffi::Traits::kCmdBufferCompatible })));
 
             // Center of mass & COM Jacobian
             add("center_of_mass",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jvp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(center_of_mass_jvp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jvp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(center_of_mass_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_vjp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_vjp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_vjp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             REG_CU_MODEL(center_of_mass_jacobian, 1, 1, center_of_mass_jacobian_init,
                 center_of_mass_jacobian_exec);
             add("center_of_mass_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jacobian_jvp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(center_of_mass_jacobian_jvp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jacobian_jvp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(center_of_mass_jacobian_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             REG_CU_MODEL(center_of_mass_jacobian_vjp, 2, 1, center_of_mass_jacobian_vjp_init,
                 center_of_mass_jacobian_vjp_exec);
 
             // Configuration: integrate & difference
             add("integrate",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(4, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_jvp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_jvp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(4, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_jvp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_vjp_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_vjp_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_vjp_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             REG_CU_MODEL(difference, 2, 1, difference_init, difference_exec);
             REG_CU_MODEL(difference_jvp, 4, 1, difference_jvp_init, difference_jvp_exec);
             REG_CU_MODEL(difference_vjp, 3, 2, difference_vjp_init, difference_vjp_exec);
@@ -2622,8 +2572,8 @@ namespace articulus_py::jax_ffi
             REG_CU_MODEL(
                 centroidal_map_vjp, 3, 1, centroidal_map_vjp_init, centroidal_map_vjp_exec);
 
-            REG_CU_MODEL(centroidal_map_state, 2, 3, centroidal_map_state_init,
-                centroidal_map_state_exec);
+            REG_CU_MODEL(
+                centroidal_map_state, 2, 3, centroidal_map_state_init, centroidal_map_state_exec);
             REG_CU_MODEL(centroidal_map_state_jvp, 4, 3, centroidal_map_state_jvp_init,
                 centroidal_map_state_jvp_exec);
 
@@ -2671,63 +2621,54 @@ namespace articulus_py::jax_ffi
             // Multi-tangent dynamics JVP groups
             add("rnea_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(rnea_jvp_group_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(rnea_jvp_group_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(rnea_jvp_group_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(rnea_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("aba_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(aba_jvp_group_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(aba_jvp_group_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(aba_jvp_group_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(1, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(aba_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("step_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(step_jvp_group_init<T>)),
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(step_jvp_group_init<T>)),
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     .template Ctx<ffi::PlatformStream<cudaStream_t>>()
-                                     .template Ctx<ffi::DeviceOrdinal>()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(step_jvp_group_exec<T>,
-                                         { ffi::Traits::kCmdBufferCompatible })));
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(step_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
 #undef REG_CU_MODEL
         }

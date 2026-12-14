@@ -286,7 +286,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 static_assert(sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T),
                     "SpatialMotion must be six contiguous scalars");
                 articulus::simd::forward_velocities(lease.model(), *lease, q.typed_data(),
@@ -314,7 +315,8 @@ namespace articulus_py::jax_ffi
                 const int t = eff_threads(threads);
                 if (batch == 1 && t <= 1) {
                     ScalarLease<T> lease(std::move(entry));
-                    articulus::crba(lease.model(), lease->workspace, q.typed_data(), M->typed_data());
+                    articulus::crba(
+                        lease.model(), lease->workspace, q.typed_data(), M->typed_data());
                 } else {
                     BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
                     articulus::simd::crba(lease.model(), *lease, q.typed_data(), M->typed_data());
@@ -365,7 +367,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::detail::mass_matvec_jvp(lease.model(), *lease, q.typed_data(),
                     x.typed_data(), dq.typed_data(), dx.typed_data(), lease.bundle().tmp_nv.data(),
                     dy->typed_data());
@@ -388,7 +391,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::mass_matvec_vjp(lease.model(), *lease, q.typed_data(),
                     x.typed_data(), y_bar.typed_data(), lease.bundle().tmp_nv.data(),
                     q_bar->typed_data(), x_bar->typed_data());
@@ -439,7 +443,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::detail::inverse_mass_matvec_jvp(lease.model(), *lease,
                     q.typed_data(), x.typed_data(), dq.typed_data(), dx.typed_data(),
                     lease.bundle().tmp_nv.data(), dz->typed_data());
@@ -462,7 +467,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::inverse_mass_matvec_vjp(lease.model(), *lease, q.typed_data(),
                     x.typed_data(), z_bar.typed_data(), lease.bundle().tmp_nv.data(),
                     q_bar->typed_data(), x_bar->typed_data());
@@ -525,7 +531,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::step_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                     tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
                     static_cast<T>(dt), opt_ptr<T>(ext), opt_ptr<T>(dext),
@@ -553,12 +560,13 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::step_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                     tau.typed_data(), static_cast<T>(dt), v_next.typed_data(),
                     q_next_bar.typed_data(), v_next_bar.typed_data(), opt_ptr<T>(ext),
-                    static_cast<const articulus::ContactForces<T>*>(nullptr),
-                    q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                    static_cast<const articulus::ContactForces<T>*>(nullptr), q_bar->typed_data(),
+                    v_bar->typed_data(), tau_bar->typed_data());
                 return ffi::Error::Success();
             });
         }
@@ -567,8 +575,8 @@ namespace articulus_py::jax_ffi
         ffi::Error step_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
             ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
             ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> v_next,
-            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle,
-            std::int64_t threads, double dt)
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle, std::int64_t threads,
+            double dt)
         {
             return run_ffi([&]() -> ffi::Error {
                 const std::int64_t batch = leading_batch(q);
@@ -598,8 +606,8 @@ namespace articulus_py::jax_ffi
                 const std::size_t factor_packs
                     = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
-                const std::size_t a_scalars
-                    = static_cast<std::size_t>(batch) * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t a_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
                 const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
                 if (factor_scalars + a_scalars > kept_elems) {
                     articulus::simd::step(lease.model(), *lease, q.typed_data(), v.typed_data(),
@@ -660,8 +668,8 @@ namespace articulus_py::jax_ffi
                 const std::size_t factor_packs
                     = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
-                const std::size_t a_scalars
-                    = static_cast<std::size_t>(batch) * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t a_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
                 const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
                 if ((batch == 1 && t <= 1) || factor_scalars + a_scalars > kept_elems) {
                     articulus::simd::step_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
@@ -685,8 +693,8 @@ namespace articulus_py::jax_ffi
                         q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
                 } else {
                     std::vector<PackT> aligned_buf(factor_packs);
-                    std::memcpy(
-                        static_cast<void*>(aligned_buf.data()), kept_ptr, factor_scalars * sizeof(T));
+                    std::memcpy(static_cast<void*>(aligned_buf.data()), kept_ptr,
+                        factor_scalars * sizeof(T));
                     articulus::simd::detail::AbaFactors<T, Width> factors(
                         lease.model(), *lease, aligned_buf.data());
                     articulus::simd::detail::step_vjp_from_factors(lease.model(), *lease, factors,
@@ -743,7 +751,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::nonlinear_effects_jvp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), dq.typed_data(), dv.typed_data(), lease.bundle().tmp_nv.data(),
                     dh->typed_data());
@@ -766,7 +775,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::nonlinear_effects_vjp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), h_bar.typed_data(), lease.bundle().tmp_nv.data(),
                     q_bar->typed_data(), v_bar->typed_data());
@@ -816,7 +826,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::generalized_gravity_jvp(lease.model(), *lease, q.typed_data(),
                     dq.typed_data(), lease.bundle().tmp_nv.data(), dg->typed_data());
                 return ffi::Error::Success();
@@ -837,7 +848,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::generalized_gravity_vjp(lease.model(), *lease, q.typed_data(),
                     g_bar.typed_data(), lease.bundle().tmp_nv.data(), q_bar->typed_data());
                 return ffi::Error::Success();
@@ -858,7 +870,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matrix(
                     lease.model(), *lease, q.typed_data(), v.typed_data(), C->typed_data());
                 return ffi::Error::Success();
@@ -880,7 +893,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matrix_jvp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), dq.typed_data(), dv.typed_data(), static_cast<T*>(nullptr),
                     dC->typed_data());
@@ -903,7 +917,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matrix_vjp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), C_bar.typed_data(), q_bar->typed_data(), v_bar->typed_data());
                 return ffi::Error::Success();
@@ -924,7 +939,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matvec(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), x.typed_data(), y->typed_data());
                 return ffi::Error::Success();
@@ -947,7 +963,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matvec_jvp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), x.typed_data(), dq.typed_data(), dv.typed_data(),
                     dx.typed_data(), lease.bundle().tmp_nv.data(), dy->typed_data());
@@ -971,7 +988,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_matvec_vjp(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), x.typed_data(), y_bar.typed_data(),
                     lease.bundle().tmp_nv.data(), q_bar->typed_data(), v_bar->typed_data(),
@@ -994,7 +1012,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::coriolis_transpose_matvec(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), x.typed_data(), y->typed_data());
                 return ffi::Error::Success();
@@ -1017,10 +1036,12 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
-                articulus::simd::coriolis_transpose_matvec_jvp(lease.model(), *lease, q.typed_data(),
-                    v.typed_data(), x.typed_data(), dq.typed_data(), dv.typed_data(),
-                    dx.typed_data(), lease.bundle().tmp_nv.data(), dy->typed_data());
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), x.typed_data(), dq.typed_data(),
+                    dv.typed_data(), dx.typed_data(), lease.bundle().tmp_nv.data(),
+                    dy->typed_data());
                 return ffi::Error::Success();
             });
         }
@@ -1041,9 +1062,10 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
-                articulus::simd::coriolis_transpose_matvec_vjp(lease.model(), *lease, q.typed_data(),
-                    v.typed_data(), x.typed_data(), y_bar.typed_data(),
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec_vjp(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), x.typed_data(), y_bar.typed_data(),
                     lease.bundle().tmp_nv.data(), q_bar->typed_data(), v_bar->typed_data(),
                     x_bar->typed_data());
                 return ffi::Error::Success();
@@ -1065,7 +1087,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::potential_energy(lease.model(), *lease, q.typed_data(),
                     energy->typed_data(), static_cast<T*>(nullptr));
                 return ffi::Error::Success();
@@ -1086,7 +1109,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::potential_energy(lease.model(), *lease, q.typed_data(),
                     energy->typed_data(), grad_q->typed_data());
                 return ffi::Error::Success();
@@ -1107,7 +1131,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::kinetic_energy(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), energy->typed_data(), static_cast<T*>(nullptr),
                     static_cast<T*>(nullptr));
@@ -1130,7 +1155,8 @@ namespace articulus_py::jax_ffi
                 if (!entry) {
                     return invalid_handle_error("CPU model", model_handle);
                 }
-                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
                 articulus::simd::kinetic_energy(lease.model(), *lease, q.typed_data(),
                     v.typed_data(), energy->typed_data(), grad_q->typed_data(),
                     grad_v->typed_data());
@@ -1212,17 +1238,18 @@ namespace articulus_py::jax_ffi
         }
 
         // ---- FFI symbol definitions ----------------------------------------------------------
-#define ARTICULUS_CPU_DYN_ATTRS_false .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
-#define ARTICULUS_CPU_DYN_ATTRS_true \
+#define ARTICULUS_CPU_DYN_ATTRS_false                                                              \
+    .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
+#define ARTICULUS_CPU_DYN_ATTRS_true                                                               \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads").Attr<double>("dt")
 
-#define ARTICULUS_DEF_CPU_DYN(SYM, FN, NARGS, NRETS, HAS_DT)                                   \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                        \
-        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                                   \
-            ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CPU_DYN_ATTRS_##HAS_DT);             \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                       \
-        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                                   \
-            ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CPU_DYN_ATTRS_##HAS_DT)
+#define ARTICULUS_DEF_CPU_DYN(SYM, FN, NARGS, NRETS, HAS_DT)                                       \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                            \
+        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F32) ARTICULUS_FFI_RETS(NRETS, ffi::F32)   \
+            ARTICULUS_CPU_DYN_ATTRS_##HAS_DT);                                                     \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                           \
+        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F64) ARTICULUS_FFI_RETS(NRETS, ffi::F64)   \
+            ARTICULUS_CPU_DYN_ATTRS_##HAS_DT)
 
         ARTICULUS_DEF_CPU_DYN(rnea_cpu_h, rnea_cpu, 4, 1, false);
         ARTICULUS_DEF_CPU_DYN(rnea_jvp_cpu_h, rnea_jvp_cpu, 8, 1, false);
@@ -1290,8 +1317,8 @@ namespace articulus_py::jax_ffi
 
     void register_jax_ffi_cpu_dynamics(nb::dict& targets)
     {
-#define REG(NAME, SYM)                                                      \
-    targets["articulus." NAME ".f32"] = make_ffi_capsule(SYM##_f32);        \
+#define REG(NAME, SYM)                                                                             \
+    targets["articulus." NAME ".f32"] = make_ffi_capsule(SYM##_f32);                               \
     targets["articulus." NAME ".f64"] = make_ffi_capsule(SYM##_f64)
 
         REG("rnea", rnea_cpu_h);

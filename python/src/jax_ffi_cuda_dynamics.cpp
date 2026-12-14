@@ -36,7 +36,8 @@ namespace articulus_py::jax_ffi
         template <class T, class WarmupFn>
         ffi::Error cuda_initialize_op(cudaStream_t stream, std::int32_t device_ordinal,
             std::int64_t batch, std::int64_t model_handle, std::uint64_t op_bit, bool need_ext,
-            bool need_dext, std::initializer_list<cu::BatchArray> ensure_arrays, WarmupFn&& warmup_fn)
+            bool need_dext, std::initializer_list<cu::BatchArray> ensure_arrays,
+            WarmupFn&& warmup_fn)
         {
             return run_ffi([&]() -> ffi::Error {
                 if (batch == 0) {
@@ -65,8 +66,8 @@ namespace articulus_py::jax_ffi
         template <class T, class WarmupFn, class ExecFn>
         ffi::Error cuda_execute_op(cudaStream_t stream, std::int32_t device_ordinal,
             std::int64_t batch, std::int64_t model_handle, std::uint64_t op_bit, bool need_ext,
-            bool need_dext, std::initializer_list<cu::BatchArray> ensure_arrays, WarmupFn&& warmup_fn,
-            ExecFn&& exec_fn)
+            bool need_dext, std::initializer_list<cu::BatchArray> ensure_arrays,
+            WarmupFn&& warmup_fn, ExecFn&& exec_fn)
         {
             return run_ffi([&]() -> ffi::Error {
                 if (batch == 0) {
@@ -117,8 +118,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpRnea, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRnea,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a, cu::BatchArray::tau },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea(dm, b, st); });
         }
@@ -152,9 +153,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpRneaJvp, ext.element_count() > 0,
-                dext.element_count() > 0,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRneaJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da,
                     cu::BatchArray::rnea_jvp_dtau },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_jvp(dm, b, st); });
@@ -196,8 +196,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpRneaVjp, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRneaVjp,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
                     cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_vjp(dm, b, st); });
@@ -236,8 +236,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpAba, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpAba,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::tau, cu::BatchArray::a },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::aba(dm, b, st); });
         }
@@ -271,9 +271,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpAbaJvp, ext.element_count() > 0,
-                dext.element_count() > 0,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpAbaJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau,
                     cu::BatchArray::aba_jvp_da },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_jvp(dm, b, st); });
@@ -315,8 +314,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpAbaVjp, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpAbaVjp,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::a_bar, cu::BatchArray::aba_vjp_q_bar,
                     cu::BatchArray::aba_vjp_v_bar, cu::BatchArray::aba_vjp_tau_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_vjp(dm, b, st); });
@@ -354,11 +353,11 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpForwardVel, false, false, { },
-                [](const auto& dm, auto& b, cudaStream_t st) {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpForwardVel, false, false,
+                { }, [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0,
-                        static_cast<std::size_t>(b.batch_size()) * dm.host_model().num_bodies() * 6);
+                        static_cast<std::size_t>(b.batch_size()) * dm.host_model().num_bodies()
+                            * 6);
                     cu::forward_velocities(dm, b, st);
                     cu::body_states(dm, b, static_cast<T*>(nullptr), tmp, static_cast<T*>(nullptr),
                         articulus::ReferenceFrame::Local, st);
@@ -374,7 +373,8 @@ namespace articulus_py::jax_ffi
                 s, dev, leading_batch(q), mh, kOpForwardVel, false, false, { },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0,
-                        static_cast<std::size_t>(b.batch_size()) * dm.host_model().num_bodies() * 6);
+                        static_cast<std::size_t>(b.batch_size()) * dm.host_model().num_bodies()
+                            * 6);
                     cu::forward_velocities(dm, b, st);
                     cu::body_states(dm, b, static_cast<T*>(nullptr), tmp, static_cast<T*>(nullptr),
                         articulus::ReferenceFrame::Local, st);
@@ -393,8 +393,7 @@ namespace articulus_py::jax_ffi
         ffi::Error crba_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpCrba, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpCrba, false, false,
                 { cu::BatchArray::mass_matrix },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::crba(dm, b, st); });
         }
@@ -420,8 +419,7 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpMassMatvec, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpMassMatvec, false, false,
                 { cu::BatchArray::da, cu::BatchArray::mass_matvec_Mx },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::mass_matvec(dm, b, st); });
         }
@@ -449,9 +447,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpMassMatvecJvp, false, false,
-                { cu::BatchArray::dq, cu::BatchArray::da, cu::BatchArray::rnea_jvp_dtau },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpMassMatvecJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::da, cu::BatchArray::rnea_jvp_dtau },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::detail::mass_matvec_jvp(dm, b, st);
                 });
@@ -485,8 +482,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpMassMatvecVjp, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpMassMatvecVjp, false,
+                false,
                 { cu::BatchArray::da, cu::BatchArray::y_bar, cu::BatchArray::mass_matvec_vjp_q_bar,
                     cu::BatchArray::mass_matvec_vjp_x_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::mass_matvec_vjp(dm, b, st); });
@@ -518,9 +515,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpInvMassMatvec, false, false,
-                { cu::BatchArray::dtau, cu::BatchArray::inverse_mass_matvec_z },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpInvMassMatvec, false,
+                false, { cu::BatchArray::dtau, cu::BatchArray::inverse_mass_matvec_z },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::inverse_mass_matvec(dm, b, st);
                 });
@@ -551,9 +547,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpInvMassMatvecJvp, false, false,
-                { cu::BatchArray::dq, cu::BatchArray::dtau, cu::BatchArray::aba_jvp_da },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpInvMassMatvecJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::dtau, cu::BatchArray::aba_jvp_da },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::detail::inverse_mass_matvec_jvp(dm, b, st);
                 });
@@ -587,8 +582,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpInvMassMatvecVjp, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpInvMassMatvecVjp, false,
+                false,
                 { cu::BatchArray::dtau, cu::BatchArray::y_bar,
                     cu::BatchArray::inverse_mass_matvec_vjp_q_bar,
                     cu::BatchArray::inverse_mass_matvec_vjp_x_bar },
@@ -630,8 +625,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpStep, ext.element_count() > 0, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStep,
+                ext.element_count() > 0, false, { },
                 [dt](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t n = static_cast<std::size_t>(b.batch_size());
                     T* qn = b.scratch_device(0, n * dm.host_model().nq());
@@ -660,8 +655,8 @@ namespace articulus_py::jax_ffi
                     binder.bind_input(cu::BatchArray::v, v.typed_data());
                     binder.bind_input(cu::BatchArray::tau, tau.typed_data());
                     binder.bind_input(cu::BatchArray::external_forces, ext_p);
-                    cu::step(dm, b, static_cast<T>(dt), q_next->typed_data(), v_next->typed_data(),
-                        st);
+                    cu::step(
+                        dm, b, static_cast<T>(dt), q_next->typed_data(), v_next->typed_data(), st);
                 });
         }
 
@@ -673,9 +668,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpStepJvp, ext.element_count() > 0,
-                dext.element_count() > 0,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStepJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau },
                 [dt](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t n = static_cast<std::size_t>(b.batch_size());
@@ -735,8 +729,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpStepVjp, ext.element_count() > 0, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStepVjp,
+                ext.element_count() > 0, false, { },
                 [dt](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t n = static_cast<std::size_t>(b.batch_size());
                     const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
@@ -787,8 +781,8 @@ namespace articulus_py::jax_ffi
             std::int64_t mh, std::int64_t, double dt)
         {
             const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpStepKeep, ext.element_count() > 0, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStepKeep,
+                ext.element_count() > 0, false, { },
                 [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t n = static_cast<std::size_t>(b.batch_size());
                     T* qn = b.scratch_device(0, n * dm.host_model().nq());
@@ -828,16 +822,16 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error step_vjp_kept_init(cudaStream_t s, std::int32_t dev,
-            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
-            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>> ext,
-            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>> kept,
-            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
-            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
-            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
+            std::int64_t, double dt)
         {
             const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpStepVjpKept, ext.element_count() > 0, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStepVjpKept,
+                ext.element_count() > 0, false, { },
                 [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t n = static_cast<std::size_t>(b.batch_size());
                     const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
@@ -848,9 +842,8 @@ namespace articulus_py::jax_ffi
                     T* vb = b.scratch_device(4, n * nv);
                     T* tb = b.scratch_device(5, n * nv);
                     cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
-                    cu::detail::step_vjp_from_factors(
-                        dm, b, static_cast<T>(dt), vn, b.v_data(), b.v_data(), qb, vb, tb, ktmp,
-                        st);
+                    cu::detail::step_vjp_from_factors(dm, b, static_cast<T>(dt), vn, b.v_data(),
+                        b.v_data(), qb, vb, tb, ktmp, st);
                 });
         }
 
@@ -877,9 +870,8 @@ namespace articulus_py::jax_ffi
                     T* vb = b.scratch_device(4, n * nv);
                     T* tb = b.scratch_device(5, n * nv);
                     cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
-                    cu::detail::step_vjp_from_factors(
-                        dm, b, static_cast<T>(dt), vn, b.v_data(), b.v_data(), qb, vb, tb, ktmp,
-                        st);
+                    cu::detail::step_vjp_from_factors(dm, b, static_cast<T>(dt), vn, b.v_data(),
+                        b.v_data(), qb, vb, tb, ktmp, st);
                 },
                 [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
@@ -899,8 +891,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpNonlinearEffects, false, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffects, false,
+                false, { },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::nonlinear_effects(dm, b, st); });
         }
 
@@ -925,8 +917,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpNonlinearEffectsJvp, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffectsJvp,
+                false, false,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::rnea_jvp_dtau },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::nonlinear_effects_jvp(dm, b, st);
@@ -961,8 +953,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpNonlinearEffectsVjp, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffectsVjp,
+                false, false,
                 { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
                     cu::BatchArray::rnea_vjp_v_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
@@ -998,9 +990,8 @@ namespace articulus_py::jax_ffi
         ffi::Error gg_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpGenGravity, false, false, { },
-                [](const auto& dm, auto& b, cudaStream_t st) {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravity, false, false,
+                { }, [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::generalized_gravity(dm, b, st);
                 });
         }
@@ -1026,9 +1017,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpGenGravityJvp, false, false,
-                { cu::BatchArray::dq, cu::BatchArray::rnea_jvp_dtau },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravityJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::rnea_jvp_dtau },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::generalized_gravity_jvp(dm, b, st);
                 });
@@ -1058,9 +1048,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpGenGravityVjp, false, false,
-                { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravityVjp, false,
+                false, { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     cu::generalized_gravity_vjp(dm, b, st);
                 });
@@ -1091,9 +1080,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpCoriolisMatrix, false, false,
-                { cu::BatchArray::dtau_dq },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpCoriolisMatrix, false,
+                false, { cu::BatchArray::dtau_dq },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::coriolis_matrix(dm, b, st); });
         }
 
@@ -1119,12 +1107,12 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpCoriolisMatrixJvp, false, false,
-                { cu::BatchArray::dq, cu::BatchArray::dv },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpCoriolisMatrixJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::dv },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
-                    T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
+                    T* tmp
+                        = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
                     cu::coriolis_matrix_jvp(dm, b, static_cast<T*>(nullptr), tmp, st);
                 });
         }
@@ -1140,7 +1128,8 @@ namespace articulus_py::jax_ffi
                 { cu::BatchArray::dq, cu::BatchArray::dv },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
-                    T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
+                    T* tmp
+                        = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
                     cu::coriolis_matrix_jvp(dm, b, static_cast<T*>(nullptr), tmp, st);
                 },
                 [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
@@ -1148,8 +1137,7 @@ namespace articulus_py::jax_ffi
                     binder.bind_input(cu::BatchArray::v, v.typed_data());
                     binder.bind_input(cu::BatchArray::dq, dq.typed_data());
                     binder.bind_input(cu::BatchArray::dv, dv.typed_data());
-                    cu::coriolis_matrix_jvp(
-                        dm, b, static_cast<T*>(nullptr), dC->typed_data(), st);
+                    cu::coriolis_matrix_jvp(dm, b, static_cast<T*>(nullptr), dC->typed_data(), st);
                 });
         }
 
@@ -1159,9 +1147,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpCoriolisMatrixVjp, false, false,
-                { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpCoriolisMatrixVjp, false,
+                false, { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
                     const std::size_t count = static_cast<std::size_t>(b.batch_size()) * nv * nv;
@@ -1202,8 +1189,7 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
             constexpr auto bit = Transpose ? kOpCoriolisTMatvec : kOpCoriolisMatvec;
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false, { },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, bit, false, false, { },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     if constexpr (Transpose) {
                         cu::coriolis_transpose_matvec(dm, b, st);
@@ -1226,8 +1212,7 @@ namespace articulus_py::jax_ffi
                     cu::coriolis_matvec(dm, b, st);
                 }
             };
-            return cuda_execute_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false, { }, run,
+            return cuda_execute_op<T>(s, dev, leading_batch(q), mh, bit, false, false, { }, run,
                 [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
                     binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -1244,8 +1229,7 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
             constexpr auto bit = Transpose ? kOpCoriolisTMatvecJvp : kOpCoriolisMatvecJvp;
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da,
                     cu::BatchArray::rnea_jvp_dtau },
                 [](const auto& dm, auto& b, cudaStream_t st) {
@@ -1272,12 +1256,10 @@ namespace articulus_py::jax_ffi
                     cu::coriolis_matvec_jvp(dm, b, st);
                 }
             };
-            return cuda_execute_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false,
+            return cuda_execute_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
                 { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da,
                     cu::BatchArray::rnea_jvp_dtau },
-                run,
-                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                run, [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
                     binder.bind_input(cu::BatchArray::v, v.typed_data());
                     binder.bind_input(cu::BatchArray::a, x.typed_data());
@@ -1296,8 +1278,7 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
             constexpr auto bit = Transpose ? kOpCoriolisTMatvecVjp : kOpCoriolisMatvecVjp;
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
                 { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
                     cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
@@ -1324,12 +1305,10 @@ namespace articulus_py::jax_ffi
                     cu::coriolis_matvec_vjp(dm, b, st);
                 }
             };
-            return cuda_execute_op<T>(
-                s, dev, leading_batch(q), mh, bit, false, false,
+            return cuda_execute_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
                 { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
                     cu::BatchArray::rnea_vjp_v_bar, cu::BatchArray::rnea_vjp_a_bar },
-                run,
-                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                run, [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
                     binder.bind_input(cu::BatchArray::q, q.typed_data());
                     binder.bind_input(cu::BatchArray::v, v.typed_data());
                     binder.bind_input(cu::BatchArray::a, x.typed_data());
@@ -1346,9 +1325,8 @@ namespace articulus_py::jax_ffi
         ffi::Error pe_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpPotentialEnergy, false, false, { },
-                [](const auto& dm, auto& b, cudaStream_t st) {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpPotentialEnergy, false,
+                false, { }, [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()));
                     cu::potential_energy(dm, b, tmp, false, st);
                 });
@@ -1375,9 +1353,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpPotentialEnergyGrad, false, false,
-                { cu::BatchArray::rnea_vjp_q_bar },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpPotentialEnergyGrad,
+                false, false, { cu::BatchArray::rnea_vjp_q_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()));
                     cu::potential_energy(dm, b, tmp, true, st);
@@ -1408,9 +1385,8 @@ namespace articulus_py::jax_ffi
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpKineticEnergy, false, false, { },
-                [](const auto& dm, auto& b, cudaStream_t st) {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpKineticEnergy, false,
+                false, { }, [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()));
                     cu::kinetic_energy(dm, b, tmp, false, st);
                 });
@@ -1440,9 +1416,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
             std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpKineticEnergyGrad, false, false,
-                { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpKineticEnergyGrad, false,
+                false, { cu::BatchArray::rnea_vjp_q_bar, cu::BatchArray::rnea_vjp_v_bar },
                 [](const auto& dm, auto& b, cudaStream_t st) {
                     T* tmp = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()));
                     cu::kinetic_energy(dm, b, tmp, true, st);
@@ -1479,8 +1454,8 @@ namespace articulus_py::jax_ffi
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
         {
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpAbaDerivatives, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpAbaDerivatives,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::tau, cu::BatchArray::a,
                     cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
                     cu::BatchArray::inverse_mass_matrix },
@@ -1523,9 +1498,8 @@ namespace articulus_py::jax_ffi
         {
             const bool want_mass = mass_out->element_count() > 0;
             if (want_mass) {
-                return cuda_initialize_op<T>(
-                    s, dev, leading_batch(q), mh, kOpRneaDerivativesMass, ext.element_count() > 0,
-                    false,
+                return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRneaDerivativesMass,
+                    ext.element_count() > 0, false,
                     { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a,
                         cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
                         cu::BatchArray::mass_matrix },
@@ -1533,8 +1507,8 @@ namespace articulus_py::jax_ffi
                         cu::rnea_derivatives(dm, b, true, st);
                     });
             }
-            return cuda_initialize_op<T>(
-                s, dev, leading_batch(q), mh, kOpRneaDerivatives, ext.element_count() > 0, false,
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRneaDerivatives,
+                ext.element_count() > 0, false,
                 { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a, cu::BatchArray::dtau_dq,
                     cu::BatchArray::dtau_dv },
                 [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_derivatives(dm, b, st); });
@@ -1586,32 +1560,31 @@ namespace articulus_py::jax_ffi
         }
 
         // ---- FFI symbol definitions ----------------------------------------------------------
-#define ARTICULUS_CUDA_DYN_ATTRS_false .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
-#define ARTICULUS_CUDA_DYN_ATTRS_true \
+#define ARTICULUS_CUDA_DYN_ATTRS_false                                                             \
+    .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
+#define ARTICULUS_CUDA_DYN_ATTRS_true                                                              \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads").Attr<double>("dt")
 
-#define ARTICULUS_DEF_CUDA_DYN(SYM, INIT_FN, EXEC_FN, NARGS, NRETS, HAS_DT)                  \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f32, INIT_FN<float>,                            \
-        ffi::Ffi::BindInitialize()                                                           \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                        \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                   \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);      \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f32, EXEC_FN<float>,                            \
-        ffi::Ffi::BindExecute()                                                              \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                        \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                   \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,       \
-        { ffi::Traits::kCmdBufferCompatible });                                              \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f64, INIT_FN<double>,                           \
-        ffi::Ffi::BindInitialize()                                                           \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                        \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                   \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);      \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f64, EXEC_FN<double>,                           \
-        ffi::Ffi::BindExecute()                                                              \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                        \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                   \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,       \
+#define ARTICULUS_DEF_CUDA_DYN(SYM, INIT_FN, EXEC_FN, NARGS, NRETS, HAS_DT)                        \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f32, INIT_FN<float>,                                  \
+        ffi::Ffi::BindInitialize()                                                                 \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);            \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f32, EXEC_FN<float>,                                  \
+        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
+            ARTICULUS_FFI_ARGS(NARGS, ffi::F32) ARTICULUS_FFI_RETS(NRETS, ffi::F32)                \
+                ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,                                                 \
+        { ffi::Traits::kCmdBufferCompatible });                                                    \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f64, INIT_FN<double>,                                 \
+        ffi::Ffi::BindInitialize()                                                                 \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);            \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f64, EXEC_FN<double>,                                 \
+        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
+            ARTICULUS_FFI_ARGS(NARGS, ffi::F64) ARTICULUS_FFI_RETS(NRETS, ffi::F64)                \
+                ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,                                                 \
         { ffi::Traits::kCmdBufferCompatible })
 
         ARTICULUS_DEF_CUDA_DYN(rnea_cu, rnea_init, rnea_exec, 4, 1, false);
@@ -1639,7 +1612,8 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CUDA_DYN(step_keep_cu, step_keep_init, step_keep_exec, 4, 3, true);
         ARTICULUS_DEF_CUDA_DYN(step_jvp_cu, step_jvp_init, step_jvp_exec, 8, 2, true);
         ARTICULUS_DEF_CUDA_DYN(step_vjp_cu, step_vjp_init, step_vjp_exec, 7, 3, true);
-        ARTICULUS_DEF_CUDA_DYN(step_vjp_kept_cu, step_vjp_kept_init, step_vjp_kept_exec, 8, 3, true);
+        ARTICULUS_DEF_CUDA_DYN(
+            step_vjp_kept_cu, step_vjp_kept_init, step_vjp_kept_exec, 8, 3, true);
 
         ARTICULUS_DEF_CUDA_DYN(nl_cu, nl_init, nl_exec, 2, 1, false);
         ARTICULUS_DEF_CUDA_DYN(nl_jvp_cu, nl_jvp_init, nl_jvp_exec, 4, 1, false);
@@ -1689,8 +1663,8 @@ namespace articulus_py::jax_ffi
 
     void register_jax_ffi_cuda_dynamics(nb::dict& targets)
     {
-#define REG(NAME, SYM)                                                                    \
-    targets["articulus." NAME ".f32"] = make_ffi_bundle(SYM##_init_f32, SYM##_exec_f32);  \
+#define REG(NAME, SYM)                                                                             \
+    targets["articulus." NAME ".f32"] = make_ffi_bundle(SYM##_init_f32, SYM##_exec_f32);           \
     targets["articulus." NAME ".f64"] = make_ffi_bundle(SYM##_init_f64, SYM##_exec_f64)
 
         REG("rnea", rnea_cu);

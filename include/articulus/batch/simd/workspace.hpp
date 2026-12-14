@@ -1088,7 +1088,8 @@ namespace articulus::simd
             return result;
         }
 
-        /** @brief Zero-allocation pack of pre-compacted per-robot inertias `(B, nb)` and optional tolerances. */
+        /** @brief Zero-allocation pack of pre-compacted per-robot inertias `(B, nb)` and optional
+         * tolerances. */
         void upload_compact_inertias_raw(const CompactInertia<T>* inertias, const T* tolerances)
         {
             ensure_inertia_overrides();
@@ -1152,7 +1153,8 @@ namespace articulus::simd
             invalidate_body_state();
         }
 
-        /** @brief Zero-allocation pack of pre-compacted per-robot SpatialTransforms `(B, nb)` and optional tolerances. */
+        /** @brief Zero-allocation pack of pre-compacted per-robot SpatialTransforms `(B, nb)` and
+         * optional tolerances. */
         void upload_packed_placements_raw(const SpatialTransform<T>* xtrees, const T* tolerances)
         {
             ensure_placement_overrides();

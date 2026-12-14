@@ -157,8 +157,8 @@ namespace articulus_test::scalar_energy
         const Vector q = random_configuration(model, 77);
         const Vector v = { 1.0, 1.0, 0.0, 0.0, 0.0, 0.0 };
         Vector q_bar(6), v_bar(6);
-        const double T = articulus::kinetic_energy(
-            model, ws, q.data(), v.data(), q_bar.data(), v_bar.data());
+        const double T
+            = articulus::kinetic_energy(model, ws, q.data(), v.data(), q_bar.data(), v_bar.data());
         expect_near(T, 2.5, tight, "T10 kinetic energy T=2.5");
         expect_vectors_near(
             q_bar, Vector(6, 0.0), tight, "T10 free-body anisotropic dT/dq is identically zero");

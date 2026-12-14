@@ -44,7 +44,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 simd::contact_acceleration(lease.model(), *lease, *contacts, q.typed_data(),
                     v.typed_data(), a.typed_data(), r->typed_data());
@@ -62,7 +63,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
                 T* r_tmp = lease.bundle().ensure_scratch(
@@ -84,7 +86,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
                 T* r_tmp = lease.bundle().ensure_scratch(
@@ -97,8 +100,8 @@ namespace articulus_py::jax_ffi
 
         // ---- contact_jacobian_transpose_matvec ---------------------------------------------
         template <class T>
-        ffi::Error cpu_contact_jt_mv(InBuf<T> q, InBuf<T> forces, OutBuf<T> y,
-            std::int64_t model_h, std::int64_t contacts_h, std::int64_t threads)
+        ffi::Error cpu_contact_jt_mv(InBuf<T> q, InBuf<T> forces, OutBuf<T> y, std::int64_t model_h,
+            std::int64_t contacts_h, std::int64_t threads)
         {
             return catch_to_ffi_error([&] {
                 const int B = batch_rows(q);
@@ -106,7 +109,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 articulus::ContactForces<T> cf { contacts.get(), forces.typed_data() };
                 simd::contact_jacobian_transpose_matvec(
@@ -125,7 +129,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 articulus::ContactForces<T> cf { contacts.get(), forces.typed_data(),
                     df.typed_data() };
@@ -146,7 +151,8 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 articulus::ContactForces<T> cf { contacts.get(), forces.typed_data(), nullptr,
                     f_bar->typed_data() };
@@ -169,11 +175,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 apply_guess_cpu<T>(guess, lam->typed_data(), bm, s);
                 simd::constrained_aba(lease.model(), *lease, *contacts, q.typed_data(),
                     v.typed_data(), tau.typed_data(), s, a->typed_data(), lam->typed_data(),
@@ -194,11 +201,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* lam_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, lam_tmp, bm, s);
                 if (group_count <= 1) {
@@ -234,11 +242,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* lam_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, lam_tmp, bm, s);
                 simd::constrained_aba_vjp(lease.model(), *lease, *contacts, q.typed_data(),
@@ -261,11 +270,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 apply_guess_cpu<T>(guess, imp->typed_data(), bm, s);
                 simd::impulse_dynamics(lease.model(), *lease, *contacts, q.typed_data(),
                     v.typed_data(), static_cast<T>(restitution), s, vp->typed_data(),
@@ -286,11 +296,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* imp_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, imp_tmp, bm, s);
                 if (group_count <= 1) {
@@ -322,11 +333,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* imp_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, imp_tmp, bm, s);
                 simd::impulse_dynamics_vjp(lease.model(), *lease, *contacts, q.typed_data(),
@@ -350,16 +362,17 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 apply_guess_cpu<T>(guess, lam->typed_data(), bm, s);
                 simd::constrained_step(lease.model(), *lease, *contacts, q.typed_data(),
                     v.typed_data(), tau.typed_data(), static_cast<T>(dt), s, qn->typed_data(),
-                    vn->typed_data(), lam->typed_data(), opt_in_ptr<T>(refs), static_cast<const articulus::ContactForces<T>*>(nullptr),
-                    opt_in_ptr<T>(ext));
+                    vn->typed_data(), lam->typed_data(), opt_in_ptr<T>(refs),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr), opt_in_ptr<T>(ext));
             });
         }
 
@@ -377,11 +390,12 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* lam_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, lam_tmp, bm, s);
                 if (group_count <= 1) {
@@ -389,8 +403,9 @@ namespace articulus_py::jax_ffi
                         v.typed_data(), tau.typed_data(), dq.typed_data(), dv.typed_data(),
                         dtau.typed_data(), static_cast<T>(dt), s, lease.bundle().tmp_nq.data(),
                         lease.bundle().tmp_nv.data(), lam_tmp, dqn->typed_data(), dvn->typed_data(),
-                        dlam->typed_data(), opt_in_ptr<T>(refs), static_cast<const articulus::ContactForces<T>*>(nullptr), opt_in_ptr<T>(ext),
-                        opt_in_ptr<T>(dext));
+                        dlam->typed_data(), opt_in_ptr<T>(refs),
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        opt_in_ptr<T>(ext), opt_in_ptr<T>(dext));
                 } else {
                     auto group = articulus::TangentGroup<T>(static_cast<int>(group_count))
                                      .with_dq(dq.typed_data())
@@ -401,7 +416,9 @@ namespace articulus_py::jax_ffi
                         v.typed_data(), tau.typed_data(), group, static_cast<T>(dt), s,
                         lease.bundle().tmp_nq.data(), lease.bundle().tmp_nv.data(), lam_tmp,
                         dqn->typed_data(), dvn->typed_data(), dlam->typed_data(),
-                        opt_in_ptr<T>(refs), static_cast<const articulus::ContactForces<T>*>(nullptr), opt_in_ptr<T>(ext));
+                        opt_in_ptr<T>(refs),
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        opt_in_ptr<T>(ext));
                 }
             });
         }
@@ -420,18 +437,20 @@ namespace articulus_py::jax_ffi
                     return;
                 }
                 auto entry = require_handle(cpu_model_registry<T>(), model_h, "CPU model");
-                auto contacts = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
+                auto contacts
+                    = require_handle(cpu_contact_registry<T>(), contacts_h, "CPU contacts");
                 BatchLease<T> lease(entry, B, static_cast<int>(threads));
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
-                const std::size_t bm
-                    = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
                 T* lam_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, bm);
                 apply_guess_cpu<T>(guess, lam_tmp, bm, s);
                 simd::constrained_step_vjp(lease.model(), *lease, *contacts, q.typed_data(),
                     v.typed_data(), tau.typed_data(), static_cast<T>(dt), vn.typed_data(),
                     opt_in_ptr<T>(qn_bar), opt_in_ptr<T>(vn_bar), opt_in_ptr<T>(lam_bar), s,
                     lam_tmp, q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data(),
-                    opt_in_ptr<T>(refs), static_cast<const articulus::ContactForces<T>*>(nullptr), opt_in_ptr<T>(ext));
+                    opt_in_ptr<T>(refs), static_cast<const articulus::ContactForces<T>*>(nullptr),
+                    opt_in_ptr<T>(ext));
             });
         }
 
@@ -443,137 +462,152 @@ namespace articulus_py::jax_ffi
             };
 
             put("articulus.contact_acceleration",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T) ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_acceleration<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_acceleration<T>)));
             put("articulus.contact_acceleration_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T) ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_acceleration_jvp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("group_count")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_acceleration_jvp<T>)));
             put("articulus.contact_acceleration_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_acceleration_vjp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_acceleration_vjp<T>)));
 
             put("articulus.contact_jt_mv",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T) ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_jt_mv<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_jt_mv<T>)));
             put("articulus.contact_jt_mv_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_jt_mv_jvp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("group_count")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_jt_mv_jvp<T>)));
             put("articulus.contact_jt_mv_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_contact_jt_mv_vjp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_contact_jt_mv_vjp<T>)));
 
             put("articulus.constrained_aba",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_aba<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_aba<T>)));
             put("articulus.constrained_aba_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_aba_jvp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<std::int64_t>("group_count")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_aba_jvp<T>)));
             put("articulus.constrained_aba_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(8, T) ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_aba_vjp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(8, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_aba_vjp<T>)));
 
             put("articulus.impulse_dynamics",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("restitution")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_impulse_dynamics<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("restitution")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_impulse_dynamics<T>)));
             put("articulus.impulse_dynamics_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("restitution")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_impulse_dynamics_jvp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(5, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("restitution")
+                            .template Attr<std::int64_t>("group_count")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_impulse_dynamics_jvp<T>)));
             put("articulus.impulse_dynamics_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("restitution")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_impulse_dynamics_vjp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(5, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("restitution")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_impulse_dynamics_vjp<T>)));
 
             put("articulus.constrained_step",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T) ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_step<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("dt")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_step<T>)));
             put("articulus.constrained_step_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T) ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_step_jvp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("dt")
+                            .template Attr<std::int64_t>("group_count")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_step_jvp<T>)));
             put("articulus.constrained_step_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T) ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("contacts_handle")
-                                     .template Attr<std::int64_t>("solver")
-                                     .template Attr<std::int64_t>("max_iterations")
-                                     .template Attr<ffi::Span<const double>>("settings_f64")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("threads")
-                                     .To(cpu_constrained_step_vjp<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(10, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("contacts_handle")
+                            .template Attr<std::int64_t>("solver")
+                            .template Attr<std::int64_t>("max_iterations")
+                            .template Attr<ffi::Span<const double>>("settings_f64")
+                            .template Attr<double>("dt")
+                            .template Attr<std::int64_t>("threads")
+                            .To(cpu_constrained_step_vjp<T>)));
         }
 
     } // namespace

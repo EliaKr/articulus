@@ -279,12 +279,10 @@ namespace articulus_py::jax_ffi
                 BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
                 const std::size_t n3 = static_cast<std::size_t>(batch_size) * 3u;
                 T* c_tmp = lease.bundle().ensure_scratch(lease.bundle().scratch_a, n3);
-                T* v_tmp
-                    = level >= 1 ? lease.bundle().ensure_scratch(lease.bundle().scratch_b, n3)
-                                 : nullptr;
-                T* a_tmp
-                    = level >= 2 ? lease.bundle().ensure_scratch(lease.bundle().scratch_c, n3)
-                                 : nullptr;
+                T* v_tmp = level >= 1 ? lease.bundle().ensure_scratch(lease.bundle().scratch_b, n3)
+                                      : nullptr;
+                T* a_tmp = level >= 2 ? lease.bundle().ensure_scratch(lease.bundle().scratch_c, n3)
+                                      : nullptr;
                 simd::center_of_mass_jvp(lease.model(), *lease, q.typed_data(),
                     level >= 1 ? v.typed_data() : static_cast<const T*>(nullptr),
                     level >= 2 ? a.typed_data() : static_cast<const T*>(nullptr), dq.typed_data(),
@@ -313,9 +311,8 @@ namespace articulus_py::jax_ffi
                 }
                 BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
                 if (level == 0) {
-                    simd::center_of_mass_vjp(
-                        lease.model(), *lease, q.typed_data(), com_bar.typed_data(),
-                        q_bar->typed_data());
+                    simd::center_of_mass_vjp(lease.model(), *lease, q.typed_data(),
+                        com_bar.typed_data(), q_bar->typed_data());
                 } else if (level == 1) {
                     simd::center_of_mass_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                         opt_ptr<T>(com_bar), opt_ptr<T>(vel_bar), q_bar->typed_data(),
@@ -955,10 +952,10 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_transpose_matvec_cpu(
-            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
-            ffi::Buffer<ffi_dtype_v<T>> f, ffi::ResultBuffer<ffi_dtype_v<T>> y_out,
-            std::int64_t model_handle, std::int64_t threads)
+        ffi::Error centroidal_map_time_variation_transpose_matvec_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> f,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y_out, std::int64_t model_handle,
+            std::int64_t threads)
         {
             return catch_to_ffi_error([&] {
                 auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
@@ -1042,7 +1039,8 @@ namespace articulus_py::jax_ffi
                                  .with_external_forces(opt_ptr<T>(dext));
                 simd::rnea_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                     a.typed_data(), group, opt_ptr<T>(ext), lease.bundle().tmp_nv.data(),
-                    dtau_out->typed_data(), static_cast<const articulus::ContactForces<T>*>(nullptr));
+                    dtau_out->typed_data(),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr));
             });
         }
 
@@ -1113,163 +1111,146 @@ namespace articulus_py::jax_ffi
 
 #define REG_MODEL(NAME, N_IN, N_OUT, FN)                                                           \
     add(#NAME,                                                                                     \
-        ARTICULUS_FFI_FN(ffi::Ffi::Bind()                                                          \
-                             ARTICULUS_FFI_TARGS(N_IN, T)                                          \
-                             ARTICULUS_FFI_TRETS(N_OUT, T)                                         \
-                             .template Attr<std::int64_t>("model_handle")                          \
-                             .template Attr<std::int64_t>("threads")                               \
-                             .To(FN<T>)))
+        ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(N_IN, T)                             \
+                ARTICULUS_FFI_TRETS(N_OUT, T)                                                      \
+                    .template Attr<std::int64_t>("model_handle")                                   \
+                    .template Attr<std::int64_t>("threads")                                        \
+                    .To(FN<T>)))
 
             // Frame kinematics
             add("frame_kinematics",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("frames")
+                            .template Attr<std::int64_t>("reference")
+                            .To(frame_kinematics_cpu<T>)));
             add("frame_kinematics_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(frame_kinematics_jvp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("frames")
+                            .template Attr<std::int64_t>("reference")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(frame_kinematics_jvp_cpu<T>)));
             add("frame_kinematics_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("frames")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(frame_kinematics_vjp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("frames")
+                            .template Attr<std::int64_t>("reference")
+                            .To(frame_kinematics_vjp_cpu<T>)));
 
             // Frame & body Jacobians
             add("frame_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_cpu<T, true>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(1, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_cpu<T, true>)));
             add("frame_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_cpu<T, true>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(target_jacobian_jvp_cpu<T, true>)));
             add("frame_jacobian_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_cpu<T, true>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_vjp_cpu<T, true>)));
             add("body_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(1, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_cpu<T, false>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(1, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_cpu<T, false>)));
             add("body_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(target_jacobian_jvp_cpu<T, false>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(target_jacobian_jvp_cpu<T, false>)));
             add("body_jacobian_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<ffi::Span<const std::int32_t>>("targets")
-                                     .template Attr<std::int64_t>("reference")
-                                     .To(target_jacobian_vjp_cpu<T, false>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_vjp_cpu<T, false>)));
 
             // Center of mass & COM Jacobian
             add("center_of_mass",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("level")
+                            .To(center_of_mass_cpu<T>)));
             add("center_of_mass_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jvp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("level")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(center_of_mass_jvp_cpu<T>)));
             add("center_of_mass_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(6, T)
-                                     ARTICULUS_FFI_TRETS(3, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("level")
-                                     .To(center_of_mass_vjp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(3, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("level")
+                            .To(center_of_mass_vjp_cpu<T>)));
             REG_MODEL(center_of_mass_jacobian, 1, 1, center_of_mass_jacobian_cpu);
             add("center_of_mass_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(center_of_mass_jacobian_jvp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(center_of_mass_jacobian_jvp_cpu<T>)));
             REG_MODEL(center_of_mass_jacobian_vjp, 2, 1, center_of_mass_jacobian_vjp_cpu);
 
             // Configuration: integrate & difference
             add("integrate",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(2, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<double>("dt")
+                            .To(integrate_cpu<T>)));
             add("integrate_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(4, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_jvp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<double>("dt")
+                            .To(integrate_jvp_cpu<T>)));
             add("integrate_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(3, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .To(integrate_vjp_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<double>("dt")
+                            .To(integrate_vjp_cpu<T>)));
             REG_MODEL(difference, 2, 1, difference_cpu);
             REG_MODEL(difference_jvp, 4, 1, difference_jvp_cpu);
             REG_MODEL(difference_vjp, 3, 2, difference_vjp_cpu);
@@ -1279,7 +1260,8 @@ namespace articulus_py::jax_ffi
             REG_MODEL(centroidal_momentum_jvp, 4, 1, centroidal_momentum_jvp_cpu);
             REG_MODEL(centroidal_momentum_vjp, 3, 2, centroidal_momentum_vjp_cpu);
 
-            REG_MODEL(centroidal_momentum_time_variation, 3, 1, centroidal_momentum_time_variation_cpu);
+            REG_MODEL(
+                centroidal_momentum_time_variation, 3, 1, centroidal_momentum_time_variation_cpu);
             REG_MODEL(centroidal_momentum_time_variation_jvp, 6, 1,
                 centroidal_momentum_time_variation_jvp_cpu);
             REG_MODEL(centroidal_momentum_time_variation_vjp, 4, 3,
@@ -1324,30 +1306,27 @@ namespace articulus_py::jax_ffi
 
             // Multi-tangent dynamics JVP groups
             add("rnea_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(rnea_jvp_group_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(8, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(rnea_jvp_group_cpu<T>)));
             add("aba_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(1, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(aba_jvp_group_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(8, T)
+                        ARTICULUS_FFI_TRETS(1, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(aba_jvp_group_cpu<T>)));
             add("step_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
-                                     ARTICULUS_FFI_TARGS(8, T)
-                                     ARTICULUS_FFI_TRETS(2, T)
-                                     .template Attr<std::int64_t>("model_handle")
-                                     .template Attr<std::int64_t>("threads")
-                                     .template Attr<double>("dt")
-                                     .template Attr<std::int64_t>("group_count")
-                                     .To(step_jvp_group_cpu<T>)));
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(8, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<double>("dt")
+                            .template Attr<std::int64_t>("group_count")
+                            .To(step_jvp_group_cpu<T>)));
 
 #undef REG_MODEL
         }

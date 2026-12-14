@@ -19,8 +19,7 @@ namespace articulus
     {
     public:
         explicit AbaFactors(const Workspace<T>& workspace) :
-            factors_(workspace),
-            a_(static_cast<std::size_t>(workspace.nv))
+            factors_(workspace), a_(static_cast<std::size_t>(workspace.nv))
         { }
 
         std::size_t nv() const noexcept { return a_.size(); }
@@ -34,8 +33,9 @@ namespace articulus
         friend void aba_keep_factors(const Model<U>&, Workspace<U>&, AbaFactors<U>&, const U*,
             const U*, const U*, U*, const SpatialForce<U>*);
         template <class U>
-        friend void aba_vjp_from_factors(const Model<U>&, Workspace<U>&, VjpWorkspace<U>&, const AbaFactors<U>&,
-            const U*, const U*, const U*, const U*, U*, U*, U*, const SpatialForce<U>*);
+        friend void aba_vjp_from_factors(const Model<U>&, Workspace<U>&, VjpWorkspace<U>&,
+            const AbaFactors<U>&, const U*, const U*, const U*, const U*, U*, U*, U*,
+            const SpatialForce<U>*);
     };
 
     /**
@@ -55,8 +55,8 @@ namespace articulus
      * @brief Reverse-mode (VJP) companion to `aba_keep_factors()`, reusing `factors`.
      */
     template <class T>
-    void aba_vjp_from_factors(const Model<T>& model, Workspace<T>& workspace,
-        VjpWorkspace<T>& vjp, const AbaFactors<T>& factors, const T* q, const T* v, const T* tau, const T* a_bar,
+    void aba_vjp_from_factors(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
+        const AbaFactors<T>& factors, const T* q, const T* v, const T* tau, const T* a_bar,
         T* tau_bar, T* q_bar, T* v_bar, const SpatialForce<T>* external_forces = nullptr)
     {
         detail::aba_vjp_from_factors_unchecked(model.view(), workspace, vjp,

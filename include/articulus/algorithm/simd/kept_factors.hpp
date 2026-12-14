@@ -58,8 +58,7 @@ namespace articulus::simd
         using pack_type = typename detail::ConstrainedFactors<T, Width>::pack_type;
 
         ConstrainedAbaFactors(const Model<T>& model, const ContactSet<T>& contacts,
-            Workspace<T, Width>& workspace,
-            ConstraintSolver solver = ConstraintSolver::Recursive) :
+            Workspace<T, Width>& workspace, ConstraintSolver solver = ConstraintSolver::Recursive) :
             direct_(solver == ConstraintSolver::Direct),
             packs_(direct_ ? detail::DirectFactors<T, Width>::packs(model, contacts, workspace)
                            : detail::ConstrainedFactors<T, Width>::packs(model, workspace)),
@@ -113,8 +112,8 @@ namespace articulus::simd
         const AbaFactors<T, Width>& factors, const T* q, const T* v, const T* tau, const T* a_bar,
         T* tau_bar, T* q_bar, T* v_bar, const T* external_forces = nullptr)
     {
-        detail::AbaFactors<T, Width> view(
-            model, workspace, const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
+        detail::AbaFactors<T, Width> view(model, workspace,
+            const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
         detail::aba_vjp_from_factors(model, workspace, view, q, v, tau, factors.saved_output(),
             a_bar, external_forces, tau_bar, q_bar, v_bar);
     }
@@ -132,8 +131,8 @@ namespace articulus::simd
     void inverse_mass_matvec_vjp_from_factors(const Model<T>& model, Workspace<T, Width>& workspace,
         const AbaFactors<T, Width>& factors, const T* q, const T* z_bar, T* q_bar, T* x_bar)
     {
-        detail::AbaFactors<T, Width> view(
-            model, workspace, const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
+        detail::AbaFactors<T, Width> view(model, workspace,
+            const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
         detail::inverse_mass_matvec_vjp_from_factors(
             model, workspace, view, q, factors.saved_output(), z_bar, q_bar, x_bar);
     }
@@ -155,8 +154,8 @@ namespace articulus::simd
         const T* v_next, const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, T* tau_bar,
         const T* external_forces = nullptr, const ContactForces<T>* contact_forces = nullptr)
     {
-        detail::AbaFactors<T, Width> view(
-            model, workspace, const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
+        detail::AbaFactors<T, Width> view(model, workspace,
+            const_cast<typename AbaFactors<T, Width>::pack_type*>(factors.raw_packs()));
         detail::step_vjp_from_factors(model, workspace, view, q, v, tau, factors.saved_output(), dt,
             v_next, q_next_bar, v_next_bar, external_forces, contact_forces, q_bar, v_bar, tau_bar);
     }
@@ -176,11 +175,13 @@ namespace articulus::simd
         if (direct) {
             detail::DirectFactors<T, Width> view(model, contacts, workspace, factors.raw_packs());
             res = detail::direct_constrained_aba_keep_factors(model, workspace, contacts, q, v, tau,
-                settings, view, a, lambda, references, detail::ConstraintExternal<T> { external_forces });
+                settings, view, a, lambda, references,
+                detail::ConstraintExternal<T> { external_forces });
         } else {
             detail::ConstrainedFactors<T, Width> view(model, workspace, factors.raw_packs());
             res = detail::constrained_aba_keep_factors(model, workspace, contacts, q, v, tau,
-                settings, view, a, lambda, references, detail::ConstraintExternal<T> { external_forces });
+                settings, view, a, lambda, references,
+                detail::ConstraintExternal<T> { external_forces });
         }
         std::copy_n(a, factors.robots() * factors.nv(), factors.raw_saved());
         std::copy_n(lambda, factors.robots() * factors.force_dimension(), factors.raw_lambda());
@@ -199,18 +200,20 @@ namespace articulus::simd
         if (direct != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");
         }
-        auto* raw = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(
-            factors.raw_packs());
+        auto* raw
+            = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(factors.raw_packs());
         if (direct) {
             detail::DirectFactors<T, Width> view(model, contacts, workspace, raw);
             detail::direct_constrained_aba_vjp_from_factors(model, workspace, contacts, q, v,
                 factors.saved_output(), factors.saved_lambda(), a_bar, lambda_bar, settings, view,
-                q_bar, v_bar, tau_bar, references, detail::ConstraintExternal<T> { external_forces });
+                q_bar, v_bar, tau_bar, references,
+                detail::ConstraintExternal<T> { external_forces });
         } else {
             detail::ConstrainedFactors<T, Width> view(model, workspace, raw);
             detail::constrained_aba_vjp_from_factors(model, workspace, contacts, q, v,
                 factors.saved_output(), factors.saved_lambda(), a_bar, lambda_bar, settings, view,
-                q_bar, v_bar, tau_bar, references, detail::ConstraintExternal<T> { external_forces });
+                q_bar, v_bar, tau_bar, references,
+                detail::ConstraintExternal<T> { external_forces });
         }
     }
 
@@ -235,7 +238,8 @@ namespace articulus::simd
         } else {
             detail::ConstrainedFactors<T, Width> view(model, workspace, factors.raw_packs());
             res = detail::constrained_step_keep_factors(model, workspace, contacts, q, v, tau, dt,
-                settings, view, q_next, v_next, lambda, references, applied_forces, external_forces);
+                settings, view, q_next, v_next, lambda, references, applied_forces,
+                external_forces);
         }
         std::copy_n(workspace.step_storage().a.data(), factors.robots() * factors.nv(),
             factors.raw_saved());
@@ -256,8 +260,8 @@ namespace articulus::simd
         if (direct != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");
         }
-        auto* raw = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(
-            factors.raw_packs());
+        auto* raw
+            = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(factors.raw_packs());
         if (direct) {
             detail::DirectFactors<T, Width> view(model, contacts, workspace, raw);
             detail::direct_constrained_step_vjp_from_factors(model, workspace, contacts, q, v,
@@ -308,8 +312,8 @@ namespace articulus::simd
         if (direct != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");
         }
-        auto* raw = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(
-            factors.raw_packs());
+        auto* raw
+            = const_cast<typename ConstrainedAbaFactors<T, Width>::pack_type*>(factors.raw_packs());
         if (direct) {
             detail::DirectFactors<T, Width> view(model, contacts, workspace, raw);
             detail::direct_impulse_dynamics_vjp_from_factors(model, workspace, contacts, q, v,

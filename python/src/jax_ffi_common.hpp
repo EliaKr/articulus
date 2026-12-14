@@ -31,8 +31,8 @@ namespace articulus_py::jax_ffi
     inline constexpr ffi::DataType ffi_dtype_v
         = std::is_same_v<T, double> ? ffi::DataType::F64 : ffi::DataType::F32;
 
-    template <class T> inline constexpr const char* dtype_suffix_v
-        = std::is_same_v<T, double> ? "f64" : "f32";
+    template <class T>
+    inline constexpr const char* dtype_suffix_v = std::is_same_v<T, double> ? "f64" : "f32";
 
     inline nb::capsule make_ffi_capsule(XLA_FFI_Handler* fn)
     {

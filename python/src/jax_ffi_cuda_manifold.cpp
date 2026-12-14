@@ -244,8 +244,8 @@ namespace articulus_py::jax_ffi
                     return ffi::Error(ffi::ErrorCode::kInvalidArgument, "invalid manifold group");
                 }
                 const DeviceGuard guard(device_ordinal);
-                const auto mop = op == 1 ? cu::ManifoldOperation::act_jvp
-                                         : cu::ManifoldOperation::log_jvp;
+                const auto mop
+                    = op == 1 ? cu::ManifoldOperation::act_jvp : cu::ManifoldOperation::log_jvp;
                 cu::manifold_apply(g, mop, dout->typed_data(), static_cast<T*>(nullptr),
                     a.typed_data(), b.typed_data(), da.typed_data(), db.typed_data(), n, stream);
                 return ffi::Error::Success();
@@ -268,8 +268,8 @@ namespace articulus_py::jax_ffi
                     return ffi::Error(ffi::ErrorCode::kInvalidArgument, "invalid manifold group");
                 }
                 const DeviceGuard guard(device_ordinal);
-                const auto mop = op == 1 ? cu::ManifoldOperation::act_vjp
-                                         : cu::ManifoldOperation::log_vjp;
+                const auto mop
+                    = op == 1 ? cu::ManifoldOperation::act_vjp : cu::ManifoldOperation::log_vjp;
                 cu::manifold_apply(g, mop, abar->typed_data(), bbar->typed_data(), a.typed_data(),
                     b.typed_data(), bar.typed_data(), static_cast<const T*>(nullptr), n, stream);
                 return ffi::Error::Success();
@@ -279,25 +279,21 @@ namespace articulus_py::jax_ffi
 #define ARTICULUS_CUDA_MAN_ATTRS_false .Attr<std::int64_t>("group")
 #define ARTICULUS_CUDA_MAN_ATTRS_true .Attr<std::int64_t>("group").Attr<std::int64_t>("op")
 
-#define ARTICULUS_DEF_CUDA_MANIFOLD(SYM, FN, NARGS, NRETS, HAS_OP)                             \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                        \
-        ffi::Ffi::BindExecute()                                                                \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                          \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                     \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,         \
-        { ffi::Traits::kCmdBufferCompatible });                                                \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                       \
-        ffi::Ffi::BindExecute()                                                                \
-            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                          \
-            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                     \
-                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,         \
+#define ARTICULUS_DEF_CUDA_MANIFOLD(SYM, FN, NARGS, NRETS, HAS_OP)                                 \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                            \
+        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
+            ARTICULUS_FFI_ARGS(NARGS, ffi::F32) ARTICULUS_FFI_RETS(NRETS, ffi::F32)                \
+                ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,                                                 \
+        { ffi::Traits::kCmdBufferCompatible });                                                    \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                           \
+        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
+            ARTICULUS_FFI_ARGS(NARGS, ffi::F64) ARTICULUS_FFI_RETS(NRETS, ffi::F64)                \
+                ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,                                                 \
         { ffi::Traits::kCmdBufferCompatible })
 
         ARTICULUS_DEF_CUDA_MANIFOLD(manifold_unary_cuda_h, manifold_unary_cuda, 1, 1, true);
-        ARTICULUS_DEF_CUDA_MANIFOLD(
-            manifold_unary_jvp_cuda_h, manifold_unary_jvp_cuda, 2, 1, true);
-        ARTICULUS_DEF_CUDA_MANIFOLD(
-            manifold_unary_vjp_cuda_h, manifold_unary_vjp_cuda, 2, 1, true);
+        ARTICULUS_DEF_CUDA_MANIFOLD(manifold_unary_jvp_cuda_h, manifold_unary_jvp_cuda, 2, 1, true);
+        ARTICULUS_DEF_CUDA_MANIFOLD(manifold_unary_vjp_cuda_h, manifold_unary_vjp_cuda, 2, 1, true);
         ARTICULUS_DEF_CUDA_MANIFOLD(manifold_binary_cuda_h, manifold_binary_cuda, 2, 1, true);
         ARTICULUS_DEF_CUDA_MANIFOLD(
             manifold_compose_jvp_cuda_h, manifold_compose_jvp_cuda, 3, 1, false);
@@ -314,8 +310,8 @@ namespace articulus_py::jax_ffi
 
     void register_jax_ffi_cuda_manifold(nb::dict& targets)
     {
-#define REG(NAME, SYM)                                                      \
-    targets["articulus." NAME ".f32"] = make_ffi_capsule(SYM##_f32);        \
+#define REG(NAME, SYM)                                                                             \
+    targets["articulus." NAME ".f32"] = make_ffi_capsule(SYM##_f32);                               \
     targets["articulus." NAME ".f64"] = make_ffi_capsule(SYM##_f64)
 
         REG("manifold_unary", manifold_unary_cuda_h);

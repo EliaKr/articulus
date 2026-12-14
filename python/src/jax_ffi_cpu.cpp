@@ -95,8 +95,8 @@ namespace articulus_py::jax_ffi
                 if (view.nmimic > 0) {
                     k = static_cast<std::size_t>(view.alive_offset[view.njoints]);
                     for (int body = 0; body < view.njoints; ++body) {
-                        const std::size_t slots
-                            = static_cast<std::size_t>(view.alive_offset[body + 1] - view.alive_offset[body]);
+                        const std::size_t slots = static_cast<std::size_t>(
+                            view.alive_offset[body + 1] - view.alive_offset[body]);
                         k2 += slots * slots;
                     }
                 }
@@ -113,8 +113,8 @@ namespace articulus_py::jax_ffi
                 if (view.nmimic > 0) {
                     k = static_cast<std::size_t>(view.alive_offset[view.njoints]);
                     for (int body = 0; body < view.njoints; ++body) {
-                        const std::size_t slots
-                            = static_cast<std::size_t>(view.alive_offset[body + 1] - view.alive_offset[body]);
+                        const std::size_t slots = static_cast<std::size_t>(
+                            view.alive_offset[body + 1] - view.alive_offset[body]);
                         k2 += slots * slots;
                     }
                 }

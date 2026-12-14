@@ -16,8 +16,8 @@ namespace articulus_py
             int device_id { 0 };
 
             CudaAbaFactorsHandle(
-                std::size_t n_entries, std::size_t n_robots, std::size_t n_nv, int dev_id)
-                : entries(n_entries), robots(n_robots), nv(n_nv), device_id(dev_id)
+                std::size_t n_entries, std::size_t n_robots, std::size_t n_nv, int dev_id) :
+                entries(n_entries), robots(n_robots), nv(n_nv), device_id(dev_id)
             {
                 const DeviceGuard guard(device_id);
                 articulus::cuda::detail::check(
@@ -580,8 +580,7 @@ namespace articulus_py
                         const std::size_t entries
                             = cu::detail::aba_factor_layout(b.batch).entries();
                         require(kept_factors->device_id == b.model.device_id
-                                && kept_factors->robots == b.robots()
-                                && kept_factors->nv == b.nv()
+                                && kept_factors->robots == b.robots() && kept_factors->nv == b.nv()
                                 && kept_factors->entries == entries,
                             "factors: does not match this batch");
                         cu::detail::step_vjp_from_factors(b.model.device, b.batch, dt, next, pq, pv,
@@ -3039,8 +3038,7 @@ namespace articulus_py
                 if (kept_factors) {
                     const auto layout = cu::detail::aba_factor_layout(b.batch);
                     require(kept_factors->device_id == b.model.device_id
-                            && kept_factors->robots == b.robots()
-                            && kept_factors->nv == b.nv()
+                            && kept_factors->robots == b.robots() && kept_factors->nv == b.nv()
                             && kept_factors->entries == layout.entries(),
                         "factors: does not match this batch");
                     cu::detail::inverse_mass_matvec_vjp_from_factors(

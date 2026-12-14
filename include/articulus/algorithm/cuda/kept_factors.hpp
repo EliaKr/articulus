@@ -14,11 +14,11 @@ namespace articulus::cuda
         template <class T> inline T* allocate_kept_buffer(std::size_t entries)
         {
             T* ptr = nullptr;
-            check(cudaMalloc(reinterpret_cast<void**>(&ptr), sizeof(T) * entries), "kept_factors cudaMalloc");
+            check(cudaMalloc(reinterpret_cast<void**>(&ptr), sizeof(T) * entries),
+                "kept_factors cudaMalloc");
             return ptr;
         }
     } // namespace detail
-
 
     /**
      * @brief Opaque RAII CUDA ABA factorization buffer, reusable across `aba`,
@@ -59,7 +59,7 @@ namespace articulus::cuda
             direct_(solver == ConstraintSolver::Direct),
             entries_(direct_ ? detail::direct_factor_layout(model, batch).entries()
                              : detail::aba_factor_layout(batch).entries()
-                                   + static_cast<std::size_t>(batch.batch_size())),
+                        + static_cast<std::size_t>(batch.batch_size())),
             robots_(static_cast<std::size_t>(batch.batch_size())),
             nv_(static_cast<std::size_t>(batch.nv())),
             force_dimension_(static_cast<std::size_t>(batch.contact_force_dimension())),
@@ -129,8 +129,9 @@ namespace articulus::cuda
 
     template <class T>
     void constrained_aba_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
-        const ConstraintSettings<T>& settings, T* a, T* lambda, std::conditional_t<true, const T*, T> references,
-        ConstrainedAbaFactors<T>& factors, cudaStream_t stream = nullptr)
+        const ConstraintSettings<T>& settings, T* a, T* lambda,
+        std::conditional_t<true, const T*, T> references, ConstrainedAbaFactors<T>& factors,
+        cudaStream_t stream = nullptr)
     {
         if ((settings.solver == ConstraintSolver::Direct) != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");
@@ -141,8 +142,8 @@ namespace articulus::cuda
 
     template <class T>
     void constrained_aba_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
-        const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar,
-        const T* lambda, T* q_bar, T* v_bar, T* tau_bar, std::conditional_t<true, const T*, T> references,
+        const ConstraintSettings<T>& settings, const T* a_bar, const T* lambda_bar, const T* lambda,
+        T* q_bar, T* v_bar, T* tau_bar, std::conditional_t<true, const T*, T> references,
         const ConstrainedAbaFactors<T>& factors, cudaStream_t stream = nullptr)
     {
         if ((settings.solver == ConstraintSolver::Direct) != factors.is_direct()) {
@@ -155,7 +156,8 @@ namespace articulus::cuda
     template <class T>
     void constrained_step_keep_factors(const DeviceModel<T>& model, Batch<T>& batch,
         const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda,
-        std::conditional_t<true, const T*, T> references, ConstrainedAbaFactors<T>& factors, cudaStream_t stream = nullptr)
+        std::conditional_t<true, const T*, T> references, ConstrainedAbaFactors<T>& factors,
+        cudaStream_t stream = nullptr)
     {
         if ((settings.solver == ConstraintSolver::Direct) != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");
@@ -168,7 +170,8 @@ namespace articulus::cuda
     void constrained_step_vjp_from_factors(const DeviceModel<T>& model, Batch<T>& batch,
         const ConstraintSettings<T>& settings, T dt, const T* v_next, const T* q_next_bar,
         const T* v_next_bar, const T* lambda_bar, const T* lambda, T* q_bar, T* v_bar, T* tau_bar,
-        std::conditional_t<true, const T*, T> references, const ConstrainedAbaFactors<T>& factors, cudaStream_t stream = nullptr)
+        std::conditional_t<true, const T*, T> references, const ConstrainedAbaFactors<T>& factors,
+        cudaStream_t stream = nullptr)
     {
         if ((settings.solver == ConstraintSolver::Direct) != factors.is_direct()) {
             throw std::invalid_argument("ConstrainedAbaFactors solver does not match settings");

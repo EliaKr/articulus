@@ -2,9 +2,9 @@
 
 // Shared CPU model entry, workspace pools, and registry declarations for Articulus XLA FFI.
 
+#include "common.hpp"
 #include "jax_ffi_common.hpp"
 #include "jax_ffi_registry.hpp"
-#include "common.hpp"
 
 #include <articulus/batch/simd/workspace.hpp>
 
@@ -154,8 +154,7 @@ namespace articulus_py::jax_ffi
 
         BatchLease(std::shared_ptr<CpuModelEntry<T>> entry, int batch_size, int threads,
             std::uint32_t param_mask = 0) :
-            entry_(std::move(entry)),
-            key_ { batch_size, threads, param_mask }
+            entry_(std::move(entry)), key_ { batch_size, threads, param_mask }
         {
             {
                 std::lock_guard<std::mutex> lock(entry_->batch_mutex);
@@ -214,16 +213,16 @@ namespace articulus_py::jax_ffi
 
     template <class T, int Width>
     inline void upload_cpu_params(const articulus::Model<T>&,
-        articulus::simd::Workspace<T, Width>& ws, int,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_ci, const ffi::Buffer<ffi_dtype_v<T>>& p_xtree,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_tol, const ffi::Buffer<ffi_dtype_v<T>>& p_grav,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_arm, const ffi::Buffer<ffi_dtype_v<T>>& p_damp,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_fric, const ffi::Buffer<ffi_dtype_v<T>>& p_fvel)
+        articulus::simd::Workspace<T, Width>& ws, int, const ffi::Buffer<ffi_dtype_v<T>>& p_ci,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_xtree, const ffi::Buffer<ffi_dtype_v<T>>& p_tol,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_grav, const ffi::Buffer<ffi_dtype_v<T>>& p_arm,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_damp, const ffi::Buffer<ffi_dtype_v<T>>& p_fric,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_fvel)
     {
-        static_assert(sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T),
-            "CompactInertia layout");
-        static_assert(sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T),
-            "SpatialTransform layout");
+        static_assert(
+            sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
+        static_assert(
+            sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T), "SpatialTransform layout");
         const T* tol_ptr = p_tol.element_count() > 0 ? p_tol.typed_data() : nullptr;
         if (p_ci.element_count() > 0) {
             ws.upload_compact_inertias_raw(

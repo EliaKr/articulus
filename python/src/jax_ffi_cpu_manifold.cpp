@@ -15,16 +15,19 @@ namespace articulus_py::jax_ffi
         {
             return { p[0], p[1], p[2] };
         }
+
         template <class T> inline void pack_vec3(const articulus::Vec3<T>& v, T* out)
         {
             out[0] = v.x;
             out[1] = v.y;
             out[2] = v.z;
         }
+
         template <class T> inline articulus::Vec2<T> unpack_vec2(const T* p)
         {
             return { p[0], p[1] };
         }
+
         template <class T> inline void pack_vec2(const articulus::Vec2<T>& v, T* out)
         {
             out[0] = v.x;
@@ -44,6 +47,7 @@ namespace articulus_py::jax_ffi
                 const articulus::Quaternion<T> quat { q[0], q[1], q[2], q[3] };
                 return { articulus::SO3<T>(quat.matrix()), { q[4], q[5], q[6] } };
             }
+
             static void pack_value(const Group& pose, T* out)
             {
                 const articulus::Quaternion<T> quat = pose.rotation.quaternion();
@@ -55,10 +59,12 @@ namespace articulus_py::jax_ffi
                 out[5] = pose.translation.y;
                 out[6] = pose.translation.z;
             }
+
             static Tangent unpack_tangent(const T* t)
             {
                 return { { t[0], t[1], t[2] }, { t[3], t[4], t[5] } };
             }
+
             static void pack_tangent(const Tangent& tw, T* out)
             {
                 out[0] = tw.angular.x;
@@ -68,12 +74,15 @@ namespace articulus_py::jax_ffi
                 out[4] = tw.linear.y;
                 out[5] = tw.linear.z;
             }
+
             static Point unpack_point(const T* p) { return unpack_vec3(p); }
             static void pack_point(const Point& v, T* out) { pack_vec3(v, out); }
+
             static GramSchmidt unpack_gs(const T* z)
             {
                 return { unpack_vec3(z), unpack_vec3(z + 3), unpack_vec3(z + 6) };
             }
+
             static void pack_gs(const GramSchmidt& z, T* out)
             {
                 pack_vec3(z.a, out);
@@ -95,6 +104,7 @@ namespace articulus_py::jax_ffi
                 const articulus::Quaternion<T> quat { q[0], q[1], q[2], q[3] };
                 return articulus::SO3<T>(quat.matrix());
             }
+
             static void pack_value(const Group& rot, T* out)
             {
                 const articulus::Quaternion<T> quat = rot.quaternion();
@@ -103,14 +113,17 @@ namespace articulus_py::jax_ffi
                 out[2] = quat.y;
                 out[3] = quat.z;
             }
+
             static Tangent unpack_tangent(const T* t) { return unpack_vec3(t); }
             static void pack_tangent(const Tangent& v, T* out) { pack_vec3(v, out); }
             static Point unpack_point(const T* p) { return unpack_vec3(p); }
             static void pack_point(const Point& v, T* out) { pack_vec3(v, out); }
+
             static GramSchmidt unpack_gs(const T* z)
             {
                 return { unpack_vec3(z), unpack_vec3(z + 3) };
             }
+
             static void pack_gs(const GramSchmidt& z, T* out)
             {
                 pack_vec3(z.a, out);
@@ -130,25 +143,31 @@ namespace articulus_py::jax_ffi
             {
                 return { articulus::SO2<T>(q[0]), { q[1], q[2] } };
             }
+
             static void pack_value(const Group& pose, T* out)
             {
                 out[0] = pose.rotation.angle;
                 out[1] = pose.translation.x;
                 out[2] = pose.translation.y;
             }
+
             static Tangent unpack_tangent(const T* t) { return { t[0], { t[1], t[2] } }; }
+
             static void pack_tangent(const Tangent& tw, T* out)
             {
                 out[0] = tw.angular;
                 out[1] = tw.linear.x;
                 out[2] = tw.linear.y;
             }
+
             static Point unpack_point(const T* p) { return unpack_vec2(p); }
             static void pack_point(const Point& v, T* out) { pack_vec2(v, out); }
+
             static GramSchmidt unpack_gs(const T* z)
             {
                 return { unpack_vec2(z), unpack_vec2(z + 2) };
             }
+
             static void pack_gs(const GramSchmidt& z, T* out)
             {
                 pack_vec2(z.a, out);
@@ -166,8 +185,8 @@ namespace articulus_py::jax_ffi
             using Group = typename Traits::Group;
             if (op == 0) {
                 for (std::size_t i = 0; i < n; ++i) {
-                    Traits::pack_value(
-                        Group::exp(Traits::unpack_tangent(in + Traits::D * i)), out + Traits::V * i);
+                    Traits::pack_value(Group::exp(Traits::unpack_tangent(in + Traits::D * i)),
+                        out + Traits::V * i);
                 }
             } else if (op == 1) {
                 for (std::size_t i = 0; i < n; ++i) {
@@ -269,10 +288,9 @@ namespace articulus_py::jax_ffi
         {
             using Group = typename Traits::Group;
             for (std::size_t i = 0; i < n; ++i) {
-                Traits::pack_tangent(
-                    Group::compose_jvp(Traits::unpack_value(b + Traits::V * i),
-                        Traits::unpack_tangent(da + Traits::D * i),
-                        Traits::unpack_tangent(db + Traits::D * i)),
+                Traits::pack_tangent(Group::compose_jvp(Traits::unpack_value(b + Traits::V * i),
+                                         Traits::unpack_tangent(da + Traits::D * i),
+                                         Traits::unpack_tangent(db + Traits::D * i)),
                     dc + Traits::D * i);
             }
         }
@@ -304,11 +322,10 @@ namespace articulus_py::jax_ffi
                 }
             } else {
                 for (std::size_t i = 0; i < n; ++i) {
-                    Traits::pack_tangent(
-                        Group::log_jvp(Traits::unpack_value(a + Traits::V * i),
-                            Traits::unpack_value(b + Traits::V * i),
-                            Traits::unpack_tangent(da + Traits::D * i),
-                            Traits::unpack_tangent(db + Traits::D * i)),
+                    Traits::pack_tangent(Group::log_jvp(Traits::unpack_value(a + Traits::V * i),
+                                             Traits::unpack_value(b + Traits::V * i),
+                                             Traits::unpack_tangent(da + Traits::D * i),
+                                             Traits::unpack_tangent(db + Traits::D * i)),
                         dout + Traits::D * i);
                 }
             }
@@ -321,10 +338,9 @@ namespace articulus_py::jax_ffi
             using Group = typename Traits::Group;
             if (op == 1) {
                 for (std::size_t i = 0; i < n; ++i) {
-                    const auto [da, db]
-                        = Traits::unpack_value(a + Traits::V * i)
-                              .act_vjp(Traits::unpack_point(b + Traits::P * i),
-                                  Traits::unpack_point(bar + Traits::P * i));
+                    const auto [da, db] = Traits::unpack_value(a + Traits::V * i)
+                                              .act_vjp(Traits::unpack_point(b + Traits::P * i),
+                                                  Traits::unpack_point(bar + Traits::P * i));
                     Traits::pack_tangent(da, abar + Traits::D * i);
                     Traits::pack_point(db, bbar + Traits::P * i);
                 }
@@ -449,8 +465,8 @@ namespace articulus_py::jax_ffi
                     return ffi::Error::Success();
                 }
                 return dispatch_group<T>(group, [&](auto traits) {
-                    run_compose_vjp<decltype(traits)>(
-                        n, b.typed_data(), cbar.typed_data(), abar->typed_data(), bbar->typed_data());
+                    run_compose_vjp<decltype(traits)>(n, b.typed_data(), cbar.typed_data(),
+                        abar->typed_data(), bbar->typed_data());
                 });
             });
         }
@@ -491,8 +507,8 @@ namespace articulus_py::jax_ffi
             });
         }
 
-#define ARTICULUS_DEFINE_MANIFOLD_CPU_PAIR(NAME, FN, BINDING_F32, BINDING_F64) \
-    XLA_FFI_DEFINE_HANDLER_SYMBOL(NAME##_f32, FN<float>, BINDING_F32);          \
+#define ARTICULUS_DEFINE_MANIFOLD_CPU_PAIR(NAME, FN, BINDING_F32, BINDING_F64)                     \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(NAME##_f32, FN<float>, BINDING_F32);                             \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(NAME##_f64, FN<double>, BINDING_F64)
 
         ARTICULUS_DEFINE_MANIFOLD_CPU_PAIR(manifold_unary_cpu_h, manifold_unary_cpu,
@@ -621,10 +637,14 @@ namespace articulus_py::jax_ffi
     {
         targets["articulus.manifold_unary.f32"] = make_ffi_capsule(manifold_unary_cpu_h_f32);
         targets["articulus.manifold_unary.f64"] = make_ffi_capsule(manifold_unary_cpu_h_f64);
-        targets["articulus.manifold_unary_jvp.f32"] = make_ffi_capsule(manifold_unary_jvp_cpu_h_f32);
-        targets["articulus.manifold_unary_jvp.f64"] = make_ffi_capsule(manifold_unary_jvp_cpu_h_f64);
-        targets["articulus.manifold_unary_vjp.f32"] = make_ffi_capsule(manifold_unary_vjp_cpu_h_f32);
-        targets["articulus.manifold_unary_vjp.f64"] = make_ffi_capsule(manifold_unary_vjp_cpu_h_f64);
+        targets["articulus.manifold_unary_jvp.f32"]
+            = make_ffi_capsule(manifold_unary_jvp_cpu_h_f32);
+        targets["articulus.manifold_unary_jvp.f64"]
+            = make_ffi_capsule(manifold_unary_jvp_cpu_h_f64);
+        targets["articulus.manifold_unary_vjp.f32"]
+            = make_ffi_capsule(manifold_unary_vjp_cpu_h_f32);
+        targets["articulus.manifold_unary_vjp.f64"]
+            = make_ffi_capsule(manifold_unary_vjp_cpu_h_f64);
         targets["articulus.manifold_binary.f32"] = make_ffi_capsule(manifold_binary_cpu_h_f32);
         targets["articulus.manifold_binary.f64"] = make_ffi_capsule(manifold_binary_cpu_h_f64);
         targets["articulus.manifold_compose_jvp.f32"]

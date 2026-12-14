@@ -3,9 +3,9 @@
 // Shared CUDA device model entry, batch pool, alias-safe binder, and registry declarations
 // for Articulus XLA FFI.
 
+#include "cuda_common.hpp"
 #include "jax_ffi_common.hpp"
 #include "jax_ffi_registry.hpp"
-#include "cuda_common.hpp"
 
 #include <cuda_runtime_api.h>
 
@@ -311,6 +311,7 @@ namespace articulus_py::jax_ffi
                 ext_force_tangents_allocated = true;
             }
         }
+
         void ensure_contacts_attached(const articulus::ContactSet<T>& contacts)
         {
             if (!contacts_attached) {
@@ -333,7 +334,8 @@ namespace articulus_py::jax_ffi
                     static_cast<std::size_t>(B) * static_cast<std::size_t>(nb));
                 const auto& src = host_model.inertia();
                 for (int r = 0; r < B; ++r) {
-                    std::copy_n(src.begin(), nb, inertias.begin() + static_cast<std::size_t>(r) * nb);
+                    std::copy_n(
+                        src.begin(), nb, inertias.begin() + static_cast<std::size_t>(r) * nb);
                 }
                 batch.upload_inertias(inertias);
                 param_overrides_warmed |= kParamInertia;
@@ -352,12 +354,14 @@ namespace articulus_py::jax_ffi
                 param_overrides_warmed |= (kParamPlacements | kParamTranslations);
             }
             if (missing & kParamGravity) {
-                std::vector<articulus::Vec3<T>> grav(static_cast<std::size_t>(B), host_model.gravity());
+                std::vector<articulus::Vec3<T>> grav(
+                    static_cast<std::size_t>(B), host_model.gravity());
                 batch.upload_gravity(grav);
                 param_overrides_warmed |= kParamGravity;
             }
             if ((missing & kParamArmature) && nv > 0) {
-                std::vector<T> arm(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                std::vector<T> arm(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
                 if (static_cast<int>(host_model.armature().size()) == nv) {
                     for (int r = 0; r < B; ++r) {
                         std::copy_n(host_model.armature().begin(), nv,
@@ -368,7 +372,8 @@ namespace articulus_py::jax_ffi
                 param_overrides_warmed |= kParamArmature;
             }
             if ((missing & kParamDamping) && nv > 0) {
-                std::vector<T> damp(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                std::vector<T> damp(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
                 if (static_cast<int>(host_model.damping().size()) == nv) {
                     for (int r = 0; r < B; ++r) {
                         std::copy_n(host_model.damping().begin(), nv,
@@ -379,8 +384,10 @@ namespace articulus_py::jax_ffi
                 param_overrides_warmed |= kParamDamping;
             }
             if ((missing & kParamFriction) && nv > 0) {
-                std::vector<T> fric(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
-                std::vector<T> fvel(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(1));
+                std::vector<T> fric(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                std::vector<T> fvel(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(1));
                 if (static_cast<int>(host_model.friction().size()) == nv) {
                     for (int r = 0; r < B; ++r) {
                         std::copy_n(host_model.friction().begin(), nv,
@@ -416,8 +423,7 @@ namespace articulus_py::jax_ffi
         std::unordered_map<CudaSlotKey, std::unique_ptr<CudaBatchSlot<T>>, CudaSlotKeyHash> slots;
 
         PerDeviceModel(int dev_id, const articulus::Model<T>& host_model) :
-            device_id(dev_id),
-            device_model(host_model)
+            device_id(dev_id), device_model(host_model)
         { }
 
         ~PerDeviceModel()
@@ -429,8 +435,8 @@ namespace articulus_py::jax_ffi
         PerDeviceModel(const PerDeviceModel&) = delete;
         PerDeviceModel& operator=(const PerDeviceModel&) = delete;
 
-        CudaBatchSlot<T>& get_or_create_slot(int batch_size, std::int64_t contacts_handle = 0,
-            std::uint32_t param_mask = 0)
+        CudaBatchSlot<T>& get_or_create_slot(
+            int batch_size, std::int64_t contacts_handle = 0, std::uint32_t param_mask = 0)
         {
             std::lock_guard<std::mutex> lock(slots_mutex);
             const CudaSlotKey key { batch_size, contacts_handle, param_mask };
@@ -442,8 +448,8 @@ namespace articulus_py::jax_ffi
             return *ptr;
         }
 
-        CudaBatchSlot<T>* find_slot(int batch_size, std::int64_t contacts_handle = 0,
-            std::uint32_t param_mask = 0)
+        CudaBatchSlot<T>* find_slot(
+            int batch_size, std::int64_t contacts_handle = 0, std::uint32_t param_mask = 0)
         {
             std::lock_guard<std::mutex> lock(slots_mutex);
             const CudaSlotKey key { batch_size, contacts_handle, param_mask };
@@ -484,7 +490,8 @@ namespace articulus_py::jax_ffi
     public:
         static constexpr int kMaxBindings = 32;
 
-        FfiBatchBinder(cu::Batch<T>& batch, cudaStream_t stream) : batch_(batch), stream_(stream) { }
+        FfiBatchBinder(cu::Batch<T>& batch, cudaStream_t stream) :
+            batch_(batch), stream_(stream) { }
         ~FfiBatchBinder() { batch_.unbind_all(); }
 
         FfiBatchBinder(const FfiBatchBinder&) = delete;
@@ -532,9 +539,8 @@ namespace articulus_py::jax_ffi
             for (int i = 0; i < num_deferred_; ++i) {
                 const auto [array, dst] = deferred_outputs_[i];
                 const std::size_t dims = batch_.array_dims(array);
-                copy_rows(
-                    dst, batch_.array_data(array), static_cast<int>(dims), batch_.batch_size(),
-                    stream_);
+                copy_rows(dst, batch_.array_data(array), static_cast<int>(dims),
+                    batch_.batch_size(), stream_);
             }
         }
 
@@ -609,16 +615,15 @@ namespace articulus_py::jax_ffi
         const ffi::Buffer<ffi_dtype_v<T>>& p_damp, const ffi::Buffer<ffi_dtype_v<T>>& p_fric,
         const ffi::Buffer<ffi_dtype_v<T>>& p_fvel)
     {
-        static_assert(sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T),
-            "CompactInertia layout");
-        static_assert(sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T),
-            "SpatialTransform layout");
+        static_assert(
+            sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
+        static_assert(
+            sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T), "SpatialTransform layout");
         static_assert(sizeof(articulus::Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
         const T* tol_ptr = p_tol.element_count() > 0 ? p_tol.typed_data() : nullptr;
         if (p_ci.element_count() > 0) {
             batch.bind_compact_inertias_device(
-                reinterpret_cast<const articulus::CompactInertia<T>*>(p_ci.typed_data()),
-                tol_ptr);
+                reinterpret_cast<const articulus::CompactInertia<T>*>(p_ci.typed_data()), tol_ptr);
         }
         if (p_xtree.element_count() > 0) {
             batch.bind_placements_device(
