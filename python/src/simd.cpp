@@ -295,6 +295,24 @@ namespace articulus_py
             }
         };
 
+        // Opaque handle holding a kept ABA factorization (and acceleration `a`) for reuse in
+        // `aba_vjp(..., factors=...)` and `step_vjp(..., factors=...)`. Backed by the 64-byte-
+        // aligned `kept_pool()` so repeated rollouts/BPTT do not allocate on the heap.
+        template <class T> struct KeptFactorsHandle
+        {
+            KeptBuffer<T> storage;
+            std::size_t packs { };
+            std::size_t robots { };
+            std::size_t nv { };
+            std::uint64_t parameter_version { };
+
+            KeptFactorsHandle(std::size_t entries, std::size_t p, std::size_t r, std::size_t n,
+                std::uint64_t ver)
+                : storage(entries), packs(p), robots(r), nv(n), parameter_version(ver)
+            {
+            }
+        };
+
         // A pack-aligned view of `kept`: borrows `kept.data()` when already aligned and copies into
         // a temporary aligned buffer only when a caller passed less-aligned storage (e.g. a NumPy
         // copy).
@@ -540,6 +558,12 @@ namespace articulus_py
             namespace simd = articulus::simd;
             const auto none = nb::none();
             const ReferenceFrame local = ReferenceFrame::Local;
+
+            nb::class_<KeptFactorsHandle<T>>(sub, (std::string("AbaFactors") + suffix).c_str(),
+                "Opaque ABA factorization returned by `aba(..., keep_factors=True)` or "
+                "`step(..., keep_factors=True)` for reuse in `aba_vjp` / `step_vjp`.")
+                .def_ro("robots", &KeptFactorsHandle<T>::robots)
+                .def_ro("nv", &KeptFactorsHandle<T>::nv);
 
             nb::class_<B>(sub, (std::string("BatchWorkspace") + suffix).c_str(),
                 "A batch of robots of one model evaluated together with packed SIMD. Arrays have "
@@ -3530,7 +3554,8 @@ namespace articulus_py
                     [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
-                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const std::optional<In2<T>>& contact_forces, bool keep_factors,
+                        bool release_gil) {
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
@@ -3539,15 +3564,34 @@ namespace articulus_py
                         ContactArguments<T> contact(
                             contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = contact ? &contact.forces : nullptr;
+                        if (!keep_factors) {
+                            run_native(b.mutex, release_gil, [&] {
+                                simd::step(b.model(), b.workspace, pq, pv, ptau, dt, wrenches,
+                                    forces, q_next.data(), v_next.data());
+                            });
+                            return nb::make_tuple(q_next.object, v_next.object);
+                        }
+                        std::size_t packs { };
+                        run_native(b.mutex, release_gil,
+                            [&] { packs = Factors<T>::packs(b.model(), b.workspace); });
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        auto handle = std::make_unique<KeptFactorsHandle<T>>(
+                            entries, packs, b.robots(), b.nv(), b.parameter_version);
                         run_native(b.mutex, release_gil, [&] {
-                            simd::step(b.model(), b.workspace, pq, pv, ptau, dt, wrenches, forces,
-                                q_next.data(), v_next.data());
+                            Factors<T> factors(b.model(), b.workspace,
+                                reinterpret_cast<typename Factors<T>::pack_type*>(
+                                    handle->storage.values));
+                            T* a = handle->storage.values + packs * B::width;
+                            simd::detail::step_keep_factors(b.model(), b.workspace, factors, pq, pv,
+                                ptau, dt, wrenches, forces, q_next.data(), v_next.data(), a);
+                            handle->parameter_version = b.parameter_version;
                         });
-                        return nb::make_tuple(q_next.object, v_next.object);
+                        return nb::make_tuple(
+                            q_next.object, v_next.object, nb::cast(std::move(handle)));
                     },
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
                     "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
-                    "release_gil"_a = true,
+                    "keep_factors"_a = false, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next): one semi-implicit Euler step, v_next = v + dt aba(q, "
                           "v, tau), q_next = integrate(q, v_next, dt), with the body-local "
@@ -3643,7 +3687,7 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* contacts,
                         const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
-                        bool release_gil) {
+                        const KeptFactorsHandle<T>* kept_factors, bool release_gil) {
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
@@ -3666,7 +3710,26 @@ namespace articulus_py
                         HostParameterCotangents<T> pgrads(
                             param_grads, b.robots(), b.bodies(), b.nv(), true);
                         run_native(b.mutex, release_gil, [&] {
-                            if (pgrads.active()) {
+                            if (kept_factors && !pgrads.active()) {
+                                const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                                require(kept_factors->robots == b.robots()
+                                        && kept_factors->nv == b.nv()
+                                        && kept_factors->packs == packs,
+                                    "factors: does not match this workspace");
+                                if (kept_factors->parameter_version != b.parameter_version) {
+                                    throw std::runtime_error(
+                                        "the workspace's per-robot parameters changed between "
+                                        "forward and backward; run backward before uploading new "
+                                        "ones");
+                                }
+                                using pack_type = typename Factors<T>::pack_type;
+                                const T* a = kept_factors->storage.values + packs * B::width;
+                                Factors<T> factors(b.model(), b.workspace,
+                                    reinterpret_cast<pack_type*>(kept_factors->storage.values));
+                                simd::detail::step_vjp_from_factors(b.model(), b.workspace, factors,
+                                    pq, pv, ptau, a, dt, pv_next, pq_bar, pv_bar, wrenches, forces,
+                                    q_bar.data(), v_bar.data(), tau_bar.data());
+                            } else if (pgrads.active()) {
                                 simd::step_vjp(b.model(), b.workspace, pq, pv, ptau, dt, pv_next,
                                     pq_bar, pv_bar, q_bar.data(), v_bar.data(), tau_bar.data(),
                                     pgrads.get(), wrenches, forces);
@@ -3685,7 +3748,7 @@ namespace articulus_py
                     "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
                     "q_next_bar"_a = none, "v_next_bar"_a = none, "external_forces"_a = none,
                     "contacts"_a = none, "contact_forces"_a = none, "param_grads"_a = none,
-                    "release_gil"_a = true,
+                    "factors"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " `(q_bar, v_bar, tau_bar[, contact_forces_bar][, param_grads])`.")
                         .c_str());
@@ -4313,24 +4376,46 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
-                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                    const std::optional<In2<T>>& contact_forces, bool keep_factors,
+                    bool release_gil) -> nb::object {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     VecOut<T> a(b, b.nv());
                     ContactArguments<T> contact(
                         contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
-                    run_native(b.mutex, release_gil, [&] {
-                        contact.call([&](const auto&... forces) {
-                            simd::aba(b.model(), b.workspace, pq, pv, ptau,
-                                external_forces_data(b, external_forces, "external_forces"),
-                                forces..., a.data());
+                    const T* ext = external_forces_data(b, external_forces, "external_forces");
+                    if (!keep_factors) {
+                        run_native(b.mutex, release_gil, [&] {
+                            contact.call([&](const auto&... forces) {
+                                simd::aba(b.model(), b.workspace, pq, pv, ptau, ext, forces...,
+                                    a.data());
+                            });
                         });
+                        return a.object;
+                    }
+                    require(!contact, "aba(..., keep_factors=True) does not support contacts");
+                    std::size_t packs { };
+                    run_native(b.mutex, release_gil,
+                        [&] { packs = Factors<T>::packs(b.model(), b.workspace); });
+                    const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                    auto handle = std::make_unique<KeptFactorsHandle<T>>(
+                        entries, packs, b.robots(), b.nv(), b.parameter_version);
+                    run_native(b.mutex, release_gil, [&] {
+                        Factors<T> factors(b.model(), b.workspace,
+                            reinterpret_cast<typename Factors<T>::pack_type*>(
+                                handle->storage.values));
+                        simd::detail::aba_keep_factors(
+                            b.model(), b.workspace, factors, pq, pv, ptau, ext, a.data());
+                        T* tail = handle->storage.values + packs * B::width;
+                        std::copy_n(a.data(), b.robots() * b.nv(), tail);
+                        handle->parameter_version = b.parameter_version;
                     });
-                    return a.object;
+                    return nb::make_tuple(a.object, nb::cast(std::move(handle)));
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                "contacts"_a = none, "contact_forces"_a = none, "keep_factors"_a = false,
+                "release_gil"_a = true,
                 "Forward dynamics, shape (batch, nv).");
             sub.def(
                 "crba",
@@ -4640,7 +4725,7 @@ namespace articulus_py
                     const std::optional<In3<T>>& external_forces,
                     const articulus::ContactSet<T>* contacts,
                     const std::optional<In2<T>>& contact_forces, const nb::object& param_grads,
-                    bool release_gil) {
+                    const KeptFactorsHandle<T>* kept_factors, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
@@ -4658,7 +4743,26 @@ namespace articulus_py
                         param_grads, b.robots(), b.bodies(), b.nv(), true);
                     const T* ext = external_forces_data(b, external_forces, "external_forces");
                     run_native(b.mutex, release_gil, [&] {
-                        if (pgrads.active()) {
+                        if (kept_factors && !pgrads.active() && !contact) {
+                            const std::size_t packs = Factors<T>::packs(b.model(), b.workspace);
+                            require(kept_factors->robots == b.robots()
+                                    && kept_factors->nv == b.nv()
+                                    && kept_factors->packs == packs,
+                                "factors: does not match this workspace");
+                            if (kept_factors->parameter_version != b.parameter_version) {
+                                throw std::runtime_error(
+                                    "the workspace's per-robot parameters changed between forward "
+                                    "and backward; run backward before uploading new ones");
+                            }
+                            using pack_type = typename Factors<T>::pack_type;
+                            const T* saved_a = kept_factors->storage.values + packs * B::width;
+                            std::copy_n(saved_a, b.robots() * b.nv(), a.data());
+                            Factors<T> factors(b.model(), b.workspace,
+                                reinterpret_cast<pack_type*>(kept_factors->storage.values));
+                            simd::detail::aba_vjp_from_factors(b.model(), b.workspace, factors, pq,
+                                pv, ptau, saved_a, pa_bar, ext, tau_bar.data(), q_bar.data(),
+                                v_bar.data());
+                        } else if (pgrads.active()) {
                             simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar, a.data(),
                                 tau_bar.data(), q_bar.data(), v_bar.data(), pgrads.get(), ext,
                                 contact ? &contact.forces : nullptr);
@@ -4678,7 +4782,7 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
-                "param_grads"_a = none, "release_gil"_a = true,
+                "param_grads"_a = none, "factors"_a = none, "release_gil"_a = true,
                 "Reverse-mode (VJP) companion to aba: `(a, tau_bar, q_bar, v_bar[, lambda_bar][, "
                 "param_grads])`.");
             // Private (articulus.torch): aba also returning its factorization, a and the
