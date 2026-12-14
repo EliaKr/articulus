@@ -264,7 +264,7 @@ class ArticulusTorch(Library):
                              else articulus.ContactSet32)(
                 self.model, [(frame, kind) for frame in self.frame_ids])
             self.settings = articulus.ConstraintSettings(Kd=spec.CONTACT_KD)
-        self._lwa = at.ReferenceFrame.LOCAL_WORLD_ALIGNED
+        self._lwa = articulus.ReferenceFrame.LOCAL_WORLD_ALIGNED
 
     # Articulus's own layout is the canonical one; a floating q is kept directly as a Configuration
     # so integrate / step / constrained_step / frames never split and re-concatenate blocks inside
