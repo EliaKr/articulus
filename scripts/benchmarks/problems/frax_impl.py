@@ -360,7 +360,7 @@ class InverseKinematics(_Cell):
             def iteration(q, _):
                 rot, pos, jac = lib.frames(q)
                 e_lin = target_p - pos
-                e_ang = jax.vmap(_skew_vee)(target_r @ jnp.swapaxes(rot, -1, -2))
+                e_ang = 0.5 * jnp.sum(jnp.cross(rot, target_r, axis=-2), axis=-1)
                 error = jnp.concatenate([e_lin, e_ang], axis=-1).reshape(-1)
                 jac = jac.reshape(rows, -1)
                 dq = _dls_step(jac, error, damping)
