@@ -20,6 +20,8 @@ swap them. Cells are medians over the repetitions, exactly as in make_tables.py.
              Articulus's), per algorithm, robot and batch size
   problems   whole problems against the other libraries, per problem, robot and batch size
   problems-best  the same, the fastest other library against the fastest Articulus scheme
+  problems-best-sim  paper layout (problems as columns) for sim, sim_dr and bptt
+  problems-best-opt  paper layout (problems as columns) for trajopt_fd, trajopt_id and ik
   overhead   what the Python bindings and PyTorch add to the C++ call
 """
 import argparse
@@ -82,6 +84,8 @@ PICKS = {
     # Figures 5 and 6: rows = problem x robot. No sim_contacts: of the other libraries only
     # Pinocchio has contact dynamics, on one thread; the problem tables have it.
     "problems": ("sim", "sim_dr", "trajopt_fd", "trajopt_id", "bptt", "ik"),
+    "problems_best_sim": ("sim", "sim_dr", "bptt"),
+    "problems_best_opt": ("trajopt_fd", "trajopt_id", "ik"),
     "problems_robots": ("panda", "go2", "g1", "talos"),
     "problems_batches": [1, 16, 128, 1024, 4096],
     "problems_panels": [("Pinocchio-C++-16T", "SIMD-C++-16T", "Pinocchio C++ vs SIMD C++, 16T"),
@@ -235,7 +239,8 @@ def ink_on(theme, rgb):
     return "#0b0b0b" if luminance > 0.5 else "#f0efec"
 
 
-def heatmap(ax, theme, row_labels, columns, values, title, notes=None, edges=None):
+def heatmap(ax, theme, row_labels, columns, values, title, notes=None, edges=None,
+            val_fontsize=7, note_fontsize=5.5, show_xlabel=True):
     """values[row][column] = a ratio, a marker string (e.g. 'OOM') or None ('–'); rows top to
     bottom. Optional notes[row][column]: a second, smaller line under the ratio; edges[row][column]:
     a border color drawn inside the cell."""
@@ -252,19 +257,20 @@ def heatmap(ax, theme, row_labels, columns, values, title, notes=None, edges=Non
             note = notes[i][j] if notes else None
             if isinstance(ratio, float):
                 ink = ink_on(theme, tuple(image[i, j]))
-                ax.text(j, i - (0.13 if note else 0), ratio_text(ratio), ha="center",
-                        va="center", fontsize=7, color=ink)
+                ax.text(j, i - (0.14 if note else 0), ratio_text(ratio), ha="center",
+                        va="center", fontsize=val_fontsize, color=ink)
                 if note:
-                    ax.text(j, i + 0.22, note, ha="center", va="center", fontsize=5.5, color=ink)
+                    ax.text(j, i + 0.22, note, ha="center", va="center",
+                            fontsize=note_fontsize, color=ink)
             else:
-                ax.text(j, i, ratio or "–", ha="center", va="center", fontsize=7,
+                ax.text(j, i, ratio or "–", ha="center", va="center", fontsize=val_fontsize,
                         color=theme["muted"])
             edge = edges[i][j] if edges else None
             if edge:
                 color, style = edge if isinstance(edge, tuple) else (edge, "-")
-                ax.add_patch(matplotlib.patches.Rectangle((j - 0.44, i - 0.40), 0.88, 0.80,
+                ax.add_patch(matplotlib.patches.Rectangle((j - 0.45, i - 0.41), 0.90, 0.82,
                                                           fill=False, edgecolor=color,
-                                                          linestyle=style, linewidth=1.8))
+                                                          linestyle=style, linewidth=1.6))
     ax.set_xticks(range(len(columns)))
     ax.set_xticklabels([robots_label(c) for c in columns], fontsize=7.5, color=theme["text"])
     ax.set_yticks(range(len(row_labels)))
@@ -272,8 +278,10 @@ def heatmap(ax, theme, row_labels, columns, values, title, notes=None, edges=Non
     ax.tick_params(length=0)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    ax.set_xlabel("Robots per batch", fontsize=8, color=theme["muted"])
-    ax.set_title(title, fontsize=8.5, color=theme["text"], pad=6)
+    if show_xlabel:
+        ax.set_xlabel("Robots per batch", fontsize=8, color=theme["muted"])
+    if title:
+        ax.set_title(title, fontsize=8.5, color=theme["text"], pad=6)
 
 
 def heat_footer(fig, theme, baseline, extra=""):
@@ -554,8 +562,30 @@ def articulus_backend(backend):
     return backend.split("-")[0] in ("SIMD", "CPU", "CUDA")
 
 
+PROBLEMS_BEST_REGIMES = [
+    ("All surfaces (GPU f32 + CPU f64)", "All surfaces\n(GPU f32 + CPU f64)",
+     lambda b: not b.endswith("-f64")),
+    ("All surfaces (double only)", "All surfaces\n(double only)",
+     lambda b: not b.endswith("-f32")),
+    ("Python / PyTorch only (GPU f32 + CPU f64)", "Python / PyTorch only\n(GPU f32 + CPU f64)",
+     lambda b: "-C++" not in b and not b.endswith("-f64")),
+]
+
+
+def fastest_problem_backend(cells, backends, problem, model, n, ours, allow):
+    best = None
+    for backend in backends:
+        if articulus_backend(backend) != ours or not allow(backend):
+            continue
+        for mode in ("compute", "end-to-end"):
+            t = cells.problem(model, backend, n, problem, mode)
+            if isinstance(t, float) and (best is None or t < best[0]):
+                best = (t, backend)
+    return best
+
+
 def figure_problems_best(run, theme):
-    """Whole problems, best against best in three regimes:
+    """Whole problems, best against best in three regimes (columns) for the website:
       1. All surfaces: GPU float32 + CPU double (C++ and Python/PyTorch/JAX);
       2. All surfaces: double precision only (CPU double + GPU float64);
       3. Python / PyTorch only: GPU float32 + CPU double (excluding C++ harnesses).
@@ -564,36 +594,19 @@ def figure_problems_best(run, theme):
     cells = run.cells
     batches = PICKS["problems_batches"]
     backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
-    regimes = [
-        ("All surfaces (GPU f32 + CPU f64)", lambda b: not b.endswith("-f64")),
-        ("All surfaces (double only)", lambda b: not b.endswith("-f32")),
-        ("Python / PyTorch only (GPU f32 + CPU f64)",
-         lambda b: "-C++" not in b and not b.endswith("-f64")),
-    ]
-
-    def fastest(problem, model, n, ours, allow):
-        best = None
-        for backend in backends:
-            if articulus_backend(backend) != ours or not allow(backend):
-                continue
-            for mode in ("compute", "end-to-end"):
-                t = cells.problem(model, backend, n, problem, mode)
-                if isinstance(t, float) and (best is None or t < best[0]):
-                    best = (t, backend)
-        return best
-
     edge_map = SCHEME_EDGES["dark" if theme is THEMES["dark"] else "light"]
     kept = []
-    panel_data = [([], [], []) for _ in regimes]  # (values, notes, edges) per regime
+    panel_data = [([], [], []) for _ in PROBLEMS_BEST_REGIMES]  # (values, notes, edges) per regime
     for problem in PICKS["problems"]:
         for model in PICKS["problems_robots"]:
             row_panels = []
             any_val = False
-            for _, allow in regimes:
+            for _, _, allow in PROBLEMS_BEST_REGIMES:
                 line, note, edge = [], [], []
                 for n in batches:
-                    mine = fastest(problem, model, n, True, allow)
-                    theirs = fastest(problem, model, n, False, allow)
+                    mine = fastest_problem_backend(cells, backends, problem, model, n, True, allow)
+                    theirs = fastest_problem_backend(cells, backends, problem, model, n, False,
+                                                     allow)
                     if not (mine and theirs):
                         line.append(None), note.append(None), edge.append(None)
                         continue
@@ -612,11 +625,12 @@ def figure_problems_best(run, theme):
         return None
     height = 0.36 * len(kept) + 1.85
     width = 18.0
-    fig, axes = new_figure(theme, width, height, len(regimes))
+    fig, axes = new_figure(theme, width, height, len(PROBLEMS_BEST_REGIMES))
     fig.subplots_adjust(left=1.55 / width, right=0.992, top=1 - 0.78 / height,
                         bottom=1.02 / height, wspace=0.05)
     row_labels = [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept]
-    for c, (ax, (title, _), (values, notes, edges)) in enumerate(zip(axes, regimes, panel_data)):
+    for c, (ax, (title, _, _), (values, notes, edges)) in enumerate(
+            zip(axes, PROBLEMS_BEST_REGIMES, panel_data)):
         heatmap(ax, theme, row_labels, batches, values, title, notes, edges)
         if c:
             ax.set_yticklabels([])
@@ -632,6 +646,89 @@ def figure_problems_best(run, theme):
         "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
         "scheme (solid: C++, dashed: Python/PyTorch); small line: fastest other library.")
     return fig
+
+
+def figure_problems_best_columns(run, theme, problems):
+    """Paper layout of problems-best: three regimes as rows and one column per problem."""
+    cells = run.cells
+    batches = PICKS["problems_batches"]
+    backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
+    edge_map = SCHEME_EDGES["dark" if theme is THEMES["dark"] else "light"]
+    robots = list(PICKS["problems_robots"])
+    kept_problems = []
+    grid_data = [[] for _ in PROBLEMS_BEST_REGIMES]
+    for problem in problems:
+        col_panels = []
+        any_val = False
+        for _, _, allow in PROBLEMS_BEST_REGIMES:
+            values, notes, edges = [], [], []
+            for model in robots:
+                line, note, edge = [], [], []
+                for n in batches:
+                    mine = fastest_problem_backend(cells, backends, problem, model, n, True, allow)
+                    theirs = fastest_problem_backend(cells, backends, problem, model, n, False,
+                                                     allow)
+                    if not (mine and theirs):
+                        line.append(None), note.append(None), edge.append(None)
+                        continue
+                    any_val = True
+                    line.append(theirs[0] / mine[0])
+                    note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
+                    edge.append(edge_map[scheme(mine[1])])
+                values.append(line)
+                notes.append(note)
+                edges.append(edge)
+            col_panels.append((values, notes, edges))
+        if any_val:
+            kept_problems.append(problem)
+            for r, panel in enumerate(col_panels):
+                grid_data[r].append(panel)
+    if not kept_problems:
+        return None
+
+    nrows, ncols = len(PROBLEMS_BEST_REGIMES), len(kept_problems)
+    width = 4.4 * ncols + 1.15
+    height = 0.44 * len(robots) * nrows + 2.05
+    fig, grid = plt.subplots(nrows, ncols, figsize=(width, height), squeeze=False)
+    fig.patch.set_facecolor(theme["surface"])
+    fig.subplots_adjust(left=1.05 / width, right=0.992, top=1 - 0.78 / height,
+                        bottom=0.95 / height, wspace=0.05, hspace=0.14)
+    row_labels = [NAMES[m] for m in robots]
+    for r, (_, regime_label, _) in enumerate(PROBLEMS_BEST_REGIMES):
+        for c, problem in enumerate(kept_problems):
+            ax = grid[r][c]
+            values, notes, edges = grid_data[r][c]
+            title = PROBLEM_TITLES.get(problem, problem) if r == 0 else None
+            heatmap(ax, theme, row_labels, batches, values, title, notes, edges,
+                    val_fontsize=7.2, note_fontsize=5.2, show_xlabel=(r == nrows - 1))
+            if r == 0:
+                ax.title.set_fontsize(9)
+            if c > 0:
+                ax.set_yticklabels([])
+            else:
+                ax.set_ylabel(regime_label, fontsize=8, color=theme["text"], labelpad=8)
+            if r < nrows - 1:
+                ax.set_xticklabels([])
+    handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
+                                        linestyle=style, linewidth=1.6, label=f"Articulus {name}")
+               for name, (color, style) in edge_map.items()]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.04 / height),
+               ncol=len(handles), frameon=False, fontsize=7.8, labelcolor=theme["text"])
+    heat_footer(
+        fig, theme, "Other library",
+        "All CPU backends run in double precision; top row allows GPU float32 across all surfaces, "
+        "middle row restricts GPU to float64, bottom row compares Python/PyTorch/JAX interfaces only.\n"
+        "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
+        "scheme (solid: C++, dashed: Python/PyTorch); small line: fastest other library.")
+    return fig
+
+
+def figure_problems_best_sim(run, theme):
+    return figure_problems_best_columns(run, theme, PICKS["problems_best_sim"])
+
+
+def figure_problems_best_opt(run, theme):
+    return figure_problems_best_columns(run, theme, PICKS["problems_best_opt"])
 
 
 # ---------------------------------------------------------------------------- overhead
@@ -710,7 +807,10 @@ def figure_overhead(run, theme):
 # ---------------------------------------------------------------------------- main
 FIGURES = [("batch", figure_batch), ("speedup", figure_speedup), ("products", figure_products),
            ("libraries", figure_libraries), ("problems", figure_problems),
-           ("problems-best", figure_problems_best), ("overhead", figure_overhead)]
+           ("problems-best", figure_problems_best),
+           ("problems-best-sim", figure_problems_best_sim),
+           ("problems-best-opt", figure_problems_best_opt),
+           ("overhead", figure_overhead)]
 
 
 def save(fig, out, name, theme_name, png):
