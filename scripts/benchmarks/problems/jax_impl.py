@@ -146,12 +146,16 @@ class Simulation(_Cell):
             ic_h = full[:, :, None, None] * nom_rot[None, :, :, :]
 
             def rollout(q, v, target, mass, com, ic):
+                params = aj.pack_parameters(
+                    m, mass=mass, com=com, inertia_com=ic, threads=threads
+                )
+
                 def body(carry, _):
                     q_c, v_c = carry
                     tau = kp * (target - q_c) - kd * v_c
                     qn, vn = aj.step(
                         m, q_c, v_c, tau, spec.DT,
-                        mass=mass, com=com, inertia_com=ic, threads=threads,
+                        params=params, threads=threads,
                     )
                     return (qn, vn), None
 

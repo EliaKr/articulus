@@ -1088,6 +1088,200 @@ namespace articulus::simd
             return result;
         }
 
+        /** @brief Zero-allocation pack of pre-compacted per-robot inertias `(B, nb)` and optional tolerances. */
+        void upload_compact_inertias_raw(const CompactInertia<T>* inertias, const T* tolerances)
+        {
+            ensure_inertia_overrides();
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    alignas(64) T mass[Width], cx[Width], cy[Width], cz[Width];
+                    alignas(64) T xx[Width], xy[Width], xz[Width], yy[Width], yz[Width], zz[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        const CompactInertia<T>& ci = inertias[(base_robot + lane) * bodies + body];
+                        mass[lane] = ci.mass;
+                        cx[lane] = ci.center.x;
+                        cy[lane] = ci.center.y;
+                        cz[lane] = ci.center.z;
+                        xx[lane] = ci.xx;
+                        xy[lane] = ci.xy;
+                        xz[lane] = ci.xz;
+                        yy[lane] = ci.yy;
+                        yz[lane] = ci.yz;
+                        zz[lane] = ci.zz;
+                    }
+                    CompactInertia<pack_type>& dst = robot_compact_inertia_[pack_base + body];
+                    dst.mass = pack_type::load(mass);
+                    dst.center.x = pack_type::load(cx);
+                    dst.center.y = pack_type::load(cy);
+                    dst.center.z = pack_type::load(cz);
+                    dst.xx = pack_type::load(xx);
+                    dst.xy = pack_type::load(xy);
+                    dst.xz = pack_type::load(xz);
+                    dst.yy = pack_type::load(yy);
+                    dst.yz = pack_type::load(yz);
+                    dst.zz = pack_type::load(zz);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                const std::size_t packed = static_cast<std::size_t>(robot / Width);
+                const int lane = robot % Width;
+                const std::size_t base = packed * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    const CompactInertia<T>& ci
+                        = inertias[static_cast<std::size_t>(robot) * bodies + body];
+                    CompactInertia<pack_type>& dst = robot_compact_inertia_[base + body];
+                    set_lane(dst.mass, lane, ci.mass);
+                    set_lane(dst.center.x, lane, ci.center.x);
+                    set_lane(dst.center.y, lane, ci.center.y);
+                    set_lane(dst.center.z, lane, ci.center.z);
+                    set_lane(dst.xx, lane, ci.xx);
+                    set_lane(dst.xy, lane, ci.xy);
+                    set_lane(dst.xz, lane, ci.xz);
+                    set_lane(dst.yy, lane, ci.yy);
+                    set_lane(dst.yz, lane, ci.yz);
+                    set_lane(dst.zz, lane, ci.zz);
+                }
+            }
+            if (tolerances != nullptr) {
+                upload_tolerances_raw(tolerances);
+            }
+            invalidate_body_state();
+        }
+
+        /** @brief Zero-allocation pack of pre-compacted per-robot SpatialTransforms `(B, nb)` and optional tolerances. */
+        void upload_packed_placements_raw(const SpatialTransform<T>* xtrees, const T* tolerances)
+        {
+            ensure_placement_overrides();
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    alignas(64) T ev[9][Width];
+                    alignas(64) T rx[Width], ry[Width], rz[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        const SpatialTransform<T>& xt = xtrees[(base_robot + lane) * bodies + body];
+                        for (int k = 0; k < 9; ++k) {
+                            ev[k][lane] = xt.E.v[k];
+                        }
+                        rx[lane] = xt.r.x;
+                        ry[lane] = xt.r.y;
+                        rz[lane] = xt.r.z;
+                    }
+                    packed_transform_type& dst = robot_Xtree_transform_[pack_base + body];
+                    for (int k = 0; k < 9; ++k) {
+                        dst.E.v[k] = pack_type::load(ev[k]);
+                    }
+                    dst.r.x = pack_type::load(rx);
+                    dst.r.y = pack_type::load(ry);
+                    dst.r.z = pack_type::load(rz);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                const std::size_t packed = static_cast<std::size_t>(robot / Width);
+                const int lane = robot % Width;
+                const std::size_t base = packed * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    const SpatialTransform<T>& xt
+                        = xtrees[static_cast<std::size_t>(robot) * bodies + body];
+                    packed_transform_type& dst = robot_Xtree_transform_[base + body];
+                    for (int k = 0; k < 9; ++k) {
+                        set_lane(dst.E.v[k], lane, xt.E.v[k]);
+                    }
+                    set_lane(dst.r.x, lane, xt.r.x);
+                    set_lane(dst.r.y, lane, xt.r.y);
+                    set_lane(dst.r.z, lane, xt.r.z);
+                }
+            }
+            if (tolerances != nullptr) {
+                upload_tolerances_raw(tolerances);
+            }
+            invalidate_body_state();
+        }
+
+        /** @brief Zero-allocation pack of pre-computed per-robot ABA tolerances `(B, nb)`. */
+        void upload_tolerances_raw(const T* tolerances)
+        {
+            ensure_tolerance_overrides();
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    alignas(64) T tol[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        tol[lane] = tolerances[(base_robot + lane) * bodies + body];
+                    }
+                    robot_joint_inertia_tolerance_[pack_base + body] = pack_type::load(tol);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                const std::size_t packed = static_cast<std::size_t>(robot / Width);
+                const int lane = robot % Width;
+                const std::size_t base = packed * bodies;
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    set_lane(robot_joint_inertia_tolerance_[base + body], lane,
+                        tolerances[static_cast<std::size_t>(robot) * bodies + body]);
+                }
+            }
+        }
+
+        /** @brief Zero-allocation pack of per-robot gravity `(B, 3)`. */
+        void upload_gravity_raw(const T* gravity)
+        {
+            ensure_gravity_overrides();
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                alignas(64) T gx[Width], gy[Width], gz[Width];
+                for (int lane = 0; lane < Width; ++lane) {
+                    const T* g = gravity + (base_robot + lane) * 3;
+                    gx[lane] = g[0];
+                    gy[lane] = g[1];
+                    gz[lane] = g[2];
+                }
+                Vec3<pack_type>& dst = robot_gravity_[static_cast<std::size_t>(packed)];
+                dst.x = pack_type::load(gx);
+                dst.y = pack_type::load(gy);
+                dst.z = pack_type::load(gz);
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                Vec3<pack_type>& dst = robot_gravity_[static_cast<std::size_t>(robot / Width)];
+                const int lane = robot % Width;
+                const T* g = gravity + static_cast<std::size_t>(robot) * 3;
+                set_lane(dst.x, lane, g[0]);
+                set_lane(dst.y, lane, g[1]);
+                set_lane(dst.z, lane, g[2]);
+            }
+        }
+
+        void upload_armature_raw(const T* values)
+        {
+            write_all_joint_values_raw(
+                values, robot_armature_, armature_, T(0), armature_view_, armature_stride_);
+        }
+
+        void upload_damping_raw(const T* values)
+        {
+            write_all_joint_values_raw(
+                values, robot_damping_, damping_, T(0), damping_view_, damping_stride_);
+        }
+
+        void upload_friction_raw(const T* friction, const T* velocity_scale)
+        {
+            write_all_joint_values_raw(
+                friction, robot_friction_, friction_, T(0), friction_view_, friction_stride_);
+            std::size_t velocity_stride = 0;
+            write_all_joint_values_raw(velocity_scale, robot_friction_velocity_, friction_velocity_,
+                T(1), friction_velocity_view_, velocity_stride);
+        }
+
         /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides()
         {
@@ -1730,6 +1924,34 @@ namespace articulus::simd
         void write_all_joint_values(const std::vector<T>& values,
             std::vector<pack_type>& robot_values, const std::vector<pack_type>& shared, T unset,
             const pack_type*& view, std::size_t& stride)
+        {
+            ensure_joint_value_overrides(robot_values, shared, unset, view, stride);
+            const std::size_t nv = static_cast<std::size_t>(model_->nv());
+            const int full_packs = batch_size_ / Width;
+            for (int packed = 0; packed < full_packs; ++packed) {
+                const std::size_t base_robot = static_cast<std::size_t>(packed) * Width;
+                const std::size_t pack_base = static_cast<std::size_t>(packed) * nv;
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    alignas(64) T lanes[Width];
+                    for (int lane = 0; lane < Width; ++lane) {
+                        lanes[lane] = values[(base_robot + lane) * nv + coordinate];
+                    }
+                    robot_values[pack_base + coordinate] = pack_type::load(lanes);
+                }
+            }
+            for (int robot = full_packs * Width; robot < batch_size_; ++robot) {
+                const std::size_t packed = static_cast<std::size_t>(robot / Width);
+                const int lane = robot % Width;
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    set_lane(robot_values[packed * nv + coordinate], lane,
+                        values[static_cast<std::size_t>(robot) * nv + coordinate]);
+                }
+            }
+        }
+
+        void write_all_joint_values_raw(const T* values, std::vector<pack_type>& robot_values,
+            const std::vector<pack_type>& shared, T unset, const pack_type*& view,
+            std::size_t& stride)
         {
             ensure_joint_value_overrides(robot_values, shared, unset, view, stride);
             const std::size_t nv = static_cast<std::size_t>(model_->nv());

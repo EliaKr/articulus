@@ -17,6 +17,43 @@ PARAM_MASK_ARMATURE = 1 << 4
 PARAM_MASK_DAMPING = 1 << 5
 PARAM_MASK_FRICTION = 1 << 6
 
+_PARAM_PYTREE_REGISTERED = False
+
+
+class ModelParameters:
+    """Immutable, differentiable JAX PyTree holding packed per-robot model parameters.
+
+    Create once with :func:`pack_parameters` (for example before ``jax.lax.scan``) and pass
+    as ``params=params`` to dynamics/contact ops so every step binds device pointers zero-copy.
+    """
+
+    __slots__ = ("u8", "d6", "model_uid", "param_mask")
+
+    def __init__(
+        self,
+        u8: tuple[Any, ...],
+        d6: tuple[Any, ...],
+        model_uid: int,
+        param_mask: int,
+    ) -> None:
+        self.u8 = u8
+        self.d6 = d6
+        self.model_uid = model_uid
+        self.param_mask = param_mask
+
+
+def _ensure_param_pytree() -> None:
+    global _PARAM_PYTREE_REGISTERED
+    if _PARAM_PYTREE_REGISTERED:
+        return
+    jax = _require_jax()
+    jax.tree_util.register_pytree_node(
+        ModelParameters,
+        lambda p: ((*p.u8, *p.d6), (p.model_uid, p.param_mask)),
+        lambda aux, children: ModelParameters(tuple(children[:8]), tuple(children[8:]), aux[0], aux[1]),
+    )
+    _PARAM_PYTREE_REGISTERED = True
+
 
 def has_any_params(
     mass: Any = None,
@@ -30,10 +67,12 @@ def has_any_params(
     damping: Any = None,
     friction: Any = None,
     friction_velocity: Any = None,
+    params: Any = None,
 ) -> bool:
     return any(
         x is not None
         for x in (
+            params,
             mass,
             com,
             inertia_com,
@@ -96,7 +135,21 @@ def _expand_param(jnp, arr, name: str, tail: tuple[int, ...], batch_shape: tuple
     raise ValueError(f"{name} must have shape {expected} or {tail}, got {a.shape}")
 
 
-def prepare_params(
+def _fit_leaf(jnp, arr, tail: tuple[int, ...], batch_shape: tuple[int, ...], batch_size: int, dtype):
+    if arr is None or arr.shape == (0,):
+        return jnp.zeros((0,), dtype=dtype)
+    a = arr if arr.dtype == dtype else arr.astype(dtype)
+    if a.shape == tail:
+        return jnp.broadcast_to(a[None, ...], (batch_size, *tail))
+    expected = (*batch_shape, *tail)
+    if a.shape == expected:
+        return a.reshape((batch_size, *tail))
+    if a.shape == (batch_size, *tail):
+        return a
+    raise ValueError(f"packed parameter leaf must have shape {expected} or {tail}, got {a.shape}")
+
+
+def _pack_raw_params(
     ref: ModelRef,
     batch_shape: tuple[int, ...],
     dtype: Any,
@@ -112,16 +165,14 @@ def prepare_params(
     damping: Any = None,
     friction: Any = None,
     friction_velocity: Any = None,
+    threads: int = 1,
 ) -> tuple[int, tuple[Any, ...], tuple[Any, ...]]:
-    """Normalize optional functional parameters into `(param_mask, u10, d5)` for `param_*` primitives.
-
-    `u10 = (p_mass, p_com, p_ic33, p_pose7, trans, grav, arm, damp, fric, p_fvel)`
-    `d5  = (mass, com, ic6, pi, place_car)`
-    Unused entries are empty `(0,)` sentinel arrays.
-    """
+    """Pack raw parameter kwargs into `(param_mask, u8_flat, d6_flat)` with leading dim `batch_size`."""
     _require_jax()
     import jax.lax as lax
     import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
 
     if inertias is not None:
         if inertial_params is not None:
@@ -142,18 +193,23 @@ def prepare_params(
 
     d_mass = _expand_param(jnp, mass, "mass", (nb,), batch_shape, batch_size, dtype)
     d_com = _expand_param(jnp, com, "com", (nb, 3), batch_shape, batch_size, dtype)
+    p_ic33_direct = None
     if inertia_com is not None:
         ic_arr = jnp.asarray(inertia_com, dtype=dtype)
         if ic_arr.ndim >= 2 and ic_arr.shape[-2:] == (3, 3):
-            ic_arr = _sym33_to_ic6(jnp, ic_arr)
-        d_ic6 = _expand_param(jnp, ic_arr, "inertia_com", (nb, 6), batch_shape, batch_size, dtype)
+            p_ic33_direct = lax.stop_gradient(
+                _expand_param(jnp, ic_arr, "inertia_com", (nb, 3, 3), batch_shape, batch_size, dtype)
+            )
+            d_ic6 = _expand_param(jnp, _sym33_to_ic6(jnp, ic_arr), "inertia_com", (nb, 6), batch_shape, batch_size, dtype)
+        else:
+            d_ic6 = _expand_param(jnp, ic_arr, "inertia_com", (nb, 6), batch_shape, batch_size, dtype)
     else:
         d_ic6 = None
     d_pi = _expand_param(jnp, inertial_params, "inertial_params", (nb, 10), batch_shape, batch_size, dtype)
 
     p_pose7 = None
     d_place_car = None
-    u_trans = None
+    d_trans = None
     if placements is not None:
         if isinstance(placements, SE3):
             p_pose7 = lax.stop_gradient(
@@ -165,7 +221,7 @@ def prepare_params(
         else:
             pl_arr = jnp.asarray(placements, dtype=dtype)
             if pl_arr.ndim >= 1 and pl_arr.shape[-1] == 3:
-                u_trans = _expand_param(jnp, pl_arr, "placements", (nb, 3), batch_shape, batch_size, dtype)
+                d_trans = _expand_param(jnp, pl_arr, "placements", (nb, 3), batch_shape, batch_size, dtype)
             elif pl_arr.ndim >= 1 and pl_arr.shape[-1] == 7:
                 p_pose7 = lax.stop_gradient(
                     _expand_param(jnp, pl_arr, "placements", (nb, 7), batch_shape, batch_size, dtype)
@@ -185,7 +241,7 @@ def prepare_params(
 
     has_inertia = any(x is not None for x in (d_mass, d_com, d_ic6, d_pi))
     has_place = p_pose7 is not None
-    has_trans = u_trans is not None
+    has_trans = d_trans is not None
     has_grav = u_grav is not None
     has_arm = u_arm is not None
     has_damp = u_damp is not None
@@ -216,13 +272,35 @@ def prepare_params(
                 if d_com is not None
                 else jnp.broadcast_to(jnp.asarray(nom_c, dtype=dtype)[None, :, :], (batch_size, nb, 3))
             )
-            p_ic33 = (
-                _ic6_to_ic33(jnp, lax.stop_gradient(d_ic6))
-                if d_ic6 is not None
-                else jnp.broadcast_to(jnp.asarray(nom_ic33, dtype=dtype)[None, :, :, :], (batch_size, nb, 3, 3))
-            )
+            if p_ic33_direct is not None:
+                p_ic33 = p_ic33_direct
+            elif d_ic6 is not None:
+                p_ic33 = _ic6_to_ic33(jnp, lax.stop_gradient(d_ic6))
+            else:
+                p_ic33 = jnp.broadcast_to(
+                    jnp.asarray(nom_ic33, dtype=dtype)[None, :, :, :], (batch_size, nb, 3, 3)
+                )
     else:
         p_mass = p_com = p_ic33 = empty
+
+    if has_inertia or has_place or has_trans:
+        p_ci, p_xtree, p_tol = _pc.pack_model_params_p.bind(
+            p_mass,
+            p_com,
+            p_ic33,
+            empty if p_pose7 is None else p_pose7,
+            empty if d_trans is None else lax.stop_gradient(d_trans),
+            model_ref=ref,
+            want_ci=has_inertia,
+            want_xtree=(has_place or has_trans),
+            want_tol=(has_inertia or has_place or has_trans),
+            threads=int(threads),
+        )
+        p_ci = lax.stop_gradient(p_ci)
+        p_xtree = lax.stop_gradient(p_xtree)
+        p_tol = lax.stop_gradient(p_tol)
+    else:
+        p_ci = p_xtree = p_tol = empty
 
     if has_fric:
         _, _, _, nom_fric, nom_fvel = get_nominal_model_params(ref, is_f32)
@@ -235,26 +313,191 @@ def prepare_params(
                 )
             p_fvel = jnp.broadcast_to(jnp.asarray(nom_fvel, dtype=dtype)[None, :], (batch_size, nv))
 
-    u10 = (
-        p_mass,
-        p_com,
-        p_ic33,
-        empty if p_pose7 is None else p_pose7,
-        empty if u_trans is None else u_trans,
+    u8 = (
+        p_ci,
+        p_xtree,
+        p_tol,
         empty if u_grav is None else u_grav,
         empty if u_arm is None else u_arm,
         empty if u_damp is None else u_damp,
         empty if u_fric is None else u_fric,
         empty if p_fvel is None else p_fvel,
     )
-    d5 = (
+    d6 = (
         empty if d_mass is None else d_mass,
         empty if d_com is None else d_com,
         empty if d_ic6 is None else d_ic6,
         empty if d_pi is None else d_pi,
         empty if d_place_car is None else d_place_car,
+        empty if d_trans is None else d_trans,
     )
-    return param_mask, u10, d5
+    return param_mask, u8, d6
+
+
+def pack_parameters(
+    model: Any,
+    *,
+    mass: Any = None,
+    com: Any = None,
+    inertia_com: Any = None,
+    inertial_params: Any = None,
+    inertias: Any = None,
+    placements: Any = None,
+    gravity: Any = None,
+    armature: Any = None,
+    damping: Any = None,
+    friction: Any = None,
+    friction_velocity: Any = None,
+    threads: int = 1,
+) -> ModelParameters:
+    """Pack per-robot parameter overrides once into an immutable, differentiable ``ModelParameters`` PyTree.
+
+    Calling this before ``jax.lax.scan`` (and passing ``params=params`` to ``step``/``aba``/``rnea``/...)
+    avoids re-packing inertias/placements and ABA tolerances on every rollout step.
+    """
+    _require_jax()
+    import jax.numpy as jnp
+
+    _ensure_param_pytree()
+    ref = get_model_ref(model)
+    nb, nv = ref.num_bodies, ref.nv
+
+    # Infer common batch_shape and dtype from the provided parameter arrays.
+    specs: list[tuple[Any, int]] = []
+    if mass is not None:
+        specs.append((jnp.asarray(mass), 1))
+    if com is not None:
+        specs.append((jnp.asarray(com), 2))
+    if inertia_com is not None:
+        ic_a = jnp.asarray(inertia_com)
+        specs.append((ic_a, 3 if (ic_a.ndim >= 2 and ic_a.shape[-2:] == (3, 3)) else 2))
+    ip_arg = inertias if inertias is not None else inertial_params
+    if ip_arg is not None:
+        specs.append((jnp.asarray(ip_arg), 2))
+    if placements is not None:
+        if isinstance(placements, SE3):
+            specs.append((jnp.asarray(placements.value), 2))
+        else:
+            specs.append((jnp.asarray(placements), 2))
+    if gravity is not None:
+        specs.append((jnp.asarray(gravity), 1))
+    for arr in (armature, damping, friction, friction_velocity):
+        if arr is not None:
+            specs.append((jnp.asarray(arr), 1))
+    if not specs:
+        raise ValueError("pack_parameters requires at least one parameter override")
+
+    dtype = jnp.result_type(*[a.dtype for a, _ in specs])
+    dtype_suffix(dtype)
+    batch_shape: tuple[int, ...] = ()
+    for a, tail_ndim in specs:
+        b = a.shape[:-tail_ndim]
+        if b and not batch_shape:
+            batch_shape = b
+        elif b and b != batch_shape:
+            raise ValueError(f"inconsistent parameter batch shapes: {batch_shape} vs {b}")
+
+    pmask, u8_flat, d6_flat = _pack_raw_params(
+        ref,
+        batch_shape,
+        dtype,
+        mass=mass,
+        com=com,
+        inertia_com=inertia_com,
+        inertial_params=inertial_params,
+        inertias=inertias,
+        placements=placements,
+        gravity=gravity,
+        armature=armature,
+        damping=damping,
+        friction=friction,
+        friction_velocity=friction_velocity,
+        threads=threads,
+    )
+    u8_tails = ((nb, 10), (nb, 12), (nb,), (3,), (nv,), (nv,), (nv,), (nv,))
+    d6_tails = ((nb,), (nb, 3), (nb, 6), (nb, 10), (nb, 6), (nb, 3))
+    u8 = tuple(
+        None if a.shape == (0,) else a.reshape((*batch_shape, *t))
+        for a, t in zip(u8_flat, u8_tails)
+    )
+    d6 = tuple(
+        None if a.shape == (0,) else a.reshape((*batch_shape, *t))
+        for a, t in zip(d6_flat, d6_tails)
+    )
+    return ModelParameters(u8, d6, ref.uid, pmask)
+
+
+def prepare_params(
+    ref: ModelRef,
+    batch_shape: tuple[int, ...],
+    dtype: Any,
+    *,
+    params: ModelParameters | None = None,
+    mass: Any = None,
+    com: Any = None,
+    inertia_com: Any = None,
+    inertial_params: Any = None,
+    inertias: Any = None,
+    placements: Any = None,
+    gravity: Any = None,
+    armature: Any = None,
+    damping: Any = None,
+    friction: Any = None,
+    friction_velocity: Any = None,
+    threads: int = 1,
+) -> tuple[int, tuple[Any, ...], tuple[Any, ...]]:
+    """Normalize optional functional parameters into `(param_mask, u8, d6)` for `param_*` primitives.
+
+    `u8 = (p_ci, p_xtree, p_tol, grav, arm, damp, fric, p_fvel)`
+    `d6 = (mass, com, ic6, pi, place_car, trans)`
+    Unused entries are empty `(0,)` sentinel arrays.
+    """
+    _require_jax()
+    import jax.numpy as jnp
+
+    if params is not None:
+        if has_any_params(
+            mass, com, inertia_com, inertial_params, inertias,
+            placements, gravity, armature, damping, friction, friction_velocity,
+        ):
+            raise ValueError("cannot pass both `params` and individual parameter override kwargs")
+        if not isinstance(params, ModelParameters):
+            raise TypeError(f"params must be a ModelParameters instance, got {type(params).__name__}")
+        if params.model_uid != ref.uid:
+            raise ValueError("params was packed for a different Model")
+        batch_size = 1
+        for d in batch_shape:
+            batch_size *= d
+        nb, nv = ref.num_bodies, ref.nv
+        u8_tails = ((nb, 10), (nb, 12), (nb,), (3,), (nv,), (nv,), (nv,), (nv,))
+        d6_tails = ((nb,), (nb, 3), (nb, 6), (nb, 10), (nb, 6), (nb, 3))
+        u8 = tuple(
+            _fit_leaf(jnp, a, t, batch_shape, batch_size, dtype)
+            for a, t in zip(params.u8, u8_tails)
+        )
+        d6 = tuple(
+            _fit_leaf(jnp, a, t, batch_shape, batch_size, dtype)
+            for a, t in zip(params.d6, d6_tails)
+        )
+        return params.param_mask, u8, d6
+
+    return _pack_raw_params(
+        ref,
+        batch_shape,
+        dtype,
+        mass=mass,
+        com=com,
+        inertia_com=inertia_com,
+        inertial_params=inertial_params,
+        inertias=inertias,
+        placements=placements,
+        gravity=gravity,
+        armature=armature,
+        damping=damping,
+        friction=friction,
+        friction_velocity=friction_velocity,
+        threads=threads,
+    )
 
 
 # ---- Dense RNEA Regressors & Jacobians -----------------------------------------------------

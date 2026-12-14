@@ -59,6 +59,7 @@ def rnea(
     external_forces: Any | None = None,
     contacts: Any | None = None,
     contact_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -95,17 +96,20 @@ def rnea(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         tau_2d = _pc.param_rnea_p.bind(
-            qv_2d, qc_2d, v_2d, a_2d, ext_3d, *u10, *d5,
+            qv_2d, qc_2d, v_2d, a_2d, ext_3d, *u8, *d6,
             model_ref=ref, param_mask=pmask, threads=int(threads),
         )
     else:
@@ -118,7 +122,8 @@ def rnea(
             cref = get_contact_ref(ref, contacts)
             contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=dtype)
         tau = tau - contact_jacobian_transpose_matvec(
-            model, contacts, q, contact_forces, placements=placements, threads=threads
+            model, contacts, q, contact_forces,
+            params=params, placements=placements, threads=threads,
         )
     return tau
 
@@ -132,6 +137,7 @@ def aba(
     external_forces: Any | None = None,
     contacts: Any | None = None,
     contact_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -160,7 +166,8 @@ def aba(
             cref = get_contact_ref(ref, contacts)
             contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=tau_eff.dtype)
         tau_eff = tau_eff + contact_jacobian_transpose_matvec(
-            model, contacts, q, contact_forces, placements=placements, threads=threads
+            model, contacts, q, contact_forces,
+            params=params, placements=placements, threads=threads,
         )
 
     v_raw = jnp.asarray(v)
@@ -176,17 +183,20 @@ def aba(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         a_2d = _pc.param_aba_p.bind(
-            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u10, *d5,
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u8, *d6,
             model_ref=ref, param_mask=pmask, threads=int(threads),
         )
     else:
@@ -247,6 +257,7 @@ def step(
     external_forces: Any | None = None,
     contacts: Any | None = None,
     contact_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -275,7 +286,8 @@ def step(
             cref = get_contact_ref(ref, contacts)
             contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=tau_eff.dtype)
         tau_eff = tau_eff + contact_jacobian_transpose_matvec(
-            model, contacts, q, contact_forces, placements=placements, threads=threads
+            model, contacts, q, contact_forces,
+            params=params, placements=placements, threads=threads,
         )
 
     v_raw = jnp.asarray(v)
@@ -291,17 +303,20 @@ def step(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         qn_val_2d, qn_car_2d, vn_2d = _pc.param_step_p.bind(
-            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u10, *d5,
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u8, *d6,
             model_ref=ref, param_mask=pmask, dt=float(dt), threads=int(threads),
         )
     else:
@@ -320,6 +335,7 @@ def nonlinear_effects(
     external_forces: Any | None = None,
     contacts: Any | None = None,
     contact_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -344,6 +360,7 @@ def nonlinear_effects(
         or has_any_params(
             mass, com, inertia_com, inertial_params, inertias,
             placements, gravity, armature, damping, friction, friction_velocity,
+            params=params,
         )
     ):
         v_arr = jnp.asarray(v)
@@ -355,6 +372,7 @@ def nonlinear_effects(
             external_forces=external_forces,
             contacts=contacts,
             contact_forces=contact_forces,
+            params=params,
             mass=mass,
             com=com,
             inertia_com=inertia_com,
@@ -384,6 +402,7 @@ def generalized_gravity(
     model: Any,
     q: Any,
     *,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -403,10 +422,12 @@ def generalized_gravity(
         mass=mass, com=com, inertia_com=inertia_com,
         inertial_params=inertial_params, inertias=inertias,
         placements=placements, gravity=gravity,
+        params=params,
     ):
         zeros = jnp.zeros((*batch_shape, ref.nv), dtype=qv_2d.dtype)
         return rnea(
             model, q, zeros, zeros,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,

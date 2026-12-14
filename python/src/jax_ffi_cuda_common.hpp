@@ -183,6 +183,7 @@ namespace articulus_py::jax_ffi
         kOp3ParamConstrainedStepJvpDir = 1ULL << 53,
         kOp3ParamConstrainedStepVjpRec = 1ULL << 54,
         kOp3ParamConstrainedStepVjpDir = 1ULL << 55,
+        kOp3PackModelParams = 1ULL << 56,
     };
 
     struct CudaSlotKey
@@ -562,37 +563,53 @@ namespace articulus_py::jax_ffi
         return buf.element_count() > 0 ? buf.typed_data() : nullptr;
     }
 
-    template <class T>
-    inline void upload_cuda_params(cu::Batch<T>& batch, int batch_size,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_mass, const ffi::Buffer<ffi_dtype_v<T>>& p_com,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_ic33, const ffi::Buffer<ffi_dtype_v<T>>& p_pose7,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_trans, const ffi::Buffer<ffi_dtype_v<T>>& p_grav,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_arm, const ffi::Buffer<ffi_dtype_v<T>>& p_damp,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_fric, const ffi::Buffer<ffi_dtype_v<T>>& p_fvel,
-        cudaStream_t stream)
+    template <class T> class FfiParamBinder
     {
-        if (p_mass.element_count() > 0) {
-            batch.upload_inertias_device(
-                p_mass.typed_data(), p_com.typed_data(), p_ic33.typed_data(), nullptr, batch_size,
-                stream);
+    public:
+        explicit FfiParamBinder(cu::Batch<T>& batch) : batch_(batch) { }
+        ~FfiParamBinder() { batch_.unbind_parameters(); }
+        FfiParamBinder(const FfiParamBinder&) = delete;
+        FfiParamBinder& operator=(const FfiParamBinder&) = delete;
+
+    private:
+        cu::Batch<T>& batch_;
+    };
+
+    template <class T>
+    inline void bind_cuda_params(cu::Batch<T>& batch, const ffi::Buffer<ffi_dtype_v<T>>& p_ci,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_xtree, const ffi::Buffer<ffi_dtype_v<T>>& p_tol,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_grav, const ffi::Buffer<ffi_dtype_v<T>>& p_arm,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_damp, const ffi::Buffer<ffi_dtype_v<T>>& p_fric,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_fvel)
+    {
+        static_assert(sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T),
+            "CompactInertia layout");
+        static_assert(sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T),
+            "SpatialTransform layout");
+        static_assert(sizeof(articulus::Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+        const T* tol_ptr = p_tol.element_count() > 0 ? p_tol.typed_data() : nullptr;
+        if (p_ci.element_count() > 0) {
+            batch.bind_compact_inertias_device(
+                reinterpret_cast<const articulus::CompactInertia<T>*>(p_ci.typed_data()),
+                tol_ptr);
         }
-        if (p_pose7.element_count() > 0) {
-            batch.upload_placements_device(p_pose7.typed_data(), nullptr, batch_size, stream);
-        } else if (p_trans.element_count() > 0) {
-            batch.upload_translations_device(p_trans.typed_data(), nullptr, batch_size, stream);
+        if (p_xtree.element_count() > 0) {
+            batch.bind_placements_device(
+                reinterpret_cast<const articulus::SpatialTransform<T>*>(p_xtree.typed_data()),
+                tol_ptr);
         }
         if (p_grav.element_count() > 0) {
-            batch.upload_gravity_device(p_grav.typed_data(), nullptr, batch_size, stream);
+            batch.bind_gravity_device(
+                reinterpret_cast<const articulus::Vec3<T>*>(p_grav.typed_data()));
         }
         if (p_arm.element_count() > 0) {
-            batch.upload_armature_device(p_arm.typed_data(), nullptr, batch_size, stream);
+            batch.bind_armature_device(p_arm.typed_data());
         }
         if (p_damp.element_count() > 0) {
-            batch.upload_damping_device(p_damp.typed_data(), nullptr, batch_size, stream);
+            batch.bind_damping_device(p_damp.typed_data());
         }
         if (p_fric.element_count() > 0) {
-            batch.upload_friction_device(
-                p_fric.typed_data(), p_fvel.typed_data(), nullptr, batch_size, stream);
+            batch.bind_friction_device(p_fric.typed_data(), p_fvel.typed_data());
         }
     }
 

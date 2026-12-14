@@ -123,6 +123,7 @@ def contact_jacobian_transpose_matvec(
     q: Any,
     contact_forces: Any,
     *,
+    params: Any | None = None,
     placements: Any | None = None,
     threads: int = 1,
 ) -> Any:
@@ -137,6 +138,36 @@ def contact_jacobian_transpose_matvec(
     f_raw = jnp.asarray(contact_forces)
     dtype = _promote(qv_2d, f_raw)
     f_2d = _check_2d(f_raw, "contact_forces", batch_shape, cref.force_dimension, dtype)
+
+    if params is not None:
+        if placements is not None:
+            raise ValueError("cannot pass both `params` and `placements`")
+        pmask, u8, d6 = prepare_params(ref, batch_shape, dtype, params=params, threads=threads)
+        pl_mask = pmask & (PARAM_MASK_PLACEMENTS | PARAM_MASK_TRANSLATIONS)
+        if pl_mask == 0:
+            y_2d = _pc.contact_jt_mv_p.bind(
+                qv_2d.astype(dtype),
+                qc_2d.astype(dtype),
+                f_2d,
+                model_ref=ref,
+                contact_ref=cref,
+                threads=int(threads),
+            )
+            return y_2d.reshape(*batch_shape, ref.nv)
+        p_xtree, pcar, tr = u8[1], d6[4], d6[5]
+        y_2d = _pc.param_contact_jt_mv_p.bind(
+            qv_2d.astype(dtype),
+            qc_2d.astype(dtype),
+            f_2d,
+            p_xtree,
+            pcar,
+            tr,
+            model_ref=ref,
+            contact_ref=cref,
+            param_mask=pl_mask,
+            threads=int(threads),
+        )
+        return y_2d.reshape(*batch_shape, ref.nv)
 
     if placements is None:
         y_2d = _pc.contact_jt_mv_p.bind(
@@ -192,13 +223,27 @@ def contact_jacobian_transpose_matvec(
         else:
             raise ValueError(f"placements must be SE3 or end in 3 or 7, got {pa.shape}")
 
+    _, p_xtree, _ = _pc.pack_model_params_p.bind(
+        empty,
+        empty,
+        empty,
+        pose7,
+        empty if tr.shape == (0,) else lax.stop_gradient(tr),
+        model_ref=ref,
+        want_ci=False,
+        want_xtree=True,
+        want_tol=False,
+        threads=int(threads),
+    )
+    p_xtree = lax.stop_gradient(p_xtree)
+
     y_2d = _pc.param_contact_jt_mv_p.bind(
         qv_2d.astype(dtype),
         qc_2d.astype(dtype),
         f_2d,
-        pose7,
-        tr,
+        p_xtree,
         pcar,
+        tr,
         model_ref=ref,
         contact_ref=cref,
         param_mask=pmask,
@@ -218,6 +263,7 @@ def constrained_aba(
     references: Any | None = None,
     lambda_guess: Any | None = None,
     external_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -255,18 +301,21 @@ def constrained_aba(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         a_2d, lam_2d = _pc.param_constrained_aba_p.bind(
             qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, tau_2d, ext_3d, refs_2d, guess_2d,
-            *u10, *d5,
+            *u8, *d6,
             model_ref=ref, contact_ref=cref, param_mask=pmask, settings=s_enc, threads=int(threads),
         )
     else:
@@ -286,6 +335,7 @@ def impulse_dynamics(
     restitution: float = 0.0,
     settings: Any = None,
     impulse_guess: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -318,17 +368,20 @@ def impulse_dynamics(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         vp_2d, imp_2d = _pc.param_impulse_dynamics_p.bind(
-            qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, guess_2d, *u10, *d5,
+            qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, guess_2d, *u8, *d6,
             model_ref=ref, contact_ref=cref, param_mask=pmask, settings=s_enc,
             restitution=float(restitution), threads=int(threads),
         )
@@ -355,6 +408,7 @@ def constrained_step(
     external_forces: Any | None = None,
     applied: Any | None = None,
     applied_forces: Any | None = None,
+    params: Any | None = None,
     mass: Any | None = None,
     com: Any | None = None,
     inertia_com: Any | None = None,
@@ -385,7 +439,8 @@ def constrained_step(
             a_ref = get_contact_ref(ref, applied)
             applied_forces = jnp.zeros((*batch_shape, a_ref.force_dimension), dtype=tau_eff.dtype)
         tau_eff = tau_eff + contact_jacobian_transpose_matvec(
-            model, applied, q, applied_forces, placements=placements, threads=threads
+            model, applied, q, applied_forces,
+            params=params, placements=placements, threads=threads,
         )
 
     v_raw = jnp.asarray(v)
@@ -403,18 +458,21 @@ def constrained_step(
     if has_any_params(
         mass, com, inertia_com, inertial_params, inertias,
         placements, gravity, armature, damping, friction, friction_velocity,
+        params=params,
     ):
-        pmask, u10, d5 = prepare_params(
+        pmask, u8, d6 = prepare_params(
             ref, batch_shape, dtype,
+            params=params,
             mass=mass, com=com, inertia_com=inertia_com,
             inertial_params=inertial_params, inertias=inertias,
             placements=placements, gravity=gravity,
             armature=armature, damping=damping,
             friction=friction, friction_velocity=friction_velocity,
+            threads=threads,
         )
         qn_val_2d, qn_car_2d, vn_2d, lam_2d = _pc.param_constrained_step_p.bind(
             qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, tau_2d, ext_3d, refs_2d, guess_2d,
-            *u10, *d5,
+            *u8, *d6,
             model_ref=ref, contact_ref=cref, param_mask=pmask, settings=s_enc, dt=float(dt),
             threads=int(threads),
         )

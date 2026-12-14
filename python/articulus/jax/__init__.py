@@ -61,9 +61,11 @@ from ._manifold import (
     se2_log,
 )
 from ._params import (
+    ModelParameters,
     inertial_params_to_log_cholesky,
     joint_torque_regressor,
     log_cholesky_to_inertial_params,
+    pack_parameters,
     rnea_gravity_jacobian,
     rnea_joint_dynamics_jacobian,
 )
@@ -114,6 +116,8 @@ __all__ = [
     "constrained_aba",
     "impulse_dynamics",
     "constrained_step",
+    "ModelParameters",
+    "pack_parameters",
     "joint_torque_regressor",
     "rnea_gravity_jacobian",
     "rnea_joint_dynamics_jacobian",

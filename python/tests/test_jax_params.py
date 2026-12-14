@@ -486,3 +486,122 @@ def test_regressors_and_log_cholesky(model_name, dtype, platform):
     pi = jax.jit(aj.log_cholesky_to_inertial_params)(th)
     th_back = jax.jit(aj.inertial_params_to_log_cholesky)(pi)
     np.testing.assert_allclose(np.asarray(th_back), np.asarray(th), rtol=tol, atol=tol)
+
+
+@pytest.mark.parametrize("platform", _DEVICES)
+@pytest.mark.parametrize("dtype", _DTYPES)
+def test_pack_parameters_pytree_ad_vmap_and_scan(dtype, platform):
+    """Test `pack_parameters` / `ModelParameters` PyTree across dynamics, contacts, AD, vmap, and scan."""
+    model = _make_model("tree_floating_mimic")
+    other_model = _make_model("tree_fixed")
+    contacts = _make_contacts("tree_floating_mimic")
+    B = 4
+    rng = np.random.default_rng(811)
+    q_j = _wrap_q(model, _put(_sample_q(model, B, seed=811), platform, dtype))
+    v_j = _put(rng.standard_normal((B, model.nv)) * 0.25, platform, dtype)
+    a_j = _put(rng.standard_normal((B, model.nv)) * 0.25, platform, dtype)
+    tau_j = _put(rng.standard_normal((B, model.nv)) * 0.4, platform, dtype)
+    f_j = _put(rng.standard_normal((B, contacts.force_dimension)) * 0.3, platform, dtype)
+    p = _sample_physical_params(model, B, seed=812)
+    mass_j = _put(p["mass"], platform, dtype)
+    com_j = _put(p["com"], platform, dtype)
+    ic33_j = _put(p["ic33"], platform, dtype)
+    xi_j = _put(p["xi"], platform, dtype)
+    grav_j = _put(p["grav"], platform, dtype)
+    arm_j = _put(p["arm"], platform, dtype)
+    damp_j = _put(p["damp"], platform, dtype)
+    fric_j = _put(p["fric"], platform, dtype)
+    fvel_j = _put(p["fvel"], platform, dtype)
+    dt = 0.004
+    settings = arti.ConstraintSettings(
+        solver=arti.ConstraintSolver.RECURSIVE, mu=1e-2, max_iterations=200
+    )
+
+    # 1. Exact parity between `params=pack_parameters(...)` and inline kwargs across all ops
+    def _eval_packed(q, v, a, tau, f, m, c, ic, xi, g, arm, damp, fric, fvel):
+        pl = aj.SE3.exp(xi)
+        params = aj.pack_parameters(
+            model, mass=m, com=c, inertia_com=ic, placements=pl,
+            gravity=g, armature=arm, damping=damp, friction=fric, friction_velocity=fvel,
+        )
+        t_rnea = aj.rnea(model, q, v, a, contacts=contacts, contact_forces=f, params=params)
+        a_aba = aj.aba(model, q, v, tau, contacts=contacts, contact_forces=f, params=params)
+        qn, vn = aj.step(model, q, v, tau, dt, params=params)
+        h_nle = aj.nonlinear_effects(model, q, v, params=params)
+        g_grav = aj.generalized_gravity(model, q, params=params)
+        ca, clam = aj.constrained_aba(model, contacts, q, v, tau, settings=settings, params=params)
+        vp, imp = aj.impulse_dynamics(model, contacts, q, v, restitution=0.1, settings=settings, params=params)
+        cqn, cvn, c_lam = aj.constrained_step(
+            model, contacts, q, v, tau, dt, settings=settings, params=params
+        )
+        jt = aj.contact_jacobian_transpose_matvec(model, contacts, q, f, params=params)
+        return (t_rnea, a_aba, qn.assemble()[0], vn, h_nle, g_grav, ca, clam, vp, imp, cqn.assemble()[0], cvn, c_lam, jt)
+
+    def _eval_inline(q, v, a, tau, f, m, c, ic, xi, g, arm, damp, fric, fvel):
+        pl = aj.SE3.exp(xi)
+        kw = dict(
+            mass=m, com=c, inertia_com=ic, placements=pl,
+            gravity=g, armature=arm, damping=damp, friction=fric, friction_velocity=fvel,
+        )
+        t_rnea = aj.rnea(model, q, v, a, contacts=contacts, contact_forces=f, **kw)
+        a_aba = aj.aba(model, q, v, tau, contacts=contacts, contact_forces=f, **kw)
+        qn, vn = aj.step(model, q, v, tau, dt, **kw)
+        h_nle = aj.nonlinear_effects(model, q, v, **kw)
+        g_grav = aj.generalized_gravity(model, q, mass=m, com=c, inertia_com=ic, placements=pl, gravity=g)
+        ca, clam = aj.constrained_aba(model, contacts, q, v, tau, settings=settings, **kw)
+        vp, imp = aj.impulse_dynamics(model, contacts, q, v, restitution=0.1, settings=settings, **kw)
+        cqn, cvn, c_lam = aj.constrained_step(
+            model, contacts, q, v, tau, dt, settings=settings, **kw
+        )
+        jt = aj.contact_jacobian_transpose_matvec(model, contacts, q, f, placements=pl)
+        return (t_rnea, a_aba, qn.assemble()[0], vn, h_nle, g_grav, ca, clam, vp, imp, cqn.assemble()[0], cvn, c_lam, jt)
+
+    args = (q_j, v_j, a_j, tau_j, f_j, mass_j, com_j, ic33_j, xi_j, grav_j, arm_j, damp_j, fric_j, fvel_j)
+    out_packed = jax.jit(_eval_packed)(*args)
+    out_inline = jax.jit(_eval_inline)(*args)
+    tol = 1e-6 if dtype == np.float32 else 1e-13
+    for i, (op, oi) in enumerate(zip(out_packed, out_inline)):
+        np.testing.assert_allclose(np.asarray(op), np.asarray(oi), rtol=tol, atol=tol, err_msg=f"op {i}")
+
+    # 2. vmap over ModelParameters PyTree + lax.scan with pre-packed params & BPTT AD
+    u_seq = _put(rng.standard_normal((5, B, model.nv)) * 0.3, platform, dtype)
+
+    def _scan_loss(m, c, ic, g, d):
+        params = aj.pack_parameters(model, mass=m, com=c, inertia_com=ic, gravity=g, damping=d)
+
+        def body(carry, u_t):
+            qc, vc = carry
+            qn, vn = aj.step(model, qc, vc, u_t, dt, params=params)
+            return (qn, vn), jnp.sum(vn ** 2)
+
+        (qf, vf), costs = jax.lax.scan(body, (q_j, v_j), u_seq)
+        return jnp.sum(costs) + jnp.sum(aj.difference(model, q_j, qf) ** 2)
+
+    g_fwd = jax.jit(jax.jacfwd(_scan_loss, argnums=(0, 1, 2, 3, 4)))(mass_j, com_j, ic33_j, grav_j, damp_j)
+    g_rev = jax.jit(jax.jacrev(_scan_loss, argnums=(0, 1, 2, 3, 4)))(mass_j, com_j, ic33_j, grav_j, damp_j)
+    tol_ad = 3e-3 if dtype == np.float32 else 1e-8
+    for i, (gf, gr) in enumerate(zip(g_fwd, g_rev)):
+        np.testing.assert_allclose(np.asarray(gf), np.asarray(gr), rtol=tol_ad, atol=tol_ad)
+
+    # vmap over pre-packed ModelParameters
+    params_bat = aj.pack_parameters(model, mass=mass_j, gravity=grav_j)
+    qn_vm, vn_vm = jax.jit(
+        jax.vmap(lambda q, v, t, pr: aj.step(model, q, v, t, dt, params=pr))
+    )(q_j, v_j, tau_j, params_bat)
+    qn_dir, vn_dir = jax.jit(
+        lambda q, v, t, pr: aj.step(model, q, v, t, dt, params=pr)
+    )(q_j, v_j, tau_j, params_bat)
+    np.testing.assert_allclose(np.asarray(qn_vm.assemble()[0]), np.asarray(qn_dir.assemble()[0]), rtol=tol, atol=tol)
+    np.testing.assert_allclose(np.asarray(vn_vm), np.asarray(vn_dir), rtol=tol, atol=tol)
+
+    # Error handling: conflicting kwargs or wrong model
+    with pytest.raises(ValueError):
+        aj.aba(model, q_j, v_j, tau_j, params=params_bat, mass=mass_j)
+    with pytest.raises(ValueError):
+        aj.aba(
+            other_model,
+            _wrap_q(other_model, _put(_sample_q(other_model, B, seed=813), platform, dtype)),
+            _put(np.zeros((B, other_model.nv)), platform, dtype),
+            _put(np.zeros((B, other_model.nv)), platform, dtype),
+            params=params_bat,
+        )

@@ -35,6 +35,7 @@ rnea_gravity_jacobian_p: Any = None
 rnea_joint_dynamics_jacobian_p: Any = None
 
 # ---- Parameterized dynamics & contact primitives -------------------------------------------
+pack_model_params_p: Any = None
 param_contact_jt_mv_p: Any = None
 param_contact_jt_mv_jvp_p: Any = None
 param_contact_jt_mv_vjp_p: Any = None
@@ -72,6 +73,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     global impulse_dynamics_p, impulse_dynamics_jvp_p, impulse_dynamics_vjp_p
     global constrained_step_p, constrained_step_jvp_p, constrained_step_vjp_p
     global joint_torque_regressor_p, rnea_gravity_jacobian_p, rnea_joint_dynamics_jacobian_p
+    global pack_model_params_p
     global param_contact_jt_mv_p, param_contact_jt_mv_jvp_p, param_contact_jt_mv_vjp_p
     global param_rnea_p, param_rnea_jvp_p, param_rnea_vjp_p
     global param_aba_p, param_aba_jvp_p, param_aba_vjp_p
@@ -897,13 +899,29 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     # Shared helper for the 10 differentiable parameter inputs:
     #   diff_p = (mass, com, ic6, pi, place_car, trans, grav, arm, damp, fric)
     #   upload_non_diff = (p_mass, p_com, p_ic33, p_pose7, p_fvel)
-    # Notice: (trans, grav, arm, damp, fric) serve as BOTH primal upload inputs AND diff inputs!
-    # So the primal FFI buffer order for the 10 upload params is:
-    #   (p_mass, p_com, p_ic33, p_pose7, trans, grav, arm, damp, fric, p_fvel)
-    # In primal primitives, inputs after state are:
-    #   (p_mass, p_com, p_ic33, p_pose7, trans, grav, arm, damp, fric, p_fvel, mass, com, ic6, pi, place_car)
-    #    [u0..u9: exact 10 FFI upload buffers!]                                  [d0..d4: dropped in FFI lowering!]
-    # That ordering makes drop_indices trivial AND keeps FFI lowering zero-reordering!
+    # ---- pack_model_params (pure FFI packing for zero-copy per-robot parameters) -----------
+    pack_model_params_p = jcore.Primitive("articulus_pack_model_params")
+    pack_model_params_p.multiple_results = True
+
+    def _pack_params_abstract(p_mass, p_com, p_ic33, p_pose7, p_trans, *, model_ref, want_ci, want_xtree, want_tol, threads):
+        B = p_mass.shape[0] if p_mass.shape != (0,) else (p_pose7.shape[0] if p_pose7.shape != (0,) else p_trans.shape[0])
+        dt = p_mass.dtype
+        nb = model_ref.num_bodies
+        return (
+            ShapedArray((B, nb, 10), dt) if want_ci else _empty_aval(dt),
+            ShapedArray((B, nb, 12), dt) if want_xtree else _empty_aval(dt),
+            ShapedArray((B, nb), dt) if want_tol else _empty_aval(dt),
+        )
+
+    pack_model_params_p.def_abstract_eval(_pack_params_abstract)
+    _register_ffi(pack_model_params_p, "articulus.pack_model_params")
+    _register_zero_jvp(pack_model_params_p)
+
+    # Notice: (grav, arm, damp, fric) serve as BOTH zero-copy primal bind inputs AND diff inputs!
+    # The 8 primal FFI bind buffers are:
+    #   u8 = (p_ci, p_xtree, p_tol, grav, arm, damp, fric, p_fvel)
+    # And the 6 separate differentiable leaves (dropped in FFI lowering) are:
+    #   d6 = (mass, com, ic6, pi, place_car, trans)
 
     def _split_p10_vjp_avals(B: int, dtype, model_ref: ModelRef, grad_mask: int):
         shapes = _param_shapes(B, model_ref)
@@ -913,28 +931,28 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
 
     def _extract_param_tangents(dt_u, dt_d, p_u, p_d):
-        """Map (dt_u[0..9], dt_d[0..4]) -> 10 Articulus ParameterTangents (dmass..dfric)."""
-        # u: (p_mass, p_com, p_ic33, p_pose7, trans, grav, arm, damp, fric, p_fvel)
-        # d: (mass, com, ic6, pi, place_car)
+        """Map (dt_u[0..7], dt_d[0..5]) -> 10 Articulus ParameterTangents (dmass..dfric)."""
+        # u8: (p_ci, p_xtree, p_tol, grav, arm, damp, fric, p_fvel)
+        # d6: (mass, com, ic6, pi, place_car, trans)
         return (
             _mat_opt_tan(dt_d[0], p_d[0]),  # 0: mass
             _mat_opt_tan(dt_d[1], p_d[1]),  # 1: com
             _mat_opt_tan(dt_d[2], p_d[2]),  # 2: inertia_com
             _mat_opt_tan(dt_d[3], p_d[3]),  # 3: inertial_params
             _mat_opt_tan(dt_d[4], p_d[4]),  # 4: placements
-            _mat_opt_tan(dt_u[4], p_u[4]),  # 5: translations
-            _mat_opt_tan(dt_u[5], p_u[5]),  # 6: gravity
-            _mat_opt_tan(dt_u[6], p_u[6]),  # 7: armature
-            _mat_opt_tan(dt_u[7], p_u[7]),  # 8: damping
-            _mat_opt_tan(dt_u[8], p_u[8]),  # 9: friction
+            _mat_opt_tan(dt_d[5], p_d[5]),  # 5: translations
+            _mat_opt_tan(dt_u[3], p_u[3]),  # 6: gravity
+            _mat_opt_tan(dt_u[4], p_u[4]),  # 7: armature
+            _mat_opt_tan(dt_u[5], p_u[5]),  # 8: damping
+            _mat_opt_tan(dt_u[6], p_u[6]),  # 9: friction
         )
 
     def _any_param_tangent_nonzero(dt_u, dt_d, p_u, p_d) -> bool:
         pairs = (
             (dt_d[0], p_d[0]), (dt_d[1], p_d[1]), (dt_d[2], p_d[2]),
-            (dt_d[3], p_d[3]), (dt_d[4], p_d[4]),
-            (dt_u[4], p_u[4]), (dt_u[5], p_u[5]), (dt_u[6], p_u[6]),
-            (dt_u[7], p_u[7]), (dt_u[8], p_u[8]),
+            (dt_d[3], p_d[3]), (dt_d[4], p_d[4]), (dt_d[5], p_d[5]),
+            (dt_u[3], p_u[3]), (dt_u[4], p_u[4]), (dt_u[5], p_u[5]),
+            (dt_u[6], p_u[6]),
         )
         return any((not _is_empty(p)) and (not _is_zero(dt)) for dt, p in pairs)
 
@@ -949,42 +967,40 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         return tuple(g10[i] if ad.is_undefined_primal(dp10[i]) else None for i in range(10))
 
     # ---- param_contact_jt_mv (placements override only) ------------------------------------
-    # Primal args: (qv, qc, forces, p_pose7, p_trans, place_car) -> FFI drops (1, 5)
+    # Primal args (6): (qv, qc, forces, p_xtree, place_car, d_trans) -> FFI drops (1, 4, 5)
     param_contact_jt_mv_p = jcore.Primitive("articulus_param_contact_jt_mv")
     param_contact_jt_mv_p.def_abstract_eval(
-        lambda qv, qc, f, pose7, tr, pcar, *, model_ref, contact_ref, param_mask, threads: ShapedArray(
+        lambda qv, qc, f, p_xtree, pcar, dtr, *, model_ref, contact_ref, param_mask, threads: ShapedArray(
             (qv.shape[0], model_ref.nv), qv.dtype
         )
     )
     _register_ffi(
         param_contact_jt_mv_p,
         "articulus.param_contact_jt_mv",
-        drop_indices=(1, 5),
+        drop_indices=(1, 4, 5),
         has_contacts=True,
         attr_keys=("param_mask",),
     )
 
-    # JVP args: (q, forces, p_pose7, p_trans, dq, df, d_place, d_trans)
-    # Note: FFI arg order is (q, forces, dq, df, p_pose7, p_trans, d_place, d_trans)
-    # Let's keep primals first so _make_jvp_group_batcher(n_primals=4) works natively,
-    # and reorder in lowering!
+    # JVP args (7): primals (q, forces, p_xtree) [3] + tangents (dq, df, d_place, d_trans) [4]
+    # FFI order (7): (q, forces, dq, df, p_xtree, d_place, d_trans)
     param_contact_jt_mv_jvp_p = jcore.Primitive("articulus_param_contact_jt_mv_jvp")
     param_contact_jt_mv_jvp_p.def_abstract_eval(
-        lambda q, f, pose7, tr, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads: ShapedArray(
+        lambda q, f, p_xtree, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads: ShapedArray(
             (q.shape[0] * group_count, model_ref.nv), q.dtype
         )
     )
     param_contact_jt_mv_jvp_p.def_impl(partial(xla.apply_primitive, param_contact_jt_mv_jvp_p))
     batching.primitive_batchers[param_contact_jt_mv_jvp_p] = _make_jvp_group_batcher(
-        param_contact_jt_mv_jvp_p, n_primals=4
+        param_contact_jt_mv_jvp_p, n_primals=3
     )
 
     def _pcjt_jvp_lower(platform: str):
-        def _rule(ctx, q, f, pose7, tr, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads):
-            # Reorder to FFI order: (q, f, dq, df, pose7, tr, dpl, dtr)
-            ops = (q, f, dq, df, pose7, tr, dpl, dtr)
-            avs = (ctx.avals_in[0], ctx.avals_in[1], ctx.avals_in[4], ctx.avals_in[5],
-                   ctx.avals_in[2], ctx.avals_in[3], ctx.avals_in[6], ctx.avals_in[7])
+        def _rule(ctx, q, f, p_xtree, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads):
+            # Reorder to FFI order: (q, f, dq, df, p_xtree, dpl, dtr)
+            ops = (q, f, dq, df, p_xtree, dpl, dtr)
+            avs = (ctx.avals_in[0], ctx.avals_in[1], ctx.avals_in[3], ctx.avals_in[4],
+                   ctx.avals_in[2], ctx.avals_in[5], ctx.avals_in[6])
             extra = {"param_mask": param_mask, "group_count": group_count}
             if platform == "cpu":
                 extra["threads"] = threads
@@ -1001,7 +1017,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     param_contact_jt_mv_vjp_p = jcore.Primitive("articulus_param_contact_jt_mv_vjp")
     param_contact_jt_mv_vjp_p.multiple_results = True
     param_contact_jt_mv_vjp_p.def_abstract_eval(
-        lambda q, f, yb, pose7, tr, *, model_ref, contact_ref, param_mask, want_place, want_trans, threads: (
+        lambda q, f, yb, p_xtree, *, model_ref, contact_ref, param_mask, want_place, want_trans, threads: (
             ShapedArray((q.shape[0], model_ref.nv), q.dtype),
             ShapedArray((q.shape[0], contact_ref.force_dimension), q.dtype),
             ShapedArray((q.shape[0], model_ref.num_bodies, 6), q.dtype) if want_place else _empty_aval(q.dtype),
@@ -1016,27 +1032,27 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     )
 
     def _pcjt_jvp(primals, tangents, *, model_ref, contact_ref, param_mask, threads):
-        qv, qc, f, pose7, tr, pcar = primals
-        _dqv, dqc, df, _dpose7, dtr, dpl = tangents
+        qv, qc, f, p_xtree, pcar, tr = primals
+        _dqv, dqc, df, _dxtree, dpl, dtr = tangents
         y = param_contact_jt_mv_p.bind(
-            qv, qc, f, pose7, tr, pcar,
+            qv, qc, f, p_xtree, pcar, tr,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask, threads=threads,
         )
         if _is_zero(dqc) and _is_zero(df) and (_is_empty(pcar) or _is_zero(dpl)) and (_is_empty(tr) or _is_zero(dtr)):
             return y, _zero_like(y)
         dy = param_contact_jt_mv_jvp_p.bind(
-            qv, f, pose7, tr,
+            qv, f, p_xtree,
             _mat_tan(dqc, qc), _mat_tan(df, f), _mat_opt_tan(dpl, pcar), _mat_opt_tan(dtr, tr),
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask, group_count=1,
             threads=threads,
         )
         return y, dy
 
-    def _pcjt_transpose(ct, q, f, pose7, tr, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads):
+    def _pcjt_transpose(ct, q, f, p_xtree, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads):
         assert group_count == 1
         if _is_zero(ct):
             return (
-                None, None, None, None,
+                None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(df.aval) if ad.is_undefined_primal(df) else None,
                 ad.Zero(dpl.aval) if ad.is_undefined_primal(dpl) else None,
@@ -1045,12 +1061,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         want_pl = ad.is_undefined_primal(dpl)
         want_tr = ad.is_undefined_primal(dtr)
         qb, fb, gpl, gtr = param_contact_jt_mv_vjp_p.bind(
-            q, f, ct, pose7, tr,
+            q, f, ct, p_xtree,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             want_place=want_pl, want_trans=want_tr, threads=threads,
         )
         return (
-            None, None, None, None,
+            None, None, None,
             qb if ad.is_undefined_primal(dq) else None,
             fb if ad.is_undefined_primal(df) else None,
             gpl if want_pl else None,
@@ -1060,10 +1076,10 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     ad.primitive_jvps[param_contact_jt_mv_p] = _pcjt_jvp
     ad.primitive_transposes[param_contact_jt_mv_jvp_p] = _pcjt_transpose
 
-    # ---- Factory for param_rnea / param_aba (same 4-state + 10-param shape!) ---------------
+    # ---- Factory for param_rnea / param_aba (same 4-state + 8-packed-param shape!) ---------
     def _make_param_dyn_family(op_name: str, negate_ext_bar: bool):
-        # Primal args (20): (qv, qc, v, x, ext, u[0..9], d[0..4])
-        #   FFI drops qc (1) and d[0..4] (15..19) -> 14 FFI args!
+        # Primal args (19): (qv, qc, v, x, ext, u8[0..7], d6[0..5])
+        #   FFI drops qc (1) and d6[0..5] (13..18) -> 12 FFI args!
         p_primal = jcore.Primitive(f"articulus_param_{op_name}")
         p_primal.def_abstract_eval(
             lambda qv, *rest, model_ref, param_mask, threads: ShapedArray(
@@ -1073,12 +1089,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         _register_ffi(
             p_primal,
             f"articulus.param_{op_name}",
-            drop_indices=(1, 15, 16, 17, 18, 19),
+            drop_indices=(1, 13, 14, 15, 16, 17, 18),
             attr_keys=("param_mask",),
         )
 
-        # JVP args (28): primals (q, v, x, ext, u[0..9]) [14] + tangents (dq, dv, dx, dext, dp[0..9]) [14]
-        # FFI order: (q, v, x, ext, dq, dv, dx, dext, u[0..9], dp[0..9])
+        # JVP args (26): primals (q, v, x, ext, u8[0..7]) [12] + tangents (dq, dv, dx, dext, dp[0..9]) [14]
+        # FFI order: (q, v, x, ext, dq, dv, dx, dext, u8[0..7], dp[0..9])
         p_jvp = jcore.Primitive(f"articulus_param_{op_name}_jvp")
         p_jvp.def_abstract_eval(
             lambda q, *rest, model_ref, param_mask, group_count, threads: ShapedArray(
@@ -1086,12 +1102,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
             )
         )
         p_jvp.def_impl(partial(xla.apply_primitive, p_jvp))
-        batching.primitive_batchers[p_jvp] = _make_jvp_group_batcher(p_jvp, n_primals=14)
+        batching.primitive_batchers[p_jvp] = _make_jvp_group_batcher(p_jvp, n_primals=12)
 
         def _jvp_lower(platform: str):
             def _rule(ctx, *ops, model_ref, param_mask, group_count, threads):
-                # ops: [0..3]=state, [4..13]=u10, [14..17]=dstate, [18..27]=dp10
-                perm = (0, 1, 2, 3, 14, 15, 16, 17, *range(4, 14), *range(18, 28))
+                # ops: [0..3]=state, [4..11]=u8, [12..15]=dstate, [16..25]=dp10
+                perm = (0, 1, 2, 3, 12, 13, 14, 15, *range(4, 12), *range(16, 26))
                 reord = tuple(ops[i] for i in perm)
                 av_reord = tuple(ctx.avals_in[i] for i in perm)
                 extra = {"param_mask": param_mask, "group_count": group_count}
@@ -1107,7 +1123,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         mlir.register_lowering(p_jvp, _jvp_lower("cpu"), platform="cpu")
         mlir.register_lowering(p_jvp, _jvp_lower("cuda"), platform="cuda")
 
-        # VJP args (15): (q, v, x, ext, ct, u[0..9]) -> 14 outputs (qb, vb, xb, ext_bar, g[0..9])
+        # VJP args (13): (q, v, x, ext, ct, u8[0..7]) -> 14 outputs (qb, vb, xb, ext_bar, g[0..9])
         p_vjp = jcore.Primitive(f"articulus_param_{op_name}_vjp")
         p_vjp.multiple_results = True
         p_vjp.def_abstract_eval(
@@ -1123,20 +1139,20 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
         def _jvp_rule(primals, tangents, *, model_ref, param_mask, threads):
             qv, qc, v, x, ext = primals[:5]
-            u10 = primals[5:15]
-            d5 = primals[15:20]
+            u8 = primals[5:13]
+            d6 = primals[13:19]
             _dqv, dqc, dv, dx, dext = tangents[:5]
-            dt_u10 = tangents[5:15]
-            dt_d5 = tangents[15:20]
+            dt_u8 = tangents[5:13]
+            dt_d6 = tangents[13:19]
             y = p_primal.bind(*primals, model_ref=model_ref, param_mask=param_mask, threads=threads)
             has_ext = not _is_empty(ext)
             any_state = (not _is_zero(dqc)) or (not _is_zero(dv)) or (not _is_zero(dx)) or (has_ext and not _is_zero(dext))
-            any_param = _any_param_tangent_nonzero(dt_u10, dt_d5, u10, d5)
+            any_param = _any_param_tangent_nonzero(dt_u8, dt_d6, u8, d6)
             if not any_state and not any_param:
                 return y, _zero_like(y)
-            dp10 = _extract_param_tangents(dt_u10, dt_d5, u10, d5)
+            dp10 = _extract_param_tangents(dt_u8, dt_d6, u8, d6)
             dy = p_jvp.bind(
-                qv, v, x, ext, *u10,
+                qv, v, x, ext, *u8,
                 _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dx, x),
                 _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
                 *dp10,
@@ -1147,12 +1163,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         def _transpose_rule(ct, *args, model_ref, param_mask, group_count, threads):
             assert group_count == 1
             q, v, x, ext = args[:4]
-            u10 = args[4:14]
-            dq, dv, dx, dext = args[14:18]
-            dp10 = args[18:28]
+            u8 = args[4:12]
+            dq, dv, dx, dext = args[12:16]
+            dp10 = args[16:26]
             if _is_zero(ct):
                 return (
-                    *(None,) * 14,
+                    *(None,) * 12,
                     ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                     ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                     ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
@@ -1162,14 +1178,14 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
             grad_mask = _transpose_param_mask(dp10)
             want_ext = ad.is_undefined_primal(dext)
             qb, vb, xb, ext_bar, *g10 = p_vjp.bind(
-                q, v, x, ext, ct, *u10,
+                q, v, x, ext, ct, *u8,
                 model_ref=model_ref, param_mask=param_mask, grad_mask=grad_mask,
                 want_ext_bar=want_ext, threads=threads,
             )
             if want_ext and negate_ext_bar:
                 ext_bar = -ext_bar
             return (
-                *(None,) * 14,
+                *(None,) * 12,
                 qb if ad.is_undefined_primal(dq) else None,
                 vb if ad.is_undefined_primal(dv) else None,
                 xb if ad.is_undefined_primal(dx) else None,
@@ -1185,7 +1201,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     param_aba_p, param_aba_jvp_p, param_aba_vjp_p = _make_param_dyn_family("aba", negate_ext_bar=False)
 
     # ---- param_step ------------------------------------------------------------------------
-    # Primal args (20): (qv, qc, v, tau, ext, u[0..9], d[0..4]) -> (qn_val, qn_car, vn)
+    # Primal args (19): (qv, qc, v, tau, ext, u8[0..7], d6[0..5]) -> (qn_val, qn_car, vn)
     param_step_p = jcore.Primitive("articulus_param_step")
     param_step_p.multiple_results = True
     param_step_p.def_abstract_eval(
@@ -1198,12 +1214,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_step_ffi(
         param_step_p,
         "articulus.param_step",
-        drop_indices=(1, 15, 16, 17, 18, 19),
+        drop_indices=(1, 13, 14, 15, 16, 17, 18),
         attr_keys=("param_mask", "dt"),
     )
 
-    # JVP args (29): primals (q, v, tau, ext, vn, u[0..9]) [15] + tangents (dq, dv, dtau, dext, dp[0..9]) [14]
-    # FFI order (28, drops vn at idx 4): (q, v, tau, ext, dq, dv, dtau, dext, u[0..9], dp[0..9])
+    # JVP args (27): primals (q, v, tau, ext, vn, u8[0..7]) [13] + tangents (dq, dv, dtau, dext, dp[0..9]) [14]
+    # FFI order (26, drops vn at idx 4): (q, v, tau, ext, dq, dv, dtau, dext, u8[0..7], dp[0..9])
     param_step_jvp_p = jcore.Primitive("articulus_param_step_jvp")
     param_step_jvp_p.multiple_results = True
     param_step_jvp_p.def_abstract_eval(
@@ -1213,12 +1229,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_step_jvp_p.def_impl(partial(xla.apply_primitive, param_step_jvp_p))
-    batching.primitive_batchers[param_step_jvp_p] = _make_jvp_group_batcher(param_step_jvp_p, n_primals=15)
+    batching.primitive_batchers[param_step_jvp_p] = _make_jvp_group_batcher(param_step_jvp_p, n_primals=13)
 
     def _pstep_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, param_mask, dt, group_count, threads):
-            # ops: [0..3]=q,v,tau,ext; [4]=vn(drop); [5..14]=u10; [15..18]=dq..dext; [19..28]=dp10
-            perm = (0, 1, 2, 3, 15, 16, 17, 18, *range(5, 15), *range(19, 29))
+            # ops: [0..3]=q,v,tau,ext; [4]=vn(drop); [5..12]=u8; [13..16]=dq..dext; [17..26]=dp10
+            perm = (0, 1, 2, 3, 13, 14, 15, 16, *range(5, 13), *range(17, 27))
             reord = tuple(ops[i] for i in perm)
             av_reord = tuple(ctx.avals_in[i] for i in perm)
             extra = {"param_mask": param_mask, "dt": dt, "group_count": group_count}
@@ -1234,7 +1250,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     mlir.register_lowering(param_step_jvp_p, _pstep_jvp_lower("cpu"), platform="cpu")
     mlir.register_lowering(param_step_jvp_p, _pstep_jvp_lower("cuda"), platform="cuda")
 
-    # VJP args (17): (q, v, tau, ext, vn, qnb, vnb, u[0..9]) -> 14 outputs
+    # VJP args (15): (q, v, tau, ext, vn, qnb, vnb, u8[0..7]) -> 14 outputs
     param_step_vjp_p = jcore.Primitive("articulus_param_step_vjp")
     param_step_vjp_p.multiple_results = True
     param_step_vjp_p.def_abstract_eval(
@@ -1250,20 +1266,20 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
     def _pstep_jvp(primals, tangents, *, model_ref, param_mask, dt, threads):
         qv, qc, v, tau, ext = primals[:5]
-        u10, d5 = primals[5:15], primals[15:20]
+        u8, d6 = primals[5:13], primals[13:19]
         _dqv, dqc, dv, dtau, dext = tangents[:5]
-        dt_u10, dt_d5 = tangents[5:15], tangents[15:20]
+        dt_u8, dt_d6 = tangents[5:13], tangents[13:19]
         qn_val, qn_car, vn = param_step_p.bind(
             *primals, model_ref=model_ref, param_mask=param_mask, dt=dt, threads=threads
         )
         has_ext = not _is_empty(ext)
         any_state = (not _is_zero(dqc)) or (not _is_zero(dv)) or (not _is_zero(dtau)) or (has_ext and not _is_zero(dext))
-        any_param = _any_param_tangent_nonzero(dt_u10, dt_d5, u10, d5)
+        any_param = _any_param_tangent_nonzero(dt_u8, dt_d6, u8, d6)
         if not any_state and not any_param:
             return (qn_val, qn_car, vn), (_zero_like(qn_val), _zero_like(qn_car), _zero_like(vn))
-        dp10 = _extract_param_tangents(dt_u10, dt_d5, u10, d5)
+        dp10 = _extract_param_tangents(dt_u8, dt_d6, u8, d6)
         dqn, dvn = param_step_jvp_p.bind(
-            qv, v, tau, ext, vn, *u10,
+            qv, v, tau, ext, vn, *u8,
             _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
             _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
             *dp10,
@@ -1274,13 +1290,13 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _pstep_transpose(cts, *args, model_ref, param_mask, dt, group_count, threads):
         assert group_count == 1
         q, v, tau, ext, vn = args[:5]
-        u10 = args[5:15]
-        dq, dv, dtau, dext = args[15:19]
-        dp10 = args[19:29]
+        u8 = args[5:13]
+        dq, dv, dtau, dext = args[13:17]
+        dp10 = args[17:27]
         qnb, vnb = cts
         if _is_zero(qnb) and _is_zero(vnb):
             return (
-                *(None,) * 15,
+                *(None,) * 13,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
@@ -1290,12 +1306,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         grad_mask = _transpose_param_mask(dp10)
         want_ext = ad.is_undefined_primal(dext)
         qb, vb, tb, ext_bar, *g10 = param_step_vjp_p.bind(
-            q, v, tau, ext, vn, _mat_opt_ct(qnb, q.dtype), _mat_opt_ct(vnb, q.dtype), *u10,
+            q, v, tau, ext, vn, _mat_opt_ct(qnb, q.dtype), _mat_opt_ct(vnb, q.dtype), *u8,
             model_ref=model_ref, param_mask=param_mask, dt=dt, grad_mask=grad_mask,
             want_ext_bar=want_ext, threads=threads,
         )
         return (
-            *(None,) * 15,
+            *(None,) * 13,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             tb if ad.is_undefined_primal(dtau) else None,
@@ -1307,8 +1323,8 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     ad.primitive_transposes[param_step_jvp_p] = _pstep_transpose
 
     # ---- param_constrained_aba -------------------------------------------------------------
-    # Primal args (22): (qv, qc, v, tau, ext, refs, guess, u[0..9], d[0..4])
-    # FFI drops (1, 17, 18, 19, 20, 21) -> 16 FFI args!
+    # Primal args (21): (qv, qc, v, tau, ext, refs, guess, u8[0..7], d6[0..5])
+    # FFI drops (1, 15, 16, 17, 18, 19, 20) -> 14 FFI args!
     param_constrained_aba_p = jcore.Primitive("articulus_param_constrained_aba")
     param_constrained_aba_p.multiple_results = True
     param_constrained_aba_p.def_abstract_eval(
@@ -1320,14 +1336,14 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_ffi(
         param_constrained_aba_p,
         "articulus.param_constrained_aba",
-        drop_indices=(1, 17, 18, 19, 20, 21),
+        drop_indices=(1, 15, 16, 17, 18, 19, 20),
         has_contacts=True,
         has_settings=True,
         attr_keys=("param_mask",),
     )
 
-    # JVP args (30): primals (q, v, tau, ext, refs, guess, u[0..9]) [16] + tangents (dq, dv, dtau, dext, dp[0..9]) [14]
-    # FFI order: (q..guess [0..5], dq..dext [16..19], u10 [6..15], dp10 [20..29])
+    # JVP args (28): primals (q, v, tau, ext, refs, guess, u8[0..7]) [14] + tangents (dq, dv, dtau, dext, dp[0..9]) [14]
+    # FFI order: (q..guess [0..5], dq..dext [14..17], u8 [6..13], dp10 [18..27])
     param_constrained_aba_jvp_p = jcore.Primitive("articulus_param_constrained_aba_jvp")
     param_constrained_aba_jvp_p.multiple_results = True
     param_constrained_aba_jvp_p.def_abstract_eval(
@@ -1338,12 +1354,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     )
     param_constrained_aba_jvp_p.def_impl(partial(xla.apply_primitive, param_constrained_aba_jvp_p))
     batching.primitive_batchers[param_constrained_aba_jvp_p] = _make_jvp_group_batcher(
-        param_constrained_aba_jvp_p, n_primals=16
+        param_constrained_aba_jvp_p, n_primals=14
     )
 
     def _pcaba_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, group_count, threads):
-            perm = (*range(0, 6), 16, 17, 18, 19, *range(6, 16), *range(20, 30))
+            perm = (*range(0, 6), 14, 15, 16, 17, *range(6, 14), *range(18, 28))
             reord = tuple(ops[i] for i in perm)
             av_reord = tuple(ctx.avals_in[i] for i in perm)
             extra = {"param_mask": param_mask, "group_count": group_count}
@@ -1360,7 +1376,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     mlir.register_lowering(param_constrained_aba_jvp_p, _pcaba_jvp_lower("cpu"), platform="cpu")
     mlir.register_lowering(param_constrained_aba_jvp_p, _pcaba_jvp_lower("cuda"), platform="cuda")
 
-    # VJP args (18): (q, v, tau, ext, refs, guess, a_bar, lam_bar, u[0..9]) -> 14 outputs
+    # VJP args (16): (q, v, tau, ext, refs, guess, a_bar, lam_bar, u8[0..7]) -> 14 outputs
     param_constrained_aba_vjp_p = jcore.Primitive("articulus_param_constrained_aba_vjp")
     param_constrained_aba_vjp_p.multiple_results = True
     param_constrained_aba_vjp_p.def_abstract_eval(
@@ -1382,21 +1398,21 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
     def _pcaba_jvp(primals, tangents, *, model_ref, contact_ref, param_mask, settings, threads):
         qv, qc, v, tau, ext, refs, guess = primals[:7]
-        u10, d5 = primals[7:17], primals[17:22]
+        u8, d6 = primals[7:15], primals[15:21]
         _dqv, dqc, dv, dtau, dext, _drefs, _dg = tangents[:7]
-        dt_u10, dt_d5 = tangents[7:17], tangents[17:22]
+        dt_u8, dt_d6 = tangents[7:15], tangents[15:21]
         a, lam = param_constrained_aba_p.bind(
             *primals, model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, threads=threads,
         )
         has_ext = not _is_empty(ext)
         any_state = (not _is_zero(dqc)) or (not _is_zero(dv)) or (not _is_zero(dtau)) or (has_ext and not _is_zero(dext))
-        any_param = _any_param_tangent_nonzero(dt_u10, dt_d5, u10, d5)
+        any_param = _any_param_tangent_nonzero(dt_u8, dt_d6, u8, d6)
         if not any_state and not any_param:
             return (a, lam), (_zero_like(a), _zero_like(lam))
-        dp10 = _extract_param_tangents(dt_u10, dt_d5, u10, d5)
+        dp10 = _extract_param_tangents(dt_u8, dt_d6, u8, d6)
         da, dlam = param_constrained_aba_jvp_p.bind(
-            qv, v, tau, ext, refs, guess, *u10,
+            qv, v, tau, ext, refs, guess, *u8,
             _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
             _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
             *dp10,
@@ -1408,13 +1424,13 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _pcaba_transpose(cts, *args, model_ref, contact_ref, param_mask, settings, group_count, threads):
         assert group_count == 1
         q, v, tau, ext, refs, guess = args[:6]
-        u10 = args[6:16]
-        dq, dv, dtau, dext = args[16:20]
-        dp10 = args[20:30]
+        u8 = args[6:14]
+        dq, dv, dtau, dext = args[14:18]
+        dp10 = args[18:28]
         ab, lb = cts
         if _is_zero(ab) and _is_zero(lb):
             return (
-                *(None,) * 16,
+                *(None,) * 14,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
@@ -1425,12 +1441,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         want_ext = ad.is_undefined_primal(dext)
         nv_aval = ShapedArray((q.shape[0], model_ref.nv), q.dtype)
         qb, vb, tb, ext_bar, *g10 = param_constrained_aba_vjp_p.bind(
-            q, v, tau, ext, refs, guess, _mat_ct(ab, nv_aval), _mat_opt_ct(lb, q.dtype), *u10,
+            q, v, tau, ext, refs, guess, _mat_ct(ab, nv_aval), _mat_opt_ct(lb, q.dtype), *u8,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, grad_mask=grad_mask, want_ext_bar=want_ext, threads=threads,
         )
         return (
-            *(None,) * 16,
+            *(None,) * 14,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             tb if ad.is_undefined_primal(dtau) else None,
@@ -1442,7 +1458,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     ad.primitive_transposes[param_constrained_aba_jvp_p] = _pcaba_transpose
 
     # ---- param_impulse_dynamics ------------------------------------------------------------
-    # Primal args (19): (qv, qc, v, guess, u[0..9], d[0..4]) -> FFI drops (1, 14..18) -> 13 FFI args!
+    # Primal args (18): (qv, qc, v, guess, u8[0..7], d6[0..5]) -> FFI drops (1, 12..17) -> 11 FFI args!
     param_impulse_dynamics_p = jcore.Primitive("articulus_param_impulse_dynamics")
     param_impulse_dynamics_p.multiple_results = True
     param_impulse_dynamics_p.def_abstract_eval(
@@ -1454,14 +1470,14 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_ffi(
         param_impulse_dynamics_p,
         "articulus.param_impulse_dynamics",
-        drop_indices=(1, 14, 15, 16, 17, 18),
+        drop_indices=(1, 12, 13, 14, 15, 16, 17),
         has_contacts=True,
         has_settings=True,
         attr_keys=("param_mask", "restitution"),
     )
 
-    # JVP args (25): primals (q, v, guess, u[0..9]) [13] + tangents (dq, dv, dp[0..9]) [12]
-    # FFI order: (q, v, guess, dq, dv, u10, dp10)
+    # JVP args (23): primals (q, v, guess, u8[0..7]) [11] + tangents (dq, dv, dp[0..9]) [12]
+    # FFI order: (q, v, guess, dq, dv, u8, dp10)
     param_impulse_dynamics_jvp_p = jcore.Primitive("articulus_param_impulse_dynamics_jvp")
     param_impulse_dynamics_jvp_p.multiple_results = True
     param_impulse_dynamics_jvp_p.def_abstract_eval(
@@ -1472,12 +1488,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     )
     param_impulse_dynamics_jvp_p.def_impl(partial(xla.apply_primitive, param_impulse_dynamics_jvp_p))
     batching.primitive_batchers[param_impulse_dynamics_jvp_p] = _make_jvp_group_batcher(
-        param_impulse_dynamics_jvp_p, n_primals=13
+        param_impulse_dynamics_jvp_p, n_primals=11
     )
 
     def _pimp_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, restitution, group_count, threads):
-            perm = (0, 1, 2, 13, 14, *range(3, 13), *range(15, 25))
+            perm = (0, 1, 2, 11, 12, *range(3, 11), *range(13, 23))
             reord = tuple(ops[i] for i in perm)
             av_reord = tuple(ctx.avals_in[i] for i in perm)
             extra = {"param_mask": param_mask, "restitution": restitution, "group_count": group_count}
@@ -1494,7 +1510,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     mlir.register_lowering(param_impulse_dynamics_jvp_p, _pimp_jvp_lower("cpu"), platform="cpu")
     mlir.register_lowering(param_impulse_dynamics_jvp_p, _pimp_jvp_lower("cuda"), platform="cuda")
 
-    # VJP args (15): (q, v, guess, vpb, impb, u[0..9]) -> 12 outputs (qb, vb, g[0..9])
+    # VJP args (13): (q, v, guess, vpb, impb, u8[0..7]) -> 12 outputs (qb, vb, g[0..9])
     param_impulse_dynamics_vjp_p = jcore.Primitive("articulus_param_impulse_dynamics_vjp")
     param_impulse_dynamics_vjp_p.multiple_results = True
     param_impulse_dynamics_vjp_p.def_abstract_eval(
@@ -1514,20 +1530,20 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
     def _pimp_jvp(primals, tangents, *, model_ref, contact_ref, param_mask, settings, restitution, threads):
         qv, qc, v, guess = primals[:4]
-        u10, d5 = primals[4:14], primals[14:19]
+        u8, d6 = primals[4:12], primals[12:18]
         _dqv, dqc, dv, _dg = tangents[:4]
-        dt_u10, dt_d5 = tangents[4:14], tangents[14:19]
+        dt_u8, dt_d6 = tangents[4:12], tangents[12:18]
         vp, imp = param_impulse_dynamics_p.bind(
             *primals, model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, restitution=restitution, threads=threads,
         )
         any_state = (not _is_zero(dqc)) or (not _is_zero(dv))
-        any_param = _any_param_tangent_nonzero(dt_u10, dt_d5, u10, d5)
+        any_param = _any_param_tangent_nonzero(dt_u8, dt_d6, u8, d6)
         if not any_state and not any_param:
             return (vp, imp), (_zero_like(vp), _zero_like(imp))
-        dp10 = _extract_param_tangents(dt_u10, dt_d5, u10, d5)
+        dp10 = _extract_param_tangents(dt_u8, dt_d6, u8, d6)
         dvp, dimp = param_impulse_dynamics_jvp_p.bind(
-            qv, v, guess, *u10, _mat_tan(dqc, qc), _mat_tan(dv, v), *dp10,
+            qv, v, guess, *u8, _mat_tan(dqc, qc), _mat_tan(dv, v), *dp10,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, restitution=restitution, group_count=1, threads=threads,
         )
@@ -1536,13 +1552,13 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _pimp_transpose(cts, *args, model_ref, contact_ref, param_mask, settings, restitution, group_count, threads):
         assert group_count == 1
         q, v, guess = args[:3]
-        u10 = args[3:13]
-        dq, dv = args[13:15]
-        dp10 = args[15:25]
+        u8 = args[3:11]
+        dq, dv = args[11:13]
+        dp10 = args[13:23]
         vpb, impb = cts
         if _is_zero(vpb) and _is_zero(impb):
             return (
-                *(None,) * 13,
+                *(None,) * 11,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 *(ad.Zero(t.aval) if ad.is_undefined_primal(t) else None for t in dp10),
@@ -1550,12 +1566,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         grad_mask = _transpose_param_mask(dp10)
         nv_aval = ShapedArray((q.shape[0], model_ref.nv), q.dtype)
         qb, vb, *g10 = param_impulse_dynamics_vjp_p.bind(
-            q, v, guess, _mat_ct(vpb, nv_aval), _mat_opt_ct(impb, q.dtype), *u10,
+            q, v, guess, _mat_ct(vpb, nv_aval), _mat_opt_ct(impb, q.dtype), *u8,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, restitution=restitution, grad_mask=grad_mask, threads=threads,
         )
         return (
-            *(None,) * 13,
+            *(None,) * 11,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             *_transpose_param_returns(dp10, g10),
@@ -1565,7 +1581,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     ad.primitive_transposes[param_impulse_dynamics_jvp_p] = _pimp_transpose
 
     # ---- param_constrained_step ------------------------------------------------------------
-    # Primal args (22): (qv, qc, v, tau, ext, refs, guess, u[0..9], d[0..4]) -> (qn_val, qn_car, vn, lam)
+    # Primal args (21): (qv, qc, v, tau, ext, refs, guess, u8[0..7], d6[0..5]) -> (qn_val, qn_car, vn, lam)
     param_constrained_step_p = jcore.Primitive("articulus_param_constrained_step")
     param_constrained_step_p.multiple_results = True
     param_constrained_step_p.def_abstract_eval(
@@ -1579,15 +1595,15 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_step_ffi(
         param_constrained_step_p,
         "articulus.param_constrained_step",
-        drop_indices=(1, 17, 18, 19, 20, 21),
+        drop_indices=(1, 15, 16, 17, 18, 19, 20),
         has_contacts=True,
         has_settings=True,
         attr_keys=("param_mask", "dt"),
         extra_outputs_after_vn=1,
     )
 
-    # JVP args (31): primals (q, v, tau, ext, refs, guess, vn, u[0..9]) [17] + tangents (dq..dext, dp10) [14]
-    # FFI order (30, drops vn at 6): (q..guess [0..5], dq..dext [17..20], u10 [7..16], dp10 [21..30])
+    # JVP args (29): primals (q, v, tau, ext, refs, guess, vn, u8[0..7]) [15] + tangents (dq..dext, dp10) [14]
+    # FFI order (28, drops vn at 6): (q..guess [0..5], dq..dext [15..18], u8 [7..14], dp10 [19..28])
     param_constrained_step_jvp_p = jcore.Primitive("articulus_param_constrained_step_jvp")
     param_constrained_step_jvp_p.multiple_results = True
     param_constrained_step_jvp_p.def_abstract_eval(
@@ -1599,12 +1615,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     )
     param_constrained_step_jvp_p.def_impl(partial(xla.apply_primitive, param_constrained_step_jvp_p))
     batching.primitive_batchers[param_constrained_step_jvp_p] = _make_jvp_group_batcher(
-        param_constrained_step_jvp_p, n_primals=17
+        param_constrained_step_jvp_p, n_primals=15
     )
 
     def _pcstep_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, dt, group_count, threads):
-            perm = (*range(0, 6), 17, 18, 19, 20, *range(7, 17), *range(21, 31))
+            perm = (*range(0, 6), 15, 16, 17, 18, *range(7, 15), *range(19, 29))
             reord = tuple(ops[i] for i in perm)
             av_reord = tuple(ctx.avals_in[i] for i in perm)
             extra = {"param_mask": param_mask, "dt": dt, "group_count": group_count}
@@ -1621,7 +1637,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     mlir.register_lowering(param_constrained_step_jvp_p, _pcstep_jvp_lower("cpu"), platform="cpu")
     mlir.register_lowering(param_constrained_step_jvp_p, _pcstep_jvp_lower("cuda"), platform="cuda")
 
-    # VJP args (20): (q, v, tau, ext, refs, guess, vn, qnb, vnb, lb, u[0..9]) -> 14 outputs
+    # VJP args (18): (q, v, tau, ext, refs, guess, vn, qnb, vnb, lb, u8[0..7]) -> 14 outputs
     param_constrained_step_vjp_p = jcore.Primitive("articulus_param_constrained_step_vjp")
     param_constrained_step_vjp_p.multiple_results = True
     param_constrained_step_vjp_p.def_abstract_eval(
@@ -1643,23 +1659,23 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
     def _pcstep_jvp(primals, tangents, *, model_ref, contact_ref, param_mask, settings, dt, threads):
         qv, qc, v, tau, ext, refs, guess = primals[:7]
-        u10, d5 = primals[7:17], primals[17:22]
+        u8, d6 = primals[7:15], primals[15:21]
         _dqv, dqc, dv, dtau, dext, _drefs, _dg = tangents[:7]
-        dt_u10, dt_d5 = tangents[7:17], tangents[17:22]
+        dt_u8, dt_d6 = tangents[7:15], tangents[15:21]
         qn_val, qn_car, vn, lam = param_constrained_step_p.bind(
             *primals, model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, dt=dt, threads=threads,
         )
         has_ext = not _is_empty(ext)
         any_state = (not _is_zero(dqc)) or (not _is_zero(dv)) or (not _is_zero(dtau)) or (has_ext and not _is_zero(dext))
-        any_param = _any_param_tangent_nonzero(dt_u10, dt_d5, u10, d5)
+        any_param = _any_param_tangent_nonzero(dt_u8, dt_d6, u8, d6)
         if not any_state and not any_param:
             return (qn_val, qn_car, vn, lam), (
                 _zero_like(qn_val), _zero_like(qn_car), _zero_like(vn), _zero_like(lam)
             )
-        dp10 = _extract_param_tangents(dt_u10, dt_d5, u10, d5)
+        dp10 = _extract_param_tangents(dt_u8, dt_d6, u8, d6)
         dqn, dvn, dlam = param_constrained_step_jvp_p.bind(
-            qv, v, tau, ext, refs, guess, vn, *u10,
+            qv, v, tau, ext, refs, guess, vn, *u8,
             _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
             _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
             *dp10,
@@ -1671,13 +1687,13 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _pcstep_transpose(cts, *args, model_ref, contact_ref, param_mask, settings, dt, group_count, threads):
         assert group_count == 1
         q, v, tau, ext, refs, guess, vn = args[:7]
-        u10 = args[7:17]
-        dq, dv, dtau, dext = args[17:21]
-        dp10 = args[21:31]
+        u8 = args[7:15]
+        dq, dv, dtau, dext = args[15:19]
+        dp10 = args[19:29]
         qnb, vnb, lb = cts
         if _is_zero(qnb) and _is_zero(vnb) and _is_zero(lb):
             return (
-                *(None,) * 17,
+                *(None,) * 15,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
@@ -1689,12 +1705,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         qb, vb, tb, ext_bar, *g10 = param_constrained_step_vjp_p.bind(
             q, v, tau, ext, refs, guess, vn,
             _mat_opt_ct(qnb, q.dtype), _mat_opt_ct(vnb, q.dtype), _mat_opt_ct(lb, q.dtype),
-            *u10,
+            *u8,
             model_ref=model_ref, contact_ref=contact_ref, param_mask=param_mask,
             settings=settings, dt=dt, grad_mask=grad_mask, want_ext_bar=want_ext, threads=threads,
         )
         return (
-            *(None,) * 17,
+            *(None,) * 15,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             tb if ad.is_undefined_primal(dtau) else None,

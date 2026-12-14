@@ -318,6 +318,15 @@ namespace articulus::cuda
             const int* robots, int count, int batch_size, int bodies, const T* geometry,
             cudaStream_t stream);
 
+        // Pack per-robot inertias / placements / translations and ABA floors into caller-owned
+        // device buffers in one kernel launch (zero-copy bindable via bind_*_device).
+        template <class T>
+        void pack_model_params_rows(CompactInertia<T>* dst_ci, SpatialTransform<T>* dst_xt,
+            T* dst_tol, const CompactInertia<T>* shared_ci, const SpatialTransform<T>* shared_xt,
+            const T* mass, const T* com, const T* inertia_com, const T* poses,
+            const T* translations, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream);
+
         extern template void scatter_robot_rows<float>(
             float*, const float*, const int*, int, int, int, cudaStream_t);
         extern template void scatter_robot_rows<double>(
@@ -346,6 +355,14 @@ namespace articulus::cuda
         extern template void recompute_tolerance_rows<double>(double*,
             const CompactInertia<double>*, std::size_t, const SpatialTransform<double>*,
             std::size_t, const int*, int, int, int, const double*, cudaStream_t);
+        extern template void pack_model_params_rows<float>(CompactInertia<float>*,
+            SpatialTransform<float>*, float*, const CompactInertia<float>*,
+            const SpatialTransform<float>*, const float*, const float*, const float*, const float*,
+            const float*, int, int, const float*, cudaStream_t);
+        extern template void pack_model_params_rows<double>(CompactInertia<double>*,
+            SpatialTransform<double>*, double*, const CompactInertia<double>*,
+            const SpatialTransform<double>*, const double*, const double*, const double*,
+            const double*, const double*, int, int, const double*, cudaStream_t);
 
         // Checked once, when a Batch is constructed, and always on: a negative
         // or oversized block size would produce an invalid grid and a failed
@@ -977,6 +994,122 @@ namespace articulus::cuda
 
         /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides();
+
+        /** @brief Ensure static tolerance geometry is uploaded to the device (safe before capture). */
+        void ensure_tolerance_geometry()
+        {
+            if (tolerance_geometry_ == nullptr) {
+                const std::vector<T> geometry
+                    = model_owner_->host_model().joint_inertia_tolerance_geometry();
+                tolerance_geometry_ = detail::allocate_buffer<T>(geometry.size());
+                detail::copy_to_device(tolerance_geometry_, geometry.data(), geometry.size());
+            }
+        }
+
+        /** @brief Pack raw per-robot inertias / placements / translations into caller-owned device buffers. */
+        void pack_model_params_device(CompactInertia<T>* dst_ci, SpatialTransform<T>* dst_xt,
+            T* dst_tol, const T* mass, const T* com, const T* inertia_com, const T* poses,
+            const T* translations, int count, cudaStream_t stream = { })
+        {
+            ensure_tolerance_geometry();
+            const ModelView<T> shared = model_owner_->view();
+            detail::pack_model_params_rows(dst_ci, dst_xt, dst_tol, shared.compact_inertia,
+                shared.Xtree, mass, com, inertia_com, poses, translations, count, model_.njoints,
+                tolerance_geometry_.get(), stream);
+        }
+
+        /** @brief Zero-copy bind caller-owned packed per-robot parameter buffers for this call. */
+        void bind_compact_inertias_device(const CompactInertia<T>* compact, const T* tolerances)
+        {
+            model_.compact_inertia = compact;
+            model_.inertia_stride = static_cast<std::size_t>(model_.njoints);
+            if (tolerances != nullptr) {
+                model_.joint_inertia_tolerance = tolerances;
+                model_.tolerance_stride = static_cast<std::size_t>(model_.njoints);
+            }
+            params_bound_ = true;
+            share_parameters_with_tree_batch();
+            invalidate_computed_state();
+        }
+
+        void bind_placements_device(const SpatialTransform<T>* xtrees, const T* tolerances)
+        {
+            model_.Xtree = xtrees;
+            model_.xtree_stride = static_cast<std::size_t>(model_.njoints);
+            if (tolerances != nullptr) {
+                model_.joint_inertia_tolerance = tolerances;
+                model_.tolerance_stride = static_cast<std::size_t>(model_.njoints);
+            }
+            params_bound_ = true;
+            share_parameters_with_tree_batch();
+            invalidate_computed_state();
+        }
+
+        void bind_gravity_device(const Vec3<T>* gravity)
+        {
+            model_.robot_gravity = gravity;
+            params_bound_ = true;
+            share_parameters_with_tree_batch();
+            invalidate_computed_state();
+        }
+
+        void bind_armature_device(const T* armature)
+        {
+            model_.armature = armature;
+            model_.armature_stride = static_cast<std::size_t>(model_.nv);
+            params_bound_ = true;
+            invalidate_computed_state();
+        }
+
+        void bind_damping_device(const T* damping)
+        {
+            model_.damping = damping;
+            model_.damping_stride = static_cast<std::size_t>(model_.nv);
+            params_bound_ = true;
+            invalidate_computed_state();
+        }
+
+        void bind_friction_device(const T* friction, const T* velocity_scale)
+        {
+            model_.friction = friction;
+            model_.friction_velocity = velocity_scale;
+            model_.friction_stride = static_cast<std::size_t>(model_.nv);
+            params_bound_ = true;
+            invalidate_computed_state();
+        }
+
+        /** @brief Restore any zero-copy bound parameter views back to the batch's own buffers. */
+        void unbind_parameters()
+        {
+            if (!params_bound_) {
+                return;
+            }
+            const ModelView<T> shared = model_owner_->view();
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            model_.compact_inertia
+                = robot_inertia_ != nullptr ? robot_inertia_.get() : shared.compact_inertia;
+            model_.inertia_stride = robot_inertia_ != nullptr ? bodies : 0;
+            model_.Xtree = robot_Xtree_ != nullptr ? robot_Xtree_.get() : shared.Xtree;
+            model_.xtree_stride = robot_Xtree_ != nullptr ? bodies : 0;
+            model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_ != nullptr
+                ? robot_joint_inertia_tolerance_.get()
+                : shared.joint_inertia_tolerance;
+            model_.tolerance_stride = robot_joint_inertia_tolerance_ != nullptr ? bodies : 0;
+            model_.robot_gravity = robot_gravity_ != nullptr ? robot_gravity_.get() : nullptr;
+            model_.armature = robot_armature_ != nullptr ? robot_armature_.get() : shared.armature;
+            model_.armature_stride = robot_armature_ != nullptr ? nv : 0;
+            model_.damping = robot_damping_ != nullptr ? robot_damping_.get() : shared.damping;
+            model_.damping_stride = robot_damping_ != nullptr ? nv : 0;
+            model_.friction = robot_friction_ != nullptr ? robot_friction_.get() : shared.friction;
+            model_.friction_velocity = robot_friction_velocity_ != nullptr
+                ? robot_friction_velocity_.get()
+                : shared.friction_velocity;
+            model_.friction_stride = robot_friction_ != nullptr ? nv : 0;
+            params_bound_ = false;
+            share_parameters_with_tree_batch();
+            invalidate_computed_state();
+        }
 
         /** @brief Device bytes held by the per-robot uploads (zero until the first
          * upload). */
@@ -1759,6 +1892,7 @@ namespace articulus::cuda
         detail::DeviceBuffer<T> robot_damping_;
         detail::DeviceBuffer<T> robot_friction_;
         detail::DeviceBuffer<T> robot_friction_velocity_;
+        bool params_bound_ { false };
         bool has_external_forces_ { false };
         detail::DeviceBuffer<SE3<T>> frame_pose_;
         detail::DeviceBuffer<SpatialMotion<T>> joint_jacobian_;

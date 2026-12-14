@@ -94,6 +94,69 @@ namespace articulus_py::jax_ffi
             }
         }
 
+        // ---- pack_model_params -------------------------------------------------------------
+        template <class T>
+        ffi::Error cuda_pack_model_params_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> p_mass, InBuf<T>, InBuf<T>, InBuf<T> p_pose7, InBuf<T> p_trans,
+            OutBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = p_mass.element_count() > 0 ? batch_rows(p_mass)
+                    : (p_pose7.element_count() > 0 ? batch_rows(p_pose7) : batch_rows(p_trans));
+                if (B == 0) {
+                    return;
+                }
+                auto entry = require_handle(cuda_model_registry<T>(), model_h, "CUDA model");
+                auto pdm = entry->get_or_create_device(dev);
+                auto& slot = pdm->get_or_create_slot(B, 0, 0);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot.mutex);
+                slot.batch.ensure_tolerance_geometry();
+                if (!(slot.warmed_ops_3 & kOp3PackModelParams)) {
+                    const std::size_t nb
+                        = static_cast<std::size_t>(pdm->device_model.host_model().num_bodies());
+                    T* tol_tmp = slot.ensure_scratch(0, static_cast<std::size_t>(B) * nb);
+                    slot.batch.pack_model_params_device(nullptr, nullptr, tol_tmp, nullptr,
+                        nullptr, nullptr, nullptr, nullptr, B, stream);
+                    slot.warmed_ops_3 |= kOp3PackModelParams;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_pack_model_params_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans,
+            OutBuf<T> out_ci, OutBuf<T> out_xt, OutBuf<T> out_tol, std::int64_t model_h)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = p_mass.element_count() > 0 ? batch_rows(p_mass)
+                    : (p_pose7.element_count() > 0 ? batch_rows(p_pose7) : batch_rows(p_trans));
+                if (B == 0) {
+                    return;
+                }
+                auto entry = require_handle(cuda_model_registry<T>(), model_h, "CUDA model");
+                auto pdm = entry->find_device(dev);
+                if (!pdm) {
+                    pdm = entry->get_or_create_device(dev);
+                }
+                auto* slot = pdm->find_slot(B, 0, 0);
+                if (slot == nullptr) {
+                    slot = &pdm->get_or_create_slot(B, 0, 0);
+                }
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                auto* dst_ci = out_ci->element_count() > 0
+                    ? reinterpret_cast<articulus::CompactInertia<T>*>(out_ci->typed_data())
+                    : nullptr;
+                auto* dst_xt = out_xt->element_count() > 0
+                    ? reinterpret_cast<articulus::SpatialTransform<T>*>(out_xt->typed_data())
+                    : nullptr;
+                T* dst_tol = opt_out_ptr<T>(out_tol);
+                slot->batch.pack_model_params_device(dst_ci, dst_xt, dst_tol,
+                    opt_cuda_ptr<T>(p_mass), opt_cuda_ptr<T>(p_com), opt_cuda_ptr<T>(p_ic33),
+                    opt_cuda_ptr<T>(p_pose7), opt_cuda_ptr<T>(p_trans), B, stream);
+            });
+        }
+
         // ---- Regressors --------------------------------------------------------------------
         template <class T>
         ffi::Error cuda_regressor_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q, InBuf<T>,
@@ -287,7 +350,7 @@ namespace articulus_py::jax_ffi
         // ---- param_contact_jt_mv -----------------------------------------------------------
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
+            InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask)
         {
             return catch_to_ffi_error([&] {
@@ -317,7 +380,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> forces, InBuf<T> p_pose7, InBuf<T> p_trans, OutBuf<T> y, std::int64_t model_h,
+            InBuf<T> forces, InBuf<T> p_xtree, OutBuf<T> y, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask)
         {
             return catch_to_ffi_error([&] {
@@ -334,11 +397,12 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                if (p_pose7.element_count() > 0) {
-                    slot->batch.upload_placements_device(p_pose7.typed_data(), nullptr, B, stream);
-                } else if (p_trans.element_count() > 0) {
-                    slot->batch.upload_translations_device(
-                        p_trans.typed_data(), nullptr, B, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                if (p_xtree.element_count() > 0) {
+                    slot->batch.bind_placements_device(
+                        reinterpret_cast<const articulus::SpatialTransform<T>*>(
+                            p_xtree.typed_data()),
+                        nullptr);
                 }
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
@@ -350,7 +414,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_jvp_init(cudaStream_t stream, std::int32_t dev,
-            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t group_count)
         {
@@ -400,8 +464,8 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_jvp_exec(cudaStream_t stream, std::int32_t dev,
-            InBuf<T> q, InBuf<T> forces, InBuf<T> dq, InBuf<T> df, InBuf<T> p_pose7,
-            InBuf<T> p_trans, InBuf<T> d_place, InBuf<T> d_trans, OutBuf<T> dy,
+            InBuf<T> q, InBuf<T> forces, InBuf<T> dq, InBuf<T> df, InBuf<T> p_xtree,
+            InBuf<T> d_place, InBuf<T> d_trans, OutBuf<T> dy,
             std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t group_count)
         {
@@ -419,11 +483,12 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                if (p_pose7.element_count() > 0) {
-                    slot->batch.upload_placements_device(p_pose7.typed_data(), nullptr, B, stream);
-                } else if (p_trans.element_count() > 0) {
-                    slot->batch.upload_translations_device(
-                        p_trans.typed_data(), nullptr, B, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                if (p_xtree.element_count() > 0) {
+                    slot->batch.bind_placements_device(
+                        reinterpret_cast<const articulus::SpatialTransform<T>*>(
+                            p_xtree.typed_data()),
+                        nullptr);
                 }
                 T* y_tmp = slot->ensure_scratch(
                     0, static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv()));
@@ -450,7 +515,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_vjp_init(cudaStream_t stream, std::int32_t dev,
-            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask)
         {
             return catch_to_ffi_error([&] {
@@ -483,7 +548,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_contact_jt_mv_vjp_exec(cudaStream_t stream, std::int32_t dev,
-            InBuf<T> q, InBuf<T> forces, InBuf<T> y_bar, InBuf<T> p_pose7, InBuf<T> p_trans,
+            InBuf<T> q, InBuf<T> forces, InBuf<T> y_bar, InBuf<T> p_xtree,
             OutBuf<T> q_bar, OutBuf<T> f_bar, OutBuf<T> g_place, OutBuf<T> g_trans,
             std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask)
         {
@@ -501,11 +566,12 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                if (p_pose7.element_count() > 0) {
-                    slot->batch.upload_placements_device(p_pose7.typed_data(), nullptr, B, stream);
-                } else if (p_trans.element_count() > 0) {
-                    slot->batch.upload_translations_device(
-                        p_trans.typed_data(), nullptr, B, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                if (p_xtree.element_count() > 0) {
+                    slot->batch.bind_placements_device(
+                        reinterpret_cast<const articulus::SpatialTransform<T>*>(
+                            p_xtree.typed_data()),
+                        nullptr);
                 }
                 T* y_tmp = slot->ensure_scratch(
                     0, static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv()));
@@ -527,7 +593,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_rnea_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q, InBuf<T>,
             InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h,
+            InBuf<T>, InBuf<T>,   OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask)
         {
             return catch_to_ffi_error([&] {
@@ -554,8 +620,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_rnea_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> a, InBuf<T> ext, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33,
-            InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
+            InBuf<T> v, InBuf<T> a, InBuf<T> ext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
             InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> tau, std::int64_t model_h,
             std::int64_t param_mask)
         {
@@ -570,8 +635,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -592,7 +657,7 @@ namespace articulus_py::jax_ffi
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T> dext, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t param_mask,
+            InBuf<T>,   OutBuf<T>, std::int64_t model_h, std::int64_t param_mask,
             std::int64_t group_count)
         {
             return catch_to_ffi_error([&] {
@@ -637,8 +702,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_rnea_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T> v, InBuf<T> a, InBuf<T> ext, InBuf<T> dq, InBuf<T> dv, InBuf<T> da,
-            InBuf<T> dext, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7,
-            InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
+            InBuf<T> dext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
             InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com, InBuf<T> d_ic, InBuf<T> d_pi,
             InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav, InBuf<T> d_arm, InBuf<T> d_damp,
             InBuf<T> d_fric, OutBuf<T> dtau, std::int64_t model_h, std::int64_t param_mask,
@@ -655,8 +719,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto pt = make_param_tangents<T>(
                     d_mass, d_com, d_ic, d_pi, d_place, d_trans, d_grav, d_arm, d_damp, d_fric);
                 FfiBatchBinder<T> binder(slot->batch, stream);
@@ -696,7 +760,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_rnea_vjp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T> ext_bar, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask)
@@ -729,8 +793,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_rnea_vjp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> a, InBuf<T> ext, InBuf<T> tau_bar, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> v, InBuf<T> a, InBuf<T> ext, InBuf<T> tau_bar, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> q_bar, OutBuf<T> v_bar,
             OutBuf<T> a_bar, OutBuf<T> ext_bar, OutBuf<T> g_mass, OutBuf<T> g_com, OutBuf<T> g_ic,
             OutBuf<T> g_pi, OutBuf<T> g_place, OutBuf<T> g_trans, OutBuf<T> g_grav, OutBuf<T> g_arm,
@@ -747,8 +810,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto pc = make_param_cotangents<T>(
                     g_mass, g_com, g_ic, g_pi, g_place, g_trans, g_grav, g_arm, g_damp, g_fric);
                 {
@@ -779,7 +842,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_aba_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q, InBuf<T>,
             InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h,
+            InBuf<T>, InBuf<T>,   OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask)
         {
             return catch_to_ffi_error([&] {
@@ -806,8 +869,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_aba_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> a, std::int64_t model_h,
             std::int64_t param_mask)
         {
@@ -822,8 +884,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -844,7 +906,7 @@ namespace articulus_py::jax_ffi
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T> dext, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t param_mask,
+            InBuf<T>,   OutBuf<T>, std::int64_t model_h, std::int64_t param_mask,
             std::int64_t group_count)
         {
             return catch_to_ffi_error([&] {
@@ -889,8 +951,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_aba_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau,
-            InBuf<T> dext, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7,
-            InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
+            InBuf<T> dext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
             InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com, InBuf<T> d_ic, InBuf<T> d_pi,
             InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav, InBuf<T> d_arm, InBuf<T> d_damp,
             InBuf<T> d_fric, OutBuf<T> da, std::int64_t model_h, std::int64_t param_mask,
@@ -907,8 +968,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto pt = make_param_tangents<T>(
                     d_mass, d_com, d_ic, d_pi, d_place, d_trans, d_grav, d_arm, d_damp, d_fric);
                 FfiBatchBinder<T> binder(slot->batch, stream);
@@ -948,7 +1009,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_aba_vjp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T> ext_bar, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask)
@@ -981,8 +1042,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_aba_vjp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> a_bar, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> a_bar, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> q_bar, OutBuf<T> v_bar,
             OutBuf<T> tau_bar, OutBuf<T> ext_bar, OutBuf<T> g_mass, OutBuf<T> g_com, OutBuf<T> g_ic,
             OutBuf<T> g_pi, OutBuf<T> g_place, OutBuf<T> g_trans, OutBuf<T> g_grav, OutBuf<T> g_arm,
@@ -999,8 +1059,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto pc = make_param_cotangents<T>(
                     g_mass, g_com, g_ic, g_pi, g_place, g_trans, g_grav, g_arm, g_damp, g_fric);
                 {
@@ -1030,7 +1090,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_step_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q, InBuf<T>,
             InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
+            InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask, double dt)
         {
             return catch_to_ffi_error([&] {
@@ -1061,8 +1121,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_step_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> qn, OutBuf<T> vn,
             std::int64_t model_h, std::int64_t param_mask, double dt)
         {
@@ -1077,8 +1136,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -1098,7 +1157,7 @@ namespace articulus_py::jax_ffi
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T> dext, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
+            InBuf<T>,   OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t param_mask, double dt, std::int64_t group_count)
         {
             return catch_to_ffi_error([&] {
@@ -1152,8 +1211,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_step_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau,
-            InBuf<T> dext, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7,
-            InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
+            InBuf<T> dext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
             InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com, InBuf<T> d_ic, InBuf<T> d_pi,
             InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav, InBuf<T> d_arm, InBuf<T> d_damp,
             InBuf<T> d_fric, OutBuf<T> dqn, OutBuf<T> dvn, std::int64_t model_h,
@@ -1170,8 +1228,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 const std::size_t bnq
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nq());
                 const std::size_t bnv
@@ -1217,7 +1275,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_step_vjp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,  
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T> ext_bar, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             std::int64_t model_h, std::int64_t param_mask, double dt)
@@ -1260,7 +1318,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_step_vjp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> vn, InBuf<T> qn_bar, InBuf<T> vn_bar,
-            InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans,
+            InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol,
             InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel,
             OutBuf<T> q_bar, OutBuf<T> v_bar, OutBuf<T> tau_bar, OutBuf<T> ext_bar,
             OutBuf<T> g_mass, OutBuf<T> g_com, OutBuf<T> g_ic, OutBuf<T> g_pi, OutBuf<T> g_place,
@@ -1278,8 +1336,8 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
                 std::lock_guard<std::mutex> lock(slot->mutex);
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto pc = make_param_cotangents<T>(
                     g_mass, g_com, g_ic, g_pi, g_place, g_trans, g_grav, g_arm, g_damp, g_fric);
                 {
@@ -1307,7 +1365,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_aba_init(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,  
             OutBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
             ffi::Span<const double> settings_f64)
@@ -1346,7 +1404,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_aba_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans,
+            InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol,
             InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel,
             OutBuf<T> a, OutBuf<T> lam, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
@@ -1366,8 +1424,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bm
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
@@ -1391,7 +1449,7 @@ namespace articulus_py::jax_ffi
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T> dext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>,
             std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
             std::int64_t group_count)
@@ -1453,8 +1511,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_aba_jvp_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com,
             InBuf<T> d_ic, InBuf<T> d_pi, InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav,
             InBuf<T> d_arm, InBuf<T> d_damp, InBuf<T> d_fric, OutBuf<T> da, OutBuf<T> dlam,
@@ -1476,8 +1533,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -1526,7 +1583,7 @@ namespace articulus_py::jax_ffi
         ffi::Error cuda_param_constrained_aba_vjp_init(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T> ext_bar, OutBuf<T>,
+              OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T> ext_bar, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64)
@@ -1576,8 +1633,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_aba_vjp_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> a_bar, InBuf<T> lam_bar, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33,
-            InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
+            InBuf<T> a_bar, InBuf<T> lam_bar, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
             InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> q_bar, OutBuf<T> v_bar, OutBuf<T> tau_bar,
             OutBuf<T> ext_bar, OutBuf<T> g_mass, OutBuf<T> g_com, OutBuf<T> g_ic, OutBuf<T> g_pi,
             OutBuf<T> g_place, OutBuf<T> g_trans, OutBuf<T> g_grav, OutBuf<T> g_arm,
@@ -1599,8 +1655,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -1636,7 +1692,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_impulse_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
+            InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask, std::int64_t solver,
             std::int64_t max_iter, ffi::Span<const double> settings_f64, double restitution)
         {
@@ -1671,8 +1727,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_impulse_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> guess, InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33,
-            InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
+            InBuf<T> v, InBuf<T> guess, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
             InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> vp, OutBuf<T> imp, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask, std::int64_t solver,
             std::int64_t max_iter, ffi::Span<const double> settings_f64, double restitution)
@@ -1691,8 +1746,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bm
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
@@ -1709,7 +1764,7 @@ namespace articulus_py::jax_ffi
         ffi::Error cuda_param_impulse_jvp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,  
             OutBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
             ffi::Span<const double> settings_f64, double restitution, std::int64_t group_count)
@@ -1768,8 +1823,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_impulse_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> guess, InBuf<T> dq, InBuf<T> dv, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> v, InBuf<T> guess, InBuf<T> dq, InBuf<T> dv, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com,
             InBuf<T> d_ic, InBuf<T> d_pi, InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav,
             InBuf<T> d_arm, InBuf<T> d_damp, InBuf<T> d_fric, OutBuf<T> dvp, OutBuf<T> dimp,
@@ -1791,8 +1845,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -1827,7 +1881,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_impulse_vjp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
@@ -1873,8 +1927,7 @@ namespace articulus_py::jax_ffi
 
         template <class T>
         ffi::Error cuda_param_impulse_vjp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> guess, InBuf<T> vp_bar, InBuf<T> imp_bar, InBuf<T> p_mass,
-            InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav,
+            InBuf<T> v, InBuf<T> guess, InBuf<T> vp_bar, InBuf<T> imp_bar, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav,
             InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> q_bar,
             OutBuf<T> v_bar, OutBuf<T> g_mass, OutBuf<T> g_com, OutBuf<T> g_ic, OutBuf<T> g_pi,
             OutBuf<T> g_place, OutBuf<T> g_trans, OutBuf<T> g_grav, OutBuf<T> g_arm,
@@ -1896,8 +1949,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -1921,7 +1974,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_step_init(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,  
             OutBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
             ffi::Span<const double> settings_f64, double dt)
@@ -1962,7 +2015,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_step_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> p_mass, InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans,
+            InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol,
             InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel,
             OutBuf<T> qn, OutBuf<T> vn, OutBuf<T> lam, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask, std::int64_t solver,
@@ -1982,8 +2035,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bm
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
@@ -2008,7 +2061,7 @@ namespace articulus_py::jax_ffi
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T> dext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>,
             OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
             double dt, std::int64_t group_count)
@@ -2077,8 +2130,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_step_jvp_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, InBuf<T> p_mass, InBuf<T> p_com,
-            InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav, InBuf<T> p_arm,
+            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm,
             InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com,
             InBuf<T> d_ic, InBuf<T> d_pi, InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav,
             InBuf<T> d_arm, InBuf<T> d_damp, InBuf<T> d_fric, OutBuf<T> dqn, OutBuf<T> dvn,
@@ -2100,8 +2152,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bnq
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(pdm->device_model.host_model().nq());
@@ -2157,7 +2209,7 @@ namespace articulus_py::jax_ffi
         ffi::Error cuda_param_constrained_step_vjp_init(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
             InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
-            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            InBuf<T>, InBuf<T>,   OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T> ext_bar, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask, std::int64_t solver,
@@ -2209,8 +2261,7 @@ namespace articulus_py::jax_ffi
         template <class T>
         ffi::Error cuda_param_constrained_step_vjp_exec(cudaStream_t stream, std::int32_t dev,
             InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
-            InBuf<T> vn, InBuf<T> qn_bar, InBuf<T> vn_bar, InBuf<T> lam_bar, InBuf<T> p_mass,
-            InBuf<T> p_com, InBuf<T> p_ic33, InBuf<T> p_pose7, InBuf<T> p_trans, InBuf<T> p_grav,
+            InBuf<T> vn, InBuf<T> qn_bar, InBuf<T> vn_bar, InBuf<T> lam_bar, InBuf<T> p_ci, InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav,
             InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric, InBuf<T> p_fvel, OutBuf<T> q_bar,
             OutBuf<T> v_bar, OutBuf<T> tau_bar, OutBuf<T> ext_bar, OutBuf<T> g_mass,
             OutBuf<T> g_com, OutBuf<T> g_ic, OutBuf<T> g_pi, OutBuf<T> g_place, OutBuf<T> g_trans,
@@ -2233,8 +2284,8 @@ namespace articulus_py::jax_ffi
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
-                upload_cuda_params<T>(slot->batch, B, p_mass, p_com, p_ic33, p_pose7, p_trans,
-                    p_grav, p_arm, p_damp, p_fric, p_fvel, stream);
+                FfiParamBinder<T> param_guard(slot->batch);
+                bind_cuda_params<T>(slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t bm
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(contacts->force_dimension());
@@ -2271,6 +2322,15 @@ namespace articulus_py::jax_ffi
             };
 
 
+            put("articulus.pack_model_params",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(3, T)
+                                     .template Attr<std::int64_t>("model_handle")
+                                     .To(cuda_pack_model_params_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(3, T)
+                                     .template Attr<std::int64_t>("model_handle")
+                                     .To(cuda_pack_model_params_exec<T>,
+                                         { ffi::Traits::kCmdBufferCompatible })));
+
             put("articulus.joint_torque_regressor",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(6, T)
                                      .template Attr<std::int64_t>("model_handle")
@@ -2299,12 +2359,12 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_contact_jt_mv_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2312,13 +2372,13 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_contact_jt_mv_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2327,12 +2387,12 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(4, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(4, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_contact_jt_mv_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T) ARTICULUS_FFI_TRETS(4, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T) ARTICULUS_FFI_TRETS(4, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2340,23 +2400,23 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_rnea_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_rnea_exec<T>,
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_rnea_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<std::int64_t>("group_count")
@@ -2364,34 +2424,34 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_rnea_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_rnea_vjp_exec<T>,
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_aba_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_aba_exec<T>,
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_aba_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(1, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(1, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<std::int64_t>("group_count")
@@ -2399,23 +2459,23 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_aba_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .To(cuda_param_aba_vjp_exec<T>,
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
                                      .To(cuda_param_step_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
@@ -2423,13 +2483,13 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_step_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
@@ -2438,12 +2498,12 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(17, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
                                      .To(cuda_param_step_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(17, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("param_mask")
                                      .template Attr<double>("dt")
@@ -2451,7 +2511,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2459,7 +2519,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<std::int64_t>("max_iterations")
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .To(cuda_param_constrained_aba_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2470,7 +2530,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(30, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2479,7 +2539,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_constrained_aba_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(30, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2491,7 +2551,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(18, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2499,7 +2559,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<std::int64_t>("max_iterations")
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .To(cuda_param_constrained_aba_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(18, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2510,7 +2570,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(11, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2519,7 +2579,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .template Attr<double>("restitution")
                                      .To(cuda_param_impulse_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(11, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2531,7 +2591,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(25, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(23, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2541,7 +2601,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<double>("restitution")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_impulse_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(25, T) ARTICULUS_FFI_TRETS(2, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(23, T) ARTICULUS_FFI_TRETS(2, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2554,7 +2614,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(12, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(12, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2563,7 +2623,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .template Attr<double>("restitution")
                                      .To(cuda_param_impulse_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T) ARTICULUS_FFI_TRETS(12, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T) ARTICULUS_FFI_TRETS(12, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2575,7 +2635,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(3, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(3, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2584,7 +2644,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .template Attr<double>("dt")
                                      .To(cuda_param_constrained_step_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T) ARTICULUS_FFI_TRETS(3, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T) ARTICULUS_FFI_TRETS(3, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2596,7 +2656,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(30, T) ARTICULUS_FFI_TRETS(3, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(3, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2606,7 +2666,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<double>("dt")
                                      .template Attr<std::int64_t>("group_count")
                                      .To(cuda_param_constrained_step_jvp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(30, T) ARTICULUS_FFI_TRETS(3, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T) ARTICULUS_FFI_TRETS(3, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2619,7 +2679,7 @@ namespace articulus_py::jax_ffi
                                          { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(20, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(18, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")
@@ -2628,7 +2688,7 @@ namespace articulus_py::jax_ffi
                                      .template Attr<ffi::Span<const double>>("settings_f64")
                                      .template Attr<double>("dt")
                                      .To(cuda_param_constrained_step_vjp_init<T>)),
-                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(20, T) ARTICULUS_FFI_TRETS(14, T)
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(18, T) ARTICULUS_FFI_TRETS(14, T)
                                      .template Attr<std::int64_t>("model_handle")
                                      .template Attr<std::int64_t>("contacts_handle")
                                      .template Attr<std::int64_t>("param_mask")

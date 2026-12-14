@@ -213,64 +213,39 @@ namespace articulus_py::jax_ffi
     }
 
     template <class T, int Width>
-    inline void upload_cpu_params(const articulus::Model<T>& model,
-        articulus::simd::Workspace<T, Width>& ws, int batch_size,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_mass, const ffi::Buffer<ffi_dtype_v<T>>& p_com,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_ic33, const ffi::Buffer<ffi_dtype_v<T>>& p_pose7,
-        const ffi::Buffer<ffi_dtype_v<T>>& p_trans, const ffi::Buffer<ffi_dtype_v<T>>& p_grav,
+    inline void upload_cpu_params(const articulus::Model<T>&,
+        articulus::simd::Workspace<T, Width>& ws, int,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_ci, const ffi::Buffer<ffi_dtype_v<T>>& p_xtree,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_tol, const ffi::Buffer<ffi_dtype_v<T>>& p_grav,
         const ffi::Buffer<ffi_dtype_v<T>>& p_arm, const ffi::Buffer<ffi_dtype_v<T>>& p_damp,
         const ffi::Buffer<ffi_dtype_v<T>>& p_fric, const ffi::Buffer<ffi_dtype_v<T>>& p_fvel)
     {
-        const std::size_t B = static_cast<std::size_t>(batch_size);
-        const std::size_t nb = static_cast<std::size_t>(model.num_bodies());
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        if (p_mass.element_count() > 0) {
-            std::vector<articulus::SpatialInertia<T>> inertias(B * nb);
-            const T* m = p_mass.typed_data();
-            const T* c = p_com.typed_data();
-            const T* ic = p_ic33.typed_data();
-            for (std::size_t i = 0; i < B * nb; ++i) {
-                inertias[i].mass = m[i];
-                inertias[i].center = { c[i * 3 + 0], c[i * 3 + 1], c[i * 3 + 2] };
-                std::copy_n(ic + i * 9, 9, inertias[i].inertia_com.v);
-            }
-            ws.upload_inertias(inertias);
+        static_assert(sizeof(articulus::CompactInertia<T>) == 10 * sizeof(T),
+            "CompactInertia layout");
+        static_assert(sizeof(articulus::SpatialTransform<T>) == 12 * sizeof(T),
+            "SpatialTransform layout");
+        const T* tol_ptr = p_tol.element_count() > 0 ? p_tol.typed_data() : nullptr;
+        if (p_ci.element_count() > 0) {
+            ws.upload_compact_inertias_raw(
+                reinterpret_cast<const articulus::CompactInertia<T>*>(p_ci.typed_data()),
+                p_xtree.element_count() > 0 ? nullptr : tol_ptr);
         }
-        if (p_pose7.element_count() > 0) {
-            std::vector<articulus::SE3<T>> poses(B * nb);
-            const T* p = p_pose7.typed_data();
-            for (std::size_t i = 0; i < B * nb; ++i) {
-                poses[i] = se3_from_quat_trans<T>(p + i * 7);
-            }
-            ws.upload_placements(poses);
-        } else if (p_trans.element_count() > 0) {
-            std::vector<articulus::Vec3<T>> trans(B * nb);
-            const T* t = p_trans.typed_data();
-            for (std::size_t i = 0; i < B * nb; ++i) {
-                trans[i] = { t[i * 3 + 0], t[i * 3 + 1], t[i * 3 + 2] };
-            }
-            ws.upload_translations(trans);
+        if (p_xtree.element_count() > 0) {
+            ws.upload_packed_placements_raw(
+                reinterpret_cast<const articulus::SpatialTransform<T>*>(p_xtree.typed_data()),
+                tol_ptr);
         }
         if (p_grav.element_count() > 0) {
-            std::vector<articulus::Vec3<T>> g(B);
-            const T* gp = p_grav.typed_data();
-            for (std::size_t i = 0; i < B; ++i) {
-                g[i] = { gp[i * 3 + 0], gp[i * 3 + 1], gp[i * 3 + 2] };
-            }
-            ws.upload_gravity(g);
+            ws.upload_gravity_raw(p_grav.typed_data());
         }
         if (p_arm.element_count() > 0) {
-            const T* ap = p_arm.typed_data();
-            ws.upload_armature(std::vector<T>(ap, ap + B * nv));
+            ws.upload_armature_raw(p_arm.typed_data());
         }
         if (p_damp.element_count() > 0) {
-            const T* dp = p_damp.typed_data();
-            ws.upload_damping(std::vector<T>(dp, dp + B * nv));
+            ws.upload_damping_raw(p_damp.typed_data());
         }
         if (p_fric.element_count() > 0) {
-            const T* fp = p_fric.typed_data();
-            const T* vp = p_fvel.typed_data();
-            ws.upload_friction(std::vector<T>(fp, fp + B * nv), std::vector<T>(vp, vp + B * nv));
+            ws.upload_friction_raw(p_fric.typed_data(), p_fvel.typed_data());
         }
     }
 

@@ -58,6 +58,48 @@ namespace articulus::cuda
                     = inertias + static_cast<std::size_t>(robot) * inertia_stride;
                 const SpatialTransform<T>* robot_xt
                     = xtrees + static_cast<std::size_t>(robot) * xtree_stride;
+                constexpr int kFastMaxBodies = 128;
+                if (bodies <= kFastMaxBodies) {
+                    T A[kFastMaxBodies];
+                    T G[kFastMaxBodies];
+                    T L[kFastMaxBodies];
+                    for (int body = 0; body < bodies; ++body) {
+                        const CompactInertia<T>& ci = robot_in[body];
+                        const T m = fabs(ci.mass);
+                        const T c = math::sqrt(ci.center.x * ci.center.x
+                            + ci.center.y * ci.center.y + ci.center.z * ci.center.z);
+                        A[body] = fabs(ci.xx + ci.yy + ci.zz) + m * c * c;
+                        G[body] = m * c;
+                        L[body] = m;
+                    }
+                    for (int slot = bodies - 1; slot >= 0; --slot) {
+                        const T* entry = geometry + slot * words;
+                        T largest = T(0);
+                        for (int column = 0; column < static_cast<int>(entry[1]); ++column) {
+                            const T angular = entry[3 + 2 * column];
+                            const T linear = entry[4 + 2 * column];
+                            const T column_scale = angular * angular * A[slot]
+                                + T(2) * angular * linear * G[slot]
+                                + linear * linear * L[slot];
+                            largest = column_scale > largest ? column_scale : largest;
+                        }
+                        floor[slot] = scale * largest;
+                        const int parent = static_cast<int>(entry[0]);
+                        if (parent >= 0) {
+                            T e;
+                            if (xtree_stride != 0) {
+                                const Vec3<T>& r = robot_xt[slot].r;
+                                e = math::sqrt(r.x * r.x + r.y * r.y + r.z * r.z);
+                            } else {
+                                e = entry[2];
+                            }
+                            A[parent] += A[slot] + T(2) * e * G[slot] + e * e * L[slot];
+                            G[parent] += G[slot] + e * L[slot];
+                            L[parent] += L[slot];
+                        }
+                    }
+                    return;
+                }
                 for (int slot = 0; slot < bodies; ++slot) {
                     T angular_scale = T(0), cross_scale = T(0), linear_scale = T(0);
                     for (int body = slot; body < bodies; ++body) {
@@ -211,6 +253,70 @@ namespace articulus::cuda
                     robot, bodies, geometry, scale);
             }
 
+            template <class T>
+            __global__ void pack_model_params_kernel(CompactInertia<T>* dst_ci,
+                SpatialTransform<T>* dst_xt, T* dst_tol, const CompactInertia<T>* shared_ci,
+                const SpatialTransform<T>* shared_xt, const T* mass, const T* com,
+                const T* inertia_com, const T* poses, const T* translations, int batch_size,
+                int bodies, const T* geometry, T scale)
+            {
+                const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+                if (robot >= batch_size) {
+                    return;
+                }
+                const std::size_t row = static_cast<std::size_t>(robot) * bodies;
+                const CompactInertia<T>* active_ci = shared_ci;
+                std::size_t ci_stride = 0;
+                if (dst_ci != nullptr && mass != nullptr) {
+                    const T* m = mass + row;
+                    const T* c = com + row * 3;
+                    const T* I = inertia_com + row * 9;
+                    T* compact = reinterpret_cast<T*>(dst_ci) + row * 10;
+                    for (int body = 0; body < bodies; ++body) {
+                        T* out = compact + body * 10;
+                        const T* inertia = I + body * 9;
+                        out[0] = m[body];
+                        out[1] = c[body * 3];
+                        out[2] = c[body * 3 + 1];
+                        out[3] = c[body * 3 + 2];
+                        out[4] = inertia[0];
+                        out[5] = inertia[1];
+                        out[6] = inertia[2];
+                        out[7] = inertia[4];
+                        out[8] = inertia[5];
+                        out[9] = inertia[8];
+                    }
+                    active_ci = dst_ci;
+                    ci_stride = static_cast<std::size_t>(bodies);
+                }
+                const SpatialTransform<T>* active_xt = shared_xt;
+                std::size_t xt_stride = 0;
+                if (dst_xt != nullptr && poses != nullptr) {
+                    const T* p_row = poses + row * 7;
+                    SpatialTransform<T>* dst = dst_xt + row;
+                    for (int body = 0; body < bodies; ++body) {
+                        const T* p = p_row + body * 7;
+                        const Quaternion<T> q = Quaternion<T>(p[0], p[1], p[2], p[3]).normalized();
+                        dst[body] = { q.unit_matrix().transpose(), { p[4], p[5], p[6] } };
+                    }
+                    active_xt = dst_xt;
+                    xt_stride = static_cast<std::size_t>(bodies);
+                } else if (dst_xt != nullptr && translations != nullptr) {
+                    const T* t_row = translations + row * 3;
+                    SpatialTransform<T>* dst = dst_xt + row;
+                    for (int body = 0; body < bodies; ++body) {
+                        const T* t = t_row + body * 3;
+                        dst[body] = { shared_xt[body].E, { t[0], t[1], t[2] } };
+                    }
+                    active_xt = dst_xt;
+                    xt_stride = static_cast<std::size_t>(bodies);
+                }
+                if (dst_tol != nullptr) {
+                    compute_robot_tolerances(dst_tol + row, active_ci, ci_stride, active_xt,
+                        xt_stride, robot, bodies, geometry, scale);
+                }
+            }
+
         } // namespace
 
         template <class T>
@@ -266,6 +372,22 @@ namespace articulus::cuda
                 Model<T>::joint_inertia_tolerance_scale());
         }
 
+        template <class T>
+        void pack_model_params_rows(CompactInertia<T>* dst_ci, SpatialTransform<T>* dst_xt,
+            T* dst_tol, const CompactInertia<T>* shared_ci, const SpatialTransform<T>* shared_xt,
+            const T* mass, const T* com, const T* inertia_com, const T* poses,
+            const T* translations, int batch_size, int bodies, const T* geometry,
+            cudaStream_t stream)
+        {
+            if (batch_size <= 0) {
+                return;
+            }
+            launch_kernel(batch_size, 128, pack_model_params_kernel<T>, stream,
+                "pack_model_params_rows", dst_ci, dst_xt, dst_tol, shared_ci, shared_xt, mass, com,
+                inertia_com, poses, translations, batch_size, bodies, geometry,
+                Model<T>::joint_inertia_tolerance_scale());
+        }
+
         template void scatter_robot_rows<float>(
             float*, const float*, const int*, int, int, int, cudaStream_t);
         template void scatter_robot_rows<double>(
@@ -294,6 +416,14 @@ namespace articulus::cuda
         template void recompute_tolerance_rows<double>(double*, const CompactInertia<double>*,
             std::size_t, const SpatialTransform<double>*, std::size_t, const int*, int, int, int,
             const double*, cudaStream_t);
+        template void pack_model_params_rows<float>(CompactInertia<float>*,
+            SpatialTransform<float>*, float*, const CompactInertia<float>*,
+            const SpatialTransform<float>*, const float*, const float*, const float*, const float*,
+            const float*, int, int, const float*, cudaStream_t);
+        template void pack_model_params_rows<double>(CompactInertia<double>*,
+            SpatialTransform<double>*, double*, const CompactInertia<double>*,
+            const SpatialTransform<double>*, const double*, const double*, const double*,
+            const double*, const double*, int, int, const double*, cudaStream_t);
 
         template <class T>
         void scatter_robot_words(T* dst, const T* src, const int* robots, int count, int words)
