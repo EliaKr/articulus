@@ -1,6 +1,7 @@
 #include "jax_ffi_cuda_common.hpp"
 
 #include <articulus/algorithm/cuda/aba.hpp>
+#include <articulus/algorithm/cuda/aba_derivatives.hpp>
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
 #include <articulus/algorithm/cuda/aba_vjp.hpp>
 #include <articulus/algorithm/cuda/coriolis.hpp>
@@ -19,6 +20,7 @@
 #include <articulus/algorithm/cuda/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/cuda/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/cuda/rnea.hpp>
+#include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>
 #include <articulus/algorithm/cuda/rnea_vjp.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
@@ -1354,6 +1356,120 @@ namespace articulus_py::jax_ffi
                 });
         }
 
+        // ---- aba_derivatives & rnea_derivatives ----------------------------------------------
+        template <class T>
+        ffi::Error aba_deriv_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(
+                s, dev, leading_batch(q), mh, kOpAbaDerivatives, ext.element_count() > 0, false,
+                { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::tau, cu::BatchArray::a,
+                    cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
+                    cu::BatchArray::inverse_mass_matrix },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_derivatives(dm, b, st); });
+        }
+
+        template <class T>
+        ffi::Error aba_deriv_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> tau,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>> da_dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> da_dv, ffi::ResultBuffer<ffi_dtype_v<T>> da_dtau,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a_out, std::int64_t mh, std::int64_t)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpAbaDerivatives, ext_p != nullptr, false,
+                { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::tau, cu::BatchArray::a,
+                    cu::BatchArray::ddq_dq, cu::BatchArray::ddq_dv,
+                    cu::BatchArray::inverse_mass_matrix },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_derivatives(dm, b, st); },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    binder.bind_output(cu::BatchArray::ddq_dq, da_dq->typed_data());
+                    binder.bind_output(cu::BatchArray::ddq_dv, da_dv->typed_data());
+                    binder.bind_output(cu::BatchArray::inverse_mass_matrix, da_dtau->typed_data());
+                    binder.bind_output(cu::BatchArray::a, a_out->typed_data());
+                    cu::aba_derivatives(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error rnea_deriv_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>> mass_out,
+            std::int64_t mh, std::int64_t)
+        {
+            const bool want_mass = mass_out->element_count() > 0;
+            if (want_mass) {
+                return cuda_initialize_op<T>(
+                    s, dev, leading_batch(q), mh, kOpRneaDerivativesMass, ext.element_count() > 0,
+                    false,
+                    { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a,
+                        cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                        cu::BatchArray::mass_matrix },
+                    [](const auto& dm, auto& b, cudaStream_t st) {
+                        cu::rnea_derivatives(dm, b, true, st);
+                    });
+            }
+            return cuda_initialize_op<T>(
+                s, dev, leading_batch(q), mh, kOpRneaDerivatives, ext.element_count() > 0, false,
+                { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a, cu::BatchArray::dtau_dq,
+                    cu::BatchArray::dtau_dv },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_derivatives(dm, b, st); });
+        }
+
+        template <class T>
+        ffi::Error rnea_deriv_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>> dtau_dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dtau_dv, ffi::ResultBuffer<ffi_dtype_v<T>> mass_out,
+            std::int64_t mh, std::int64_t)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const bool want_mass = mass_out->element_count() > 0;
+            if (want_mass) {
+                return cuda_execute_op<T>(
+                    s, dev, leading_batch(q), mh, kOpRneaDerivativesMass, ext_p != nullptr, false,
+                    { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a,
+                        cu::BatchArray::dtau_dq, cu::BatchArray::dtau_dv,
+                        cu::BatchArray::mass_matrix },
+                    [](const auto& dm, auto& b, cudaStream_t st) {
+                        cu::rnea_derivatives(dm, b, true, st);
+                    },
+                    [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                        binder.bind_input(cu::BatchArray::q, q.typed_data());
+                        binder.bind_input(cu::BatchArray::v, v.typed_data());
+                        binder.bind_input(cu::BatchArray::a, a.typed_data());
+                        binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                        binder.bind_output(cu::BatchArray::dtau_dq, dtau_dq->typed_data());
+                        binder.bind_output(cu::BatchArray::dtau_dv, dtau_dv->typed_data());
+                        binder.bind_output(cu::BatchArray::mass_matrix, mass_out->typed_data());
+                        cu::rnea_derivatives(dm, b, true, st);
+                    });
+            }
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpRneaDerivatives, ext_p != nullptr, false,
+                { cu::BatchArray::q, cu::BatchArray::v, cu::BatchArray::a, cu::BatchArray::dtau_dq,
+                    cu::BatchArray::dtau_dv },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_derivatives(dm, b, st); },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    binder.bind_output(cu::BatchArray::dtau_dq, dtau_dq->typed_data());
+                    binder.bind_output(cu::BatchArray::dtau_dv, dtau_dv->typed_data());
+                    cu::rnea_derivatives(dm, b, st);
+                });
+        }
+
         // ---- FFI symbol definitions ----------------------------------------------------------
 #define ARTICULUS_CUDA_DYN_ATTRS_false .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
 #define ARTICULUS_CUDA_DYN_ATTRS_true \
@@ -1447,6 +1563,9 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CUDA_DYN(ke_cu, ke_init, ke_exec, 2, 1, false);
         ARTICULUS_DEF_CUDA_DYN(ke_grad_cu, ke_grad_init, ke_grad_exec, 2, 3, false);
 
+        ARTICULUS_DEF_CUDA_DYN(aba_deriv_cu, aba_deriv_init, aba_deriv_exec, 4, 4, false);
+        ARTICULUS_DEF_CUDA_DYN(rnea_deriv_cu, rnea_deriv_init, rnea_deriv_exec, 4, 3, false);
+
 #undef ARTICULUS_DEF_CUDA_DYN
 
     } // namespace
@@ -1493,6 +1612,8 @@ namespace articulus_py::jax_ffi
         REG("potential_energy_grad", pe_grad_cu);
         REG("kinetic_energy", ke_cu);
         REG("kinetic_energy_grad", ke_grad_cu);
+        REG("aba_derivatives", aba_deriv_cu);
+        REG("rnea_derivatives", rnea_deriv_cu);
 
 #undef REG
     }

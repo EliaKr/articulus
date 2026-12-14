@@ -215,6 +215,91 @@ def crba(model: Any, q: Any, *, threads: int = 1) -> Any:
     return M_3d.reshape(*batch_shape, ref.nv, ref.nv)
 
 
+def aba_derivatives(
+    model: Any,
+    q: Any,
+    v: Any,
+    tau: Any,
+    *,
+    external_forces: Any | None = None,
+    threads: int = 1,
+) -> tuple[Any, Any, Any, Any]:
+    """Analytical dense ABA derivatives ``(da/dq, da/dv, da/dtau, a)`` in one fused pass.
+
+    Returns four arrays of shapes ``(*batch, nv, nv)``, ``(*batch, nv, nv)``,
+    ``(*batch, nv, nv)`` (equal to ``M(q)^{-1}``), and ``(*batch, nv)``.
+    """
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, _qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    tau_raw = jnp.asarray(tau)
+    ext_raw = None if external_forces is None else jnp.asarray(external_forces)
+    dtype = _promote_dtype(qv_2d, v_raw, tau_raw, ext_raw)
+
+    qv_2d = qv_2d.astype(dtype)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    tau_2d = _check_nv(tau_raw, "tau", batch_shape, ref.nv, dtype)
+    ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
+
+    da_dq, da_dv, da_dtau, a_out = _primitives.aba_derivatives_p.bind(
+        qv_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads)
+    )
+    nv = ref.nv
+    return (
+        da_dq.reshape(*batch_shape, nv, nv),
+        da_dv.reshape(*batch_shape, nv, nv),
+        da_dtau.reshape(*batch_shape, nv, nv),
+        a_out.reshape(*batch_shape, nv),
+    )
+
+
+def rnea_derivatives(
+    model: Any,
+    q: Any,
+    v: Any,
+    a: Any,
+    *,
+    external_forces: Any | None = None,
+    mass_matrix: bool = False,
+    threads: int = 1,
+) -> tuple[Any, ...]:
+    """Analytical dense RNEA derivatives ``(dtau/dq, dtau/dv)``, or ``(dtau/dq, dtau/dv, M)``
+    when ``mass_matrix=True``, each of shape ``(*batch, nv, nv)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, _qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    a_raw = jnp.asarray(a)
+    ext_raw = None if external_forces is None else jnp.asarray(external_forces)
+    dtype = _promote_dtype(qv_2d, v_raw, a_raw, ext_raw)
+
+    qv_2d = qv_2d.astype(dtype)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    a_2d = _check_nv(a_raw, "a", batch_shape, ref.nv, dtype)
+    ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
+
+    want_mass = bool(mass_matrix)
+    dtau_dq, dtau_dv, mass = _primitives.rnea_derivatives_p.bind(
+        qv_2d, v_2d, a_2d, ext_3d, model_ref=ref, threads=int(threads), want_mass=want_mass
+    )
+    nv = ref.nv
+    if want_mass:
+        return (
+            dtau_dq.reshape(*batch_shape, nv, nv),
+            dtau_dv.reshape(*batch_shape, nv, nv),
+            mass.reshape(*batch_shape, nv, nv),
+        )
+    return (
+        dtau_dq.reshape(*batch_shape, nv, nv),
+        dtau_dv.reshape(*batch_shape, nv, nv),
+    )
+
+
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1) -> Any:
     """Matrix-free mass-matrix product ``y = M(q) x``."""
     _require_jax()

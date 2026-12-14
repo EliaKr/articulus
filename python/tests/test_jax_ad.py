@@ -186,3 +186,95 @@ def test_aba_and_rnea_dense_jacobian_vs_articulus_derivatives(backend):
         np.testing.assert_allclose(np.asarray(jq), da_dq_ref, rtol=1e-10, atol=1e-10)
         np.testing.assert_allclose(np.asarray(jv), da_dv_ref, rtol=1e-10, atol=1e-10)
         np.testing.assert_allclose(np.asarray(jtau), da_dtau_ref, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("model_name,model", MODELS)
+def test_aba_and_rnea_derivatives_ops(model_name, model, dtype, backend):
+    """Test first-class `aba_derivatives` and `rnea_derivatives` across B=1, batched, vmap, and ext."""
+    import articulus.batch as ab
+
+    rng = np.random.default_rng(701)
+    tol = 5e-4 if dtype == jnp.float32 else 1e-11
+    ref = get_model_ref(model)
+
+    for B in (1, 5):
+        q_np = np.stack([arti.random_configuration(model, seed=710 + i) for i in range(B)], axis=0)
+        v_np = rng.uniform(-0.7, 0.7, (B, model.nv))
+        a_np = rng.uniform(-0.7, 0.7, (B, model.nv))
+        tau_np = rng.uniform(-0.7, 0.7, (B, model.nv))
+        ext_np = rng.uniform(-0.3, 0.3, (B, model.num_bodies, 6))
+
+        ws = ab.BatchWorkspace(model, B, threads=1)
+        q_j = _to_dev(q_np, backend, dtype)
+        q_cfg = aj.Configuration.from_q(model, q_j) if ref.layout.requires_configuration else q_j
+        v_j = _to_dev(v_np, backend, dtype)
+        a_j = _to_dev(a_np, backend, dtype)
+        tau_j = _to_dev(tau_np, backend, dtype)
+        ext_j = _to_dev(ext_np, backend, dtype)
+
+        # ABA derivatives (without and with external_forces)
+        dq_ref, dv_ref, dtau_ref, a_ref = ab.aba_derivatives(ws, q_np, v_np, tau_np)
+        dq_j, dv_j, dtau_j, a_out = jax.jit(lambda q, v, t: aj.aba_derivatives(model, q, v, t))(
+            q_cfg, v_j, tau_j
+        )
+        np.testing.assert_allclose(np.asarray(dq_j), dq_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(dv_j), dv_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(dtau_j), dtau_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(a_out), a_ref, rtol=tol, atol=tol)
+
+        dq_e_ref, dv_e_ref, dtau_e_ref, a_e_ref = ab.aba_derivatives(
+            ws, q_np, v_np, tau_np, external_forces=ext_np
+        )
+        dq_e, dv_e, dtau_e, a_e = jax.jit(
+            lambda q, v, t, e: aj.aba_derivatives(model, q, v, t, external_forces=e)
+        )(q_cfg, v_j, tau_j, ext_j)
+        np.testing.assert_allclose(np.asarray(dq_e), dq_e_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(dv_e), dv_e_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(dtau_e), dtau_e_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(a_e), a_e_ref, rtol=tol, atol=tol)
+
+        # RNEA derivatives (mass_matrix=False and mass_matrix=True, with external_forces)
+        rdq_ref, rdv_ref = ab.rnea_derivatives(ws, q_np, v_np, a_np)
+        rdq_j, rdv_j = jax.jit(lambda q, v, a: aj.rnea_derivatives(model, q, v, a))(
+            q_cfg, v_j, a_j
+        )
+        np.testing.assert_allclose(np.asarray(rdq_j), rdq_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(rdv_j), rdv_ref, rtol=tol, atol=tol)
+
+        rdq_m_ref, rdv_m_ref, M_ref = ab.rnea_derivatives(
+            ws, q_np, v_np, a_np, external_forces=ext_np, mass_matrix=True
+        )
+        rdq_m, rdv_m, M_j = jax.jit(
+            lambda q, v, a, e: aj.rnea_derivatives(
+                model, q, v, a, external_forces=e, mass_matrix=True
+            )
+        )(q_cfg, v_j, a_j, ext_j)
+        np.testing.assert_allclose(np.asarray(rdq_m), rdq_m_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(rdv_m), rdv_m_ref, rtol=tol, atol=tol)
+        np.testing.assert_allclose(np.asarray(M_j), M_ref, rtol=tol, atol=tol)
+
+        if B > 1:
+            # vmap over both aba_derivatives and rnea_derivatives (mass_matrix=False & True)
+            vm_aba = jax.jit(jax.vmap(lambda q, v, t: aj.aba_derivatives(model, q, v, t)))(
+                q_cfg, v_j, tau_j
+            )
+            for got, expected in zip(vm_aba, (dq_ref, dv_ref, dtau_ref, a_ref)):
+                np.testing.assert_allclose(np.asarray(got), expected, rtol=tol, atol=tol)
+
+            vm_rnea0 = jax.jit(jax.vmap(lambda q, v, a: aj.rnea_derivatives(model, q, v, a)))(
+                q_cfg, v_j, a_j
+            )
+            for got, expected in zip(vm_rnea0, (rdq_ref, rdv_ref)):
+                np.testing.assert_allclose(np.asarray(got), expected, rtol=tol, atol=tol)
+
+            vm_rnea1 = jax.jit(
+                jax.vmap(
+                    lambda q, v, a, e: aj.rnea_derivatives(
+                        model, q, v, a, external_forces=e, mass_matrix=True
+                    )
+                )
+            )(q_cfg, v_j, a_j, ext_j)
+            for got, expected in zip(vm_rnea1, (rdq_m_ref, rdv_m_ref, M_ref)):
+                np.testing.assert_allclose(np.asarray(got), expected, rtol=tol, atol=tol)

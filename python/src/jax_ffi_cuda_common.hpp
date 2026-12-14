@@ -62,6 +62,9 @@ namespace articulus_py::jax_ffi
         kOpPotentialEnergyGrad = 1ULL << 33,
         kOpKineticEnergy = 1ULL << 34,
         kOpKineticEnergyGrad = 1ULL << 35,
+        kOpAbaDerivatives = 1ULL << 36,
+        kOpRneaDerivatives = 1ULL << 37,
+        kOpRneaDerivativesMass = 1ULL << 38,
     };
 
     // Extended op bitmask for Phase 2+ ops (warmed_ops_hi).

@@ -74,6 +74,9 @@ potential_energy_grad_p: Any = None
 kinetic_energy_p: Any = None
 kinetic_energy_grad_p: Any = None
 
+aba_derivatives_p: Any = None
+rnea_derivatives_p: Any = None
+
 # group_id -> (V, D, P, Z)
 _GROUP_DIMS = {0: (7, 6, 3, 9), 1: (4, 3, 3, 6), 2: (3, 3, 2, 4)}
 
@@ -98,6 +101,7 @@ def _ensure_primitives() -> None:
     global coriolis_transpose_matvec_p, coriolis_transpose_matvec_jvp_p, coriolis_transpose_matvec_vjp_p
     global potential_energy_p, potential_energy_grad_p
     global kinetic_energy_p, kinetic_energy_grad_p
+    global aba_derivatives_p, rnea_derivatives_p
 
     if _PRIMITIVES_INITIALIZED:
         return
@@ -167,8 +171,16 @@ def _ensure_primitives() -> None:
 
             res = prim.bind(*flat_args, **params)
             if prim.multiple_results:
-                outs = tuple(r.reshape(vmap_size, b_inner, *r.shape[1:]) for r in res)
-                return outs, (0,) * len(outs)
+                outs = []
+                odims = []
+                for r in res:
+                    if r.shape == (0,):
+                        outs.append(r)
+                        odims.append(None)
+                    else:
+                        outs.append(r.reshape(vmap_size, b_inner, *r.shape[1:]))
+                        odims.append(0)
+                return tuple(outs), tuple(odims)
             return res.reshape(vmap_size, b_inner, *res.shape[1:]), 0
 
         return _batcher
@@ -1246,6 +1258,32 @@ def _ensure_primitives() -> None:
         return e, de
 
     ad.primitive_jvps[kinetic_energy_p] = _ke_jvp
+
+    # ---- Analytical dense derivatives (aba_derivatives & rnea_derivatives) -------------------
+    aba_derivatives_p = jcore.Primitive("articulus_aba_derivatives")
+    aba_derivatives_p.multiple_results = True
+    aba_derivatives_p.def_abstract_eval(
+        lambda qv, v, tau, ext, *, model_ref, threads: (
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+        )
+    )
+    _register_model_ffi(aba_derivatives_p, "articulus.aba_derivatives", opt_indices=(3,))
+
+    rnea_derivatives_p = jcore.Primitive("articulus_rnea_derivatives")
+    rnea_derivatives_p.multiple_results = True
+    rnea_derivatives_p.def_abstract_eval(
+        lambda qv, v, a, ext, *, model_ref, threads, want_mass: (
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv, model_ref.nv), qv.dtype)
+            if want_mass
+            else ShapedArray((0,), qv.dtype),
+        )
+    )
+    _register_model_ffi(rnea_derivatives_p, "articulus.rnea_derivatives", opt_indices=(3,))
 
     from ._primitives_kinematics import register_kinematics_primitives
     from ._primitives_contacts import register_contacts_primitives

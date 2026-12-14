@@ -1,6 +1,7 @@
 #include "jax_ffi_cpu_common.hpp"
 
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/coriolis.hpp>
@@ -10,9 +11,11 @@
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis.hpp>
@@ -31,6 +34,7 @@
 #include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
 #include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/simd/rnea.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/step.hpp>
@@ -996,6 +1000,79 @@ namespace articulus_py::jax_ffi
             });
         }
 
+        // ---- aba_derivatives & rnea_derivatives ----------------------------------------------
+        template <class T>
+        ffi::Error aba_derivatives_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> da_dq, ffi::ResultBuffer<ffi_dtype_v<T>> da_dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> da_dtau, ffi::ResultBuffer<ffi_dtype_v<T>> a_out,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::aba_derivatives(lease.model(), lease->workspace, lease->derivatives,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), ext_sf,
+                        da_dq->typed_data(), da_dv->typed_data(), da_dtau->typed_data(),
+                        a_out->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::aba_derivatives(lease.model(), *lease, q.typed_data(),
+                        v.typed_data(), tau.typed_data(), ext_ptr, da_dq->typed_data(),
+                        da_dv->typed_data(), da_dtau->typed_data(), a_out->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error rnea_derivatives_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>> dtau_dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dtau_dv, ffi::ResultBuffer<ffi_dtype_v<T>> mass_out,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                T* mass_ptr = mass_out->element_count() > 0 ? mass_out->typed_data() : nullptr;
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::rnea_derivatives(lease.model(), lease->workspace, lease->derivatives,
+                        q.typed_data(), v.typed_data(), a.typed_data(), ext_sf,
+                        dtau_dq->typed_data(), dtau_dv->typed_data(), mass_ptr);
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::rnea_derivatives(lease.model(), *lease, q.typed_data(),
+                        v.typed_data(), a.typed_data(), ext_ptr, dtau_dq->typed_data(),
+                        dtau_dv->typed_data(), mass_ptr);
+                }
+                return ffi::Error::Success();
+            });
+        }
+
         // ---- FFI symbol definitions ----------------------------------------------------------
 #define ARTICULUS_CPU_DYN_ATTRS_false .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
 #define ARTICULUS_CPU_DYN_ATTRS_true \
@@ -1064,6 +1141,9 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CPU_DYN(kinetic_energy_cpu_h, kinetic_energy_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(kinetic_energy_grad_cpu_h, kinetic_energy_grad_cpu, 2, 3, false);
 
+        ARTICULUS_DEF_CPU_DYN(aba_derivatives_cpu_h, aba_derivatives_cpu, 4, 4, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_derivatives_cpu_h, rnea_derivatives_cpu, 4, 3, false);
+
 #undef ARTICULUS_DEF_CPU_DYN
 
     } // namespace
@@ -1110,6 +1190,8 @@ namespace articulus_py::jax_ffi
         REG("potential_energy_grad", potential_energy_grad_cpu_h);
         REG("kinetic_energy", kinetic_energy_cpu_h);
         REG("kinetic_energy_grad", kinetic_energy_grad_cpu_h);
+        REG("aba_derivatives", aba_derivatives_cpu_h);
+        REG("rnea_derivatives", rnea_derivatives_cpu_h);
 
 #undef REG
     }

@@ -218,49 +218,32 @@ class ContactSimulation(_Cell):
 
 
 class Trajopt(_Cell):
-    """Dynamics and dense Jacobians at every knot via multi-tangent `vmap(jacfwd)`."""
+    """Dynamics and analytical dense Jacobians at every knot."""
 
     def __init__(self, lib: ArticulusJax, problem: str, inputs):
         aj = lib.aj
         m = lib.model
         threads = lib.threads
-        floating = lib.floating
-
-        def cfg_tan(q1, dq1):
-            if not floating:
-                return q1 + dq1
-            base = aj.SE3.from_value(q1[:7]).integrate(dq1[:6])
-            return aj.Configuration.from_blocks(m, base, q1[7:] + dq1[6:])
 
         if problem == "trajopt_fd":
-            def eval_one(q1, v1, tau1):
-                z = jnp.zeros_like(v1)
-
-                def f(dq, dv, dt):
-                    a = aj.aba(m, cfg_tan(q1, dq), dv, dt, threads=threads)
-                    return a, a
-
-                (dq_j, dv_j, dt_j), a_val = jax.jacfwd(f, argnums=(0, 1, 2), has_aux=True)(
-                    z, v1, tau1
-                )
+            def eval_batch(q_raw, v, tau):
+                q = lib.wrap_q(q_raw)
+                dq_j, dv_j, dt_j, a_val = aj.aba_derivatives(m, q, v, tau, threads=threads)
                 return a_val, dq_j, dv_j, dt_j
 
             other = inputs.tau
         else:
-            def eval_one(q1, v1, a1):
-                z = jnp.zeros_like(v1)
-
-                def f(dq, dv):
-                    t = aj.rnea(m, cfg_tan(q1, dq), dv, a1, threads=threads)
-                    return t, t
-
-                (dq_j, dv_j), tau_val = jax.jacfwd(f, argnums=(0, 1), has_aux=True)(z, v1)
-                M = aj.crba(m, lib.wrap_q(q1), threads=threads)
+            def eval_batch(q_raw, v, a):
+                q = lib.wrap_q(q_raw)
+                tau_val = aj.rnea(m, q, v, a, threads=threads)
+                dq_j, dv_j, M = aj.rnea_derivatives(
+                    m, q, v, a, mass_matrix=True, threads=threads
+                )
                 return tau_val, dq_j, dv_j, M
 
             other = inputs.a
 
-        super().__init__(lib, jax.vmap(eval_one), (inputs.q, inputs.v, other))
+        super().__init__(lib, eval_batch, (inputs.q, inputs.v, other))
 
     def outputs(self, result):
         x, dq, dv, dx = result

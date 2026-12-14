@@ -15,6 +15,7 @@ from ._contacts import (
 )
 from ._dynamics import (
     aba,
+    aba_derivatives,
     centroidal_map,
     centroidal_map_matvec,
     centroidal_map_time_variation,
@@ -34,6 +35,7 @@ from ._dynamics import (
     nonlinear_effects,
     potential_energy,
     rnea,
+    rnea_derivatives,
     step,
 )
 from ._ffi import clear_traced_objects_cache
@@ -79,7 +81,9 @@ __all__ = [
     "log3",
     "se2_log",
     "rnea",
+    "rnea_derivatives",
     "aba",
+    "aba_derivatives",
     "crba",
     "mass_matvec",
     "inverse_mass_matvec",
