@@ -1097,8 +1097,8 @@ namespace articulus_py
             m.def(
                 "impulse_dynamics_cuda",
                 [=](B& b, T restitution, const PyConstraintSettings* settings,
-                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream,
-                    nb::handle out) {
+                    const std::optional<CudaIn2<T>>& impulse_guess, bool keep_factors,
+                    std::uintptr_t stream, nb::handle out) -> nb::object {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     const DeviceGuard device_guard(b.model.device_id);
@@ -1109,12 +1109,27 @@ namespace articulus_py
                     auto s = constraint_settings<T>(settings);
                     T* v_plus = direct.output(0, 0, n);
                     T* impulse = direct.guessed(1, 1, s, impulse_guess, rows);
-                    cu::impulse_dynamics(
-                        b.model.device, b.batch, restitution, s, v_plus, impulse, cuda_stream);
-                    return nb::make_tuple(direct.result(0), direct.result(1));
+                    if (!keep_factors) {
+                        cu::impulse_dynamics(b.model.device, b.batch, restitution, s, v_plus,
+                            impulse, cuda_stream);
+                        return nb::make_tuple(direct.result(0), direct.result(1));
+                    }
+                    const std::size_t entries = constrained_kept_entries(b, s);
+                    const bool is_direct = s.solver == articulus::ConstraintSolver::Direct;
+                    auto handle = std::make_unique<ConstrainedHandle>(
+                        entries, b.robots(), n, rows, is_direct, true, b.model.device_id);
+                    cu::detail::impulse_dynamics_keep_factors(b.model.device, b.batch, restitution,
+                        s, v_plus, impulse, handle->device_ptr, cuda_stream);
+                    copy_rows(handle->a_ptr, v_plus, static_cast<int>(n),
+                        static_cast<int>(b.robots()), cuda_stream);
+                    copy_rows(handle->lambda_ptr, impulse, static_cast<int>(rows),
+                        static_cast<int>(b.robots()), cuda_stream);
+                    return nb::make_tuple(
+                        direct.result(0), direct.result(1), nb::cast(std::move(handle)));
                 },
                 "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
-                "impulse_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "impulse_guess"_a = none, "keep_factors"_a = false, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "(v_plus, impulse) of the uploaded q and v; impulse_guess, a CUDA (batch, "
                 "force_dimension) tensor, warm-starts the recursive solver.");
             m.def(
@@ -1193,7 +1208,7 @@ namespace articulus_py
                     const std::optional<CudaIn2<T>>& impulse_bar, T restitution,
                     const PyConstraintSettings* settings,
                     const std::optional<CudaIn2<T>>& impulse_guess, nb::handle param_grads,
-                    std::uintptr_t stream, nb::handle out) {
+                    const ConstrainedHandle* kept_factors, std::uintptr_t stream, nb::handle out) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     const std::size_t rows = contact_dimension(b), n = b.nv();
                     CudaParameterCotangents<T> pgrads(
@@ -1210,7 +1225,24 @@ namespace articulus_py
                     T* impulse = direct.guessed(1, 3, s, impulse_guess, rows);
                     T* q_bar = direct.output(2, 4, n);
                     T* v_bar = direct.output(3, 5, n);
-                    if (pgrads.active()) {
+                    if (kept_factors && !pgrads.active()) {
+                        const bool is_direct = s.solver == articulus::ConstraintSolver::Direct;
+                        require(kept_factors->device_id == b.model.device_id
+                                && kept_factors->robots == b.robots()
+                                && kept_factors->nv == n
+                                && kept_factors->force_dimension == rows
+                                && kept_factors->direct == is_direct
+                                && kept_factors->entries == constrained_kept_entries(b, s)
+                                && kept_factors->a_ptr != nullptr,
+                            "factors: does not match this batch, solver, or operation");
+                        copy_rows(v_plus, kept_factors->a_ptr, static_cast<int>(n),
+                            static_cast<int>(b.robots()), cuda_stream);
+                        copy_rows(impulse, kept_factors->lambda_ptr, static_cast<int>(rows),
+                            static_cast<int>(b.robots()), cuda_stream);
+                        cu::detail::impulse_dynamics_vjp_from_factors(b.model.device, b.batch,
+                            restitution, s, vbar, ibar, kept_factors->lambda_ptr, q_bar, v_bar,
+                            kept_factors->device_ptr, cuda_stream);
+                    } else if (pgrads.active()) {
                         cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s, vbar,
                             ibar, v_plus, impulse, q_bar, v_bar, pgrads.get(), cuda_stream);
                     } else {
@@ -1223,7 +1255,7 @@ namespace articulus_py
                 },
                 "batch"_a, "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none,
                 "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
-                nb::arg("param_grads").none() = nb::none(), "stream"_a = 0,
+                nb::arg("param_grads").none() = nb::none(), "factors"_a = none, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "(v_plus, impulse, q_bar, v_bar[, param_grads]) for CUDA cotangents.");
             m.def(

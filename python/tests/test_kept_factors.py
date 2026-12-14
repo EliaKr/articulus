@@ -69,6 +69,19 @@ def test_aba_and_step_kept_factors_match_recompute(precision):
     for got, exp in zip(svjp_kept, svjp_ref):
         np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
 
+    # inverse_mass_matvec forward + VJP with kept factors
+    z_ref = np.asarray(batch.inverse_mass_matvec(ws, q, tau))
+    z_kept, minv_factors = batch.inverse_mass_matvec(ws, q, tau, keep_factors=True)
+    assert isinstance(minv_factors, factors_type)
+    np.testing.assert_allclose(np.asarray(z_kept), z_ref, rtol=tol, atol=tol)
+    mvjp_ref = [np.asarray(x) for x in batch.inverse_mass_matvec_vjp(ws, q, tau, a_bar)]
+    mvjp_kept = [
+        np.asarray(x)
+        for x in batch.inverse_mass_matvec_vjp(ws, q, tau, a_bar, factors=minv_factors)
+    ]
+    for got, exp in zip(mvjp_kept, mvjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
     # Parameter version guard: mutating workspace parameters must reject stale factors
     ws.upload_gravity(np.ascontiguousarray(np.tile([0.0, 0.0, -9.8], (robots, 1)), dtype=dtype))
     with pytest.raises(RuntimeError, match="parameters changed"):
@@ -151,6 +164,26 @@ def test_cuda_aba_and_step_kept_factors_match_recompute(precision):
         )
     ]
     for got, exp in zip(svjp_kept, svjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
+    # 4. inverse_mass_matvec_cuda / inverse_mass_matvec_vjp_cuda (DeviceModel + Batch)
+    z_ref = to_np(C.inverse_mass_matvec_cuda(dm, q, tau))
+    z_kept, minv_f = C.inverse_mass_matvec_cuda(dm, q, tau, keep_factors=True)
+    assert isinstance(minv_f, factors_type)
+    np.testing.assert_allclose(to_np(z_kept), z_ref, rtol=tol, atol=tol)
+    mvjp_ref = [to_np(x) for x in C.inverse_mass_matvec_vjp_cuda(dm, q, tau, a_bar)]
+    mvjp_kept = [
+        to_np(x) for x in C.inverse_mass_matvec_vjp_cuda(dm, q, tau, a_bar, factors=minv_f)
+    ]
+    for got, exp in zip(mvjp_kept, mvjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
+    b.unbind()
+    b.bind(q=q, dtau=tau, y_bar=a_bar)
+    zb_kept, b_minv_f = C.inverse_mass_matvec_cuda(b, keep_factors=True)
+    np.testing.assert_allclose(to_np(zb_kept), z_ref, rtol=tol, atol=tol)
+    bmvjp_kept = [to_np(x) for x in C.inverse_mass_matvec_vjp_cuda(b, factors=b_minv_f)]
+    for got, exp in zip(bmvjp_kept, mvjp_ref):
         np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
 
 
@@ -254,6 +287,27 @@ def test_constrained_aba_and_step_kept_factors_match_recompute(precision, solver
         lambda_bar=lam_bar, settings=settings, factors=step_f,
     )
     for got, exp in zip(svjp_k[:4], svjp_ref[:4]):
+        np.testing.assert_allclose(np.asarray(got), np.asarray(exp), rtol=tol, atol=tol)
+
+    # 3. impulse_dynamics + impulse_dynamics_vjp
+    rest = dtype(0.25)
+    vp_ref, imp_ref, _ = batch.impulse_dynamics(
+        ws, contacts, q, v, restitution=rest, settings=settings
+    )
+    vp_k, imp_k, _, imp_f = batch.impulse_dynamics(
+        ws, contacts, q, v, restitution=rest, settings=settings, keep_factors=True
+    )
+    assert isinstance(imp_f, factors_type)
+    np.testing.assert_allclose(np.asarray(vp_k), np.asarray(vp_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(np.asarray(imp_k), np.asarray(imp_ref), rtol=tol, atol=tol)
+    ivjp_ref = batch.impulse_dynamics_vjp(
+        ws, contacts, q, v, v_bar_in, impulse_bar=lam_bar, restitution=rest, settings=settings
+    )
+    ivjp_k = batch.impulse_dynamics_vjp(
+        ws, contacts, q, v, v_bar_in, impulse_bar=lam_bar, restitution=rest, settings=settings,
+        factors=imp_f,
+    )
+    for got, exp in zip(ivjp_k[:4], ivjp_ref[:4]):
         np.testing.assert_allclose(np.asarray(got), np.asarray(exp), rtol=tol, atol=tol)
 
     # Parameter version guard
@@ -365,6 +419,30 @@ def test_cuda_constrained_aba_and_step_kept_factors_match_recompute(precision, s
         )
     ]
     for got, exp in zip(svjp_k, svjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
+    # 3. impulse_dynamics_cuda + impulse_dynamics_vjp_cuda
+    rest = dtype(0.25)
+    vp_ref, imp_ref = C.impulse_dynamics_cuda(b, restitution=rest, settings=settings)
+    vp_k, imp_k, imp_f = C.impulse_dynamics_cuda(
+        b, restitution=rest, settings=settings, keep_factors=True
+    )
+    assert isinstance(imp_f, factors_type)
+    np.testing.assert_allclose(to_np(vp_k), to_np(vp_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(to_np(imp_k), to_np(imp_ref), rtol=tol, atol=tol)
+    ivjp_ref = [
+        to_np(x)
+        for x in C.impulse_dynamics_vjp_cuda(
+            b, v_bar_in, impulse_bar=lam_bar, restitution=rest, settings=settings
+        )
+    ]
+    ivjp_k = [
+        to_np(x)
+        for x in C.impulse_dynamics_vjp_cuda(
+            b, v_bar_in, impulse_bar=lam_bar, restitution=rest, settings=settings, factors=imp_f
+        )
+    ]
+    for got, exp in zip(ivjp_k, ivjp_ref):
         np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
 
 

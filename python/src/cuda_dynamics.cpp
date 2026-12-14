@@ -2985,39 +2985,49 @@ namespace articulus_py
                 fetch_inverse_mass_matvec_z<T>,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (batch, nv). "
                 "Needs x uploaded via upload_tangents(dtau=...).");
-            const auto inverse_mass_matvec_impl = [](B& b, std::uintptr_t stream, nb::handle out) {
+            const auto inverse_mass_matvec_impl
+                = [](B& b, bool keep_factors, std::uintptr_t stream, nb::handle out) -> nb::object {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
                 const Outputs<T> outputs(out, 1, b.robots(), b.model.device_id, to_stream(stream));
                 CallArrays<T> arrays(b, outputs, cuda_stream);
                 arrays.output(0, cu::BatchArray::inverse_mass_matvec_z);
-                cu::inverse_mass_matvec(b.model.device, b.batch, cuda_stream);
-                return arrays.result(0);
+                if (!keep_factors) {
+                    cu::inverse_mass_matvec(b.model.device, b.batch, cuda_stream);
+                    return arrays.result(0);
+                }
+                const std::size_t entries = cu::detail::aba_factor_layout(b.batch).entries();
+                auto handle = std::make_unique<FactorsHandle>(
+                    entries, b.robots(), b.nv(), b.model.device_id);
+                cu::detail::inverse_mass_matvec_keep_factors(
+                    b.model.device, b.batch, handle->device_ptr, cuda_stream);
+                return nb::make_tuple(arrays.result(0), nb::cast(std::move(handle)));
             };
             m.def("inverse_mass_matvec_cuda", inverse_mass_matvec_impl, "batch"_a, nb::kw_only(),
-                "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "keep_factors"_a = false, "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "M(q)^-1 @ x directly, entirely on the device, without assembling the inverse "
                 "mass matrix: a fresh CUDA (batch, nv) tensor. Needs x uploaded via "
                 "upload_tangents_cuda(dtau=...).");
             m.def(
                 "inverse_mass_matvec_cuda",
-                [=](DM& model, nb::handle q, nb::handle x, std::uintptr_t stream, nb::handle out) {
+                [=](DM& model, nb::handle q, nb::handle x, bool keep_factors, std::uintptr_t stream,
+                    nb::handle out) -> nb::object {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::dtau, x } },
                         { { 0, cu::BatchArray::inverse_mass_matvec_z } }, out, stream);
-                    return inverse_mass_matvec_impl(b, stream, call.out());
+                    return inverse_mass_matvec_impl(b, keep_factors, stream, call.out());
                 },
-                "model"_a, "q"_a, "x"_a, nb::kw_only(), "stream"_a = 0,
+                "model"_a, "q"_a, "x"_a, nb::kw_only(), "keep_factors"_a = false, "stream"_a = 0,
                 nb::arg("out").none() = nb::none(),
                 "M(q)^-1 @ x directly, entirely on the device, without assembling the inverse "
                 "mass matrix: a fresh CUDA (batch, nv) tensor. Needs x uploaded via "
                 "upload_tangents_cuda(dtau=...). "
                 "Given a DeviceModel and the tensors q, x (read in place), with no copy in or out; "
                 "computed in a batch the DeviceModel keeps per batch size.");
-            const auto inverse_mass_matvec_vjp_impl = [](B& b, std::uintptr_t stream,
-                                                          nb::handle out) {
+            const auto inverse_mass_matvec_vjp_impl = [](B& b, const FactorsHandle* kept_factors,
+                                                          std::uintptr_t stream, nb::handle out) {
                 const cudaStream_t cuda_stream = to_stream(stream);
                 const DeviceGuard device_guard(b.model.device_id);
                 const auto lock = b.lock_call();
@@ -3026,19 +3036,34 @@ namespace articulus_py
                 arrays.output(0, cu::BatchArray::inverse_mass_matvec_z);
                 arrays.output(1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar);
                 arrays.output(2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar);
-                cu::inverse_mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                if (kept_factors) {
+                    const auto layout = cu::detail::aba_factor_layout(b.batch);
+                    require(kept_factors->device_id == b.model.device_id
+                            && kept_factors->robots == b.robots()
+                            && kept_factors->nv == b.nv()
+                            && kept_factors->entries == layout.entries(),
+                        "factors: does not match this batch");
+                    cu::detail::inverse_mass_matvec_vjp_from_factors(
+                        b.model.device, b.batch, kept_factors->device_ptr, cuda_stream);
+                    copy_rows(b.batch.array_data(cu::BatchArray::inverse_mass_matvec_z),
+                        layout.a(kept_factors->device_ptr), static_cast<int>(b.nv()),
+                        static_cast<int>(b.robots()), cuda_stream);
+                } else {
+                    cu::inverse_mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                }
                 return nb::make_tuple(arrays.result(0), arrays.result(1), arrays.result(2));
             };
             m.def("inverse_mass_matvec_vjp_cuda", inverse_mass_matvec_vjp_impl, "batch"_a,
-                nb::kw_only(), "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                nb::kw_only(), "factors"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
                 "Reverse-mode (VJP) companion to inverse_mass_matvec_cuda, entirely on the device: "
                 "(z, q_bar, x_bar) for z = M(q)^-1 @ x, each a fresh CUDA (batch, nv) tensor. "
                 "Needs x uploaded via upload_tangents_cuda(dtau=...) and the cotangent via "
                 "upload_cotangents_cuda(y_bar=...).");
             m.def(
                 "inverse_mass_matvec_vjp_cuda",
-                [=](DM& model, nb::handle q, nb::handle x, nb::handle y_bar, std::uintptr_t stream,
-                    nb::handle out) {
+                [=](DM& model, nb::handle q, nb::handle x, nb::handle y_bar,
+                    const FactorsHandle* kept_factors, std::uintptr_t stream, nb::handle out) {
                     PyCudaBatch<T>& b = scratch_batch(model, input_rows(q));
                     const ScratchCall<T> call(b,
                         { { cu::BatchArray::q, q }, { cu::BatchArray::dtau, x },
@@ -3047,10 +3072,10 @@ namespace articulus_py
                             { 1, cu::BatchArray::inverse_mass_matvec_vjp_q_bar },
                             { 2, cu::BatchArray::inverse_mass_matvec_vjp_x_bar } },
                         out, stream);
-                    return inverse_mass_matvec_vjp_impl(b, stream, call.out());
+                    return inverse_mass_matvec_vjp_impl(b, kept_factors, stream, call.out());
                 },
-                "model"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
-                nb::arg("out").none() = nb::none(),
+                "model"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "factors"_a = none,
+                "stream"_a = 0, nb::arg("out").none() = nb::none(),
                 "Reverse-mode (VJP) companion to inverse_mass_matvec_cuda, entirely on the device: "
                 "(z, q_bar, x_bar) for z = M(q)^-1 @ x, each a fresh CUDA (batch, nv) tensor. "
                 "Needs x uploaded via upload_tangents_cuda(dtau=...) and the cotangent via "
