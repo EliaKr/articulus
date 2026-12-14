@@ -1,0 +1,1117 @@
+#include "jax_ffi_cpu_common.hpp"
+
+#include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/coriolis.hpp>
+#include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/energy.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/nonlinear_effects.hpp>
+#include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/coriolis.hpp>
+#include <articulus/algorithm/simd/coriolis_jvp.hpp>
+#include <articulus/algorithm/simd/coriolis_vjp.hpp>
+#include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/simd/energy.hpp>
+#include <articulus/algorithm/simd/energy_jvp.hpp>
+#include <articulus/algorithm/simd/energy_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/kinematics.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
+#include <articulus/algorithm/simd/rnea.hpp>
+#include <articulus/algorithm/simd/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/step.hpp>
+#include <articulus/algorithm/step.hpp>
+
+#include <cstdint>
+#include <utility>
+
+namespace articulus_py::jax_ffi
+{
+    namespace
+    {
+        template <class T> inline const T* opt_ptr(const ffi::Buffer<ffi_dtype_v<T>>& buf)
+        {
+            return buf.element_count() > 0 ? buf.typed_data() : nullptr;
+        }
+
+        inline int eff_threads(std::int64_t threads)
+        {
+            return threads > 0 ? static_cast<int>(threads) : 1;
+        }
+
+        // ---- rnea ----------------------------------------------------------------------------
+        template <class T>
+        ffi::Error rnea_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::rnea(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        a.typed_data(), ext_sf, tau->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::rnea(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), ext_ptr, tau->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error rnea_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dtau, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T* dext_ptr = opt_ptr<T>(dext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    const auto* dext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(dext_ptr);
+                    articulus::rnea_jvp(lease.model(), lease->workspace, lease->jvp, q.typed_data(),
+                        v.typed_data(), a.typed_data(), dq.typed_data(), dv.typed_data(),
+                        da.typed_data(), ext_sf, dext_sf, lease->tmp_nv.data(), dtau->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::rnea_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), dq.typed_data(), dv.typed_data(), da.typed_data(), ext_ptr,
+                        dext_ptr, lease.bundle().tmp_nv.data(), dtau->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error rnea_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> tau_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> a_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::rnea_vjp(lease.model(), lease->workspace, lease->vjp, q.typed_data(),
+                        v.typed_data(), a.typed_data(), tau_bar.typed_data(), ext_sf,
+                        lease->tmp_nv.data(), q_bar->typed_data(), v_bar->typed_data(),
+                        a_bar->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::rnea_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), tau_bar.typed_data(), ext_ptr, lease.bundle().tmp_nv.data(),
+                        q_bar->typed_data(), v_bar->typed_data(), a_bar->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- aba -----------------------------------------------------------------------------
+        template <class T>
+        ffi::Error aba_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::aba(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), ext_sf, a->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::aba(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), ext_ptr, a->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error aba_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dtau, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> da, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T* dext_ptr = opt_ptr<T>(dext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    const auto* dext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(dext_ptr);
+                    articulus::aba_jvp(lease.model(), lease->workspace, lease->jvp, q.typed_data(),
+                        v.typed_data(), tau.typed_data(), dq.typed_data(), dv.typed_data(),
+                        dtau.typed_data(), ext_sf, dext_sf, lease->tmp_nv.data(), da->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::aba_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
+                        ext_ptr, dext_ptr, lease.bundle().tmp_nv.data(), da->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error aba_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> a_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> tau_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::aba_vjp(lease.model(), lease->workspace, lease->vjp, q.typed_data(),
+                        v.typed_data(), tau.typed_data(), a_bar.typed_data(), ext_sf,
+                        lease->tmp_nv.data(), tau_bar->typed_data(), q_bar->typed_data(),
+                        v_bar->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::aba_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), a_bar.typed_data(), ext_ptr, lease.bundle().tmp_nv.data(),
+                        tau_bar->typed_data(), q_bar->typed_data(), v_bar->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- forward_velocities (local body spatial velocities for external wrench cotangents)
+        template <class T>
+        ffi::Error forward_velocities_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> body_vel,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                static_assert(sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T),
+                    "SpatialMotion must be six contiguous scalars");
+                articulus::simd::forward_velocities(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(),
+                    reinterpret_cast<articulus::SpatialMotion<T>*>(body_vel->typed_data()),
+                    articulus::ReferenceFrame::Local);
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- crba ----------------------------------------------------------------------------
+        template <class T>
+        ffi::Error crba_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::ResultBuffer<ffi_dtype_v<T>> M,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::crba(lease.model(), lease->workspace, q.typed_data(), M->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::crba(lease.model(), *lease, q.typed_data(), M->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- mass_matvec & inverse_mass_matvec -----------------------------------------------
+        template <class T>
+        ffi::Error mass_matvec_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::mass_matvec(lease.model(), lease->workspace, lease->jvp,
+                        q.typed_data(), x.typed_data(), y->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::mass_matvec(
+                        lease.model(), *lease, q.typed_data(), x.typed_data(), y->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error mass_matvec_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dy, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::detail::mass_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    x.typed_data(), dq.typed_data(), dx.typed_data(), lease.bundle().tmp_nv.data(),
+                    dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error mass_matvec_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> y_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> x_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::mass_matvec_vjp(lease.model(), *lease, q.typed_data(),
+                    x.typed_data(), y_bar.typed_data(), lease.bundle().tmp_nv.data(),
+                    q_bar->typed_data(), x_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error inverse_mass_matvec_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::ResultBuffer<ffi_dtype_v<T>> z,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::inverse_mass_matvec(lease.model(), lease->workspace, lease->jvp,
+                        q.typed_data(), x.typed_data(), z->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::inverse_mass_matvec(
+                        lease.model(), *lease, q.typed_data(), x.typed_data(), z->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error inverse_mass_matvec_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> dz,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::detail::inverse_mass_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), x.typed_data(), dq.typed_data(), dx.typed_data(),
+                    lease.bundle().tmp_nv.data(), dz->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error inverse_mass_matvec_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> z_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> x_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::inverse_mass_matvec_vjp(lease.model(), *lease, q.typed_data(),
+                    x.typed_data(), z_bar.typed_data(), lease.bundle().tmp_nv.data(),
+                    q_bar->typed_data(), x_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- step ----------------------------------------------------------------------------
+        template <class T>
+        ffi::Error step_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> v_next,
+            std::int64_t model_handle, std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T dt_t = static_cast<T>(dt);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::step(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dt_t, ext_sf,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::step(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dt_t, ext_ptr,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error step_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dtau, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dq_next, ffi::ResultBuffer<ffi_dtype_v<T>> dv_next,
+            std::int64_t model_handle, std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::step_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
+                    static_cast<T>(dt), opt_ptr<T>(ext), opt_ptr<T>(dext),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr),
+                    lease.bundle().tmp_nq.data(), lease.bundle().tmp_nv.data(),
+                    dq_next->typed_data(), dv_next->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error step_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> v_next, ffi::Buffer<ffi_dtype_v<T>> q_next_bar,
+            ffi::Buffer<ffi_dtype_v<T>> v_next_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> tau_bar,
+            std::int64_t model_handle, std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::step_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    tau.typed_data(), static_cast<T>(dt), v_next.typed_data(),
+                    q_next_bar.typed_data(), v_next_bar.typed_data(), opt_ptr<T>(ext),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr),
+                    q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- nonlinear_effects ---------------------------------------------------------------
+        template <class T>
+        ffi::Error nonlinear_effects_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> h,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::nonlinear_effects(lease.model(), lease->workspace, q.typed_data(),
+                        v.typed_data(), h->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::nonlinear_effects(
+                        lease.model(), *lease, q.typed_data(), v.typed_data(), h->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error nonlinear_effects_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> dh,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::nonlinear_effects_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), dq.typed_data(), dv.typed_data(), lease.bundle().tmp_nv.data(),
+                    dh->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error nonlinear_effects_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> h_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::nonlinear_effects_vjp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), h_bar.typed_data(), lease.bundle().tmp_nv.data(),
+                    q_bar->typed_data(), v_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- generalized_gravity -------------------------------------------------------------
+        template <class T>
+        ffi::Error generalized_gravity_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> g, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::generalized_gravity(
+                        lease.model(), lease->workspace, q.typed_data(), g->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::generalized_gravity(
+                        lease.model(), *lease, q.typed_data(), g->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error generalized_gravity_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> dg,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::generalized_gravity_jvp(lease.model(), *lease, q.typed_data(),
+                    dq.typed_data(), lease.bundle().tmp_nv.data(), dg->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error generalized_gravity_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> g_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::generalized_gravity_vjp(lease.model(), *lease, q.typed_data(),
+                    g_bar.typed_data(), lease.bundle().tmp_nv.data(), q_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- coriolis_matrix / coriolis_matvec / coriolis_transpose_matvec -------------------
+        template <class T>
+        ffi::Error coriolis_matrix_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::ResultBuffer<ffi_dtype_v<T>> C, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matrix(
+                    lease.model(), *lease, q.typed_data(), v.typed_data(), C->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matrix_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> dC,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matrix_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), dq.typed_data(), dv.typed_data(), static_cast<T*>(nullptr),
+                    dC->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matrix_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> C_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matrix_vjp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), C_bar.typed_data(), q_bar->typed_data(), v_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matvec_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::ResultBuffer<ffi_dtype_v<T>> y,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matvec(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), y->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matvec_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> dy,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), dq.typed_data(), dv.typed_data(),
+                    dx.typed_data(), lease.bundle().tmp_nv.data(), dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matvec_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> y_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> x_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matvec_vjp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), y_bar.typed_data(),
+                    lease.bundle().tmp_nv.data(), q_bar->typed_data(), v_bar->typed_data(),
+                    x_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_transpose_matvec_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), y->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_transpose_matvec_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> dy,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), dq.typed_data(), dv.typed_data(),
+                    dx.typed_data(), lease.bundle().tmp_nv.data(), dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_transpose_matvec_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> y_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> x_bar,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec_vjp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), y_bar.typed_data(),
+                    lease.bundle().tmp_nv.data(), q_bar->typed_data(), v_bar->typed_data(),
+                    x_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- potential_energy & kinetic_energy -----------------------------------------------
+        template <class T>
+        ffi::Error potential_energy_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> energy, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::potential_energy(lease.model(), *lease, q.typed_data(),
+                    energy->typed_data(), static_cast<T*>(nullptr));
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error potential_energy_grad_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> energy, ffi::ResultBuffer<ffi_dtype_v<T>> grad_q,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::potential_energy(lease.model(), *lease, q.typed_data(),
+                    energy->typed_data(), grad_q->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error kinetic_energy_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::ResultBuffer<ffi_dtype_v<T>> energy, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::kinetic_energy(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), energy->typed_data(), static_cast<T*>(nullptr),
+                    static_cast<T*>(nullptr));
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error kinetic_energy_grad_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> energy,
+            ffi::ResultBuffer<ffi_dtype_v<T>> grad_q, ffi::ResultBuffer<ffi_dtype_v<T>> grad_v,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::kinetic_energy(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), energy->typed_data(), grad_q->typed_data(),
+                    grad_v->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- FFI symbol definitions ----------------------------------------------------------
+#define ARTICULUS_CPU_DYN_ATTRS_false .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
+#define ARTICULUS_CPU_DYN_ATTRS_true \
+    .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads").Attr<double>("dt")
+
+#define ARTICULUS_DEF_CPU_DYN(SYM, FN, NARGS, NRETS, HAS_DT)                                   \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                        \
+        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                                   \
+            ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CPU_DYN_ATTRS_##HAS_DT);             \
+    XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                       \
+        ffi::Ffi::Bind() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                                   \
+            ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CPU_DYN_ATTRS_##HAS_DT)
+
+        ARTICULUS_DEF_CPU_DYN(rnea_cpu_h, rnea_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_jvp_cpu_h, rnea_jvp_cpu, 8, 1, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_vjp_cpu_h, rnea_vjp_cpu, 5, 3, false);
+
+        ARTICULUS_DEF_CPU_DYN(aba_cpu_h, aba_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(aba_jvp_cpu_h, aba_jvp_cpu, 8, 1, false);
+        ARTICULUS_DEF_CPU_DYN(aba_vjp_cpu_h, aba_vjp_cpu, 5, 3, false);
+
+        ARTICULUS_DEF_CPU_DYN(forward_velocities_cpu_h, forward_velocities_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(crba_cpu_h, crba_cpu, 1, 1, false);
+
+        ARTICULUS_DEF_CPU_DYN(mass_matvec_cpu_h, mass_matvec_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(mass_matvec_jvp_cpu_h, mass_matvec_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(mass_matvec_vjp_cpu_h, mass_matvec_vjp_cpu, 3, 2, false);
+
+        ARTICULUS_DEF_CPU_DYN(inverse_mass_matvec_cpu_h, inverse_mass_matvec_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            inverse_mass_matvec_jvp_cpu_h, inverse_mass_matvec_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            inverse_mass_matvec_vjp_cpu_h, inverse_mass_matvec_vjp_cpu, 3, 2, false);
+
+        ARTICULUS_DEF_CPU_DYN(step_cpu_h, step_cpu, 4, 2, true);
+        ARTICULUS_DEF_CPU_DYN(step_jvp_cpu_h, step_jvp_cpu, 8, 2, true);
+        ARTICULUS_DEF_CPU_DYN(step_vjp_cpu_h, step_vjp_cpu, 7, 3, true);
+
+        ARTICULUS_DEF_CPU_DYN(nonlinear_effects_cpu_h, nonlinear_effects_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(nonlinear_effects_jvp_cpu_h, nonlinear_effects_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(nonlinear_effects_vjp_cpu_h, nonlinear_effects_vjp_cpu, 3, 2, false);
+
+        ARTICULUS_DEF_CPU_DYN(generalized_gravity_cpu_h, generalized_gravity_cpu, 1, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            generalized_gravity_jvp_cpu_h, generalized_gravity_jvp_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            generalized_gravity_vjp_cpu_h, generalized_gravity_vjp_cpu, 2, 1, false);
+
+        ARTICULUS_DEF_CPU_DYN(coriolis_matrix_cpu_h, coriolis_matrix_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(coriolis_matrix_jvp_cpu_h, coriolis_matrix_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(coriolis_matrix_vjp_cpu_h, coriolis_matrix_vjp_cpu, 3, 2, false);
+
+        ARTICULUS_DEF_CPU_DYN(coriolis_matvec_cpu_h, coriolis_matvec_cpu, 3, 1, false);
+        ARTICULUS_DEF_CPU_DYN(coriolis_matvec_jvp_cpu_h, coriolis_matvec_jvp_cpu, 6, 1, false);
+        ARTICULUS_DEF_CPU_DYN(coriolis_matvec_vjp_cpu_h, coriolis_matvec_vjp_cpu, 4, 3, false);
+
+        ARTICULUS_DEF_CPU_DYN(
+            coriolis_transpose_matvec_cpu_h, coriolis_transpose_matvec_cpu, 3, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            coriolis_transpose_matvec_jvp_cpu_h, coriolis_transpose_matvec_jvp_cpu, 6, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            coriolis_transpose_matvec_vjp_cpu_h, coriolis_transpose_matvec_vjp_cpu, 4, 3, false);
+
+        ARTICULUS_DEF_CPU_DYN(potential_energy_cpu_h, potential_energy_cpu, 1, 1, false);
+        ARTICULUS_DEF_CPU_DYN(potential_energy_grad_cpu_h, potential_energy_grad_cpu, 1, 2, false);
+        ARTICULUS_DEF_CPU_DYN(kinetic_energy_cpu_h, kinetic_energy_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(kinetic_energy_grad_cpu_h, kinetic_energy_grad_cpu, 2, 3, false);
+
+#undef ARTICULUS_DEF_CPU_DYN
+
+    } // namespace
+
+    void register_jax_ffi_cpu_dynamics(nb::dict& targets)
+    {
+#define REG(NAME, SYM)                                                      \
+    targets["articulus." NAME ".f32"] = make_ffi_capsule(SYM##_f32);        \
+    targets["articulus." NAME ".f64"] = make_ffi_capsule(SYM##_f64)
+
+        REG("rnea", rnea_cpu_h);
+        REG("rnea_jvp", rnea_jvp_cpu_h);
+        REG("rnea_vjp", rnea_vjp_cpu_h);
+        REG("aba", aba_cpu_h);
+        REG("aba_jvp", aba_jvp_cpu_h);
+        REG("aba_vjp", aba_vjp_cpu_h);
+        REG("forward_velocities", forward_velocities_cpu_h);
+        REG("crba", crba_cpu_h);
+        REG("mass_matvec", mass_matvec_cpu_h);
+        REG("mass_matvec_jvp", mass_matvec_jvp_cpu_h);
+        REG("mass_matvec_vjp", mass_matvec_vjp_cpu_h);
+        REG("inverse_mass_matvec", inverse_mass_matvec_cpu_h);
+        REG("inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_cpu_h);
+        REG("inverse_mass_matvec_vjp", inverse_mass_matvec_vjp_cpu_h);
+        REG("step", step_cpu_h);
+        REG("step_jvp", step_jvp_cpu_h);
+        REG("step_vjp", step_vjp_cpu_h);
+        REG("nonlinear_effects", nonlinear_effects_cpu_h);
+        REG("nonlinear_effects_jvp", nonlinear_effects_jvp_cpu_h);
+        REG("nonlinear_effects_vjp", nonlinear_effects_vjp_cpu_h);
+        REG("generalized_gravity", generalized_gravity_cpu_h);
+        REG("generalized_gravity_jvp", generalized_gravity_jvp_cpu_h);
+        REG("generalized_gravity_vjp", generalized_gravity_vjp_cpu_h);
+        REG("coriolis_matrix", coriolis_matrix_cpu_h);
+        REG("coriolis_matrix_jvp", coriolis_matrix_jvp_cpu_h);
+        REG("coriolis_matrix_vjp", coriolis_matrix_vjp_cpu_h);
+        REG("coriolis_matvec", coriolis_matvec_cpu_h);
+        REG("coriolis_matvec_jvp", coriolis_matvec_jvp_cpu_h);
+        REG("coriolis_matvec_vjp", coriolis_matvec_vjp_cpu_h);
+        REG("coriolis_transpose_matvec", coriolis_transpose_matvec_cpu_h);
+        REG("coriolis_transpose_matvec_jvp", coriolis_transpose_matvec_jvp_cpu_h);
+        REG("coriolis_transpose_matvec_vjp", coriolis_transpose_matvec_vjp_cpu_h);
+        REG("potential_energy", potential_energy_cpu_h);
+        REG("potential_energy_grad", potential_energy_grad_cpu_h);
+        REG("kinetic_energy", kinetic_energy_cpu_h);
+        REG("kinetic_energy_grad", kinetic_energy_grad_cpu_h);
+
+#undef REG
+    }
+
+} // namespace articulus_py::jax_ffi

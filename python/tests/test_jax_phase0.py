@@ -89,6 +89,12 @@ def _load_models():
 MODELS = _load_models()
 
 
+def _wrap_q(model, q_dev):
+    if any(k in ("se3", "so3", "se2") for k in model.joint_kinds):
+        return aj.Configuration.from_q(model, q_dev)
+    return q_dev
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("model_name,model", MODELS, ids=[m[0] for m in MODELS])
@@ -107,7 +113,7 @@ def test_rnea_parity(backend, dtype, model_name, model, batch_shape):
         ext_np.reshape(flat_b, model.num_bodies, 6),
     ).reshape(*batch_shape, model.nv)
 
-    q = _to_device(q_np, backend, dtype)
+    q = _wrap_q(model, _to_device(q_np, backend, dtype))
     v = _to_device(v_np, backend, dtype)
     a = _to_device(a_np, backend, dtype)
     ext = _to_device(ext_np, backend, dtype)
@@ -129,7 +135,7 @@ def test_rnea_parity(backend, dtype, model_name, model, batch_shape):
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_rnea_batch_zero(backend, dtype):
     model = make_tree(seed=3, floating=True, mimic=True, count=5)
-    q = _to_device(np.empty((0, model.nq), dtype=np.dtype(dtype)), backend, dtype)
+    q = _wrap_q(model, _to_device(np.empty((0, model.nq), dtype=np.dtype(dtype)), backend, dtype))
     v = _to_device(np.empty((0, model.nv), dtype=np.dtype(dtype)), backend, dtype)
     a = _to_device(np.empty((0, model.nv), dtype=np.dtype(dtype)), backend, dtype)
     tau = jax.jit(lambda q_, v_, a_: aj.rnea(model, q_, v_, a_))(q, v, a)
@@ -145,7 +151,7 @@ def test_rnea_aliased_inputs(backend, dtype):
     z_np = np.zeros((8, model.nv), dtype=np.dtype(dtype))
     ref = _ref_rnea(model, q_np, z_np, z_np)
 
-    q = _to_device(q_np, backend, dtype)
+    q = _wrap_q(model, _to_device(q_np, backend, dtype))
     z = _to_device(z_np, backend, dtype)
     tau = np.asarray(jax.jit(lambda q_, z_: aj.rnea(model, q_, z_, z_))(q, z))
     rtol, atol = (1e-4, 1e-4) if dtype == jnp.float32 else (1e-11, 1e-11)
@@ -165,7 +171,7 @@ def test_rnea_vmap_and_nested_vmap(backend, dtype):
         ext_np.reshape(24, model.num_bodies, 6),
     ).reshape(4, 6, model.nv)
 
-    q = _to_device(q_np, backend, dtype)
+    q = _wrap_q(model, _to_device(q_np, backend, dtype))
     v = _to_device(v_np, backend, dtype)
     a = _to_device(a_np, backend, dtype)
     ext = _to_device(ext_np, backend, dtype)
@@ -181,7 +187,7 @@ def test_rnea_vmap_and_nested_vmap(backend, dtype):
     out2 = np.asarray(nested(q, v, a, ext))
 
     # Mixed in_axes=(None, 0, None)
-    q0 = _to_device(q_np[0], backend, dtype)
+    q0 = _wrap_q(model, _to_device(q_np[0], backend, dtype))
     a0 = _to_device(a_np[0], backend, dtype)
     mixed = jax.jit(jax.vmap(lambda q_, v_, a_: aj.rnea(model, q_, v_, a_), in_axes=(None, 0, None)))
     out_mixed = np.asarray(mixed(q0, v, a0))
@@ -204,7 +210,7 @@ def test_rnea_lax_scan(backend, dtype):
     """Multi-step lax.scan exercises XLA loop compilation and CUDA command buffers."""
     model = make_tree(seed=6, floating=False, mimic=True, count=6)
     q_np, v_np, a_np, _ = _sample_inputs(model, (12,), dtype, seed=40)
-    q = _to_device(q_np, backend, dtype)
+    q = _wrap_q(model, _to_device(q_np, backend, dtype))
     v = _to_device(v_np, backend, dtype)
     a = _to_device(a_np, backend, dtype)
 
@@ -240,7 +246,7 @@ def test_model_precision_auto_conversion(backend):
     # Model64 with float32 arrays
     out_32 = np.asarray(
         jax.jit(lambda q, v, a: aj.rnea(model64, q, v, a))(
-            _to_device(q32, backend, jnp.float32),
+            _wrap_q(model64, _to_device(q32, backend, jnp.float32)),
             _to_device(v32, backend, jnp.float32),
             _to_device(a32, backend, jnp.float32),
         )
@@ -248,7 +254,7 @@ def test_model_precision_auto_conversion(backend):
     # Model32 with float64 arrays
     out_64 = np.asarray(
         jax.jit(lambda q, v, a: aj.rnea(model32, q, v, a))(
-            _to_device(q64, backend, jnp.float64),
+            _wrap_q(model32, _to_device(q64, backend, jnp.float64)),
             _to_device(v64, backend, jnp.float64),
             _to_device(a64, backend, jnp.float64),
         )
@@ -262,7 +268,7 @@ def test_rnea_cpu_threads_and_concurrency():
     q_np, v_np, a_np, _ = _sample_inputs(model, (16,), jnp.float64, seed=60)
     ref = _ref_rnea(model, q_np, v_np, a_np)
 
-    q = _to_device(q_np, "cpu", jnp.float64)
+    q = _wrap_q(model, _to_device(q_np, "cpu", jnp.float64))
     v = _to_device(v_np, "cpu", jnp.float64)
     a = _to_device(a_np, "cpu", jnp.float64)
 
@@ -285,7 +291,7 @@ def test_rnea_cpu_threads_and_concurrency():
 def test_clear_traced_objects_cache():
     model = make_tree(seed=9, floating=False, mimic=False, count=4)
     q_np, v_np, a_np, _ = _sample_inputs(model, (2,), jnp.float64, seed=70)
-    q = _to_device(q_np, "cpu", jnp.float64)
+    q = _wrap_q(model, _to_device(q_np, "cpu", jnp.float64))
     v = _to_device(v_np, "cpu", jnp.float64)
     a = _to_device(a_np, "cpu", jnp.float64)
     ref = _ref_rnea(model, q_np, v_np, a_np)

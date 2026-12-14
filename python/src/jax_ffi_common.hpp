@@ -72,3 +72,22 @@ namespace articulus_py::jax_ffi
     }
 
 } // namespace articulus_py::jax_ffi
+
+#define ARTICULUS_FFI_ARGS_0(DT)
+#define ARTICULUS_FFI_ARGS_1(DT) .Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_2(DT) ARTICULUS_FFI_ARGS_1(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_3(DT) ARTICULUS_FFI_ARGS_2(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_4(DT) ARTICULUS_FFI_ARGS_3(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_5(DT) ARTICULUS_FFI_ARGS_4(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_6(DT) ARTICULUS_FFI_ARGS_5(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_7(DT) ARTICULUS_FFI_ARGS_6(DT).Arg<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_ARGS_8(DT) ARTICULUS_FFI_ARGS_7(DT).Arg<::xla::ffi::Buffer<DT>>()
+
+#define ARTICULUS_FFI_RETS_0(DT)
+#define ARTICULUS_FFI_RETS_1(DT) .Ret<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_RETS_2(DT) ARTICULUS_FFI_RETS_1(DT).Ret<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_RETS_3(DT) ARTICULUS_FFI_RETS_2(DT).Ret<::xla::ffi::Buffer<DT>>()
+#define ARTICULUS_FFI_RETS_4(DT) ARTICULUS_FFI_RETS_3(DT).Ret<::xla::ffi::Buffer<DT>>()
+
+#define ARTICULUS_FFI_ARGS(N, DT) ARTICULUS_FFI_ARGS_##N(DT)
+#define ARTICULUS_FFI_RETS(N, DT) ARTICULUS_FFI_RETS_##N(DT)

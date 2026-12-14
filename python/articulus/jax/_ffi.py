@@ -18,11 +18,12 @@ _REGISTERED_CUDA = False
 _CLEANUP_REGISTERED = False
 
 _NEXT_UID = 1
-# Maps (id(model), topology) -> ModelRef, keeping strong refs in _TRACED_MODELS
 _MODEL_REF_BY_ID: dict[tuple[int, int], "ModelRef"] = {}
 _TRACED_MODELS: dict[int, Any] = {}
-# Maps (uid, is_f32) -> (converted_model, cpu_handle, cuda_handle)
+# Maps (uid, is_f32) -> [converted_model, cpu_handle, cuda_handle]
 _MODEL_HANDLES: dict[tuple[int, bool], list[Any]] = {}
+
+_MANIFOLD_KIND_NAMES = frozenset({"se3", "so3", "se2"})
 
 
 def _require_jax():
@@ -38,6 +39,23 @@ def _require_jax():
 
 
 @dataclass(frozen=True)
+class ModelLayout:
+    """Hashable, immutable joint/segment layout extracted once per Model."""
+
+    # Each entry: (body_idx, kind_str, q_offset, nq_i, v_offset, nv_i)
+    bodies: tuple[tuple[int, str, int, int, int, int], ...]
+    # Each entry: (kind_or_None, q_offset, nq_seg, v_offset, nv_seg)
+    # kind_or_None is "se3" | "so3" | "se2" for manifold joints, None for merged trivial runs.
+    segments: tuple[tuple[str | None, int, int, int, int], ...]
+    body_names: tuple[str, ...]
+    requires_configuration: bool
+    nq: int
+    nv: int
+    num_bodies: int
+    num_frames: int
+
+
+@dataclass(frozen=True)
 class ModelRef:
     """Hashable, immutable metadata handle for an Articulus Model used as a JAX primitive param."""
 
@@ -46,6 +64,40 @@ class ModelRef:
     nv: int
     num_bodies: int
     num_frames: int
+    layout: ModelLayout
+
+
+def _build_layout(model: Any) -> ModelLayout:
+    kinds = list(model.joint_kinds)
+    q_index = [int(i) for i in model.q_index]
+    v_index = [int(i) for i in model.v_index]
+    owning = [b for b in range(len(kinds)) if q_index[b] >= 0]
+    bodies = []
+    for pos, body in enumerate(owning):
+        has_next = pos + 1 < len(owning)
+        next_q = q_index[owning[pos + 1]] if has_next else int(model.nq)
+        next_v = v_index[owning[pos + 1]] if has_next else int(model.nv)
+        bodies.append(
+            (body, kinds[body], q_index[body], next_q - q_index[body], v_index[body], next_v - v_index[body])
+        )
+    segments: list[tuple[str | None, int, int, int, int]] = []
+    for _body, kind, q_off, nq_i, v_off, nv_i in bodies:
+        m_kind = kind if kind in _MANIFOLD_KIND_NAMES else None
+        if m_kind is None and segments and segments[-1][0] is None:
+            _, first_q, nq_s, first_v, nv_s = segments[-1]
+            segments[-1] = (None, first_q, nq_s + nq_i, first_v, nv_s + nv_i)
+        else:
+            segments.append((m_kind, q_off, nq_i, v_off, nv_i))
+    return ModelLayout(
+        bodies=tuple(bodies),
+        segments=tuple(segments),
+        body_names=tuple(model.body_names),
+        requires_configuration=any(k in _MANIFOLD_KIND_NAMES for k in kinds),
+        nq=int(model.nq),
+        nv=int(model.nv),
+        num_bodies=int(model.num_bodies),
+        num_frames=int(model.num_frames),
+    )
 
 
 def _is_model32(model: Any) -> bool:
@@ -63,12 +115,14 @@ def get_model_ref(model: Any) -> ModelRef:
             return cached
         uid = _NEXT_UID
         _NEXT_UID += 1
+        layout = _build_layout(model)
         ref = ModelRef(
             uid=uid,
-            nq=int(model.nq),
-            nv=int(model.nv),
-            num_bodies=int(model.num_bodies),
-            num_frames=int(model.num_frames),
+            nq=layout.nq,
+            nv=layout.nv,
+            num_bodies=layout.num_bodies,
+            num_frames=layout.num_frames,
+            layout=layout,
         )
         _TRACED_MODELS[uid] = model
         _MODEL_REF_BY_ID[key] = ref
@@ -123,6 +177,11 @@ def get_cuda_model_handle(ref: ModelRef, is_f32: bool) -> int:
 
 def _cleanup_registries() -> None:
     """Release C++ CPU and CUDA FFI registries before process/CUDA teardown."""
+    try:
+        import jax
+        jax.clear_caches()
+    except Exception:
+        pass
     with _LOCK:
         _MODEL_HANDLES.clear()
         _MODEL_REF_BY_ID.clear()
@@ -157,7 +216,7 @@ def ensure_registered() -> None:
     global _REGISTERED_CPU, _REGISTERED_CUDA, _CLEANUP_REGISTERED
     if _REGISTERED_CPU and (_REGISTERED_CUDA or _cuda is None):
         return
-    jax = _require_jax()
+    _require_jax()
     import jax.ffi as jffi
 
     with _LOCK:
@@ -202,6 +261,53 @@ def row_major_layouts(avals) -> tuple[tuple[int, ...], ...]:
     return tuple(tuple(range(len(a.shape) - 1, -1, -1)) for a in avals)
 
 
+def _normalize_attrs(extra_attrs: dict[str, Any] | None) -> dict[str, Any]:
+    attrs: dict[str, Any] = {}
+    if extra_attrs:
+        for k, v in extra_attrs.items():
+            if isinstance(v, bool):
+                attrs[k] = v
+            elif isinstance(v, int):
+                attrs[k] = np.int64(v)
+            elif isinstance(v, float):
+                attrs[k] = np.float64(v)
+            else:
+                attrs[k] = v
+    return attrs
+
+
+def ffi_lower_stateless(
+    target_base: str,
+    ctx: Any,
+    operands: tuple[Any, ...],
+    *,
+    platform: str,
+    avals_in: tuple[Any, ...] | None = None,
+    avals_out: tuple[Any, ...] | None = None,
+    extra_attrs: dict[str, Any] | None = None,
+):
+    """Emit a stateless XLA FFI custom call (e.g. manifold ops, no model_handle)."""
+    _require_jax()
+    import jax.ffi as jffi
+
+    ensure_registered()
+    in_avals = ctx.avals_in if avals_in is None else avals_in
+    out_avals = ctx.avals_out if avals_out is None else avals_out
+    suffix, _ = dtype_suffix(in_avals[0].dtype)
+    target_name = f"{target_base}.{suffix}"
+
+    sub_ctx = ctx if (avals_in is None and avals_out is None) else ctx.replace(
+        avals_in=list(in_avals), avals_out=list(out_avals)
+    )
+    attrs = _normalize_attrs(extra_attrs)
+    rule = jffi.ffi_lowering(
+        target_name,
+        operand_layouts=row_major_layouts(in_avals),
+        result_layouts=row_major_layouts(out_avals),
+    )
+    return rule(sub_ctx, *operands, **attrs)
+
+
 def ffi_lower(
     target_base: str,
     ctx: Any,
@@ -209,6 +315,8 @@ def ffi_lower(
     *,
     platform: str,
     model_ref: ModelRef,
+    avals_in: tuple[Any, ...] | None = None,
+    avals_out: tuple[Any, ...] | None = None,
     extra_attrs: dict[str, Any] | None = None,
 ):
     """Emit an XLA FFI custom call with row-major layouts and precision-dispatched target."""
@@ -216,7 +324,9 @@ def ffi_lower(
     import jax.ffi as jffi
 
     ensure_registered()
-    suffix, is_f32 = dtype_suffix(ctx.avals_in[0].dtype)
+    in_avals = ctx.avals_in if avals_in is None else avals_in
+    out_avals = ctx.avals_out if avals_out is None else avals_out
+    suffix, is_f32 = dtype_suffix(in_avals[0].dtype)
     target_name = f"{target_base}.{suffix}"
 
     if platform == "cpu":
@@ -226,14 +336,15 @@ def ffi_lower(
     else:
         raise ValueError(f"articulus.jax: unsupported platform {platform!r}")
 
-    attrs: dict[str, Any] = {"model_handle": np.int64(model_handle)}
-    if extra_attrs:
-        for k, v in extra_attrs.items():
-            attrs[k] = np.int64(v) if isinstance(v, int) and not isinstance(v, bool) else v
+    attrs = {"model_handle": np.int64(model_handle)}
+    attrs.update(_normalize_attrs(extra_attrs))
 
+    sub_ctx = ctx if (avals_in is None and avals_out is None) else ctx.replace(
+        avals_in=list(in_avals), avals_out=list(out_avals)
+    )
     rule = jffi.ffi_lowering(
         target_name,
-        operand_layouts=row_major_layouts(ctx.avals_in),
-        result_layouts=row_major_layouts(ctx.avals_out),
+        operand_layouts=row_major_layouts(in_avals),
+        result_layouts=row_major_layouts(out_avals),
     )
-    return rule(ctx, *operands, **attrs)
+    return rule(sub_ctx, *operands, **attrs)

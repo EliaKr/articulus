@@ -5,16 +5,47 @@ from __future__ import annotations
 from typing import Any
 
 from . import _primitives
-from ._ffi import _require_jax, dtype_suffix, get_model_ref
+from ._ffi import _require_jax, dtype_suffix
+from ._manifold import _resolve_q, _step_result
 
 
-def _promote_float_dtype(*arrays):
-    jax = _require_jax()
+def _promote_dtype(*arrays):
+    _require_jax()
     import jax.numpy as jnp
 
     dtype = jnp.result_type(*[a.dtype for a in arrays if a is not None])
     dtype_suffix(dtype)
     return dtype
+
+
+def _check_nv(arr, name: str, batch_shape: tuple[int, ...], nv: int, dtype):
+    _require_jax()
+    import jax.numpy as jnp
+
+    a = jnp.asarray(arr, dtype=dtype)
+    expected = (*batch_shape, nv)
+    if a.shape != expected:
+        raise ValueError(f"{name} must have shape {expected}, got {a.shape}")
+    batch_size = 1
+    for d in batch_shape:
+        batch_size *= d
+    return a.reshape(batch_size, nv)
+
+
+def _check_ext(ext, batch_shape: tuple[int, ...], num_bodies: int, dtype):
+    _require_jax()
+    import jax.numpy as jnp
+
+    if ext is None:
+        return jnp.empty((0,), dtype=dtype)
+    a = jnp.asarray(ext, dtype=dtype)
+    expected = (*batch_shape, num_bodies, 6)
+    if a.shape != expected:
+        raise ValueError(f"external_forces must have shape {expected}, got {a.shape}")
+    batch_size = 1
+    for d in batch_shape:
+        batch_size *= d
+    return a.reshape(batch_size, num_bodies, 6)
 
 
 def rnea(
@@ -26,59 +57,251 @@ def rnea(
     external_forces: Any | None = None,
     threads: int = 1,
 ) -> Any:
-    """Inverse dynamics via Recursive Newton-Euler Algorithm: ``tau = RNEA(q, v, a)``.
-
-    Accepts unbatched ``(nq,)`` / ``(nv,)`` arrays or arbitrarily batched ``(*batch, nq)`` /
-    ``(*batch, nv)`` JAX arrays in ``float32`` or ``float64``, on CPU or CUDA.
-    """
+    """Inverse dynamics via Recursive Newton-Euler Algorithm: ``tau = RNEA(q, v, a)``."""
     _require_jax()
     import jax.numpy as jnp
 
     _primitives._ensure_primitives()
-    ref = get_model_ref(model)
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    a_raw = jnp.asarray(a)
+    ext_raw = None if external_forces is None else jnp.asarray(external_forces)
+    dtype = _promote_dtype(qv_2d, v_raw, a_raw, ext_raw)
 
-    q_arr = jnp.asarray(q)
-    v_arr = jnp.asarray(v)
-    a_arr = jnp.asarray(a)
-    ext_arr = None if external_forces is None else jnp.asarray(external_forces)
-
-    dtype = _promote_float_dtype(q_arr, v_arr, a_arr, ext_arr)
-    q_arr = q_arr.astype(dtype)
-    v_arr = v_arr.astype(dtype)
-    a_arr = a_arr.astype(dtype)
-
-    if q_arr.ndim == 0 or q_arr.shape[-1] != ref.nq:
-        raise ValueError(f"rnea: q must have last dimension {ref.nq}, got shape {q_arr.shape}")
-    batch_shape = q_arr.shape[:-1]
-    if v_arr.shape != (*batch_shape, ref.nv):
-        raise ValueError(
-            f"rnea: v must have shape {(*batch_shape, ref.nv)}, got {v_arr.shape}"
-        )
-    if a_arr.shape != (*batch_shape, ref.nv):
-        raise ValueError(
-            f"rnea: a must have shape {(*batch_shape, ref.nv)}, got {a_arr.shape}"
-        )
-
-    batch_size = 1
-    for dim in batch_shape:
-        batch_size *= dim
-
-    q_2d = q_arr.reshape(batch_size, ref.nq)
-    v_2d = v_arr.reshape(batch_size, ref.nv)
-    a_2d = a_arr.reshape(batch_size, ref.nv)
-
-    if ext_arr is None:
-        ext_3d = jnp.empty((0,), dtype=dtype)
-    else:
-        ext_arr = ext_arr.astype(dtype)
-        expected_ext = (*batch_shape, ref.num_bodies, 6)
-        if ext_arr.shape != expected_ext:
-            raise ValueError(
-                f"rnea: external_forces must have shape {expected_ext}, got {ext_arr.shape}"
-            )
-        ext_3d = ext_arr.reshape(batch_size, ref.num_bodies, 6)
+    qv_2d = qv_2d.astype(dtype)
+    qc_2d = qc_2d.astype(dtype)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    a_2d = _check_nv(a_raw, "a", batch_shape, ref.nv, dtype)
+    ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
 
     tau_2d = _primitives.rnea_p.bind(
-        q_2d, v_2d, a_2d, ext_3d, model_ref=ref, threads=int(threads)
+        qv_2d, qc_2d, v_2d, a_2d, ext_3d, model_ref=ref, threads=int(threads)
     )
     return tau_2d.reshape(*batch_shape, ref.nv)
+
+
+def aba(
+    model: Any,
+    q: Any,
+    v: Any,
+    tau: Any,
+    *,
+    external_forces: Any | None = None,
+    threads: int = 1,
+) -> Any:
+    """Forward dynamics via Articulated-Body Algorithm: ``a = ABA(q, v, tau)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    tau_raw = jnp.asarray(tau)
+    ext_raw = None if external_forces is None else jnp.asarray(external_forces)
+    dtype = _promote_dtype(qv_2d, v_raw, tau_raw, ext_raw)
+
+    qv_2d = qv_2d.astype(dtype)
+    qc_2d = qc_2d.astype(dtype)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    tau_2d = _check_nv(tau_raw, "tau", batch_shape, ref.nv, dtype)
+    ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
+
+    a_2d = _primitives.aba_p.bind(
+        qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads)
+    )
+    return a_2d.reshape(*batch_shape, ref.nv)
+
+
+def crba(model: Any, q: Any, *, threads: int = 1) -> Any:
+    """Dense joint-space mass matrix ``M(q)`` of shape ``(*batch, nv, nv)`` via CRBA."""
+    _require_jax()
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    M_3d = _primitives.crba_p.bind(qv_2d, qc_2d, model_ref=ref, threads=int(threads))
+    return M_3d.reshape(*batch_shape, ref.nv, ref.nv)
+
+
+def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free mass-matrix product ``y = M(q) x``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    x_raw = jnp.asarray(x)
+    dtype = _promote_dtype(qv_2d, x_raw)
+    x_2d = _check_nv(x_raw, "x", batch_shape, ref.nv, dtype)
+    y_2d = _primitives.mass_matvec_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), x_2d, model_ref=ref, threads=int(threads)
+    )
+    return y_2d.reshape(*batch_shape, ref.nv)
+
+
+def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free inverse mass-matrix solve ``z = M(q)^{-1} x``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    x_raw = jnp.asarray(x)
+    dtype = _promote_dtype(qv_2d, x_raw)
+    x_2d = _check_nv(x_raw, "x", batch_shape, ref.nv, dtype)
+    z_2d = _primitives.inverse_mass_matvec_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), x_2d, model_ref=ref, threads=int(threads)
+    )
+    return z_2d.reshape(*batch_shape, ref.nv)
+
+
+def step(
+    model: Any,
+    q: Any,
+    v: Any,
+    tau: Any,
+    dt: float,
+    *,
+    external_forces: Any | None = None,
+    threads: int = 1,
+) -> tuple[Any, Any]:
+    """Semi-implicit Euler step: ``v' = v + dt * aba(q, v, tau)``, ``q' = integrate(q, v' * dt)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, is_cfg = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    tau_raw = jnp.asarray(tau)
+    ext_raw = None if external_forces is None else jnp.asarray(external_forces)
+    dtype = _promote_dtype(qv_2d, v_raw, tau_raw, ext_raw)
+
+    qv_2d = qv_2d.astype(dtype)
+    qc_2d = qc_2d.astype(dtype)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    tau_2d = _check_nv(tau_raw, "tau", batch_shape, ref.nv, dtype)
+    ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
+
+    qn_val_2d, qn_car_2d, vn_2d = _primitives.step_p.bind(
+        qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads), dt=float(dt)
+    )
+    q_next = _step_result(ref, is_cfg, qn_val_2d, qn_car_2d, batch_shape)
+    return q_next, vn_2d.reshape(*batch_shape, ref.nv)
+
+
+def nonlinear_effects(
+    model: Any,
+    q: Any,
+    v: Any,
+    *,
+    external_forces: Any | None = None,
+    threads: int = 1,
+) -> Any:
+    """Nonlinear effects ``h(q, v) = RNEA(q, v, 0)`` (Coriolis, centrifugal, gravity, damping, friction)."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    if external_forces is not None:
+        v_arr = jnp.asarray(v)
+        return rnea(
+            model,
+            q,
+            v_arr,
+            jnp.zeros_like(v_arr),
+            external_forces=external_forces,
+            threads=threads,
+        )
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    dtype = _promote_dtype(qv_2d, v_raw)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    h_2d = _primitives.nonlinear_effects_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return h_2d.reshape(*batch_shape, ref.nv)
+
+
+def generalized_gravity(model: Any, q: Any, *, threads: int = 1) -> Any:
+    """Generalized gravity vector ``g(q) = dV/dq``."""
+    _require_jax()
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    g_2d = _primitives.generalized_gravity_p.bind(qv_2d, qc_2d, model_ref=ref, threads=int(threads))
+    return g_2d.reshape(*batch_shape, ref.nv)
+
+
+def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 1) -> Any:
+    """Dense Coriolis matrix ``C(q, v)`` of shape ``(*batch, nv, nv)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    dtype = _promote_dtype(qv_2d, v_raw)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    C_3d = _primitives.coriolis_matrix_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return C_3d.reshape(*batch_shape, ref.nv, ref.nv)
+
+
+def coriolis_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free Coriolis product ``y = C(q, v) x``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    x_raw = jnp.asarray(x)
+    dtype = _promote_dtype(qv_2d, v_raw, x_raw)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    x_2d = _check_nv(x_raw, "x", batch_shape, ref.nv, dtype)
+    y_2d = _primitives.coriolis_matvec_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, x_2d, model_ref=ref, threads=int(threads)
+    )
+    return y_2d.reshape(*batch_shape, ref.nv)
+
+
+def coriolis_transpose_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free transpose Coriolis product ``y = C(q, v)^T x``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    x_raw = jnp.asarray(x)
+    dtype = _promote_dtype(qv_2d, v_raw, x_raw)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    x_2d = _check_nv(x_raw, "x", batch_shape, ref.nv, dtype)
+    y_2d = _primitives.coriolis_transpose_matvec_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, x_2d, model_ref=ref, threads=int(threads)
+    )
+    return y_2d.reshape(*batch_shape, ref.nv)
+
+
+def potential_energy(model: Any, q: Any, *, threads: int = 1) -> Any:
+    """Gravitational potential energy ``V(q)`` of shape ``(*batch,)``."""
+    _require_jax()
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    e_1d = _primitives.potential_energy_p.bind(qv_2d, qc_2d, model_ref=ref, threads=int(threads))
+    return e_1d.reshape(*batch_shape)
+
+
+def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 1) -> Any:
+    """Kinetic energy ``T(q, v) = 0.5 * v^T M(q) v`` of shape ``(*batch,)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    v_raw = jnp.asarray(v)
+    dtype = _promote_dtype(qv_2d, v_raw)
+    v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
+    e_1d = _primitives.kinetic_energy_p.bind(
+        qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return e_1d.reshape(*batch_shape)
