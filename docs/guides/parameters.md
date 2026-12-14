@@ -1,7 +1,7 @@
 # Per-robot parameters
 
 Different physical parameters for every robot of a batch, for domain randomization, system identification
-or robust control, without a model per robot. [Tutorial 12](../tutorials/12-parameters.md) is a gentler
+or robust control, without a model per robot. [Tutorial 13](../tutorials/13-parameters.md) is a gentler
 start.
 
 | Parameter | Per robot | Upload |

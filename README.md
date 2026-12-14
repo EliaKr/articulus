@@ -187,7 +187,7 @@ reproduction commands:
 Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [`docs/`](docs/index.md)):
 
 - **Learn & use:** [Getting started](https://lar.upatras.gr/articulus/getting-started/installation/),
-  [13 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
+  [14 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
   [Differentiation](https://lar.upatras.gr/articulus/differentiation/), [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
   [FAQ](https://lar.upatras.gr/articulus/faq/).
 - **Examples & benchmarks:** [11 guided C++/Python/PyTorch examples](https://lar.upatras.gr/articulus/examples/) and the

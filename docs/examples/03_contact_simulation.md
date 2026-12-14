@@ -1,6 +1,6 @@
 # 03. Floating-base contact simulation
 
-[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/03_contact_simulation.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/03_contact_simulation.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/03_contact_simulation.py){ .md-button }
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/03_contact_simulation.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/03_contact_simulation.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/03_contact_simulation.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/03_contact_simulation.py){ .md-button }
 
 **Robot:** Unitree Go2 / A1 (`go2` default, `a1` optional; floating base, $n_q = 19$, $n_v = 18$, 4 point foot contacts)
 
@@ -54,7 +54,7 @@ $$
 | `ContactSet<T>(model, contacts)` | Compiles a list of `{ frame_index, ContactKind, ReferenceFrame }` descriptors (`Point` = 3-D linear force, `Wrench` = 6-D `[moment, force]`). Exposes `force_dimension()` ($= 12$ here). |
 | `ConstraintSettings<T>` | Configures `solver` (`Direct` or `Recursive`), Baumgarte gains `Kp` and `Kd`, and solver `tolerance`. |
 | `constrained_step(...)` | Advances $(\boldsymbol{q}, \boldsymbol{v})$ by `dt` under joint torques $\boldsymbol{\tau}$ and optional body-frame `external_forces`, returning $(\boldsymbol{q}_{t+1}, \boldsymbol{v}_{t+1}, \boldsymbol{\lambda}_t)$ (and solver diagnostics in Python). |
-| `at.Configuration.from_blocks(model, SE3, joints)` | PyTorch manifold container packing the floating-base `at.SE3` (`[qw, qx, qy, qz, px, py, pz]`) and joint tensor into a single differentiable state passed to `at.constrained_step`. |
+| `at.Configuration.from_blocks` / `aj.Configuration.from_blocks` | PyTorch and JAX manifold containers packing the floating-base `SE3` (`[qw, qx, qy, qz, px, py, pz]`) and joint array into a single differentiable state passed to `at.constrained_step` / `aj.constrained_step` (fused inside `jax.lax.scan` in JAX). |
 | Floating-base `q` layout | Indices `0..3` are unit quaternion `(w, x, y, z)`, indices `4..6` are base position `(x, y, z)` (`q[6]` is base height), and `7..nq-1` are actuated joints. Indices `0..5` of `v` and `tau` are the unactuated 6-D base twist/wrench (`tau[0..5] = 0`). |
 
 ### Contact setup
@@ -77,6 +77,12 @@ $$
     --8<-- "examples/pytorch/03_contact_simulation.py:setup"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/03_contact_simulation.py:setup"
+    ```
+
 ### Constrained step with external push
 
 === "Python"
@@ -97,6 +103,12 @@ $$
     --8<-- "examples/pytorch/03_contact_simulation.py:step"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/03_contact_simulation.py:step"
+    ```
+
 ## Checks
 
 - Maximum foot drift stays below $5\,\text{mm}$ over the full standing + crouching + push rollout.
@@ -108,7 +120,7 @@ $$
 - `--robot go2|a1` — quadruped model (C++ / Python)
 - `--solver direct|recursive` — Delassus Cholesky vs recursive proximal ABA solver
 - `--seconds T`, `--dt DT` — rollout duration and timestep
-- `--batch B`, `--device auto|cpu|cuda` — parallel batch size and device (PyTorch)
+- `--batch B`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — parallel batch size and device (PyTorch / JAX)
 - `--viewer` — watch the quadruped stand, crouch, and absorb the push in a browser (C++ / Python)
 
 ## Try it
@@ -131,4 +143,10 @@ $$
 
     ```sh
     python examples/pytorch/03_contact_simulation.py --batch 16 --solver direct
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/03_contact_simulation.py --batch 16 --solver direct
     ```

@@ -1,6 +1,6 @@
 # 04. Zero-copy batched rollouts
 
-[:fontawesome-brands-github: C++ SIMD](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts.cpp){ .md-button } [:fontawesome-brands-github: C++ CUDA](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts_cuda.cu){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/04_zero_copy_batched_rollouts.py){ .md-button }
+[:fontawesome-brands-github: C++ SIMD](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts.cpp){ .md-button } [:fontawesome-brands-github: C++ CUDA](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts_cuda.cu){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/04_zero_copy_batched_rollouts.py){ .md-button }
 
 **Robot:** Unitree Go2 (`go2`, floating base; also supports `a1`, `g1`, `talos`, `panda`) — Franka Emika Panda (`panda`, fixed base) in PyTorch
 
@@ -56,15 +56,22 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
     --8<-- "examples/pytorch/04_zero_copy_batched_rollouts.py:zero_copy"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/04_zero_copy_batched_rollouts.py:zero_copy"
+    ```
+
 ## Checks
 
 - **C++ SIMD / CUDA / Python:** every zero-copy and fused variant matches the copying baseline to $< 10^{-10}$ across all $B$ robots and $T$ steps.
 - **PyTorch:** verifies `returned.data_ptr() == a.data_ptr()` on CPU and proves via `torch.cuda.max_memory_allocated()` that contiguous inputs + `out=` allocate **exactly 0 bytes** on CUDA, while sliced inputs allocate temporary copies.
+- **JAX:** verifies that XLA-compiled `jax.lax.scan` rollouts with `aj.aba` and fused `aj.step` agree to $< 10^{-12}$ on CPU SIMD, that automatic `float32` dispatch matches `float64` to $< 10^{-4}$, and that CPU and CUDA results agree to $< 10^{-10}$, then times both variants per step across $B = 4{,}096$ robots.
 
 ## Options
 
-- `--robot go2|a1|g1|talos|panda` — robot model (default `go2` for C++/Python, `panda` for PyTorch)
-- `--robots N` — batch size (default `1024` CPU SIMD / Python, `4096` CUDA / PyTorch)
+- `--robot go2|a1|g1|talos|panda` — robot model (default `go2` for C++/Python, `panda` for PyTorch/JAX)
+- `--robots N` — batch size (default `1024` CPU SIMD / Python, `4096` CUDA / PyTorch / JAX)
 - `--threads T` — CPU worker threads (`0` = one per physical core)
 - `--steps S`, `--repetitions R` — rollout horizon and timing repetitions
 
@@ -92,4 +99,10 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
     ```sh
     python examples/pytorch/04_zero_copy_batched_rollouts.py --robots 4096
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/04_zero_copy_batched_rollouts.py --robots 4096
     ```

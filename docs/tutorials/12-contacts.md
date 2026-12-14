@@ -1,4 +1,4 @@
-# 11. Contacts and constrained dynamics
+# 12. Contacts and constrained dynamics
 
 A legged robot stands, walks and pushes through its contacts. Articulus handles contacts in two ways:
 
@@ -22,22 +22,22 @@ $$
 - There is no collision detection. You choose which contacts are active.
 
 Full runnable programs (run from the repository root):
-[`11_contacts.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.py) ·
-[`11_contacts.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts.cpp) ·
-[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu).
+[`12_contacts.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_contacts.py) ·
+[`12_contacts.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_contacts.cpp) ·
+[`12_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_contacts_cuda.cu).
 
 ## Setup
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:setup"
+    --8<-- "docs/tutorials/code/12_contacts.py:setup"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:setup"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:setup"
     ```
 
 ## A contact set
@@ -53,13 +53,13 @@ or `WORLD`.
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:set"
+    --8<-- "docs/tutorials/code/12_contacts.py:set"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:set"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:set"
     ```
 
 ## Given forces
@@ -70,13 +70,13 @@ them to the dynamics. They enter like the external forces of tutorial 4:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:given"
+    --8<-- "docs/tutorials/code/12_contacts.py:given"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:given"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:given"
     ```
 
 In C++, `ContactForces` pairs the set with its forces. Body wrenches (`external_forces`) can be given in
@@ -89,13 +89,13 @@ When the contacts must hold, `constrained_aba` solves for the accelerations and 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:constrained"
+    --8<-- "docs/tutorials/code/12_contacts.py:constrained"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:constrained"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:constrained"
     ```
 
 - **The solver.** The default is a recursive solver: a few passes of ABA, linear in the number of bodies.
@@ -114,13 +114,13 @@ The constrained dynamics have JVPs, VJPs and dense derivatives, like ABA:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:derivatives"
+    --8<-- "docs/tutorials/code/12_contacts.py:derivatives"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:derivatives"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:derivatives"
     ```
 
 With given forces, the derivatives of RNEA and ABA include the forces too. The derivatives in $\boldsymbol{\lambda}$
@@ -135,31 +135,31 @@ array:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:simd"
+    --8<-- "docs/tutorials/code/12_contacts.py:simd"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts.cpp:simd"
+    --8<-- "docs/tutorials/code/12_contacts.cpp:simd"
     ```
 
 ## Many robots: CUDA
 
 On the GPU, the contact set and the given forces are batch state, like the external forces: upload them
 once, and every call uses them until `clear_contacts` (full CUDA C++ program:
-[`11_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_contacts_cuda.cu)):
+[`12_contacts_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_contacts_cuda.cu)):
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:cuda"
+    --8<-- "docs/tutorials/code/12_contacts.py:cuda"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts_cuda.cu:cuda"
+    --8<-- "docs/tutorials/code/12_contacts_cuda.cu:cuda"
     ```
 
 - `constrained_aba_cuda` takes and returns CUDA tensors (Python). In C++ it writes into your device arrays.
@@ -190,18 +190,18 @@ and [8](08-cuda.md#copies-and-how-to-avoid-them):
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/11_contacts.py:cuda_bind"
+    --8<-- "docs/tutorials/code/12_contacts.py:cuda_bind"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/11_contacts_cuda.cu:bind"
+    --8<-- "docs/tutorials/code/12_contacts_cuda.cu:bind"
     ```
 
 ## Next
 
-- [Tutorial 12](12-parameters.md): different masses, gravity and friction for every robot.
+- [Tutorial 13](13-parameters.md): different masses, gravity and friction for every robot.
 - [Contacts](../guides/contacts.md) and [Constrained dynamics](../guides/constrained-dynamics.md): every
   option.
 - [Simulation steps](../guides/simulation.md): a whole constrained step, with its derivatives.

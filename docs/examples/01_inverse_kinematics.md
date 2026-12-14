@@ -1,10 +1,10 @@
 # 01. Inverse kinematics
 
-[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/01_inverse_kinematics.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/01_inverse_kinematics.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/01_inverse_kinematics.py){ .md-button }
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/01_inverse_kinematics.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/01_inverse_kinematics.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/01_inverse_kinematics.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/01_inverse_kinematics.py){ .md-button }
 
 **Robot:** Franka Emika Panda (`panda`, fixed base, $n_q = 8$, $n_v = 8$)
 
-Move a robot's end-effector frame to a target $\mathrm{SE}(3)$ pose (or 3-D position) by damped Gauss–Newton / Newton–Raphson iteration on the configuration manifold. The C++ and Python versions solve targets sequentially on a Panda arm (with optional `--viewer` animation); the PyTorch version solves a batch of $B = 64$ targets in parallel on CPU or CUDA.
+Move a robot's end-effector frame to a target $\mathrm{SE}(3)$ pose (or 3-D position) by damped Gauss–Newton / Newton–Raphson iteration on the configuration manifold. The C++ and Python versions solve targets sequentially on a Panda arm (with optional `--viewer` animation); the PyTorch and JAX versions solve a batch of $B = 64$ targets in parallel on CPU or CUDA (with JAX fusing all iterations into a single `jax.jit` + `jax.lax.scan` XLA executable).
 
 <video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
   <source src="../assets/examples/01_ik.mp4" type="video/mp4">
@@ -27,7 +27,7 @@ $$
 
   A small joint step $\Delta \boldsymbol{q} \in \mathbb{R}^{n_v}$ produces first-order frame twist $\boldsymbol{J}_F^{\text{LWA}}(\boldsymbol{q})\,\Delta\boldsymbol{q} \approx \boldsymbol{e}$, where the top three rows of $\boldsymbol{J}_F^{\text{LWA}}$ are angular velocity and the bottom three rows are linear velocity of the frame origin, both expressed in world-aligned axes.
 
-- **Body-frame $\mathrm{SE}(3)$ logarithm** (used in PyTorch with `ReferenceFrame.LOCAL` and `at.log6`):
+- **Body-frame $\mathrm{SE}(3)$ logarithm** (used in PyTorch and JAX with `ReferenceFrame.LOCAL` and `log6`):
 
 $$
 \boldsymbol{e}_{\text{local}} = \log_{\mathrm{SE}(3)}\!\left({}^W\boldsymbol{T}_F(\boldsymbol{q})^{-1}\,{}^W\boldsymbol{T}^\star\right) \in \mathbb{R}^6, \qquad
@@ -52,10 +52,11 @@ $$
 | `Model<T>` / `arti.Model` | Immutable kinematic/dynamic tree loaded from URDF; exposes `nq()`, `nv()`, `num_frames()`, `frame_index(name)`, `lower_q_limits()`, `upper_q_limits()`. |
 | `Workspace<T>` / `arti.Workspace` | Reusable scratch buffer caching body poses so `frame_jacobian` does not recompute forward kinematics. |
 | `forward_frame_kinematics(model, ws, q, body_poses, frame_poses)` | Computes world poses ${}^W\boldsymbol{T}_B$ (pass `nullptr` if unneeded) and frame poses ${}^W\boldsymbol{T}_F$ for every frame, populating `ws`. In Python, returns `(body_poses, frame_poses)`. |
-| `frame_jacobian(model, ws, frame, J_out, ref)` | Builds the $6 \times n_v$ geometric Jacobian of `frame` from cached poses in `ws`. In C++, `J_out` is **column-major** (`J[6 * col + row]`, rows `0..2` angular, `3..5` linear); in Python/PyTorch it is `(6, nv)` / `(B, 6, nv)`. |
-| `SE3<T>` / `SO3<T>::log()` / `at.log6(target, pose)` | Lie-group pose representation and exact logarithmic map to $\mathbb{R}^3$ (rotation vector) or $\mathbb{R}^6$ (twist `[angular, linear]`). |
+| `frame_jacobian(model, ws, frame, J_out, ref)` | Builds the $6 \times n_v$ geometric Jacobian of `frame` from cached poses in `ws`. In C++, `J_out` is **column-major** (`J[6 * col + row]`, rows `0..2` angular, `3..5` linear); in Python / PyTorch / JAX it is `(6, nv)` / `(B, 6, nv)`. |
+| `SE3<T>` / `SO3<T>::log()` / `at.log6` / `aj.log6` | Lie-group pose representation and exact logarithmic map to $\mathbb{R}^3$ (rotation vector) or $\mathbb{R}^6$ (twist `[angular, linear]`). |
 | `integrate(model, q, dq, dt, q_out)` | Manifold exponential map $\boldsymbol{q} \oplus (\Delta t\,\Delta\boldsymbol{q})$ — adds scalar joints and integrates $\mathrm{SO}(3)$ / $\mathrm{SE}(3)$ joints cleanly on the manifold. |
-| `at.make_workspace(model, B, device)` | Allocates a persistent CPU/CUDA batch workspace for `at.frame_pose` and `at.frame_jacobian` across $B$ robots in parallel. |
+| `at.make_workspace(model, B, device)` | Allocates a persistent CPU/CUDA batch workspace for `at.frame_pose` and `at.frame_jacobian` across $B$ robots in parallel in PyTorch. |
+| `aj.frame_pose` / `aj.frame_jacobian` + `jax.lax.scan` | XLA FFI custom calls in JAX (`articulus.jax`); workspaces are managed automatically per compiled executable so the entire damped Gauss–Newton loop compiles into one XLA kernel sequence on CPU SIMD or CUDA. |
 
 ### Core iteration
 
@@ -77,19 +78,25 @@ $$
     --8<-- "examples/pytorch/01_inverse_kinematics.py:ik_step"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/01_inverse_kinematics.py:ik_step"
+    ```
+
 Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_jacobian(model, workspace, frame, ...)` *without* passing `q` again — reusing the body poses already stored in `workspace` so only the ancestor chain of `frame` is traversed.
 
 ## Checks
 
 - **C++ / Python:** all targets reach $\|\boldsymbol{e}\| < 10^{-9}$ with fewer than 30 iterations on average (quadratic convergence near the solution).
-- **PyTorch:** all $B = 64$ parallel targets converge below $10^{-3}\,\text{m}$ position error and $10^{-3}\,\text{rad}$ rotation error.
+- **PyTorch / JAX:** all $B = 64$ parallel targets converge below $10^{-3}\,\text{m}$ position error and $10^{-3}\,\text{rad}$ rotation error.
 
 ## Options
 
 - `--frame NAME` — target frame (default `panda_ee`)
 - `--targets N` — number of random reachable targets (default `5`, C++ / Python)
 - `--position-only` — solve the 3-row position system instead of full 6-D $\mathrm{SE}(3)$ pose (C++ / Python)
-- `--batch B`, `--iters K`, `--device auto|cpu|cuda` — batch size, iterations, and device (PyTorch)
+- `--batch B`, `--iters K`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — batch size, iterations, and device (PyTorch / JAX)
 - `--viewer` — animate every IK iteration in the browser (C++ / Python)
 
 ## Try it
@@ -114,4 +121,10 @@ Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_
 
     ```sh
     python examples/pytorch/01_inverse_kinematics.py --batch 64
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/01_inverse_kinematics.py --batch 64
     ```

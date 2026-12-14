@@ -1,6 +1,6 @@
 # 07. VJP: Unitree G1 balancing + friction cones
 
-[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/07_vjp_contact_policy_friction.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/07_vjp_contact_policy_friction.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/07_vjp_contact_policy_friction.py){ .md-button }
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/07_vjp_contact_policy_friction.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/07_vjp_contact_policy_friction.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/07_vjp_contact_policy_friction.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/07_vjp_contact_policy_friction.py){ .md-button }
 
 **Robot:** Unitree G1 (`g1`, floating base, $n_q = 30$, $n_v = 29$, 23 actuated joints, 6-D wrench contact at `left_sole`)
 
@@ -86,6 +86,7 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 | `constrained_step_vjp(..., q_next_bar, v_next_bar, lambda_bar, ..., q_bar, v_bar, tau_bar)` | Matrix-free reverse-mode pullback through the KKT saddle-point contact step, accepting exact contact-wrench cotangents `lambda_bar`. |
 | `center_of_mass_vjp(model, ws, q, com_bar, q_bar)` | Analytical reverse-mode pullback of the whole-body center of mass $\boldsymbol{c}(\boldsymbol{q}) \in \mathbb{R}^3$. |
 | `at.upload_gravity` | Per-robot gravity domain randomization on GPU/CPU inside the PyTorch batch workspace. |
+| `aj.constrained_step(..., gravity=grav_batch)` + `jax.lax.scan` | Pure functional per-robot gravity override and XLA-compiled BPTT rollout in JAX (`articulus.jax`), differentiating through `aj.Configuration`, the 6-D foot wrench $\boldsymbol{\lambda}_t$, and `aj.center_of_mass` via analytical VJPs. |
 
 ### G1 single-leg contact setup
 
@@ -105,6 +106,12 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
     ```python
     --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:setup"
+    ```
+
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/07_vjp_contact_policy_friction.py:setup"
     ```
 
 ### 6-D wrench friction-cone penalty and cotangent $\bar{\boldsymbol{\lambda}}_t$
@@ -127,7 +134,13 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
     --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:friction"
     ```
 
-### Constrained-step VJP (C++ / Python) vs autograd (PyTorch)
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/07_vjp_contact_policy_friction.py:friction"
+    ```
+
+### Constrained-step VJP (C++ / Python) vs autograd (PyTorch / JAX)
 
 === "Python"
 
@@ -147,6 +160,12 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
     --8<-- "examples/pytorch/07_vjp_contact_policy_friction.py:vjp"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/07_vjp_contact_policy_friction.py:vjp"
+    ```
+
 ## Checks
 
 - Directional BPTT gradient (including the 6-D wrench cotangent $\bar{\boldsymbol{\lambda}}_t$) matches central finite differences with relative error $< 10^{-4}$.
@@ -158,7 +177,7 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 - `--batch B` — number of domain-randomized G1 robots (default `8`)
 - `--threads N` — CPU worker threads (C++ / Python, default `0` = automatic)
 - `--steps T`, `--epochs E`, `--dt DT`, `--mu MU`, `--seed S` — rollout horizon, training epochs, timestep, friction coefficient, RNG seed
-- `--device auto|cpu|cuda`, `--no-cuda-graph` — device selection and `at.cuda_graph` toggle (PyTorch)
+- `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — device selection (PyTorch / JAX); `--no-cuda-graph` disables `at.cuda_graph` (PyTorch)
 
 ## Try it
 
@@ -178,4 +197,10 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 
     ```sh
     python examples/pytorch/07_vjp_contact_policy_friction.py --batch 8 --steps 35 --epochs 35
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/07_vjp_contact_policy_friction.py --batch 8 --steps 35 --epochs 35
     ```

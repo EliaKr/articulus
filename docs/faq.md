@@ -198,7 +198,7 @@ Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`, `model
 `arti.total_mass(model)`) and verify `aba(model, q, v, rnea(model, q, v, a)) == a` to check the bodies,
 coordinates, frames, and inertias. For URDF models, you can also inspect the geometry visually with
 `python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
-[tutorial 10](tutorials/10-viewer.md)), with `--collision` showing collision geometry.
+[tutorial 11](tutorials/11-viewer.md)), with `--collision` showing collision geometry.
 
 ## ABA returns NaN or throws. Why?
 
