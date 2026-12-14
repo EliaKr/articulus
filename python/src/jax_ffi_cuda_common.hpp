@@ -124,6 +124,94 @@ namespace articulus_py::jax_ffi
         kOp2StepJvpGroup = 1ULL << 54,
     };
 
+    // Extended op bitmask for Phase 3 ops (warmed_ops_3).
+    enum CudaOpBit3 : std::uint64_t
+    {
+        kOp3ContactAcc = 1ULL << 0,
+        kOp3ContactAccJvp = 1ULL << 1,
+        kOp3ContactAccJvpGroup = 1ULL << 2,
+        kOp3ContactAccVjp = 1ULL << 3,
+        kOp3ContactJtMv = 1ULL << 4,
+        kOp3ContactJtMvJvp = 1ULL << 5,
+        kOp3ContactJtMvJvpGroup = 1ULL << 6,
+        kOp3ContactJtMvVjp = 1ULL << 7,
+        kOp3ConstrainedAbaRec = 1ULL << 8,
+        kOp3ConstrainedAbaDir = 1ULL << 9,
+        kOp3ConstrainedAbaJvpRec = 1ULL << 10,
+        kOp3ConstrainedAbaJvpDir = 1ULL << 11,
+        kOp3ConstrainedAbaJvpGroupRec = 1ULL << 12,
+        kOp3ConstrainedAbaJvpGroupDir = 1ULL << 13,
+        kOp3ConstrainedAbaVjpRec = 1ULL << 14,
+        kOp3ConstrainedAbaVjpDir = 1ULL << 15,
+        kOp3ImpulseRec = 1ULL << 16,
+        kOp3ImpulseDir = 1ULL << 17,
+        kOp3ImpulseJvpRec = 1ULL << 18,
+        kOp3ImpulseJvpDir = 1ULL << 19,
+        kOp3ImpulseJvpGroupRec = 1ULL << 20,
+        kOp3ImpulseJvpGroupDir = 1ULL << 21,
+        kOp3ImpulseVjpRec = 1ULL << 22,
+        kOp3ImpulseVjpDir = 1ULL << 23,
+        kOp3ConstrainedStepRec = 1ULL << 24,
+        kOp3ConstrainedStepDir = 1ULL << 25,
+        kOp3ConstrainedStepJvpRec = 1ULL << 26,
+        kOp3ConstrainedStepJvpDir = 1ULL << 27,
+        kOp3ConstrainedStepJvpGroupRec = 1ULL << 28,
+        kOp3ConstrainedStepJvpGroupDir = 1ULL << 29,
+        kOp3ConstrainedStepVjpRec = 1ULL << 30,
+        kOp3ConstrainedStepVjpDir = 1ULL << 31,
+        kOp3Regressor = 1ULL << 32,
+        kOp3RegressorAll = 1ULL << 33,
+        kOp3GravityJac = 1ULL << 34,
+        kOp3JointDynJac = 1ULL << 35,
+        kOp3ParamRneaJvp = 1ULL << 36,
+        kOp3ParamRneaVjp = 1ULL << 37,
+        kOp3ParamAbaJvp = 1ULL << 38,
+        kOp3ParamAbaVjp = 1ULL << 39,
+        kOp3ParamStepJvp = 1ULL << 40,
+        kOp3ParamStepVjp = 1ULL << 41,
+        kOp3ParamContactJtMvJvp = 1ULL << 42,
+        kOp3ParamContactJtMvVjp = 1ULL << 43,
+        kOp3ParamConstrainedAbaJvpRec = 1ULL << 44,
+        kOp3ParamConstrainedAbaJvpDir = 1ULL << 45,
+        kOp3ParamConstrainedAbaVjpRec = 1ULL << 46,
+        kOp3ParamConstrainedAbaVjpDir = 1ULL << 47,
+        kOp3ParamImpulseJvpRec = 1ULL << 48,
+        kOp3ParamImpulseJvpDir = 1ULL << 49,
+        kOp3ParamImpulseVjpRec = 1ULL << 50,
+        kOp3ParamImpulseVjpDir = 1ULL << 51,
+        kOp3ParamConstrainedStepJvpRec = 1ULL << 52,
+        kOp3ParamConstrainedStepJvpDir = 1ULL << 53,
+        kOp3ParamConstrainedStepVjpRec = 1ULL << 54,
+        kOp3ParamConstrainedStepVjpDir = 1ULL << 55,
+    };
+
+    struct CudaSlotKey
+    {
+        int batch_size { 0 };
+        std::int64_t contacts_handle { 0 };
+        std::uint32_t param_mask { 0 };
+
+        bool operator==(const CudaSlotKey& other) const noexcept
+        {
+            return batch_size == other.batch_size && contacts_handle == other.contacts_handle
+                && param_mask == other.param_mask;
+        }
+    };
+
+    struct CudaSlotKeyHash
+    {
+        std::size_t operator()(const CudaSlotKey& k) const noexcept
+        {
+            std::size_t h = std::hash<int> { }(k.batch_size);
+            auto mix = [&](std::size_t v) {
+                h ^= v * 0x9e3779b97f4a7c15ULL + 0x9e3779b9 + (h << 6) + (h >> 2);
+            };
+            mix(std::hash<std::int64_t> { }(k.contacts_handle));
+            mix(std::hash<std::uint32_t> { }(k.param_mask));
+            return h;
+        }
+    };
+
     inline articulus::ReferenceFrame decode_reference(std::int64_t code)
     {
         switch (code) {
@@ -144,6 +232,9 @@ namespace articulus_py::jax_ffi
         cu::Batch<T> batch;
         std::uint64_t warmed_ops { 0 };
         std::uint64_t warmed_ops_hi { 0 };
+        std::uint64_t warmed_ops_3 { 0 };
+        std::uint32_t param_overrides_warmed { 0 };
+        bool contacts_attached { false };
         bool ext_forces_allocated { false };
         bool ext_force_tangents_allocated { false };
 
@@ -152,7 +243,7 @@ namespace articulus_py::jax_ffi
             T* ptr { nullptr };
             std::size_t cap { 0 };
         };
-        ScratchBuf scratch[6];
+        ScratchBuf scratch[10];
 
         CudaBatchSlot(const cu::DeviceModel<T>& device_model, int batch_size) :
             batch(device_model, batch_size, cu::LaunchConfig::automatic_config())
@@ -214,6 +305,101 @@ namespace articulus_py::jax_ffi
                 ext_force_tangents_allocated = true;
             }
         }
+        void ensure_contacts_attached(const articulus::ContactSet<T>& contacts)
+        {
+            if (!contacts_attached) {
+                batch.upload_contacts(contacts);
+                contacts_attached = true;
+            }
+        }
+
+        void ensure_params_warmed(const articulus::Model<T>& host_model, std::uint32_t param_mask)
+        {
+            const std::uint32_t missing = param_mask & ~param_overrides_warmed;
+            if (missing == 0) {
+                return;
+            }
+            const int B = batch.batch_size();
+            const int nb = host_model.num_bodies();
+            const int nv = host_model.nv();
+            if (missing & kParamInertia) {
+                std::vector<articulus::SpatialInertia<T>> inertias(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nb));
+                const auto& src = host_model.inertia();
+                for (int r = 0; r < B; ++r) {
+                    std::copy_n(src.begin(), nb, inertias.begin() + static_cast<std::size_t>(r) * nb);
+                }
+                batch.upload_inertias(inertias);
+                param_overrides_warmed |= kParamInertia;
+            }
+            if (missing & (kParamPlacements | kParamTranslations)) {
+                std::vector<articulus::SE3<T>> poses(
+                    static_cast<std::size_t>(B) * static_cast<std::size_t>(nb));
+                const auto& xtree = host_model.Xtree();
+                for (int b = 0; b < nb; ++b) {
+                    const articulus::SE3<T> p = xtree[static_cast<std::size_t>(b)].to_pose();
+                    for (int r = 0; r < B; ++r) {
+                        poses[static_cast<std::size_t>(r) * nb + static_cast<std::size_t>(b)] = p;
+                    }
+                }
+                batch.upload_placements(poses);
+                param_overrides_warmed |= (kParamPlacements | kParamTranslations);
+            }
+            if (missing & kParamGravity) {
+                std::vector<articulus::Vec3<T>> grav(static_cast<std::size_t>(B), host_model.gravity());
+                batch.upload_gravity(grav);
+                param_overrides_warmed |= kParamGravity;
+            }
+            if ((missing & kParamArmature) && nv > 0) {
+                std::vector<T> arm(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                if (static_cast<int>(host_model.armature().size()) == nv) {
+                    for (int r = 0; r < B; ++r) {
+                        std::copy_n(host_model.armature().begin(), nv,
+                            arm.begin() + static_cast<std::size_t>(r) * nv);
+                    }
+                }
+                batch.upload_armature(arm);
+                param_overrides_warmed |= kParamArmature;
+            }
+            if ((missing & kParamDamping) && nv > 0) {
+                std::vector<T> damp(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                if (static_cast<int>(host_model.damping().size()) == nv) {
+                    for (int r = 0; r < B; ++r) {
+                        std::copy_n(host_model.damping().begin(), nv,
+                            damp.begin() + static_cast<std::size_t>(r) * nv);
+                    }
+                }
+                batch.upload_damping(damp);
+                param_overrides_warmed |= kParamDamping;
+            }
+            if ((missing & kParamFriction) && nv > 0) {
+                std::vector<T> fric(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(0));
+                std::vector<T> fvel(static_cast<std::size_t>(B) * static_cast<std::size_t>(nv), T(1));
+                if (static_cast<int>(host_model.friction().size()) == nv) {
+                    for (int r = 0; r < B; ++r) {
+                        std::copy_n(host_model.friction().begin(), nv,
+                            fric.begin() + static_cast<std::size_t>(r) * nv);
+                    }
+                }
+                if (static_cast<int>(host_model.friction_velocity().size()) == nv) {
+                    bool all_pos = true;
+                    for (int k = 0; k < nv; ++k) {
+                        if (!(host_model.friction_velocity()[static_cast<std::size_t>(k)] > T(0))) {
+                            all_pos = false;
+                            break;
+                        }
+                    }
+                    if (all_pos) {
+                        for (int r = 0; r < B; ++r) {
+                            std::copy_n(host_model.friction_velocity().begin(), nv,
+                                fvel.begin() + static_cast<std::size_t>(r) * nv);
+                        }
+                    }
+                }
+                batch.upload_friction(fric, fvel);
+                param_overrides_warmed |= kParamFriction;
+            }
+        }
     };
 
     template <class T> struct PerDeviceModel
@@ -221,7 +407,7 @@ namespace articulus_py::jax_ffi
         int device_id;
         cu::DeviceModel<T> device_model;
         std::mutex slots_mutex;
-        std::unordered_map<int, std::unique_ptr<CudaBatchSlot<T>>> slots;
+        std::unordered_map<CudaSlotKey, std::unique_ptr<CudaBatchSlot<T>>, CudaSlotKeyHash> slots;
 
         PerDeviceModel(int dev_id, const articulus::Model<T>& host_model) :
             device_id(dev_id),
@@ -237,10 +423,12 @@ namespace articulus_py::jax_ffi
         PerDeviceModel(const PerDeviceModel&) = delete;
         PerDeviceModel& operator=(const PerDeviceModel&) = delete;
 
-        CudaBatchSlot<T>& get_or_create_slot(int batch_size)
+        CudaBatchSlot<T>& get_or_create_slot(int batch_size, std::int64_t contacts_handle = 0,
+            std::uint32_t param_mask = 0)
         {
             std::lock_guard<std::mutex> lock(slots_mutex);
-            auto& ptr = slots[batch_size];
+            const CudaSlotKey key { batch_size, contacts_handle, param_mask };
+            auto& ptr = slots[key];
             if (!ptr) {
                 const DeviceGuard guard(device_id);
                 ptr = std::make_unique<CudaBatchSlot<T>>(device_model, batch_size);
@@ -248,10 +436,12 @@ namespace articulus_py::jax_ffi
             return *ptr;
         }
 
-        CudaBatchSlot<T>* find_slot(int batch_size)
+        CudaBatchSlot<T>* find_slot(int batch_size, std::int64_t contacts_handle = 0,
+            std::uint32_t param_mask = 0)
         {
             std::lock_guard<std::mutex> lock(slots_mutex);
-            auto it = slots.find(batch_size);
+            const CudaSlotKey key { batch_size, contacts_handle, param_mask };
+            auto it = slots.find(key);
             return it != slots.end() ? it->second.get() : nullptr;
         }
     };
@@ -372,6 +562,40 @@ namespace articulus_py::jax_ffi
         return buf.element_count() > 0 ? buf.typed_data() : nullptr;
     }
 
+    template <class T>
+    inline void upload_cuda_params(cu::Batch<T>& batch, int batch_size,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_mass, const ffi::Buffer<ffi_dtype_v<T>>& p_com,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_ic33, const ffi::Buffer<ffi_dtype_v<T>>& p_pose7,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_trans, const ffi::Buffer<ffi_dtype_v<T>>& p_grav,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_arm, const ffi::Buffer<ffi_dtype_v<T>>& p_damp,
+        const ffi::Buffer<ffi_dtype_v<T>>& p_fric, const ffi::Buffer<ffi_dtype_v<T>>& p_fvel,
+        cudaStream_t stream)
+    {
+        if (p_mass.element_count() > 0) {
+            batch.upload_inertias_device(
+                p_mass.typed_data(), p_com.typed_data(), p_ic33.typed_data(), nullptr, batch_size,
+                stream);
+        }
+        if (p_pose7.element_count() > 0) {
+            batch.upload_placements_device(p_pose7.typed_data(), nullptr, batch_size, stream);
+        } else if (p_trans.element_count() > 0) {
+            batch.upload_translations_device(p_trans.typed_data(), nullptr, batch_size, stream);
+        }
+        if (p_grav.element_count() > 0) {
+            batch.upload_gravity_device(p_grav.typed_data(), nullptr, batch_size, stream);
+        }
+        if (p_arm.element_count() > 0) {
+            batch.upload_armature_device(p_arm.typed_data(), nullptr, batch_size, stream);
+        }
+        if (p_damp.element_count() > 0) {
+            batch.upload_damping_device(p_damp.typed_data(), nullptr, batch_size, stream);
+        }
+        if (p_fric.element_count() > 0) {
+            batch.upload_friction_device(
+                p_fric.typed_data(), p_fvel.typed_data(), nullptr, batch_size, stream);
+        }
+    }
+
     // Defined once in jax_ffi_cuda.cpp.
     template <class T> HandleRegistry<CudaModelEntry<T>>& cuda_model_registry();
     template <class T> HandleRegistry<const articulus::ContactSet<T>>& cuda_contact_registry();
@@ -380,5 +604,7 @@ namespace articulus_py::jax_ffi
     void register_jax_ffi_cuda_manifold(nb::dict& targets);
     void register_jax_ffi_cuda_dynamics(nb::dict& targets);
     void register_jax_ffi_cuda_kinematics(nb::dict& targets);
+    void register_jax_ffi_cuda_contacts(nb::dict& targets);
+    void register_jax_ffi_cuda_params(nb::dict& targets);
 
 } // namespace articulus_py::jax_ffi

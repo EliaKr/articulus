@@ -28,7 +28,9 @@ if(ARTICULUS_BUILD_JAX_FFI)
         src/jax_ffi_cuda.cpp
         src/jax_ffi_cuda_manifold.cpp
         src/jax_ffi_cuda_dynamics.cpp
-        src/jax_ffi_cuda_kinematics.cpp)
+        src/jax_ffi_cuda_kinematics.cpp
+        src/jax_ffi_cuda_contacts.cpp
+        src/jax_ffi_cuda_params.cpp)
 endif()
 
 # The CUDA plugin wheels (`articulus-cuda12`, `articulus-cuda13`, python/cuda*/pyproject.toml) set this to
@@ -90,7 +92,9 @@ if(ARTICULUS_BUILD_JAX_FFI)
         src/jax_ffi_cpu.cpp
         src/jax_ffi_cpu_manifold.cpp
         src/jax_ffi_cpu_dynamics.cpp
-        src/jax_ffi_cpu_kinematics.cpp)
+        src/jax_ffi_cpu_kinematics.cpp
+        src/jax_ffi_cpu_contacts.cpp
+        src/jax_ffi_cpu_params.cpp)
 endif()
 
 nanobind_add_module(_core

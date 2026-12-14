@@ -31,6 +31,8 @@ namespace articulus_py::jax_ffi
                 register_jax_ffi_cuda_manifold(targets);
                 register_jax_ffi_cuda_dynamics(targets);
                 register_jax_ffi_cuda_kinematics(targets);
+                register_jax_ffi_cuda_contacts(targets);
+                register_jax_ffi_cuda_params(targets);
                 return targets;
             },
             "XLA FFI CUDA handler bundles/capsules keyed by custom call target name.");
@@ -57,6 +59,31 @@ namespace articulus_py::jax_ffi
                     return cuda_model_registry<float>().erase(handle);
                 }
                 return cuda_model_registry<double>().erase(handle);
+            },
+            "handle"_a, "is_f32"_a);
+
+        m.def(
+            "_jax_ffi_register_contacts",
+            [](const articulus::ContactSet<double>& contacts) {
+                return cuda_contact_registry<double>().insert(
+                    std::make_shared<const articulus::ContactSet<double>>(contacts));
+            },
+            "contacts"_a);
+        m.def(
+            "_jax_ffi_register_contacts",
+            [](const articulus::ContactSet<float>& contacts) {
+                return cuda_contact_registry<float>().insert(
+                    std::make_shared<const articulus::ContactSet<float>>(contacts));
+            },
+            "contacts"_a);
+
+        m.def(
+            "_jax_ffi_unregister_contacts",
+            [](std::int64_t handle, bool is_f32) {
+                if (is_f32) {
+                    return cuda_contact_registry<float>().erase(handle);
+                }
+                return cuda_contact_registry<double>().erase(handle);
             },
             "handle"_a, "is_f32"_a);
 

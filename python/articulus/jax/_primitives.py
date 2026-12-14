@@ -1248,11 +1248,16 @@ def _ensure_primitives() -> None:
     ad.primitive_jvps[kinetic_energy_p] = _ke_jvp
 
     from ._primitives_kinematics import register_kinematics_primitives
+    from ._primitives_contacts import register_contacts_primitives
 
     register_kinematics_primitives(
         rnea_jvp_p=rnea_jvp_p,
         aba_jvp_p=aba_jvp_p,
         step_jvp_p=step_jvp_p,
+        make_step_carrier_fn=_make_step_carrier_fn,
+    )
+    register_contacts_primitives(
+        forward_velocities_p=forward_velocities_p,
         make_step_carrier_fn=_make_step_carrier_fn,
     )
 

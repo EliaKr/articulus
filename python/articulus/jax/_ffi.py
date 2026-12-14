@@ -23,6 +23,14 @@ _TRACED_MODELS: dict[int, Any] = {}
 # Maps (uid, is_f32) -> [converted_model, cpu_handle, cuda_handle]
 _MODEL_HANDLES: dict[tuple[int, bool], list[Any]] = {}
 
+_CONTACT_REF_BY_ID: dict[tuple[int, int], "ContactRef"] = {}
+# Maps contact_uid -> (model_ref, original_contacts)
+_TRACED_CONTACTS: dict[int, tuple["ModelRef", Any]] = {}
+# Maps (contact_uid, is_f32) -> [converted_contacts, cpu_handle, cuda_handle]
+_CONTACT_HANDLES: dict[tuple[int, bool], list[Any]] = {}
+# Maps (model_uid, is_f32) -> (mass_np, com_np, ic33_np, friction_np, fvel_np_or_None)
+_NOMINAL_PARAMS: dict[tuple[int, bool], tuple[Any, ...]] = {}
+
 _MANIFOLD_KIND_NAMES = frozenset({"se3", "so3", "se2"})
 
 
@@ -65,6 +73,16 @@ class ModelRef:
     num_bodies: int
     num_frames: int
     layout: ModelLayout
+
+
+@dataclass(frozen=True)
+class ContactRef:
+    """Hashable, immutable metadata handle for an Articulus ContactSet."""
+
+    uid: int
+    model_uid: int
+    size: int
+    force_dimension: int
 
 
 def _build_layout(model: Any) -> ModelLayout:
@@ -175,8 +193,137 @@ def get_cuda_model_handle(ref: ModelRef, is_f32: bool) -> int:
         return entry[2]
 
 
+def _is_contacts32(contacts: Any) -> bool:
+    return type(contacts).__name__ == "ContactSet32"
+
+
+def get_contact_ref(model_ref: ModelRef, contacts: Any) -> ContactRef:
+    """Return a hashable ContactRef for `contacts`, caching it until cache clear."""
+    global _NEXT_UID
+    if isinstance(contacts, ContactRef):
+        return contacts
+    key = (model_ref.uid, id(contacts))
+    with _LOCK:
+        cached = _CONTACT_REF_BY_ID.get(key)
+        if cached is not None:
+            stored = _TRACED_CONTACTS.get(cached.uid)
+            if stored is not None and stored[1] is contacts:
+                return cached
+        uid = _NEXT_UID
+        _NEXT_UID += 1
+        cref = ContactRef(
+            uid=uid,
+            model_uid=model_ref.uid,
+            size=int(contacts.size),
+            force_dimension=int(contacts.force_dimension),
+        )
+        _TRACED_CONTACTS[uid] = (model_ref, contacts)
+        _CONTACT_REF_BY_ID[key] = cref
+        return cref
+
+
+def _get_precision_contacts(uid: int, is_f32: bool) -> Any:
+    stored = _TRACED_CONTACTS.get(uid)
+    if stored is None:
+        raise RuntimeError(
+            f"articulus.jax: contact ref {uid} was cleared from cache."
+        )
+    model_ref, contacts = stored
+    if _is_contacts32(contacts) == is_f32:
+        return contacts
+    prec_model = _get_precision_model(model_ref.uid, is_f32)
+    cls = _core.ContactSet32 if is_f32 else _core.ContactSet
+    return cls(prec_model, contacts.contacts)
+
+
+def get_cpu_contacts_handle(ref: ContactRef, is_f32: bool) -> int:
+    """Return the C++ CPU HandleRegistry int64 handle for `(ref, is_f32)`."""
+    ensure_registered()
+    key = (ref.uid, is_f32)
+    with _LOCK:
+        entry = _CONTACT_HANDLES.get(key)
+        if entry is None:
+            prec_c = _get_precision_contacts(ref.uid, is_f32)
+            entry = [prec_c, None, None]
+            _CONTACT_HANDLES[key] = entry
+        if entry[1] is None:
+            entry[1] = int(_core._jax_ffi_register_contacts(entry[0]))
+        return entry[1]
+
+
+def get_cuda_contacts_handle(ref: ContactRef, is_f32: bool) -> int:
+    """Return the C++ CUDA HandleRegistry int64 handle for `(ref, is_f32)`."""
+    if _cuda is None or not hasattr(_cuda, "_jax_ffi_register_contacts"):
+        raise RuntimeError(
+            "articulus.jax: CUDA FFI targets are not available (Articulus was built without CUDA)."
+        )
+    ensure_registered()
+    key = (ref.uid, is_f32)
+    with _LOCK:
+        entry = _CONTACT_HANDLES.get(key)
+        if entry is None:
+            prec_c = _get_precision_contacts(ref.uid, is_f32)
+            entry = [prec_c, None, None]
+            _CONTACT_HANDLES[key] = entry
+        if entry[2] is None:
+            entry[2] = int(_cuda._jax_ffi_register_contacts(entry[0]))
+        return entry[2]
+
+
+def get_nominal_model_params(ref: ModelRef, is_f32: bool) -> tuple[Any, ...]:
+    """Return cached host numpy nominal arrays `(mass, com, ic33, friction, fvel_or_None)`."""
+    key = (ref.uid, is_f32)
+    with _LOCK:
+        cached = _NOMINAL_PARAMS.get(key)
+        if cached is not None:
+            return cached
+        model = _get_precision_model(ref.uid, is_f32)
+        np_dt = np.float32 if is_f32 else np.float64
+        nb = int(model.num_bodies)
+        inertias = [model.inertia(i) for i in range(nb)]
+        nom_mass = np.asarray([i.mass for i in inertias], dtype=np_dt)
+        nom_com = np.asarray([i.com for i in inertias], dtype=np_dt)
+        nom_ic33 = np.asarray([i.inertia_com for i in inertias], dtype=np_dt)
+        nom_fric = np.asarray(model.friction, dtype=np_dt)
+        if nom_fric.size == 0:
+            nom_fric = np.zeros((ref.nv,), dtype=np_dt)
+        fvel_arr = np.asarray(model.friction_velocity, dtype=np_dt)
+        nom_fvel = fvel_arr if (fvel_arr.size > 0 and bool(np.all(fvel_arr > 0))) else None
+        val = (nom_mass, nom_com, nom_ic33, nom_fric, nom_fvel)
+        _NOMINAL_PARAMS[key] = val
+        return val
+
+
+def encode_constraint_settings(settings: Any, is_f32: bool) -> tuple[int, int, tuple[float, ...]]:
+    """Return hashable `(solver_code, max_iterations, (mu, tol, mu_min, mu_dec, mu_stall, Kp, Kd))`."""
+    from .. import ConstraintSolver
+
+    def_mu = 1e-3 if is_f32 else 1e-4
+    def_tol = 1e-5 if is_f32 else 1e-10
+    def_mu_min = 1e-5 if is_f32 else 1e-9
+
+    if settings is None:
+        return (0, 50, (def_mu, def_tol, def_mu_min, 0.1, 0.5, 0.0, 0.0))
+    solver_code = 1 if settings.solver == ConstraintSolver.DIRECT else 0
+    return (
+        solver_code,
+        int(settings.max_iterations),
+        (
+            def_mu if settings.mu is None else float(settings.mu),
+            def_tol if settings.tolerance is None else float(settings.tolerance),
+            def_mu_min if settings.mu_min is None else float(settings.mu_min),
+            float(settings.mu_decrease),
+            float(settings.mu_stall),
+            float(settings.Kp),
+            float(settings.Kd),
+        ),
+    )
+
+
 def _cleanup_registries() -> None:
     """Release C++ CPU and CUDA FFI registries before process/CUDA teardown."""
+    import gc
+
     try:
         import jax
         jax.clear_caches()
@@ -186,6 +333,11 @@ def _cleanup_registries() -> None:
         _MODEL_HANDLES.clear()
         _MODEL_REF_BY_ID.clear()
         _TRACED_MODELS.clear()
+        _CONTACT_HANDLES.clear()
+        _CONTACT_REF_BY_ID.clear()
+        _TRACED_CONTACTS.clear()
+        _NOMINAL_PARAMS.clear()
+    gc.collect()
     if hasattr(_core, "_jax_ffi_clear_registry"):
         _core._jax_ffi_clear_registry()
     if _cuda is not None and hasattr(_cuda, "_jax_ffi_clear_registry"):
@@ -208,6 +360,15 @@ def clear_traced_objects_cache() -> int:
         _MODEL_HANDLES.clear()
         _MODEL_REF_BY_ID.clear()
         _TRACED_MODELS.clear()
+        for (_, is_f32), entry in list(_CONTACT_HANDLES.items()):
+            if entry[1] is not None and hasattr(_core, "_jax_ffi_unregister_contacts"):
+                _core._jax_ffi_unregister_contacts(entry[1], is_f32)
+            if entry[2] is not None and _cuda is not None and hasattr(_cuda, "_jax_ffi_unregister_contacts"):
+                _cuda._jax_ffi_unregister_contacts(entry[2], is_f32)
+        _CONTACT_HANDLES.clear()
+        _CONTACT_REF_BY_ID.clear()
+        _TRACED_CONTACTS.clear()
+        _NOMINAL_PARAMS.clear()
     return count
 
 
@@ -328,6 +489,8 @@ def ffi_lower(
     *,
     platform: str,
     model_ref: ModelRef,
+    contact_ref: ContactRef | None = None,
+    settings: tuple[int, int, tuple[float, ...]] | None = None,
     avals_in: tuple[Any, ...] | None = None,
     avals_out: tuple[Any, ...] | None = None,
     extra_attrs: dict[str, Any] | None = None,
@@ -349,7 +512,19 @@ def ffi_lower(
     else:
         raise ValueError(f"articulus.jax: unsupported platform {platform!r}")
 
-    attrs = {"model_handle": np.int64(model_handle)}
+    attrs: dict[str, Any] = {"model_handle": np.int64(model_handle)}
+    if contact_ref is not None:
+        ch = (
+            get_cpu_contacts_handle(contact_ref, is_f32)
+            if platform == "cpu"
+            else get_cuda_contacts_handle(contact_ref, is_f32)
+        )
+        attrs["contacts_handle"] = np.int64(ch)
+    if settings is not None:
+        solver_code, max_iter, f64_vals = settings
+        attrs["solver"] = np.int64(solver_code)
+        attrs["max_iterations"] = np.int64(max_iter)
+        attrs["settings_f64"] = np.asarray(f64_vals, dtype=np.float64)
     attrs.update(_normalize_attrs(extra_attrs))
 
     sub_ctx = ctx if (avals_in is None and avals_out is None) else ctx.replace(

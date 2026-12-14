@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import _primitives, _primitives_kinematics as _pk
-from ._ffi import _require_jax, dtype_suffix
+from . import _primitives, _primitives_contacts as _pc, _primitives_kinematics as _pk
+from ._contacts import contact_jacobian_transpose_matvec
+from ._ffi import _require_jax, dtype_suffix, get_contact_ref
 from ._manifold import _resolve_q, _step_result
+from ._params import has_any_params, prepare_params
 
 
 def _promote_dtype(*arrays):
@@ -55,11 +57,27 @@ def rnea(
     a: Any,
     *,
     external_forces: Any | None = None,
+    contacts: Any | None = None,
+    contact_forces: Any | None = None,
+    mass: Any | None = None,
+    com: Any | None = None,
+    inertia_com: Any | None = None,
+    inertial_params: Any | None = None,
+    inertias: Any | None = None,
+    placements: Any | None = None,
+    gravity: Any | None = None,
+    armature: Any | None = None,
+    damping: Any | None = None,
+    friction: Any | None = None,
+    friction_velocity: Any | None = None,
     threads: int = 1,
 ) -> Any:
     """Inverse dynamics via Recursive Newton-Euler Algorithm: ``tau = RNEA(q, v, a)``."""
     _require_jax()
     import jax.numpy as jnp
+
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
 
     _primitives._ensure_primitives()
     ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
@@ -74,10 +92,35 @@ def rnea(
     a_2d = _check_nv(a_raw, "a", batch_shape, ref.nv, dtype)
     ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
 
-    tau_2d = _primitives.rnea_p.bind(
-        qv_2d, qc_2d, v_2d, a_2d, ext_3d, model_ref=ref, threads=int(threads)
-    )
-    return tau_2d.reshape(*batch_shape, ref.nv)
+    if has_any_params(
+        mass, com, inertia_com, inertial_params, inertias,
+        placements, gravity, armature, damping, friction, friction_velocity,
+    ):
+        pmask, u10, d5 = prepare_params(
+            ref, batch_shape, dtype,
+            mass=mass, com=com, inertia_com=inertia_com,
+            inertial_params=inertial_params, inertias=inertias,
+            placements=placements, gravity=gravity,
+            armature=armature, damping=damping,
+            friction=friction, friction_velocity=friction_velocity,
+        )
+        tau_2d = _pc.param_rnea_p.bind(
+            qv_2d, qc_2d, v_2d, a_2d, ext_3d, *u10, *d5,
+            model_ref=ref, param_mask=pmask, threads=int(threads),
+        )
+    else:
+        tau_2d = _primitives.rnea_p.bind(
+            qv_2d, qc_2d, v_2d, a_2d, ext_3d, model_ref=ref, threads=int(threads)
+        )
+    tau = tau_2d.reshape(*batch_shape, ref.nv)
+    if contacts is not None:
+        if contact_forces is None:
+            cref = get_contact_ref(ref, contacts)
+            contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=dtype)
+        tau = tau - contact_jacobian_transpose_matvec(
+            model, contacts, q, contact_forces, placements=placements, threads=threads
+        )
+    return tau
 
 
 def aba(
@@ -87,28 +130,69 @@ def aba(
     tau: Any,
     *,
     external_forces: Any | None = None,
+    contacts: Any | None = None,
+    contact_forces: Any | None = None,
+    mass: Any | None = None,
+    com: Any | None = None,
+    inertia_com: Any | None = None,
+    inertial_params: Any | None = None,
+    inertias: Any | None = None,
+    placements: Any | None = None,
+    gravity: Any | None = None,
+    armature: Any | None = None,
+    damping: Any | None = None,
+    friction: Any | None = None,
+    friction_velocity: Any | None = None,
     threads: int = 1,
 ) -> Any:
     """Forward dynamics via Articulated-Body Algorithm: ``a = ABA(q, v, tau)``."""
     _require_jax()
     import jax.numpy as jnp
 
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
+
     _primitives._ensure_primitives()
     ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    tau_eff = jnp.asarray(tau)
+    if contacts is not None:
+        if contact_forces is None:
+            cref = get_contact_ref(ref, contacts)
+            contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=tau_eff.dtype)
+        tau_eff = tau_eff + contact_jacobian_transpose_matvec(
+            model, contacts, q, contact_forces, placements=placements, threads=threads
+        )
+
     v_raw = jnp.asarray(v)
-    tau_raw = jnp.asarray(tau)
     ext_raw = None if external_forces is None else jnp.asarray(external_forces)
-    dtype = _promote_dtype(qv_2d, v_raw, tau_raw, ext_raw)
+    dtype = _promote_dtype(qv_2d, v_raw, tau_eff, ext_raw)
 
     qv_2d = qv_2d.astype(dtype)
     qc_2d = qc_2d.astype(dtype)
     v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
-    tau_2d = _check_nv(tau_raw, "tau", batch_shape, ref.nv, dtype)
+    tau_2d = _check_nv(tau_eff, "tau", batch_shape, ref.nv, dtype)
     ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
 
-    a_2d = _primitives.aba_p.bind(
-        qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads)
-    )
+    if has_any_params(
+        mass, com, inertia_com, inertial_params, inertias,
+        placements, gravity, armature, damping, friction, friction_velocity,
+    ):
+        pmask, u10, d5 = prepare_params(
+            ref, batch_shape, dtype,
+            mass=mass, com=com, inertia_com=inertia_com,
+            inertial_params=inertial_params, inertias=inertias,
+            placements=placements, gravity=gravity,
+            armature=armature, damping=damping,
+            friction=friction, friction_velocity=friction_velocity,
+        )
+        a_2d = _pc.param_aba_p.bind(
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u10, *d5,
+            model_ref=ref, param_mask=pmask, threads=int(threads),
+        )
+    else:
+        a_2d = _primitives.aba_p.bind(
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads)
+        )
     return a_2d.reshape(*batch_shape, ref.nv)
 
 
@@ -161,28 +245,69 @@ def step(
     dt: float,
     *,
     external_forces: Any | None = None,
+    contacts: Any | None = None,
+    contact_forces: Any | None = None,
+    mass: Any | None = None,
+    com: Any | None = None,
+    inertia_com: Any | None = None,
+    inertial_params: Any | None = None,
+    inertias: Any | None = None,
+    placements: Any | None = None,
+    gravity: Any | None = None,
+    armature: Any | None = None,
+    damping: Any | None = None,
+    friction: Any | None = None,
+    friction_velocity: Any | None = None,
     threads: int = 1,
 ) -> tuple[Any, Any]:
     """Semi-implicit Euler step: ``v' = v + dt * aba(q, v, tau)``, ``q' = integrate(q, v' * dt)``."""
     _require_jax()
     import jax.numpy as jnp
 
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
+
     _primitives._ensure_primitives()
     ref, qv_2d, qc_2d, batch_shape, is_cfg = _resolve_q(model, q)
+    tau_eff = jnp.asarray(tau)
+    if contacts is not None:
+        if contact_forces is None:
+            cref = get_contact_ref(ref, contacts)
+            contact_forces = jnp.zeros((*batch_shape, cref.force_dimension), dtype=tau_eff.dtype)
+        tau_eff = tau_eff + contact_jacobian_transpose_matvec(
+            model, contacts, q, contact_forces, placements=placements, threads=threads
+        )
+
     v_raw = jnp.asarray(v)
-    tau_raw = jnp.asarray(tau)
     ext_raw = None if external_forces is None else jnp.asarray(external_forces)
-    dtype = _promote_dtype(qv_2d, v_raw, tau_raw, ext_raw)
+    dtype = _promote_dtype(qv_2d, v_raw, tau_eff, ext_raw)
 
     qv_2d = qv_2d.astype(dtype)
     qc_2d = qc_2d.astype(dtype)
     v_2d = _check_nv(v_raw, "v", batch_shape, ref.nv, dtype)
-    tau_2d = _check_nv(tau_raw, "tau", batch_shape, ref.nv, dtype)
+    tau_2d = _check_nv(tau_eff, "tau", batch_shape, ref.nv, dtype)
     ext_3d = _check_ext(ext_raw, batch_shape, ref.num_bodies, dtype)
 
-    qn_val_2d, qn_car_2d, vn_2d = _primitives.step_p.bind(
-        qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads), dt=float(dt)
-    )
+    if has_any_params(
+        mass, com, inertia_com, inertial_params, inertias,
+        placements, gravity, armature, damping, friction, friction_velocity,
+    ):
+        pmask, u10, d5 = prepare_params(
+            ref, batch_shape, dtype,
+            mass=mass, com=com, inertia_com=inertia_com,
+            inertial_params=inertial_params, inertias=inertias,
+            placements=placements, gravity=gravity,
+            armature=armature, damping=damping,
+            friction=friction, friction_velocity=friction_velocity,
+        )
+        qn_val_2d, qn_car_2d, vn_2d = _pc.param_step_p.bind(
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, *u10, *d5,
+            model_ref=ref, param_mask=pmask, dt=float(dt), threads=int(threads),
+        )
+    else:
+        qn_val_2d, qn_car_2d, vn_2d = _primitives.step_p.bind(
+            qv_2d, qc_2d, v_2d, tau_2d, ext_3d, model_ref=ref, threads=int(threads), dt=float(dt)
+        )
     q_next = _step_result(ref, is_cfg, qn_val_2d, qn_car_2d, batch_shape)
     return q_next, vn_2d.reshape(*batch_shape, ref.nv)
 
@@ -193,13 +318,34 @@ def nonlinear_effects(
     v: Any,
     *,
     external_forces: Any | None = None,
+    contacts: Any | None = None,
+    contact_forces: Any | None = None,
+    mass: Any | None = None,
+    com: Any | None = None,
+    inertia_com: Any | None = None,
+    inertial_params: Any | None = None,
+    inertias: Any | None = None,
+    placements: Any | None = None,
+    gravity: Any | None = None,
+    armature: Any | None = None,
+    damping: Any | None = None,
+    friction: Any | None = None,
+    friction_velocity: Any | None = None,
     threads: int = 1,
 ) -> Any:
     """Nonlinear effects ``h(q, v) = RNEA(q, v, 0)`` (Coriolis, centrifugal, gravity, damping, friction)."""
     _require_jax()
     import jax.numpy as jnp
 
-    if external_forces is not None:
+    if (
+        external_forces is not None
+        or contacts is not None
+        or contact_forces is not None
+        or has_any_params(
+            mass, com, inertia_com, inertial_params, inertias,
+            placements, gravity, armature, damping, friction, friction_velocity,
+        )
+    ):
         v_arr = jnp.asarray(v)
         return rnea(
             model,
@@ -207,6 +353,19 @@ def nonlinear_effects(
             v_arr,
             jnp.zeros_like(v_arr),
             external_forces=external_forces,
+            contacts=contacts,
+            contact_forces=contact_forces,
+            mass=mass,
+            com=com,
+            inertia_com=inertia_com,
+            inertial_params=inertial_params,
+            inertias=inertias,
+            placements=placements,
+            gravity=gravity,
+            armature=armature,
+            damping=damping,
+            friction=friction,
+            friction_velocity=friction_velocity,
             threads=threads,
         )
 
@@ -221,11 +380,38 @@ def nonlinear_effects(
     return h_2d.reshape(*batch_shape, ref.nv)
 
 
-def generalized_gravity(model: Any, q: Any, *, threads: int = 1) -> Any:
+def generalized_gravity(
+    model: Any,
+    q: Any,
+    *,
+    mass: Any | None = None,
+    com: Any | None = None,
+    inertia_com: Any | None = None,
+    inertial_params: Any | None = None,
+    inertias: Any | None = None,
+    placements: Any | None = None,
+    gravity: Any | None = None,
+    threads: int = 1,
+) -> Any:
     """Generalized gravity vector ``g(q) = dV/dq``."""
     _require_jax()
+    import jax.numpy as jnp
+
     _primitives._ensure_primitives()
     ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    if has_any_params(
+        mass=mass, com=com, inertia_com=inertia_com,
+        inertial_params=inertial_params, inertias=inertias,
+        placements=placements, gravity=gravity,
+    ):
+        zeros = jnp.zeros((*batch_shape, ref.nv), dtype=qv_2d.dtype)
+        return rnea(
+            model, q, zeros, zeros,
+            mass=mass, com=com, inertia_com=inertia_com,
+            inertial_params=inertial_params, inertias=inertias,
+            placements=placements, gravity=gravity,
+            threads=threads,
+        )
     g_2d = _primitives.generalized_gravity_p.bind(qv_2d, qc_2d, model_ref=ref, threads=int(threads))
     return g_2d.reshape(*batch_shape, ref.nv)
 

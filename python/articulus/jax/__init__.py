@@ -6,6 +6,13 @@
 
 from __future__ import annotations
 
+from ._contacts import (
+    constrained_aba,
+    constrained_step,
+    contact_acceleration,
+    contact_jacobian_transpose_matvec,
+    impulse_dynamics,
+)
 from ._dynamics import (
     aba,
     centroidal_map,
@@ -53,6 +60,13 @@ from ._manifold import (
     log6,
     se2_log,
 )
+from ._params import (
+    inertial_params_to_log_cholesky,
+    joint_torque_regressor,
+    log_cholesky_to_inertial_params,
+    rnea_gravity_jacobian,
+    rnea_joint_dynamics_jacobian,
+)
 
 __all__ = [
     "SE3",
@@ -95,6 +109,16 @@ __all__ = [
     "integrate",
     "difference",
     "interpolate",
+    "contact_acceleration",
+    "contact_jacobian_transpose_matvec",
+    "constrained_aba",
+    "impulse_dynamics",
+    "constrained_step",
+    "joint_torque_regressor",
+    "rnea_gravity_jacobian",
+    "rnea_joint_dynamics_jacobian",
+    "log_cholesky_to_inertial_params",
+    "inertial_params_to_log_cholesky",
     "clear_traced_objects_cache",
 ]
 
