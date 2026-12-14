@@ -1,0 +1,74 @@
+#pragma once
+
+// Shared helpers for Articulus XLA FFI handlers (CPU and CUDA).
+//
+// Zero build-time dependency on JAX or XLA libraries: uses only the vendored
+// header-only XLA FFI C/C++ ABI under third_party/xla_ffi/.
+
+// Python.h (via nanobind) must precede standard headers on glibc.
+// clang-format off
+#include <nanobind/nanobind.h>
+// clang-format on
+
+#include "xla/ffi/api/ffi.h"
+
+#include <cstdint>
+#include <exception>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+
+namespace articulus_py::jax_ffi
+{
+    namespace nb = nanobind;
+    namespace ffi = xla::ffi;
+
+    template <class T>
+    inline constexpr ffi::DataType ffi_dtype_v
+        = std::is_same_v<T, double> ? ffi::DataType::F64 : ffi::DataType::F32;
+
+    template <class T> inline constexpr const char* dtype_suffix_v
+        = std::is_same_v<T, double> ? "f64" : "f32";
+
+    inline nb::capsule make_ffi_capsule(XLA_FFI_Handler* fn)
+    {
+        return nb::capsule(reinterpret_cast<void*>(fn), "xla._CUSTOM_CALL_TARGET");
+    }
+
+    inline nb::dict make_ffi_bundle(XLA_FFI_Handler* initialize_fn, XLA_FFI_Handler* execute_fn)
+    {
+        nb::dict bundle;
+        if (initialize_fn != nullptr) {
+            bundle["initialize"] = make_ffi_capsule(initialize_fn);
+        }
+        bundle["execute"] = make_ffi_capsule(execute_fn);
+        return bundle;
+    }
+
+    template <class Fn> inline ffi::Error run_ffi(Fn&& fn)
+    {
+        try {
+            return fn();
+        } catch (const std::invalid_argument& error) {
+            return ffi::Error(ffi::ErrorCode::kInvalidArgument, error.what());
+        } catch (const std::exception& error) {
+            return ffi::Error(ffi::ErrorCode::kInternal, error.what());
+        } catch (...) {
+            return ffi::Error(ffi::ErrorCode::kInternal, "unknown C++ exception in Articulus FFI");
+        }
+    }
+
+    template <class Buffer> inline std::int64_t leading_batch(const Buffer& buffer)
+    {
+        const auto dims = buffer.dimensions();
+        return dims.size() > 0 ? static_cast<std::int64_t>(dims[0]) : 0;
+    }
+
+    inline ffi::Error invalid_handle_error(const char* kind, std::int64_t handle)
+    {
+        return ffi::Error(ffi::ErrorCode::kInvalidArgument,
+            std::string("articulus.jax: invalid or unregistered ") + kind + " handle "
+                + std::to_string(handle));
+    }
+
+} // namespace articulus_py::jax_ffi

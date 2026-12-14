@@ -969,6 +969,13 @@ namespace articulus_py
 
     } // namespace
 
+#ifdef ARTICULUS_PYTHON_HAS_JAX_FFI
+    namespace jax_ffi
+    {
+        void bind_jax_ffi_cuda(nb::module_& m);
+    }
+#endif
+
     void bind_cuda(nb::module_& m)
     {
         m.def(
@@ -1001,6 +1008,9 @@ namespace articulus_py
         bind_cuda_contacts(m);
         bind_cuda_kinematics(m);
         bind_cuda_manifold(m);
+#ifdef ARTICULUS_PYTHON_HAS_JAX_FFI
+        jax_ffi::bind_jax_ffi_cuda(m);
+#endif
     }
 
 } // namespace articulus_py
