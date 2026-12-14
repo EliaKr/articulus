@@ -70,6 +70,7 @@ nav = [
         "guides/python.md",
         "guides/pytorch.md",
         "guides/torch-compile.md",
+        "guides/jax.md",
       ] },
       { "Tools" = [
         "guides/viewer.md",
