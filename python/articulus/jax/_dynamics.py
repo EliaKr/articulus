@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import _primitives
+from . import _primitives, _primitives_kinematics as _pk
 from ._ffi import _require_jax, dtype_suffix
 from ._manifold import _resolve_q, _step_result
 
@@ -305,3 +305,162 @@ def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 1) -> Any:
         qv_2d.astype(dtype), qc_2d.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
     )
     return e_1d.reshape(*batch_shape)
+
+
+# ==============================================================================================
+# Centroidal Dynamics
+# ==============================================================================================
+
+
+def _check_dim(arr, name: str, batch_shape: tuple[int, ...], dim: int, dtype):
+    _require_jax()
+    import jax.numpy as jnp
+
+    a = jnp.asarray(arr, dtype=dtype)
+    expected = (*batch_shape, dim)
+    if a.shape != expected:
+        raise ValueError(f"{name} must have shape {expected}, got {a.shape}")
+    batch_size = 1
+    for d in batch_shape:
+        batch_size *= d
+    return a.reshape(batch_size, dim)
+
+
+def centroidal_momentum(model: Any, q: Any, v: Any, *, threads: int = 1) -> Any:
+    """Centroidal momentum ``h = A_G(q) v`` with shape ``(*batch, 6)`` (angular first)."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    v_arr = jnp.asarray(v)
+    dtype = _promote_dtype(q_val, v_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    h = _pk.centroidal_momentum_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return h.reshape(*batch_shape, 6)
+
+
+def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1) -> Any:
+    """Centroidal momentum time variation ``dh/dt = A_G a + dA_G v`` with shape ``(*batch, 6)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    v_arr, a_arr = jnp.asarray(v), jnp.asarray(a)
+    dtype = _promote_dtype(q_val, v_arr, a_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    a_2d = _check_nv(a_arr, "a", batch_shape, ref.nv, dtype)
+    dh = _pk.centroidal_momentum_time_variation_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, a_2d, model_ref=ref, threads=int(threads)
+    )
+    return dh.reshape(*batch_shape, 6)
+
+
+def centroidal_map(model: Any, q: Any, v: Any = None, *, threads: int = 1) -> Any:
+    """Centroidal momentum matrix ``A_G(q)`` ``(*batch, 6, nv)``, or ``(A_G, I_G, h)`` with ``v``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    if v is None:
+        A_col = _pk.centroidal_map_p.bind(q_val, q_car, model_ref=ref, threads=int(threads))
+        return A_col.swapaxes(-2, -1).reshape(*batch_shape, 6, ref.nv)
+    v_arr = jnp.asarray(v)
+    dtype = _promote_dtype(q_val, v_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    A_col, I_g, h = _pk.centroidal_map_state_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return (
+        A_col.swapaxes(-2, -1).reshape(*batch_shape, 6, ref.nv),
+        I_g.reshape(*batch_shape, 6, 6),
+        h.reshape(*batch_shape, 6),
+    )
+
+
+def centroidal_map_matvec(model: Any, q: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free centroidal map product ``A_G(q) x`` with shape ``(*batch, 6)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    x_arr = jnp.asarray(x)
+    dtype = _promote_dtype(q_val, x_arr)
+    x_2d = _check_nv(x_arr, "x", batch_shape, ref.nv, dtype)
+    h = _pk.centroidal_map_matvec_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), x_2d, model_ref=ref, threads=int(threads)
+    )
+    return h.reshape(*batch_shape, 6)
+
+
+def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int = 1) -> Any:
+    """Matrix-free centroidal map transpose product ``A_G(q)^T f`` with shape ``(*batch, nv)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    f_arr = jnp.asarray(f)
+    dtype = _promote_dtype(q_val, f_arr)
+    f_2d = _check_dim(f_arr, "f", batch_shape, 6, dtype)
+    y = _pk.centroidal_map_transpose_matvec_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), f_2d, model_ref=ref, threads=int(threads)
+    )
+    return y.reshape(*batch_shape, ref.nv)
+
+
+def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 1) -> Any:
+    """Time variation of the centroidal momentum matrix ``dA_G(q, v)`` ``(*batch, 6, nv)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    v_arr = jnp.asarray(v)
+    dtype = _promote_dtype(q_val, v_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    dA_col = _pk.centroidal_map_time_variation_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, model_ref=ref, threads=int(threads)
+    )
+    return dA_col.swapaxes(-2, -1).reshape(*batch_shape, 6, ref.nv)
+
+
+def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 1) -> Any:
+    """Matrix-free product ``dA_G(q, v) x`` with shape ``(*batch, 6)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    v_arr, x_arr = jnp.asarray(v), jnp.asarray(x)
+    dtype = _promote_dtype(q_val, v_arr, x_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    x_2d = _check_nv(x_arr, "x", batch_shape, ref.nv, dtype)
+    h = _pk.centroidal_map_time_variation_matvec_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, x_2d, model_ref=ref, threads=int(threads)
+    )
+    return h.reshape(*batch_shape, 6)
+
+
+def centroidal_map_time_variation_transpose_matvec(
+    model: Any, q: Any, v: Any, f: Any, *, threads: int = 1
+) -> Any:
+    """Matrix-free product ``dA_G(q, v)^T f`` with shape ``(*batch, nv)``."""
+    _require_jax()
+    import jax.numpy as jnp
+
+    _primitives._ensure_primitives()
+    ref, q_val, q_car, batch_shape, _ = _resolve_q(model, q)
+    v_arr, f_arr = jnp.asarray(v), jnp.asarray(f)
+    dtype = _promote_dtype(q_val, v_arr, f_arr)
+    v_2d = _check_nv(v_arr, "v", batch_shape, ref.nv, dtype)
+    f_2d = _check_dim(f_arr, "f", batch_shape, 6, dtype)
+    y = _pk.centroidal_map_time_variation_transpose_matvec_p.bind(
+        q_val.astype(dtype), q_car.astype(dtype), v_2d, f_2d, model_ref=ref, threads=int(threads)
+    )
+    return y.reshape(*batch_shape, ref.nv)

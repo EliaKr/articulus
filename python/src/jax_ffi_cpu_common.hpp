@@ -68,6 +68,9 @@ namespace articulus_py::jax_ffi
         std::vector<T> tmp_nv;
         std::vector<T> tmp_nv2;
         std::vector<T> tmp_nq;
+        std::vector<T> scratch_a;
+        std::vector<T> scratch_b;
+        std::vector<T> scratch_c;
 
         BatchBundle(const articulus::Model<T>& model, int batch_size, int threads) :
             workspace(model, batch_size, threads),
@@ -75,6 +78,14 @@ namespace articulus_py::jax_ffi
             tmp_nv2(static_cast<std::size_t>(batch_size) * static_cast<std::size_t>(model.nv())),
             tmp_nq(static_cast<std::size_t>(batch_size) * static_cast<std::size_t>(model.nq()))
         { }
+
+        T* ensure_scratch(std::vector<T>& buf, std::size_t count)
+        {
+            if (buf.size() < count) {
+                buf.resize(count);
+            }
+            return buf.data();
+        }
     };
 
     template <class T> struct CpuModelEntry
@@ -182,8 +193,23 @@ namespace articulus_py::jax_ffi
     template <class T> HandleRegistry<CpuModelEntry<T>>& cpu_model_registry();
     template <class T> HandleRegistry<const articulus::ContactSet<T>>& cpu_contact_registry();
 
+    inline articulus::ReferenceFrame decode_reference(std::int64_t code)
+    {
+        switch (code) {
+        case 0:
+            return articulus::ReferenceFrame::Local;
+        case 1:
+            return articulus::ReferenceFrame::LocalWorldAligned;
+        case 2:
+            return articulus::ReferenceFrame::World;
+        default:
+            throw std::invalid_argument("invalid ReferenceFrame code");
+        }
+    }
+
     // Sub-registrars implemented in separate translation units.
     void register_jax_ffi_cpu_manifold(nb::dict& targets);
     void register_jax_ffi_cpu_dynamics(nb::dict& targets);
+    void register_jax_ffi_cpu_kinematics(nb::dict& targets);
 
 } // namespace articulus_py::jax_ffi

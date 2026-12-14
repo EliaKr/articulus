@@ -30,6 +30,7 @@ namespace articulus_py::jax_ffi
                 nb::dict targets;
                 register_jax_ffi_cpu_manifold(targets);
                 register_jax_ffi_cpu_dynamics(targets);
+                register_jax_ffi_cpu_kinematics(targets);
                 return targets;
             },
             "XLA FFI CPU handler capsules keyed by custom call target name.");

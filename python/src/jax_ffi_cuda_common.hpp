@@ -64,13 +64,95 @@ namespace articulus_py::jax_ffi
         kOpKineticEnergyGrad = 1ULL << 35,
     };
 
+    // Extended op bitmask for Phase 2+ ops (warmed_ops_hi).
+    enum CudaOpBit2 : std::uint64_t
+    {
+        kOp2FrameKinematics = 1ULL << 0,
+        kOp2FrameKinematicsJvp = 1ULL << 1,
+        kOp2FrameKinematicsVjp = 1ULL << 2,
+        kOp2FrameKinematicsJvpGroup = 1ULL << 3,
+        kOp2FrameJacobian = 1ULL << 4,
+        kOp2FrameJacobianJvp = 1ULL << 5,
+        kOp2FrameJacobianVjp = 1ULL << 6,
+        kOp2FrameJacobianJvpGroup = 1ULL << 7,
+        kOp2BodyJacobian = 1ULL << 8,
+        kOp2BodyJacobianJvp = 1ULL << 9,
+        kOp2BodyJacobianVjp = 1ULL << 10,
+        kOp2BodyJacobianJvpGroup = 1ULL << 11,
+        kOp2Com = 1ULL << 12,
+        kOp2ComJvp = 1ULL << 13,
+        kOp2ComVjp = 1ULL << 14,
+        kOp2ComJvpGroup = 1ULL << 15,
+        kOp2ComJacobian = 1ULL << 16,
+        kOp2ComJacobianJvp = 1ULL << 17,
+        kOp2ComJacobianVjp = 1ULL << 18,
+        kOp2ComJacobianJvpGroup = 1ULL << 19,
+        kOp2Integrate = 1ULL << 20,
+        kOp2IntegrateJvp = 1ULL << 21,
+        kOp2IntegrateVjp = 1ULL << 22,
+        kOp2Difference = 1ULL << 23,
+        kOp2DifferenceJvp = 1ULL << 24,
+        kOp2DifferenceVjp = 1ULL << 25,
+        kOp2CentroidalMom = 1ULL << 26,
+        kOp2CentroidalMomJvp = 1ULL << 27,
+        kOp2CentroidalMomVjp = 1ULL << 28,
+        kOp2CentroidalMomRate = 1ULL << 29,
+        kOp2CentroidalMomRateJvp = 1ULL << 30,
+        kOp2CentroidalMomRateVjp = 1ULL << 31,
+        kOp2CentroidalMap = 1ULL << 32,
+        kOp2CentroidalMapJvp = 1ULL << 33,
+        kOp2CentroidalMapVjp = 1ULL << 34,
+        kOp2CentroidalMapState = 1ULL << 35,
+        kOp2CentroidalMapStateJvp = 1ULL << 36,
+        kOp2CentroidalMapMv = 1ULL << 37,
+        kOp2CentroidalMapMvJvp = 1ULL << 38,
+        kOp2CentroidalMapMvVjp = 1ULL << 39,
+        kOp2CentroidalMapTMv = 1ULL << 40,
+        kOp2CentroidalMapTMvJvp = 1ULL << 41,
+        kOp2CentroidalMapTMvVjp = 1ULL << 42,
+        kOp2CentroidalMapRate = 1ULL << 43,
+        kOp2CentroidalMapRateJvp = 1ULL << 44,
+        kOp2CentroidalMapRateVjp = 1ULL << 45,
+        kOp2CentroidalMapRateMv = 1ULL << 46,
+        kOp2CentroidalMapRateMvJvp = 1ULL << 47,
+        kOp2CentroidalMapRateMvVjp = 1ULL << 48,
+        kOp2CentroidalMapRateTMv = 1ULL << 49,
+        kOp2CentroidalMapRateTMvJvp = 1ULL << 50,
+        kOp2CentroidalMapRateTMvVjp = 1ULL << 51,
+        kOp2RneaJvpGroup = 1ULL << 52,
+        kOp2AbaJvpGroup = 1ULL << 53,
+        kOp2StepJvpGroup = 1ULL << 54,
+    };
+
+    inline articulus::ReferenceFrame decode_reference(std::int64_t code)
+    {
+        switch (code) {
+        case 0:
+            return articulus::ReferenceFrame::Local;
+        case 1:
+            return articulus::ReferenceFrame::LocalWorldAligned;
+        case 2:
+            return articulus::ReferenceFrame::World;
+        default:
+            throw std::invalid_argument("invalid ReferenceFrame code");
+        }
+    }
+
     template <class T> struct CudaBatchSlot
     {
         std::mutex mutex;
         cu::Batch<T> batch;
         std::uint64_t warmed_ops { 0 };
+        std::uint64_t warmed_ops_hi { 0 };
         bool ext_forces_allocated { false };
         bool ext_force_tangents_allocated { false };
+
+        struct ScratchBuf
+        {
+            T* ptr { nullptr };
+            std::size_t cap { 0 };
+        };
+        ScratchBuf scratch[6];
 
         CudaBatchSlot(const cu::DeviceModel<T>& device_model, int batch_size) :
             batch(device_model, batch_size, cu::LaunchConfig::automatic_config())
@@ -80,8 +162,46 @@ namespace articulus_py::jax_ffi
             batch.upload_tau(initial);
         }
 
+        ~CudaBatchSlot()
+        {
+            for (auto& s : scratch) {
+                if (s.ptr != nullptr) {
+                    cudaFree(s.ptr);
+                    s.ptr = nullptr;
+                    s.cap = 0;
+                }
+            }
+        }
+
         CudaBatchSlot(const CudaBatchSlot&) = delete;
         CudaBatchSlot& operator=(const CudaBatchSlot&) = delete;
+
+        T* ensure_scratch(int idx, std::size_t count)
+        {
+            auto& s = scratch[idx];
+            if (count == 0) {
+                return s.ptr;
+            }
+            if (s.cap < count) {
+                if (s.ptr != nullptr) {
+                    cudaFree(s.ptr);
+                    s.ptr = nullptr;
+                    s.cap = 0;
+                }
+                const cudaError_t err = cudaMalloc(&s.ptr, count * sizeof(T));
+                if (err != cudaSuccess) {
+                    throw std::runtime_error(
+                        std::string("cudaMalloc scratch failed: ") + cudaGetErrorString(err));
+                }
+                const cudaError_t zerr = cudaMemset(s.ptr, 0, count * sizeof(T));
+                if (zerr != cudaSuccess) {
+                    throw std::runtime_error(
+                        std::string("cudaMemset scratch failed: ") + cudaGetErrorString(zerr));
+                }
+                s.cap = count;
+            }
+            return s.ptr;
+        }
 
         void ensure_ext_storage(bool need_ext, bool need_dext)
         {
@@ -259,5 +379,6 @@ namespace articulus_py::jax_ffi
     // Sub-registrars implemented in separate translation units.
     void register_jax_ffi_cuda_manifold(nb::dict& targets);
     void register_jax_ffi_cuda_dynamics(nb::dict& targets);
+    void register_jax_ffi_cuda_kinematics(nb::dict& targets);
 
 } // namespace articulus_py::jax_ffi

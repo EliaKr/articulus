@@ -256,6 +256,19 @@ def dtype_suffix(dtype: Any) -> tuple[str, bool]:
     raise TypeError(f"articulus.jax: expected float32 or float64, got {np_dtype}")
 
 
+def encode_reference(reference: Any) -> int:
+    """Convert an `articulus.ReferenceFrame` enum (or int) to FFI integer code (0/1/2)."""
+    from .. import ReferenceFrame
+
+    if reference == ReferenceFrame.LOCAL or reference == 0:
+        return 0
+    if reference == ReferenceFrame.LOCAL_WORLD_ALIGNED or reference == 1:
+        return 1
+    if reference == ReferenceFrame.WORLD or reference == 2:
+        return 2
+    raise ValueError(f"articulus.jax: invalid reference frame {reference!r}")
+
+
 def row_major_layouts(avals) -> tuple[tuple[int, ...], ...]:
     """Minor-to-major row-major XLA layouts for a sequence of ShapedArrays."""
     return tuple(tuple(range(len(a.shape) - 1, -1, -1)) for a in avals)

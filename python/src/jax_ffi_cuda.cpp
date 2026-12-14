@@ -30,6 +30,7 @@ namespace articulus_py::jax_ffi
                 nb::dict targets;
                 register_jax_ffi_cuda_manifold(targets);
                 register_jax_ffi_cuda_dynamics(targets);
+                register_jax_ffi_cuda_kinematics(targets);
                 return targets;
             },
             "XLA FFI CUDA handler bundles/capsules keyed by custom call target name.");

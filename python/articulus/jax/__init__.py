@@ -8,6 +8,14 @@ from __future__ import annotations
 
 from ._dynamics import (
     aba,
+    centroidal_map,
+    centroidal_map_matvec,
+    centroidal_map_time_variation,
+    centroidal_map_time_variation_matvec,
+    centroidal_map_time_variation_transpose_matvec,
+    centroidal_map_transpose_matvec,
+    centroidal_momentum,
+    centroidal_momentum_time_variation,
     coriolis_matrix,
     coriolis_matvec,
     coriolis_transpose_matvec,
@@ -22,6 +30,20 @@ from ._dynamics import (
     step,
 )
 from ._ffi import clear_traced_objects_cache
+from ._kinematics import (
+    body_jacobian,
+    center_of_mass,
+    center_of_mass_jacobian,
+    difference,
+    frame_acceleration,
+    frame_jacobian,
+    frame_kinematics,
+    frame_placement,
+    frame_pose,
+    frame_velocity,
+    integrate,
+    interpolate,
+)
 from ._manifold import (
     Configuration,
     SE2,
@@ -53,6 +75,26 @@ __all__ = [
     "coriolis_transpose_matvec",
     "kinetic_energy",
     "potential_energy",
+    "centroidal_momentum",
+    "centroidal_momentum_time_variation",
+    "centroidal_map",
+    "centroidal_map_matvec",
+    "centroidal_map_transpose_matvec",
+    "centroidal_map_time_variation",
+    "centroidal_map_time_variation_matvec",
+    "centroidal_map_time_variation_transpose_matvec",
+    "frame_pose",
+    "frame_placement",
+    "frame_velocity",
+    "frame_acceleration",
+    "frame_kinematics",
+    "frame_jacobian",
+    "body_jacobian",
+    "center_of_mass",
+    "center_of_mass_jacobian",
+    "integrate",
+    "difference",
+    "interpolate",
     "clear_traced_objects_cache",
 ]
 
