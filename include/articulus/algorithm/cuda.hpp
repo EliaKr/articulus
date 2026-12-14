@@ -47,6 +47,7 @@
 #include <articulus/algorithm/cuda/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/cuda/jacobian.hpp>
 #include <articulus/algorithm/cuda/jacobian_time_derivative.hpp>
+#include <articulus/algorithm/cuda/kept_factors.hpp>
 #include <articulus/algorithm/cuda/kinematics.hpp>
 #include <articulus/algorithm/cuda/mass_matvec.hpp>
 #include <articulus/algorithm/cuda/mass_matvec_vjp.hpp>

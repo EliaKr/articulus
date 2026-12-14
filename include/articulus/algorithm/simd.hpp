@@ -76,3 +76,6 @@
 #include <articulus/algorithm/simd/step_derivatives.hpp>
 #include <articulus/algorithm/simd/step_jvp.hpp>
 #include <articulus/algorithm/simd/step_vjp.hpp>
+
+// Kept factorizations for VJP reuse
+#include <articulus/algorithm/simd/kept_factors.hpp>
