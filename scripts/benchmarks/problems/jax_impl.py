@@ -282,15 +282,18 @@ class Bptt(_Cell):
         def solve(q0, v0, target):
             def loss(u_seq):
                 # u_seq has shape (BPTT_STEPS, B, nv) for contiguous scan slices
-                def body(carry, u_k):
-                    q_c, v_c, total = carry
-                    qn, vn = aj.step(m, q_c, v_c, control_scale * u_k, spec.DT, threads=threads)
-                    return (qn, vn, total + jnp.sum((qn - target) ** 2)), None
+                tau_seq = control_scale * u_seq
 
-                (_, _, total), _ = jax.lax.scan(
-                    body, (q0, v0, jnp.zeros((), dtype=q0.dtype)), u_seq
+                def body(carry, tau_k):
+                    q_c, v_c = carry
+                    qn, vn = aj.step(m, q_c, v_c, tau_k, spec.DT, threads=threads)
+                    return (qn, vn), qn
+
+                _, qs = jax.lax.scan(body, (q0, v0), tau_seq)
+                return (
+                    jnp.sum((qs - target) ** 2) / spec.BPTT_STEPS
+                    + spec.BPTT_EFFORT_WEIGHT * jnp.sum(u_seq * u_seq)
                 )
-                return total / spec.BPTT_STEPS + spec.BPTT_EFFORT_WEIGHT * jnp.sum(u_seq * u_seq)
 
             def iteration(u_seq, _):
                 val, grad = jax.value_and_grad(loss)(u_seq)

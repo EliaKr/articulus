@@ -92,11 +92,6 @@ def configure_environment(args) -> None:
     if args.library == "articulus-jax":
         if args.device == "cpu":
             os.environ["JAX_PLATFORMS"] = "cpu"
-        else:
-            os.environ.setdefault(
-                "XLA_FLAGS",
-                "--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL",
-            )
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
         os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")

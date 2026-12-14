@@ -477,6 +477,8 @@ namespace articulus_py::jax_ffi
     template <class T> class FfiBatchBinder
     {
     public:
+        static constexpr int kMaxBindings = 32;
+
         FfiBatchBinder(cu::Batch<T>& batch, cudaStream_t stream) : batch_(batch), stream_(stream) { }
         ~FfiBatchBinder() { batch_.unbind_all(); }
 
@@ -503,23 +505,27 @@ namespace articulus_py::jax_ffi
                 return;
             }
             batch_.bind(array, ptr);
-            ranges_.push_back({ ptr, size });
+            push_range({ ptr, size });
         }
 
         void bind_output(cu::BatchArray array, T* data)
         {
             const std::size_t size = batch_.array_size(array);
             if (overlaps(data, size)) {
-                deferred_outputs_.push_back({ array, data });
+                if (num_deferred_ >= kMaxBindings) {
+                    throw std::runtime_error("FfiBatchBinder deferred output limit exceeded");
+                }
+                deferred_outputs_[num_deferred_++] = { array, data };
                 return;
             }
             batch_.bind(array, data);
-            ranges_.push_back({ data, size });
+            push_range({ data, size });
         }
 
         void flush_deferred_outputs()
         {
-            for (const auto& [array, dst] : deferred_outputs_) {
+            for (int i = 0; i < num_deferred_; ++i) {
+                const auto [array, dst] = deferred_outputs_[i];
                 const std::size_t dims = batch_.array_dims(array);
                 copy_rows(
                     dst, batch_.array_data(array), static_cast<int>(dims), batch_.batch_size(),
@@ -534,19 +540,35 @@ namespace articulus_py::jax_ffi
             std::size_t size;
         };
 
+        void push_range(Range r)
+        {
+            if (num_ranges_ >= kMaxBindings) {
+                throw std::runtime_error("FfiBatchBinder binding limit exceeded");
+            }
+            ranges_[num_ranges_++] = r;
+        }
+
         bool overlaps(const T* data, std::size_t size) const
         {
+            if (size == 0) {
+                return false;
+            }
             const std::less<const T*> lt { };
-            return std::any_of(ranges_.begin(), ranges_.end(), [&](const Range& r) {
-                return size != 0 && r.size != 0 && lt(data, r.begin + r.size)
-                    && lt(r.begin, data + size);
-            });
+            for (int i = 0; i < num_ranges_; ++i) {
+                const Range& r = ranges_[i];
+                if (r.size != 0 && lt(data, r.begin + r.size) && lt(r.begin, data + size)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         cu::Batch<T>& batch_;
         cudaStream_t stream_;
-        std::vector<Range> ranges_;
-        std::vector<std::pair<cu::BatchArray, T*>> deferred_outputs_;
+        Range ranges_[kMaxBindings];
+        int num_ranges_ { 0 };
+        std::pair<cu::BatchArray, T*> deferred_outputs_[kMaxBindings];
+        int num_deferred_ { 0 };
     };
 
     inline bool is_stream_capturing(cudaStream_t stream)
