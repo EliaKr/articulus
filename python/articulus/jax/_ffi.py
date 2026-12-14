@@ -73,6 +73,7 @@ class ModelRef:
     num_bodies: int
     num_frames: int
     layout: ModelLayout
+    aba_kept_stride: int = 0
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,7 @@ def get_model_ref(model: Any) -> ModelRef:
         uid = _NEXT_UID
         _NEXT_UID += 1
         layout = _build_layout(model)
+        kept_stride = int(_core._jax_ffi_aba_kept_stride(model))
         ref = ModelRef(
             uid=uid,
             nq=layout.nq,
@@ -141,6 +143,7 @@ def get_model_ref(model: Any) -> ModelRef:
             num_bodies=layout.num_bodies,
             num_frames=layout.num_frames,
             layout=layout,
+            aba_kept_stride=kept_stride,
         )
         _TRACED_MODELS[uid] = model
         _MODEL_REF_BY_ID[key] = ref

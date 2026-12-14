@@ -1237,7 +1237,7 @@ def register_kinematics_primitives(
     step_jvp_group_p = jcore.Primitive("articulus_step_jvp_group")
     step_jvp_group_p.multiple_results = True
     step_jvp_group_p.def_abstract_eval(
-        lambda q, v, tau, ext, vn, dq, dv, dtau, dext, *, model_ref, threads, dt, group_count: (
+        lambda q, v, tau, ext, vn, kept, dq, dv, dtau, dext, *, model_ref, threads, dt, group_count: (
             ShapedArray((dq.shape[0], model_ref.nv), q.dtype),
             ShapedArray((dq.shape[0], model_ref.nv), q.dtype),
         )
@@ -1245,14 +1245,14 @@ def register_kinematics_primitives(
     _register_model_ffi(
         step_jvp_group_p,
         "articulus.step_jvp_group",
-        drop_indices=(4,),
-        opt_indices=(3, 8),
+        drop_indices=(4, 5),
+        opt_indices=(3, 9),
         extra_attr_fn=lambda e: {"dt": float(e["dt"]), "group_count": int(e["group_count"])},
         register_batcher=False,
     )
     batching.primitive_batchers[step_jvp_group_p] = _make_jvp_group_batcher(
-        step_jvp_group_p, step_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=True
+        step_jvp_group_p, step_jvp_group_p, num_primals=6, opt_indices=(3, 9), self_grouped=True
     )
     batching.primitive_batchers[step_jvp_p] = _make_jvp_group_batcher(
-        step_jvp_p, step_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=False
+        step_jvp_p, step_jvp_group_p, num_primals=6, opt_indices=(3, 9), self_grouped=False
     )

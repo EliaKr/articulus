@@ -65,6 +65,8 @@ namespace articulus_py::jax_ffi
         kOpAbaDerivatives = 1ULL << 36,
         kOpRneaDerivatives = 1ULL << 37,
         kOpRneaDerivativesMass = 1ULL << 38,
+        kOpStepKeep = 1ULL << 39,
+        kOpStepVjpKept = 1ULL << 40,
     };
 
     // Extended op bitmask for Phase 2+ ops (warmed_ops_hi).

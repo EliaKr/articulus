@@ -88,6 +88,43 @@ namespace articulus_py::jax_ffi
             "handle"_a, "is_f32"_a);
 
         m.def(
+            "_jax_ffi_aba_kept_stride",
+            [](const PyModel<double>& model) -> std::size_t {
+                const auto view = model.model.view();
+                std::size_t k = 0, k2 = 0;
+                if (view.nmimic > 0) {
+                    k = static_cast<std::size_t>(view.alive_offset[view.njoints]);
+                    for (int body = 0; body < view.njoints; ++body) {
+                        const std::size_t slots
+                            = static_cast<std::size_t>(view.alive_offset[body + 1] - view.alive_offset[body]);
+                        k2 += slots * slots;
+                    }
+                }
+                return 6 * (static_cast<std::size_t>(view.nv) + 2 * k)
+                    + (7 * static_cast<std::size_t>(view.nv)
+                        + static_cast<std::size_t>(view.njoints) + k2);
+            },
+            "model"_a);
+        m.def(
+            "_jax_ffi_aba_kept_stride",
+            [](const PyModel<float>& model) -> std::size_t {
+                const auto view = model.model.view();
+                std::size_t k = 0, k2 = 0;
+                if (view.nmimic > 0) {
+                    k = static_cast<std::size_t>(view.alive_offset[view.njoints]);
+                    for (int body = 0; body < view.njoints; ++body) {
+                        const std::size_t slots
+                            = static_cast<std::size_t>(view.alive_offset[body + 1] - view.alive_offset[body]);
+                        k2 += slots * slots;
+                    }
+                }
+                return 6 * (static_cast<std::size_t>(view.nv) + 2 * k)
+                    + (7 * static_cast<std::size_t>(view.nv)
+                        + static_cast<std::size_t>(view.njoints) + k2);
+            },
+            "model"_a);
+
+        m.def(
             "_jax_ffi_clear_registry",
             []() {
                 cpu_model_registry<double>().clear();

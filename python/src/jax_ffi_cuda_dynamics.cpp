@@ -9,6 +9,7 @@
 #include <articulus/algorithm/cuda/coriolis_vjp.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
 #include <articulus/algorithm/cuda/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/cuda/detail/step_factors.hpp>
 #include <articulus/algorithm/cuda/energy.hpp>
 #include <articulus/algorithm/cuda/energy_jvp.hpp>
 #include <articulus/algorithm/cuda/energy_vjp.hpp>
@@ -778,6 +779,120 @@ namespace articulus_py::jax_ffi
                 });
         }
 
+        template <class T>
+        ffi::Error step_keep_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t mh, std::int64_t, double dt)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_initialize_op<T>(
+                s, dev, leading_batch(q), mh, kOpStepKeep, ext.element_count() > 0, false, { },
+                [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * dm.host_model().nv());
+                    T* ktmp = b.scratch_device(2, kept_n);
+                    cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error step_keep_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> tau,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::ResultBuffer<ffi_dtype_v<T>> q_next,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_next, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t mh, std::int64_t, double dt)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpStepKeep, ext_p != nullptr, false, { },
+                [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * dm.host_model().nv());
+                    T* ktmp = b.scratch_device(2, kept_n);
+                    cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), q_next->typed_data(),
+                        v_next->typed_data(), kept->typed_data(), st);
+                });
+        }
+
+        template <class T>
+        ffi::Error step_vjp_kept_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_initialize_op<T>(
+                s, dev, leading_batch(q), mh, kOpStepVjpKept, ext.element_count() > 0, false, { },
+                [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * nv);
+                    T* ktmp = b.scratch_device(2, kept_n);
+                    T* qb = b.scratch_device(3, n * nv);
+                    T* vb = b.scratch_device(4, n * nv);
+                    T* tb = b.scratch_device(5, n * nv);
+                    cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
+                    cu::detail::step_vjp_from_factors(
+                        dm, b, static_cast<T>(dt), vn, b.v_data(), b.v_data(), qb, vb, tb, ktmp,
+                        st);
+                });
+        }
+
+        template <class T>
+        ffi::Error step_vjp_kept_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> v_next, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>> q_next_bar, ffi::Buffer<ffi_dtype_v<T>> v_next_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau_bar, std::int64_t mh, std::int64_t, double dt)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpStepVjpKept, ext_p != nullptr, false, { },
+                [dt, kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * nv);
+                    T* ktmp = b.scratch_device(2, kept_n);
+                    T* qb = b.scratch_device(3, n * nv);
+                    T* vb = b.scratch_device(4, n * nv);
+                    T* tb = b.scratch_device(5, n * nv);
+                    cu::detail::step_keep_factors(dm, b, static_cast<T>(dt), qn, vn, ktmp, st);
+                    cu::detail::step_vjp_from_factors(
+                        dm, b, static_cast<T>(dt), vn, b.v_data(), b.v_data(), qb, vb, tb, ktmp,
+                        st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    cu::detail::step_vjp_from_factors(dm, b, static_cast<T>(dt),
+                        v_next.typed_data(), q_next_bar.typed_data(), v_next_bar.typed_data(),
+                        q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data(),
+                        kept.typed_data(), st);
+                });
+        }
+
         // ---- nonlinear_effects ---------------------------------------------------------------
         template <class T>
         ffi::Error nl_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
@@ -1521,8 +1636,10 @@ namespace articulus_py::jax_ffi
             immv_vjp_cu, inv_mass_matvec_vjp_init, inv_mass_matvec_vjp_exec, 3, 2, false);
 
         ARTICULUS_DEF_CUDA_DYN(step_cu, step_init, step_exec, 4, 2, true);
+        ARTICULUS_DEF_CUDA_DYN(step_keep_cu, step_keep_init, step_keep_exec, 4, 3, true);
         ARTICULUS_DEF_CUDA_DYN(step_jvp_cu, step_jvp_init, step_jvp_exec, 8, 2, true);
         ARTICULUS_DEF_CUDA_DYN(step_vjp_cu, step_vjp_init, step_vjp_exec, 7, 3, true);
+        ARTICULUS_DEF_CUDA_DYN(step_vjp_kept_cu, step_vjp_kept_init, step_vjp_kept_exec, 8, 3, true);
 
         ARTICULUS_DEF_CUDA_DYN(nl_cu, nl_init, nl_exec, 2, 1, false);
         ARTICULUS_DEF_CUDA_DYN(nl_jvp_cu, nl_jvp_init, nl_jvp_exec, 4, 1, false);
@@ -1591,8 +1708,10 @@ namespace articulus_py::jax_ffi
         REG("inverse_mass_matvec_jvp", immv_jvp_cu);
         REG("inverse_mass_matvec_vjp", immv_vjp_cu);
         REG("step", step_cu);
+        REG("step_keep", step_keep_cu);
         REG("step_jvp", step_jvp_cu);
         REG("step_vjp", step_vjp_cu);
+        REG("step_vjp_kept", step_vjp_kept_cu);
         REG("nonlinear_effects", nl_cu);
         REG("nonlinear_effects_jvp", nl_jvp_cu);
         REG("nonlinear_effects_vjp", nl_vjp_cu);

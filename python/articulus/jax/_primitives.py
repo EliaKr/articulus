@@ -45,8 +45,10 @@ inverse_mass_matvec_jvp_p: Any = None
 inverse_mass_matvec_vjp_p: Any = None
 
 step_p: Any = None
+step_keep_p: Any = None
 step_jvp_p: Any = None
 step_vjp_p: Any = None
+step_vjp_kept_p: Any = None
 
 nonlinear_effects_p: Any = None
 nonlinear_effects_jvp_p: Any = None
@@ -93,7 +95,7 @@ def _ensure_primitives() -> None:
     global forward_velocities_p, crba_p
     global mass_matvec_p, mass_matvec_jvp_p, mass_matvec_vjp_p
     global inverse_mass_matvec_p, inverse_mass_matvec_jvp_p, inverse_mass_matvec_vjp_p
-    global step_p, step_jvp_p, step_vjp_p
+    global step_p, step_keep_p, step_jvp_p, step_vjp_p, step_vjp_kept_p
     global nonlinear_effects_p, nonlinear_effects_jvp_p, nonlinear_effects_vjp_p
     global generalized_gravity_p, generalized_gravity_jvp_p, generalized_gravity_vjp_p
     global coriolis_matrix_p, coriolis_matrix_jvp_p, coriolis_matrix_vjp_p
@@ -884,18 +886,62 @@ def _ensure_primitives() -> None:
     mlir.register_lowering(step_p, _make_step_lowering("cuda"), platform="cuda")
     batching.primitive_batchers[step_p] = _make_batcher(step_p, opt_indices=(4,))
 
-    # step_jvp_p: (q_val, v, tau, ext, v_next, dq, dv, dtau, dext) -> (dq_next, dv_next)
-    # Note: v_next (index 4) is carried as a residual for transpose (step_vjp_p) and dropped in FFI lowering!
+    # step_keep_p: (q_val, q_car, v, tau, ext) -> (q_next_val, q_next_car, v_next, kept)
+    # Used inside _step_jvp so CUDA step_vjp reuses the forward ABA factorization without recomputing ABA.
+    step_keep_p = jcore.Primitive("articulus_step_keep")
+    step_keep_p.multiple_results = True
+    step_keep_p.def_abstract_eval(
+        lambda qv, qc, v, tau, ext, *, model_ref, threads, dt: (
+            ShapedArray((qv.shape[0], model_ref.nq), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.aba_kept_stride), qv.dtype),
+        )
+    )
+
+    def _make_step_keep_lowering(platform: str):
+        def _rule(ctx, qv, qc, v, tau, ext, *, model_ref: ModelRef, threads: int, dt: float):
+            av_in = (ctx.avals_in[0], ctx.avals_in[2], ctx.avals_in[3], ctx.avals_in[4])
+            av_out = (ctx.avals_out[0], ctx.avals_out[2], ctx.avals_out[3])
+            qn_val, vn, kept = ffi_lower(
+                "articulus.step_keep",
+                ctx,
+                (qv, v, tau, ext),
+                platform=platform,
+                model_ref=model_ref,
+                avals_in=av_in,
+                avals_out=av_out,
+                extra_attrs={"threads": threads, "dt": float(dt)},
+            )
+            if not model_ref.layout.requires_configuration:
+                qn_car = qn_val
+            else:
+                car_ctx = ctx.replace(avals_in=[ctx.avals_out[0]], avals_out=[ctx.avals_out[1]])
+                (qn_car,) = mlir.lower_fun(
+                    _make_step_carrier_fn(model_ref), multiple_results=False
+                )(car_ctx, qn_val)
+            return (qn_val, qn_car, vn, kept)
+
+        return _rule
+
+    step_keep_p.def_impl(partial(xla.apply_primitive, step_keep_p))
+    mlir.register_lowering(step_keep_p, _make_step_keep_lowering("cpu"), platform="cpu")
+    mlir.register_lowering(step_keep_p, _make_step_keep_lowering("cuda"), platform="cuda")
+    batching.primitive_batchers[step_keep_p] = _make_batcher(step_keep_p, opt_indices=(4,))
+
+    # step_jvp_p: (q_val, v, tau, ext, v_next, kept, dq, dv, dtau, dext) -> (dq_next, dv_next)
+    # Note: v_next (index 4) and kept (index 5) are residuals for transpose (step_vjp_kept_p)
+    # and dropped in FFI lowering!
     step_jvp_p = jcore.Primitive("articulus_step_jvp")
     step_jvp_p.multiple_results = True
     step_jvp_p.def_abstract_eval(
-        lambda q, v, tau, ext, vn, dq, dv, dtau, dext, *, model_ref, threads, dt: (
+        lambda q, v, tau, ext, vn, kept, dq, dv, dtau, dext, *, model_ref, threads, dt: (
             ShapedArray((q.shape[0], model_ref.nv), q.dtype),
             ShapedArray((q.shape[0], model_ref.nv), q.dtype),
         )
     )
     _register_model_ffi(
-        step_jvp_p, "articulus.step_jvp", drop_indices=(4,), has_dt=True, opt_indices=(3, 8)
+        step_jvp_p, "articulus.step_jvp", drop_indices=(4, 5), has_dt=True, opt_indices=(3, 9)
     )
 
     # step_vjp_p: (q_val, v, tau, ext, v_next, q_next_bar, v_next_bar) -> (q_bar, v_bar, tau_bar)
@@ -910,17 +956,34 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(step_vjp_p, "articulus.step_vjp", has_dt=True, opt_indices=(3,))
 
+    # step_vjp_kept_p: (q_val, v, tau, ext, v_next, kept, q_next_bar, v_next_bar) -> (q_bar, v_bar, tau_bar)
+    step_vjp_kept_p = jcore.Primitive("articulus_step_vjp_kept")
+    step_vjp_kept_p.multiple_results = True
+    step_vjp_kept_p.def_abstract_eval(
+        lambda q, v, tau, ext, vn, kept, qnb, vnb, *, model_ref, threads, dt: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(step_vjp_kept_p, "articulus.step_vjp_kept", has_dt=True, opt_indices=(3,))
+
     def _step_jvp(primals, tangents, *, model_ref: ModelRef, threads: int, dt: float):
         qv, qc, v, tau, ext = primals
         _dqv, dqc, dv, dtau, dext = tangents
-        qn_val, qn_car, vn = step_p.bind(qv, qc, v, tau, ext, model_ref=model_ref, threads=threads, dt=dt)
         has_ext = ext.shape != (0,)
         if _is_zero(dqc) and _is_zero(dv) and _is_zero(dtau) and (not has_ext or _is_zero(dext)):
+            qn_val, qn_car, vn = step_p.bind(
+                qv, qc, v, tau, ext, model_ref=model_ref, threads=threads, dt=dt
+            )
             return (qn_val, qn_car, vn), (
                 _zero_like(qn_val),
                 _zero_like(qn_car),
                 _zero_like(vn),
             )
+        qn_val, qn_car, vn, kept = step_keep_p.bind(
+            qv, qc, v, tau, ext, model_ref=model_ref, threads=threads, dt=dt
+        )
         dext_in = _materialize_tangent(dext, ext) if has_ext else ext
         dqn, dvn = step_jvp_p.bind(
             qv,
@@ -928,6 +991,7 @@ def _ensure_primitives() -> None:
             tau,
             ext,
             vn,
+            kept,
             _materialize_tangent(dqc, qc),
             _materialize_tangent(dv, v),
             _materialize_tangent(dtau, tau),
@@ -939,24 +1003,25 @@ def _ensure_primitives() -> None:
         return (qn_val, qn_car, vn), (_zero_like(qn_val), dqn, dvn)
 
     def _step_jvp_transpose(
-        cts, q, v, tau, ext, vn, dq, dv, dtau, dext, *, model_ref: ModelRef, threads: int, dt: float
+        cts, q, v, tau, ext, vn, kept, dq, dv, dtau, dext, *, model_ref: ModelRef, threads: int, dt: float
     ):
         qn_bar, vn_bar = cts
         if _is_zero(qn_bar) and _is_zero(vn_bar):
             return (
-                None, None, None, None, None,
+                None, None, None, None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
                 ad.Zero(dext.aval) if ad.is_undefined_primal(dext) else None,
             )
         nv_aval = ShapedArray((q.shape[0], model_ref.nv), q.dtype)
-        q_bar, v_bar, tau_bar = step_vjp_p.bind(
+        q_bar, v_bar, tau_bar = step_vjp_kept_p.bind(
             q,
             v,
             tau,
             ext,
             vn,
+            kept,
             _materialize_ct(qn_bar, nv_aval),
             _materialize_ct(vn_bar, nv_aval),
             model_ref=model_ref,
@@ -967,7 +1032,7 @@ def _ensure_primitives() -> None:
         if ad.is_undefined_primal(dext):
             ext_bar = forward_velocities_p.bind(q, tau_bar, model_ref=model_ref, threads=threads)
         return (
-            None, None, None, None, None,
+            None, None, None, None, None, None,
             q_bar if ad.is_undefined_primal(dq) else None,
             v_bar if ad.is_undefined_primal(dv) else None,
             tau_bar if ad.is_undefined_primal(dtau) else None,

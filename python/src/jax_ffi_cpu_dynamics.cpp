@@ -23,6 +23,7 @@
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
 #include <articulus/algorithm/simd/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/energy.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
@@ -41,6 +42,7 @@
 #include <articulus/algorithm/step.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace articulus_py::jax_ffi
@@ -557,6 +559,142 @@ namespace articulus_py::jax_ffi
                     q_next_bar.typed_data(), v_next_bar.typed_data(), opt_ptr<T>(ext),
                     static_cast<const articulus::ContactForces<T>*>(nullptr),
                     q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error step_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> v_next,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle,
+            std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T dt_t = static_cast<T>(dt);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::step(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dt_t, ext_sf,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data());
+                    return ffi::Error::Success();
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t a_scalars
+                    = static_cast<std::size_t>(batch) * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
+                if (factor_scalars + a_scalars > kept_elems) {
+                    articulus::simd::step(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dt_t, ext_ptr,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data());
+                    return ffi::Error::Success();
+                }
+                T* kept_ptr = kept->typed_data();
+                T* a_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, reinterpret_cast<PackT*>(kept_ptr));
+                    articulus::simd::detail::step_keep_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), dt_t, ext_ptr,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data(), a_ptr);
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::step_keep_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), dt_t, ext_ptr,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_next->typed_data(), v_next->typed_data(), a_ptr);
+                    std::memcpy(kept_ptr, aligned_buf.data(), factor_scalars * sizeof(T));
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error step_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> v_next, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>> q_next_bar, ffi::Buffer<ffi_dtype_v<T>> v_next_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau_bar, std::int64_t model_handle,
+            std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T dt_t = static_cast<T>(dt);
+                const int t = eff_threads(threads);
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t a_scalars
+                    = static_cast<std::size_t>(batch) * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
+                if ((batch == 1 && t <= 1) || factor_scalars + a_scalars > kept_elems) {
+                    articulus::simd::step_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dt_t, v_next.typed_data(), q_next_bar.typed_data(),
+                        v_next_bar.typed_data(), ext_ptr,
+                        static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                    return ffi::Error::Success();
+                }
+                const T* kept_ptr = kept.typed_data();
+                const T* a_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(lease.model(), *lease,
+                        const_cast<PackT*>(reinterpret_cast<const PackT*>(kept_ptr)));
+                    articulus::simd::detail::step_vjp_from_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), a_ptr, dt_t,
+                        v_next.typed_data(), q_next_bar.typed_data(), v_next_bar.typed_data(),
+                        ext_ptr, static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    std::memcpy(
+                        static_cast<void*>(aligned_buf.data()), kept_ptr, factor_scalars * sizeof(T));
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::step_vjp_from_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), a_ptr, dt_t,
+                        v_next.typed_data(), q_next_bar.typed_data(), v_next_bar.typed_data(),
+                        ext_ptr, static_cast<const articulus::ContactForces<T>*>(nullptr),
+                        q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data());
+                }
                 return ffi::Error::Success();
             });
         }
@@ -1108,8 +1246,10 @@ namespace articulus_py::jax_ffi
             inverse_mass_matvec_vjp_cpu_h, inverse_mass_matvec_vjp_cpu, 3, 2, false);
 
         ARTICULUS_DEF_CPU_DYN(step_cpu_h, step_cpu, 4, 2, true);
+        ARTICULUS_DEF_CPU_DYN(step_keep_cpu_h, step_keep_cpu, 4, 3, true);
         ARTICULUS_DEF_CPU_DYN(step_jvp_cpu_h, step_jvp_cpu, 8, 2, true);
         ARTICULUS_DEF_CPU_DYN(step_vjp_cpu_h, step_vjp_cpu, 7, 3, true);
+        ARTICULUS_DEF_CPU_DYN(step_vjp_kept_cpu_h, step_vjp_kept_cpu, 8, 3, true);
 
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_cpu_h, nonlinear_effects_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_jvp_cpu_h, nonlinear_effects_jvp_cpu, 4, 1, false);
@@ -1169,8 +1309,10 @@ namespace articulus_py::jax_ffi
         REG("inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_cpu_h);
         REG("inverse_mass_matvec_vjp", inverse_mass_matvec_vjp_cpu_h);
         REG("step", step_cpu_h);
+        REG("step_keep", step_keep_cpu_h);
         REG("step_jvp", step_jvp_cpu_h);
         REG("step_vjp", step_vjp_cpu_h);
+        REG("step_vjp_kept", step_vjp_kept_cpu_h);
         REG("nonlinear_effects", nonlinear_effects_cpu_h);
         REG("nonlinear_effects_jvp", nonlinear_effects_jvp_cpu_h);
         REG("nonlinear_effects_vjp", nonlinear_effects_vjp_cpu_h);
