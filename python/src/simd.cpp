@@ -313,6 +313,29 @@ namespace articulus_py
             }
         };
 
+        // Opaque handle holding a kept constrained ABA factorization (Recursive or Direct),
+        // acceleration `a`, and contact forces `lambda` for reuse in `constrained_aba_vjp` and
+        // `constrained_step_vjp`.
+        template <class T> struct ConstrainedKeptFactorsHandle
+        {
+            KeptBuffer<T> storage;
+            std::vector<T> lambda;
+            std::size_t packs { };
+            std::size_t robots { };
+            std::size_t nv { };
+            std::size_t force_dimension { };
+            bool direct { false };
+            std::uint64_t parameter_version { };
+            articulus::ConstraintResult<T> result { };
+
+            ConstrainedKeptFactorsHandle(std::size_t entries, std::size_t p, std::size_t r,
+                std::size_t n, std::size_t fdim, bool is_direct, std::uint64_t ver)
+                : storage(entries), lambda(r * fdim), packs(p), robots(r), nv(n),
+                  force_dimension(fdim), direct(is_direct), parameter_version(ver)
+            {
+            }
+        };
+
         // A pack-aligned view of `kept`: borrows `kept.data()` when already aligned and copies into
         // a temporary aligned buffer only when a caller passed less-aligned storage (e.g. a NumPy
         // copy).
@@ -564,6 +587,16 @@ namespace articulus_py
                 "`step(..., keep_factors=True)` for reuse in `aba_vjp` / `step_vjp`.")
                 .def_ro("robots", &KeptFactorsHandle<T>::robots)
                 .def_ro("nv", &KeptFactorsHandle<T>::nv);
+
+            nb::class_<ConstrainedKeptFactorsHandle<T>>(
+                sub, (std::string("ConstrainedAbaFactors") + suffix).c_str(),
+                "Opaque constrained ABA factorization returned by "
+                "`constrained_aba(..., keep_factors=True)` or "
+                "`constrained_step(..., keep_factors=True)` for reuse in "
+                "`constrained_aba_vjp` / `constrained_step_vjp`.")
+                .def_ro("robots", &ConstrainedKeptFactorsHandle<T>::robots)
+                .def_ro("nv", &ConstrainedKeptFactorsHandle<T>::nv)
+                .def_ro("force_dimension", &ConstrainedKeptFactorsHandle<T>::force_dimension);
 
             nb::class_<B>(sub, (std::string("BatchWorkspace") + suffix).c_str(),
                 "A batch of robots of one model evaluated together with packed SIMD. Arrays have "
@@ -3001,25 +3034,67 @@ namespace articulus_py
                         const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
-                        const std::optional<In3<T>>& external_forces, bool release_gil) {
+                        const std::optional<In3<T>>& external_forces, bool keep_factors,
+                        bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrench_data(b, external_forces);
                         const T* r = refs(b, contacts, references);
-                        Out a(b, b.nv()), lambda(b, rows_of(contacts));
+                        const std::size_t fdim = rows_of(contacts);
+                        Out a(b, b.nv()), lambda(b, fdim);
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         articulus::ConstraintResult<T> result;
+                        if (!keep_factors) {
+                            run_native(b.mutex, release_gil, [&] {
+                                result = simd::constrained_aba(b.model(), b.workspace, contacts, pq,
+                                    pv, ptau, s, a.data(), lambda.data(), r, wrenches);
+                            });
+                            return nb::make_tuple(
+                                a.object, lambda.object, PyConstraintResult(result));
+                        }
+                        const bool direct = s.solver == articulus::ConstraintSolver::Direct;
+                        std::size_t packs { };
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_aba(b.model(), b.workspace, contacts, pq, pv,
-                                ptau, s, a.data(), lambda.data(), r, wrenches);
+                            packs = direct ? DirectKept::packs(b.model(), contacts, b.workspace)
+                                           : Kept::packs(b.model(), b.workspace);
                         });
-                        return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(entries,
+                            packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
+                        run_native(b.mutex, release_gil, [&] {
+                            if (direct) {
+                                DirectKept factors(b.model(), contacts, b.workspace,
+                                    reinterpret_cast<typename DirectKept::pack_type*>(
+                                        handle->storage.values));
+                                result = simd::detail::direct_constrained_aba_keep_factors(
+                                    b.model(), b.workspace, contacts, pq, pv, ptau, s, factors,
+                                    a.data(), lambda.data(), r,
+                                    simd::detail::ConstraintExternal<T> { wrenches });
+                            } else {
+                                Kept factors(b.model(), b.workspace,
+                                    reinterpret_cast<typename Kept::pack_type*>(
+                                        handle->storage.values));
+                                result = simd::detail::constrained_aba_keep_factors(b.model(),
+                                    b.workspace, contacts, pq, pv, ptau, s, factors, a.data(),
+                                    lambda.data(), r,
+                                    simd::detail::ConstraintExternal<T> { wrenches });
+                            }
+                            T* tail = handle->storage.values + packs * B::width;
+                            std::copy_n(a.data(), b.robots() * b.nv(), tail);
+                            std::copy_n(lambda.data(), b.robots() * fdim, handle->lambda.data());
+                            handle->parameter_version = b.parameter_version;
+                            handle->result = result;
+                        });
+                        return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result),
+                            nb::cast(std::move(handle)));
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
                     "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
-                    "external_forces"_a = none, "release_gil"_a = true,
+                    "external_forces"_a = none, "keep_factors"_a = false, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (a, lambda, result): see articulus.constrained_aba; the result is the "
                           "largest over the batch. lambda_guess, the shape of lambda, warm-starts "
@@ -3111,7 +3186,9 @@ namespace articulus_py
                         const std::optional<In2<T>>& references,
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces, const nb::object& param_grads,
-                        bool release_gil) {
+                        const ConstrainedKeptFactorsHandle<T>* kept_factors, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
@@ -3120,15 +3197,58 @@ namespace articulus_py
                         const T* r = refs(b, contacts, references);
                         const T* pl = bar_of(b, contacts, lambda_bar,
                             "lambda_bar must hold force_dimension values per robot");
-                        Out a(b, b.nv()), lambda(b, rows_of(contacts)), q_bar(b, b.nv()),
-                            v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        const std::size_t fdim = rows_of(contacts);
+                        Out a(b, b.nv()), lambda(b, fdim), q_bar(b, b.nv()), v_bar(b, b.nv()),
+                            tau_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         HostParameterCotangents<T> pgrads(
                             param_grads, b.robots(), b.bodies(), b.nv(), true);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            if (pgrads.active()) {
+                            if (kept_factors && !pgrads.active()) {
+                                const bool direct
+                                    = s.solver == articulus::ConstraintSolver::Direct;
+                                const std::size_t packs = direct
+                                    ? DirectKept::packs(b.model(), contacts, b.workspace)
+                                    : Kept::packs(b.model(), b.workspace);
+                                require(kept_factors->robots == b.robots()
+                                        && kept_factors->nv == b.nv()
+                                        && kept_factors->force_dimension == fdim
+                                        && kept_factors->direct == direct
+                                        && kept_factors->packs == packs,
+                                    "factors: does not match this workspace, contacts, or solver");
+                                if (kept_factors->parameter_version != b.parameter_version) {
+                                    throw std::runtime_error(
+                                        "the workspace's per-robot parameters changed between "
+                                        "forward and backward; run backward before uploading new "
+                                        "ones");
+                                }
+                                const T* saved_a = kept_factors->storage.values + packs * B::width;
+                                std::copy_n(saved_a, b.robots() * b.nv(), a.data());
+                                std::copy_n(
+                                    kept_factors->lambda.data(), b.robots() * fdim, lambda.data());
+                                if (direct) {
+                                    DirectKept factors(b.model(), contacts, b.workspace,
+                                        reinterpret_cast<typename DirectKept::pack_type*>(
+                                            kept_factors->storage.values));
+                                    simd::detail::direct_constrained_aba_vjp_from_factors(
+                                        b.model(), b.workspace, contacts, pq, pv, saved_a,
+                                        lambda.data(), pa_bar, pl, s, factors, q_bar.data(),
+                                        v_bar.data(), tau_bar.data(), r,
+                                        simd::detail::ConstraintExternal<T> { wrenches });
+                                } else {
+                                    Kept factors(b.model(), b.workspace,
+                                        reinterpret_cast<typename Kept::pack_type*>(
+                                            kept_factors->storage.values));
+                                    simd::detail::constrained_aba_vjp_from_factors(b.model(),
+                                        b.workspace, contacts, pq, pv, saved_a, lambda.data(),
+                                        pa_bar, pl, s, factors, q_bar.data(), v_bar.data(),
+                                        tau_bar.data(), r,
+                                        simd::detail::ConstraintExternal<T> { wrenches });
+                                }
+                                result = kept_factors->result;
+                            } else if (pgrads.active()) {
                                 result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
                                     pq, pv, ptau, pa_bar, pl, s, a.data(), lambda.data(),
                                     q_bar.data(), v_bar.data(), tau_bar.data(), pgrads.get(), r,
@@ -3146,7 +3266,7 @@ namespace articulus_py
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none, "param_grads"_a = none,
-                    "release_gil"_a = true,
+                    "factors"_a = none, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (a, lambda, q_bar, v_bar, tau_bar, result[, param_grads]).")
                         .c_str());
@@ -3853,31 +3973,73 @@ namespace articulus_py
                         const std::optional<In2<T>>& lambda_guess,
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* applied,
-                        const std::optional<In2<T>>& applied_forces, bool release_gil) {
+                        const std::optional<In2<T>>& applied_forces, bool keep_factors,
+                        bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
                         const T* wrenches = wrenches_of(b, external_forces, "external_forces");
                         const T* r = refs(b, contacts, references);
-                        Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
+                        const std::size_t fdim = rows_of(contacts);
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, fdim);
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
                         ContactArguments<T> given(
                             applied, applied_forces, std::optional<In2<T>> { }, b.robots());
                         const auto* forces = given ? &given.forces : nullptr;
                         articulus::ConstraintResult<T> result;
+                        if (!keep_factors) {
+                            run_native(b.mutex, release_gil, [&] {
+                                result = simd::constrained_step(b.model(), b.workspace, contacts,
+                                    pq, pv, ptau, dt, s, q_next.data(), v_next.data(),
+                                    lambda.data(), r, forces, wrenches);
+                            });
+                            return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                                PyConstraintResult(result));
+                        }
+                        const bool direct = s.solver == articulus::ConstraintSolver::Direct;
+                        std::size_t packs { };
                         run_native(b.mutex, release_gil, [&] {
-                            result = simd::constrained_step(b.model(), b.workspace, contacts, pq,
-                                pv, ptau, dt, s, q_next.data(), v_next.data(), lambda.data(), r,
-                                forces, wrenches);
+                            packs = direct ? DirectKept::packs(b.model(), contacts, b.workspace)
+                                           : Kept::packs(b.model(), b.workspace);
+                        });
+                        const std::size_t entries = kept_entries<T>(packs, b.robots(), b.nv());
+                        auto handle = std::make_unique<ConstrainedKeptFactorsHandle<T>>(entries,
+                            packs, b.robots(), b.nv(), fdim, direct, b.parameter_version);
+                        run_native(b.mutex, release_gil, [&] {
+                            if (direct) {
+                                DirectKept factors(b.model(), contacts, b.workspace,
+                                    reinterpret_cast<typename DirectKept::pack_type*>(
+                                        handle->storage.values));
+                                result = simd::detail::direct_constrained_step_keep_factors(
+                                    b.model(), b.workspace, contacts, pq, pv, ptau, dt, s, factors,
+                                    q_next.data(), v_next.data(), lambda.data(), r, forces,
+                                    wrenches);
+                            } else {
+                                Kept factors(b.model(), b.workspace,
+                                    reinterpret_cast<typename Kept::pack_type*>(
+                                        handle->storage.values));
+                                result = simd::detail::constrained_step_keep_factors(b.model(),
+                                    b.workspace, contacts, pq, pv, ptau, dt, s, factors,
+                                    q_next.data(), v_next.data(), lambda.data(), r, forces,
+                                    wrenches);
+                            }
+                            T* tail = handle->storage.values + packs * B::width;
+                            std::copy_n(
+                                b.workspace.step_storage().a.data(), b.robots() * b.nv(), tail);
+                            std::copy_n(lambda.data(), b.robots() * fdim, handle->lambda.data());
+                            handle->parameter_version = b.parameter_version;
+                            handle->result = result;
                         });
                         return nb::make_tuple(q_next.object, v_next.object, lambda.object,
-                            PyConstraintResult(result));
+                            PyConstraintResult(result), nb::cast(std::move(handle)));
                     },
                     "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
                     "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
                     "external_forces"_a = none, "applied"_a = none, "applied_forces"_a = none,
-                    "release_gil"_a = true,
+                    "keep_factors"_a = false, "release_gil"_a = true,
                     (std::string(shapes)
                         + " (q_next, v_next, lambda, result): one semi-implicit Euler step of "
                           "constrained_aba, with the body-local external_forces (batch, "
@@ -3997,7 +4159,9 @@ namespace articulus_py
                         const std::optional<In3<T>>& external_forces,
                         const articulus::ContactSet<T>* applied,
                         const std::optional<In2<T>>& applied_forces, const nb::object& param_grads,
-                        bool release_gil) {
+                        const ConstrainedKeptFactorsHandle<T>* kept_factors, bool release_gil) {
+                        using Kept = simd::detail::ConstrainedFactors<T, B::width>;
+                        using DirectKept = simd::detail::DirectFactors<T, B::width>;
                         const T* pq = input(b, q, b.nq(), "q");
                         const T* pv = input(b, v, b.nv(), "v");
                         const T* ptau = input(b, tau, b.nv(), "tau");
@@ -4010,7 +4174,8 @@ namespace articulus_py
                             = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
                         const T* pl = bar_of(b, contacts, lambda_bar,
                             "lambda_bar must hold force_dimension values per robot");
-                        Out lambda(b, rows_of(contacts)), q_bar(b, b.nv()), v_bar(b, b.nv()),
+                        const std::size_t fdim = rows_of(contacts);
+                        Out lambda(b, fdim), q_bar(b, b.nv()), v_bar(b, b.nv()),
                             tau_bar(b, b.nv());
                         const auto s = with_guess(b, contacts, settings, lambda_guess,
                             lambda.data(), "lambda_guess must have the shape of lambda");
@@ -4027,7 +4192,47 @@ namespace articulus_py
                             param_grads, b.robots(), b.bodies(), b.nv(), true);
                         articulus::ConstraintResult<T> result;
                         run_native(b.mutex, release_gil, [&] {
-                            if (pgrads.active()) {
+                            if (kept_factors && !pgrads.active()) {
+                                const bool direct
+                                    = s.solver == articulus::ConstraintSolver::Direct;
+                                const std::size_t packs = direct
+                                    ? DirectKept::packs(b.model(), contacts, b.workspace)
+                                    : Kept::packs(b.model(), b.workspace);
+                                require(kept_factors->robots == b.robots()
+                                        && kept_factors->nv == b.nv()
+                                        && kept_factors->force_dimension == fdim
+                                        && kept_factors->direct == direct
+                                        && kept_factors->packs == packs,
+                                    "factors: does not match this workspace, contacts, or solver");
+                                if (kept_factors->parameter_version != b.parameter_version) {
+                                    throw std::runtime_error(
+                                        "the workspace's per-robot parameters changed between "
+                                        "forward and backward; run backward before uploading new "
+                                        "ones");
+                                }
+                                const T* saved_a = kept_factors->storage.values + packs * B::width;
+                                std::copy_n(
+                                    kept_factors->lambda.data(), b.robots() * fdim, lambda.data());
+                                if (direct) {
+                                    DirectKept factors(b.model(), contacts, b.workspace,
+                                        reinterpret_cast<typename DirectKept::pack_type*>(
+                                            kept_factors->storage.values));
+                                    simd::detail::direct_constrained_step_vjp_from_factors(
+                                        b.model(), b.workspace, contacts, pq, pv, saved_a,
+                                        lambda.data(), dt, pv_next, pq_bar, pv_bar, pl, s, factors,
+                                        q_bar.data(), v_bar.data(), tau_bar.data(), r, forces,
+                                        wrenches);
+                                } else {
+                                    Kept factors(b.model(), b.workspace,
+                                        reinterpret_cast<typename Kept::pack_type*>(
+                                            kept_factors->storage.values));
+                                    simd::detail::constrained_step_vjp_from_factors(b.model(),
+                                        b.workspace, contacts, pq, pv, saved_a, lambda.data(), dt,
+                                        pv_next, pq_bar, pv_bar, pl, s, factors, q_bar.data(),
+                                        v_bar.data(), tau_bar.data(), r, forces, wrenches);
+                                }
+                                result = kept_factors->result;
+                            } else if (pgrads.active()) {
                                 result = simd::constrained_step_vjp(b.model(), b.workspace,
                                     contacts, pq, pv, ptau, dt, pv_next, pq_bar, pv_bar, pl, s,
                                     lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(),
@@ -4050,7 +4255,8 @@ namespace articulus_py
                     nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
                     "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
                     "lambda_guess"_a = none, "external_forces"_a = none, "applied"_a = none,
-                    "applied_forces"_a = none, "param_grads"_a = none, "release_gil"_a = true,
+                    "applied_forces"_a = none, "param_grads"_a = none, "factors"_a = none,
+                    "release_gil"_a = true,
                     (std::string(shapes)
                         + " (lambda, q_bar, v_bar, tau_bar[, applied_forces_bar], result[, "
                           "param_grads]).")

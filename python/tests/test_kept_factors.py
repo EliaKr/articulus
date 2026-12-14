@@ -153,3 +153,218 @@ def test_cuda_aba_and_step_kept_factors_match_recompute(precision):
     for got, exp in zip(svjp_kept, svjp_ref):
         np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
 
+
+def _go2_contacts(model, precision):
+    names = list(model.frame_names)
+    frames = []
+    for leg in ("FL", "FR", "RL", "RR"):
+        link = f"{leg}_foot"
+        fid = names.index(link) if link in names else model.add_frame(
+            f"test_{link}", model.body_index(link)
+        )
+        frames.append((fid, articulus.ContactKind.POINT))
+    cls = articulus.ContactSet if precision == "double" else articulus.ContactSet32
+    return cls(model, frames)
+
+
+@pytest.mark.parametrize("precision", ["double", "float"])
+@pytest.mark.parametrize("solver", [articulus.ConstraintSolver.RECURSIVE, articulus.ConstraintSolver.DIRECT])
+def test_constrained_aba_and_step_kept_factors_match_recompute(precision, solver):
+    dtype = np.float64 if precision == "double" else np.float32
+    model = articulus.load_urdf(str(URDF), free_floating_base=True)
+    if precision == "float":
+        model = model.to_float32()
+    contacts = _go2_contacts(model, precision)
+    ws_type = batch.BatchWorkspace if precision == "double" else batch.BatchWorkspace32
+    factors_type = (
+        batch.ConstrainedAbaFactors if precision == "double" else batch.ConstrainedAbaFactors32
+    )
+    settings = articulus.ConstraintSettings(solver=solver, Kd=10.0)
+    other_solver = (
+        articulus.ConstraintSolver.DIRECT
+        if solver == articulus.ConstraintSolver.RECURSIVE
+        else articulus.ConstraintSolver.RECURSIVE
+    )
+    other_settings = articulus.ConstraintSettings(solver=other_solver, Kd=10.0)
+
+    robots = 8
+    ws = ws_type(model, robots, threads=2)
+    rng = np.random.default_rng(19)
+    q = np.tile(np.asarray(articulus.neutral(model), dtype=dtype), (robots, 1))
+    q[:, 7:] += rng.uniform(-0.15, 0.15, (robots, model.nq - 7)).astype(dtype)
+    q = np.ascontiguousarray(q, dtype=dtype)
+    v = np.ascontiguousarray(rng.uniform(-0.3, 0.3, (robots, model.nv)), dtype=dtype)
+    tau = np.ascontiguousarray(rng.uniform(-1.5, 1.5, (robots, model.nv)), dtype=dtype)
+    a_bar = np.ascontiguousarray(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=dtype)
+    lam_bar = np.ascontiguousarray(
+        rng.uniform(-1.0, 1.0, (robots, contacts.force_dimension)), dtype=dtype
+    )
+    q_bar_in = np.ascontiguousarray(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=dtype)
+    v_bar_in = np.ascontiguousarray(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=dtype)
+
+    tol = 1e-10 if precision == "double" else 1e-4
+
+    # 1. constrained_aba + constrained_aba_vjp
+    a_ref, lam_ref, _ = batch.constrained_aba(ws, contacts, q, v, tau, settings=settings)
+    a_k, lam_k, _, aba_f = batch.constrained_aba(
+        ws, contacts, q, v, tau, settings=settings, keep_factors=True
+    )
+    assert isinstance(aba_f, factors_type)
+    assert aba_f.robots == robots
+    assert aba_f.nv == model.nv
+    assert aba_f.force_dimension == contacts.force_dimension
+    np.testing.assert_allclose(np.asarray(a_k), np.asarray(a_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(np.asarray(lam_k), np.asarray(lam_ref), rtol=tol, atol=tol)
+
+    vjp_ref = batch.constrained_aba_vjp(
+        ws, contacts, q, v, tau, a_bar, lambda_bar=lam_bar, settings=settings
+    )
+    vjp_k = batch.constrained_aba_vjp(
+        ws, contacts, q, v, tau, a_bar, lambda_bar=lam_bar, settings=settings, factors=aba_f
+    )
+    for got, exp in zip(vjp_k[:5], vjp_ref[:5]):
+        np.testing.assert_allclose(np.asarray(got), np.asarray(exp), rtol=tol, atol=tol)
+
+    # Solver mismatch guard
+    with pytest.raises(ValueError, match="solver"):
+        batch.constrained_aba_vjp(
+            ws, contacts, q, v, tau, a_bar, lambda_bar=lam_bar, settings=other_settings,
+            factors=aba_f,
+        )
+
+    # 2. constrained_step + constrained_step_vjp
+    dt = dtype(0.001)
+    qn_ref, vn_ref, ls_ref, _ = batch.constrained_step(
+        ws, contacts, q, v, tau, dt, settings=settings
+    )
+    qn_k, vn_k, ls_k, _, step_f = batch.constrained_step(
+        ws, contacts, q, v, tau, dt, settings=settings, keep_factors=True
+    )
+    assert isinstance(step_f, factors_type)
+    np.testing.assert_allclose(np.asarray(qn_k), np.asarray(qn_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(np.asarray(vn_k), np.asarray(vn_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(np.asarray(ls_k), np.asarray(ls_ref), rtol=tol, atol=tol)
+
+    svjp_ref = batch.constrained_step_vjp(
+        ws, contacts, q, v, tau, dt, vn_ref, q_next_bar=q_bar_in, v_next_bar=v_bar_in,
+        lambda_bar=lam_bar, settings=settings,
+    )
+    svjp_k = batch.constrained_step_vjp(
+        ws, contacts, q, v, tau, dt, vn_k, q_next_bar=q_bar_in, v_next_bar=v_bar_in,
+        lambda_bar=lam_bar, settings=settings, factors=step_f,
+    )
+    for got, exp in zip(svjp_k[:4], svjp_ref[:4]):
+        np.testing.assert_allclose(np.asarray(got), np.asarray(exp), rtol=tol, atol=tol)
+
+    # Parameter version guard
+    ws.upload_gravity(np.ascontiguousarray(np.tile([0.0, 0.0, -9.8], (robots, 1)), dtype=dtype))
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        batch.constrained_step_vjp(
+            ws, contacts, q, v, tau, dt, vn_k, q_next_bar=q_bar_in, v_next_bar=v_bar_in,
+            lambda_bar=lam_bar, settings=settings, factors=step_f,
+        )
+
+
+@pytest.mark.parametrize("precision", ["double", "float"])
+@pytest.mark.parametrize("solver", [articulus.ConstraintSolver.RECURSIVE, articulus.ConstraintSolver.DIRECT])
+def test_cuda_constrained_aba_and_step_kept_factors_match_recompute(precision, solver):
+    torch = pytest.importorskip("torch")
+    if articulus.cuda is None or not articulus.cuda.is_available() or not torch.cuda.is_available():
+        pytest.skip("CUDA not available")
+
+    C = articulus.cuda
+    dtype = np.float64 if precision == "double" else np.float32
+    tdtype = torch.float64 if precision == "double" else torch.float32
+    model = articulus.load_urdf(str(URDF), free_floating_base=True)
+    if precision == "float":
+        model = model.to_float32()
+    contacts = _go2_contacts(model, precision)
+    dm_type = C.DeviceModel if precision == "double" else C.DeviceModel32
+    batch_type = C.Batch if precision == "double" else C.Batch32
+    factors_type = (
+        C.ConstrainedAbaFactors if precision == "double" else C.ConstrainedAbaFactors32
+    )
+    settings = articulus.ConstraintSettings(solver=solver, Kd=10.0)
+    other_solver = (
+        articulus.ConstraintSolver.DIRECT
+        if solver == articulus.ConstraintSolver.RECURSIVE
+        else articulus.ConstraintSolver.RECURSIVE
+    )
+    other_settings = articulus.ConstraintSettings(solver=other_solver, Kd=10.0)
+
+    robots = 8
+    dm = dm_type(model)
+    b = batch_type(dm, model, robots)
+    b.upload_contacts(contacts)
+    rng = np.random.default_rng(23)
+    q_np = np.tile(np.asarray(articulus.neutral(model), dtype=dtype), (robots, 1))
+    q_np[:, 7:] += rng.uniform(-0.15, 0.15, (robots, model.nq - 7)).astype(dtype)
+    q = torch.tensor(q_np, dtype=tdtype, device="cuda")
+    v = torch.tensor(rng.uniform(-0.3, 0.3, (robots, model.nv)), dtype=tdtype, device="cuda")
+    tau = torch.tensor(rng.uniform(-1.5, 1.5, (robots, model.nv)), dtype=tdtype, device="cuda")
+    a_bar = torch.tensor(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=tdtype, device="cuda")
+    lam_bar = torch.tensor(
+        rng.uniform(-1.0, 1.0, (robots, contacts.force_dimension)), dtype=tdtype, device="cuda"
+    )
+    q_bar_in = torch.tensor(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=tdtype, device="cuda")
+    v_bar_in = torch.tensor(rng.uniform(-1.0, 1.0, (robots, model.nv)), dtype=tdtype, device="cuda")
+    b.bind(q=q, v=v, tau=tau)
+
+    tol = 1e-10 if precision == "double" else 1e-4
+    to_np = lambda x: torch.from_dlpack(x).detach().cpu().numpy()
+
+    # 1. constrained_aba_cuda + constrained_aba_vjp_cuda
+    a_ref, lam_ref = C.constrained_aba_cuda(b, settings=settings)
+    a_k, lam_k, aba_f = C.constrained_aba_cuda(b, settings=settings, keep_factors=True)
+    assert isinstance(aba_f, factors_type)
+    assert aba_f.force_dimension == contacts.force_dimension
+    np.testing.assert_allclose(to_np(a_k), to_np(a_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(to_np(lam_k), to_np(lam_ref), rtol=tol, atol=tol)
+
+    vjp_ref = [
+        to_np(x)
+        for x in C.constrained_aba_vjp_cuda(b, a_bar, lambda_bar=lam_bar, settings=settings)
+    ]
+    vjp_k = [
+        to_np(x)
+        for x in C.constrained_aba_vjp_cuda(
+            b, a_bar, lambda_bar=lam_bar, settings=settings, factors=aba_f
+        )
+    ]
+    for got, exp in zip(vjp_k, vjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
+    with pytest.raises(ValueError, match="solver"):
+        C.constrained_aba_vjp_cuda(
+            b, a_bar, lambda_bar=lam_bar, settings=other_settings, factors=aba_f
+        )
+
+    # 2. constrained_step_cuda + constrained_step_vjp_cuda
+    dt = dtype(0.001)
+    qn_ref, vn_ref, ls_ref = C.constrained_step_cuda(b, dt, settings=settings)
+    qn_k, vn_k, ls_k, step_f = C.constrained_step_cuda(
+        b, dt, settings=settings, keep_factors=True
+    )
+    assert isinstance(step_f, factors_type)
+    np.testing.assert_allclose(to_np(qn_k), to_np(qn_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(to_np(vn_k), to_np(vn_ref), rtol=tol, atol=tol)
+    np.testing.assert_allclose(to_np(ls_k), to_np(ls_ref), rtol=tol, atol=tol)
+
+    svjp_ref = [
+        to_np(x)
+        for x in C.constrained_step_vjp_cuda(
+            b, dt, vn_ref, q_next_bar=q_bar_in, v_next_bar=v_bar_in, lambda_bar=lam_bar,
+            settings=settings,
+        )
+    ]
+    svjp_k = [
+        to_np(x)
+        for x in C.constrained_step_vjp_cuda(
+            b, dt, vn_k, q_next_bar=q_bar_in, v_next_bar=v_bar_in, lambda_bar=lam_bar,
+            settings=settings, factors=step_f,
+        )
+    ]
+    for got, exp in zip(svjp_k, svjp_ref):
+        np.testing.assert_allclose(got, exp, rtol=tol, atol=tol)
+
+
