@@ -54,11 +54,19 @@ class ArticulusJax:
         self.precision = precision
         self.dtype = np.float32 if precision == "float" else np.float64
         self.device_kind = device
-        self.threads = threads if device == "cpu" else 1
         try:
-            self.device = jax.devices("gpu" if device == "cuda" else "cpu")[0]
+            self.devices = jax.devices("gpu" if device == "cuda" else "cpu")
         except RuntimeError as error:
             raise RuntimeError(f"JAX has no {device} device") from error
+        self.device = self.devices[0]
+        if device == "cpu" and threads > 1 and robots > 1 and len(self.devices) >= 2:
+            self.shards = min(threads, robots, len(self.devices))
+            self.threads = 1
+            self.mesh = jax.sharding.Mesh(np.array(self.devices[:self.shards]), ("batch",))
+        else:
+            self.shards = 1
+            self.threads = threads if device == "cpu" else 1
+            self.mesh = None
 
         self.floating = spec.floating_base(problem, model_name)
         self.info = spec.model_info(articulus, model_name, self.floating)
@@ -83,10 +91,17 @@ class ArticulusJax:
 
     def put(self, x: np.ndarray):
         arr = np.ascontiguousarray(x, dtype=self.dtype)
-        return jax.device_put(arr, self.device)
+        if self.shards == 1:
+            return jax.device_put(arr, self.device)
+        padded = -(-self.robots // self.shards) * self.shards
+        if padded != arr.shape[0]:
+            arr = np.concatenate([arr, np.repeat(arr[-1:], padded - arr.shape[0], axis=0)])
+        partition = jax.sharding.PartitionSpec("batch", *([None] * (arr.ndim - 1)))
+        return jax.device_put(arr, jax.sharding.NamedSharding(self.mesh, partition))
 
     def host(self, x):
-        return np.asarray(x, dtype=np.float64)
+        arr = np.asarray(x, dtype=np.float64)
+        return arr[:self.robots] if self.shards > 1 else arr
 
     def wrap_q(self, q_arr):
         if not self.floating:
@@ -107,9 +122,23 @@ class _Cell:
 
     mode = "compute"
 
-    def __init__(self, lib: ArticulusJax, fn, host_args):
+    def __init__(self, lib: ArticulusJax, fn, host_args, n_outputs: int = 2):
         self.lib = lib
-        self.fn = jax.jit(fn)
+        if lib.shards > 1:
+            P = jax.sharding.PartitionSpec
+            in_specs = tuple(P("batch") for _ in host_args)
+            out_specs = tuple(P("batch") for _ in range(n_outputs))
+            self.fn = jax.jit(
+                jax.shard_map(
+                    fn,
+                    mesh=lib.mesh,
+                    in_specs=in_specs,
+                    out_specs=out_specs,
+                    check_vma=False,
+                )
+            )
+        else:
+            self.fn = jax.jit(fn)
         self.host_args = [np.ascontiguousarray(x, dtype=lib.dtype) for x in host_args]
         self.args = [lib.put(x) for x in self.host_args]
 
@@ -128,8 +157,8 @@ class Simulation(_Cell):
         aj = lib.aj
         m = lib.model
         threads = lib.threads
-        kp = lib.put(info.kp)
-        kd = lib.put(info.kd)
+        kp = jnp.asarray(info.kp, dtype=lib.dtype)
+        kd = jnp.asarray(info.kd, dtype=lib.dtype)
         scaled = inputs.scale is not None
 
         if scaled:
@@ -188,8 +217,8 @@ class ContactSimulation(_Cell):
         contacts = lib.contacts
         settings = lib.settings
         threads = lib.threads
-        kp = lib.put(info.kp)
-        kd = lib.put(info.kd)
+        kp = jnp.asarray(info.kp, dtype=lib.dtype)
+        kd = jnp.asarray(info.kd, dtype=lib.dtype)
         force_dim = contacts.force_dimension
 
         def rollout(q_raw, v, target):
@@ -210,7 +239,7 @@ class ContactSimulation(_Cell):
             (qf, vf, lamf), _ = jax.lax.scan(body, (q0, v, lam0), None, length=spec.SIM_STEPS)
             return lib.unwrap_q(qf), vf, lamf
 
-        super().__init__(lib, rollout, (inputs.q, inputs.v, inputs.q_target))
+        super().__init__(lib, rollout, (inputs.q, inputs.v, inputs.q_target), n_outputs=3)
 
     def outputs(self, result):
         q, v, lam = result
@@ -243,7 +272,7 @@ class Trajopt(_Cell):
 
             other = inputs.a
 
-        super().__init__(lib, eval_batch, (inputs.q, inputs.v, other))
+        super().__init__(lib, eval_batch, (inputs.q, inputs.v, other), n_outputs=4)
 
     def outputs(self, result):
         x, dq, dv, dx = result
@@ -260,7 +289,7 @@ class Bptt(_Cell):
         aj = lib.aj
         m = lib.model
         threads = lib.threads
-        control_scale = lib.put(spec.BPTT_CONTROL_SCALE * info.inertia)
+        control_scale = jnp.asarray(spec.BPTT_CONTROL_SCALE * info.inertia, dtype=lib.dtype)
 
         def solve(q0, v0, target):
             def loss(u_seq):
@@ -273,25 +302,26 @@ class Bptt(_Cell):
                     return (qn, vn), qn
 
                 _, qs = jax.lax.scan(body, (q0, v0), tau_seq)
-                return (
-                    jnp.sum((qs - target) ** 2) / spec.BPTT_STEPS
-                    + spec.BPTT_EFFORT_WEIGHT * jnp.sum(u_seq * u_seq)
+                per_robot = (
+                    jnp.sum((qs - target) ** 2, axis=(0, 2)) / spec.BPTT_STEPS
+                    + spec.BPTT_EFFORT_WEIGHT * jnp.sum(u_seq * u_seq, axis=(0, 2))
                 )
+                return jnp.sum(per_robot), per_robot
 
             def iteration(u_seq, _):
-                val, grad = jax.value_and_grad(loss)(u_seq)
-                return u_seq - spec.BPTT_LEARNING_RATE * grad, val
+                (_, per_robot), grad = jax.value_and_grad(loss, has_aux=True)(u_seq)
+                return u_seq - spec.BPTT_LEARNING_RATE * grad, per_robot
 
             u0 = jnp.zeros((spec.BPTT_STEPS, q0.shape[0], target.shape[1]), dtype=q0.dtype)
-            u_final, losses = jax.lax.scan(iteration, u0, None, length=spec.BPTT_ITERATIONS)
-            # Transpose u back to canonical (B, BPTT_STEPS, nv)
-            return losses, jnp.swapaxes(u_final, 0, 1)
+            u_final, losses_t = jax.lax.scan(iteration, u0, None, length=spec.BPTT_ITERATIONS)
+            # Transpose both to batch-first: (B, BPTT_ITERATIONS) and (B, BPTT_STEPS, nv)
+            return jnp.swapaxes(losses_t, 0, 1), jnp.swapaxes(u_final, 0, 1)
 
-        super().__init__(lib, solve, (inputs.q, inputs.v, inputs.q_target))
+        super().__init__(lib, solve, (inputs.q, inputs.v, inputs.q_target), n_outputs=2)
 
     def outputs(self, result):
         losses, u = result
-        return {"loss": self.lib.host(losses), "u": self.lib.host(u)}
+        return {"loss": self.lib.host(losses).sum(axis=0), "u": self.lib.host(u)}
 
 
 @jax.custom_vjp
@@ -337,7 +367,7 @@ class InverseKinematics(_Cell):
         lwa = lib.lwa
         threads = lib.threads
         rows = 6 * len(frame_ids)
-        damping = lib.put(spec.IK_DAMPING * np.eye(rows, dtype=lib.dtype))
+        damping = jnp.asarray(spec.IK_DAMPING * np.eye(rows, dtype=lib.dtype))
 
         def solve_ik(q0, target_p, target_r):
             def iteration(q_c, _):
@@ -371,6 +401,7 @@ class InverseKinematics(_Cell):
             lib,
             solve_and_grad,
             (inputs.q, inputs.target_p, inputs.target_r, inputs.q_goal[:, info.jq:]),
+            n_outputs=3,
         )
 
     def outputs(self, result):

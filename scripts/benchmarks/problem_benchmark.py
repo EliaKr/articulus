@@ -92,6 +92,11 @@ def configure_environment(args) -> None:
     if args.library == "articulus-jax":
         if args.device == "cpu":
             os.environ["JAX_PLATFORMS"] = "cpu"
+            if args.threads > 1:
+                flags = ["--xla_cpu_multi_thread_eigen=false",
+                         f"--xla_force_host_platform_device_count={threads}"]
+                existing = os.environ.get("XLA_FLAGS", "").strip()
+                os.environ["XLA_FLAGS"] = f"{existing} {' '.join(flags)}".strip()
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
         os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
