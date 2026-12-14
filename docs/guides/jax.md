@@ -103,6 +103,8 @@ All core Articulus algorithms are available under `articulus.jax` with full forw
 # Dynamics
 tau = aj.rnea(model, q, v, a)                                  # inverse dynamics
 a   = aj.aba(model, q, v, tau)                                 # forward dynamics
+dtau_dq, dtau_dv, M_rnea = aj.rnea_derivatives(model, q, v, a) # dense RNEA Jacobians
+da_dq, da_dv, Minv = aj.aba_derivatives(model, q, v, tau)      # dense ABA Jacobians
 M   = aj.crba(model, q)                                        # joint-space mass matrix
 y   = aj.mass_matvec(model, q, x)                              # M(q) x
 z   = aj.inverse_mass_matvec(model, q, y)                      # M(q)^-1 y
@@ -199,7 +201,7 @@ d_arm, d_damp, d_fric = aj.rnea_joint_dynamics_jacobian(model, v, a)
 ## Rollouts (`lax.scan`), checkpointing (`remat`), and threads
 
 - **`jax.lax.scan` and `jax.checkpoint`:** Wrapping `aj.step`, `aj.constrained_step`, or IK iterations inside `jax.lax.scan` fuses the entire control loop and BPTT backward pass inside XLA with zero Python per-step overhead. Pair with `jax.checkpoint` (`remat`) for long horizons to bound activation memory.
-- **CPU threading (`threads=`):** Every op accepts a static `threads: int = 1` keyword argument controlling Articulus's C++ SIMD thread pool on CPU. Keep `threads=1` when sharding across multiple JAX host devices or parallel Python threads; set `threads=N` for a single large batched call on CPU.
+- **CPU threading (`threads=`) and `jax.shard_map`:** Every op accepts a static `threads: int = 1` keyword argument controlling Articulus's C++ SIMD thread pool on CPU. For multi-core CPU rollouts or optimization loops, you can either set `threads=N` on a single host device or shard the batch across multiple JAX CPU host devices (`XLA_FLAGS="--xla_force_host_platform_device_count=N"`) with `jax.shard_map` and `threads=1` so the entire `lax.scan` loop runs in parallel across cores without per-call barrier synchronization.
 - **CUDA graph / command buffer safety:** All GPU FFI handlers declare `XLA_FFI_HANDLER_TRAITS_COMMAND_BUFFER_COMPATIBLE` and pre-allocate workspaces, contact sets, and parameter override buffers in the XLA FFI `initialize` phase (outside stream capture).
   - Avoid passing the exact same device array twice on one call and two distinct arrays on the next call to the same `jit`-compiled function if XLA CUDA command buffers are enabled, as pointer-overlap copies can change child-graph topology during `cuGraphExecUpdate`.
   - When running iterative `constrained_step` inside `jax.lax.scan` on CUDA, use XLA's default command-buffer flags (or `FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL` without `WHILE`) to avoid nested CUDA graph conditional issues in the CUDA driver.
@@ -217,3 +219,5 @@ Measured with `scripts/benchmarks/problem_benchmark.py` (all outputs verified to
   - `ik`: **8.07 ms** ($B=16$), **8.37 ms** ($B=128$), **11.77 ms** ($B=1024$) — **1.12×–1.19× faster than `frax`**.
   - `bptt`: **79.0 ms** ($B=16$), **80.4 ms** ($B=128$), **85.7 ms** ($B=1024$) — **1.58×–3.89× faster than `frax`**.
   - `sim_dr`: **16.8 ms** ($B=16$), **18.2 ms** ($B=128$), **18.9 ms** ($B=1024$) — **1.07×–1.64× faster than `frax`**.
+
+**Python API reference:** [`articulus.jax`](../reference/python/jax.md).

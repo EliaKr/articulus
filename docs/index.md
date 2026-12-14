@@ -73,6 +73,21 @@ thousands of robots on the GPU.**
     (0.5 * a.square().sum()).backward()           # gradient of |a|^2 / 2 via analytical VJP
     ```
 
+=== "JAX"
+
+    ```python
+    import jax, jax.numpy as jnp
+    import articulus as arti
+    import articulus.jax as aj
+
+    model = arti.load_urdf("panda.urdf", constrain_mimic_joints=True)
+    q = jnp.asarray(arti.random_configuration(model, seed=0))
+    v, tau = jnp.zeros(model.nv), jnp.zeros(model.nv)
+
+    loss = lambda q, v, tau: 0.5 * jnp.sum(aj.aba(model, q, v, tau) ** 2)
+    dq, dv, dtau = jax.jit(jax.grad(loss, argnums=(0, 1, 2)))(q, v, tau)  # XLA FFI on CPU SIMD or CUDA
+    ```
+
 ## See it in action
 
 <div class="grid cards" markdown>
@@ -167,8 +182,9 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 
     ---
 
-    Differentiable PyTorch operations with analytical backward passes, per-robot parameters for domain
-    randomization, CUDA graphs and `torch.compile`.
+    Differentiable PyTorch (`articulus.torch`) and JAX XLA FFI (`articulus.jax`) operations with
+    analytical forward and reverse passes, per-robot parameters for domain randomization,
+    CUDA graphs, `torch.compile`, and `jax.jit`/`vmap`/`lax.scan`.
 
     [:octicons-arrow-right-24: ML pipelines](differentiation/ml.md)
 

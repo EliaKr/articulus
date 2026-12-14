@@ -25,7 +25,8 @@ in `assets/urdf/`), after [installing](installation.md).
   pass over the robot and without building any matrix. Most algorithms provide analytical
   [VJPs and JVPs](../differentiation/index.md) (see the [coverage table](../differentiation/coverage.md)).
 - **The batch** evaluates 1024 robots with SIMD instructions on all cores (`articulus.batch` in Python,
-  `articulus::simd` in C++). The same exists on CUDA, and as differentiable PyTorch operations.
+  `articulus::simd` in C++). The same exists on CUDA, and as differentiable PyTorch (`articulus.torch`)
+  and JAX XLA FFI (`articulus.jax`) operations.
 
 ## Where to go next
 
@@ -54,7 +55,7 @@ in `assets/urdf/`), after [installing](installation.md).
     ---
 
     Deep dives into CPU, SIMD, and CUDA execution, contacts and constrained dynamics, simulation loops,
-    per-robot parameters, and PyTorch workflows.
+    per-robot parameters, PyTorch, and JAX workflows.
 
     [:octicons-arrow-right-24: Browse the guides](../guides/index.md)
 

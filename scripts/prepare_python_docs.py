@@ -238,6 +238,13 @@ _MODULE_META: list[tuple[str, str, str, str]] = [
         "[PyTorch](../../guides/pytorch.md)",
     ),
     (
+        "articulus.jax",
+        "jax.md",
+        "Differentiable JAX XLA FFI ops (`aba`, `rnea`, `step`, `constrained_aba`, frames, Jacobians, "
+        "centroidal, functional parameter overrides) and Lie-group PyTrees (`Configuration`, `SE3`/`SO3`/`SE2`)",
+        "[JAX](../../guides/jax.md)",
+    ),
+    (
         "articulus.viz",
         "viz.md",
         "`Viewer`, `ModelInstance`, `SceneObject`, and batched scene `Update` for the embedded browser viewer",
@@ -324,11 +331,12 @@ def main(argv: list[str]) -> int:
     init_tree = ast.parse((ROOT / "python" / "articulus" / "__init__.py").read_text())
     pkg_doc = ast.get_docstring(init_tree, clean=True)
 
-    available = {"articulus", "articulus.batch", "articulus.manifold", "articulus.torch"}
+    available = {"articulus", "articulus.batch", "articulus.manifold", "articulus.torch", "articulus.jax"}
     _transform_stub(core_init, out_pkg / "__init__.py", module_doc=pkg_doc)
     _transform_stub(core_batch, out_pkg / "batch.py")
     _transform_stub(core_manifold, out_pkg / "manifold.py")
     shutil.copytree(ROOT / "python" / "articulus" / "torch", out_pkg / "torch")
+    shutil.copytree(ROOT / "python" / "articulus" / "jax", out_pkg / "jax")
 
     viz_stub = src_pkg / "_viz.pyi"
     if viz_stub.is_file():

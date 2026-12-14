@@ -49,13 +49,18 @@ and `std::logic_error` to `RuntimeError`.
 Wheels on PyPI (Linux x86-64 with AVX2, CPython 3.10-3.14):
 
 ```sh
-pip install articulus             # CPU: scalar and packed-SIMD batch algorithms
-pip install articulus[cuda13]     # + articulus.cuda, CUDA 13 (NVIDIA driver 580 or newer)
-pip install articulus[cuda12]     # + articulus.cuda, CUDA 12 (NVIDIA driver 525 or newer)
+pip install articulus                 # CPU: scalar and packed-SIMD batch algorithms
+pip install "articulus[jax]"          # + JAX XLA FFI support (CPU SIMD)
+pip install "articulus[cuda13]"       # + articulus.cuda, CUDA 13 (NVIDIA driver 580 or newer)
+pip install "articulus[cuda12]"       # + articulus.cuda, CUDA 12 (NVIDIA driver 525 or newer)
+pip install "articulus[cuda13,jax]"   # + CUDA 13 + JAX XLA FFI (or cuda12,jax)
 ```
 
 The CUDA plugins carry native code for Ampere, Ada, Hopper and Blackwell GPUs (compute capability 8.0 and
 newer) and need no CUDA toolkit; older GPUs need a source build with `ARTICULUS_BUILD_CUDA=ON`.
+`articulus.torch` and `articulus.jax` are optional integrations (see the
+[PyTorch](https://lar.upatras.gr/articulus/guides/pytorch/) and
+[JAX](https://lar.upatras.gr/articulus/guides/jax/) guides).
 
 ## Building
 

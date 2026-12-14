@@ -11,7 +11,8 @@ threads, and what a call costs. The other guides show the Python API of each top
 | `articulus.batch` | the SIMD batch algorithms on a `BatchWorkspace` | NumPy, `(robots, dims)` |
 | `articulus.cuda` | the CUDA batch: `DeviceModel`, `Batch`, and the `*_cuda` functions on tensors | NumPy or CUDA tensors |
 | `articulus.manifold` | the model-free SE(3), SO(3) and SE(2) pose algebra, with JVPs and VJPs | NumPy |
-| `articulus.torch` | differentiable PyTorch operations ([PyTorch](pytorch.md)) | tensors |
+| `articulus.torch` | differentiable PyTorch operations ([PyTorch](pytorch.md)) | PyTorch tensors |
+| `articulus.jax` | differentiable JAX XLA FFI operations ([JAX](jax.md)) | JAX arrays |
 | `articulus.viz` | the browser viewer ([Viewer](viewer.md)) | NumPy |
 
 - **Precision:** `Model` is `float64`, `Model32` is `float32`. Every numerical function accepts either and works
@@ -64,6 +65,7 @@ Every call has an **input side** (is the array read where it is, or converted fi
 | `articulus.cuda`, host functions (`cu.rnea(batch)`) | `upload` copies host to device | each call downloads into a new array; `download=False` leaves it on the device |
 | `articulus.cuda`, `*_cuda` | `upload_cuda` copies device to device; a bound tensor, or a per-call input given the `DeviceModel`, is read in place | a new tensor; `out=` on every `*_cuda` function; a bound output is written in place |
 | `articulus.manifold` | read in place when C-contiguous and matching dtype; otherwise converted | new arrays; `out=` on single-output functions |
+| `articulus.jax` | zero-copy XLA FFI buffers on CPU or CUDA; leading batch axes flattened by `vmap` | allocated by XLA inside the compiled HLO graph |
 
 **Inputs.**
 
