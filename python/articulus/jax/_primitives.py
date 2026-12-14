@@ -968,6 +968,18 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(step_vjp_kept_p, "articulus.step_vjp_kept", has_dt=True, opt_indices=(3,))
 
+    _step_vjp_kept_default_batcher = _make_batcher(step_vjp_kept_p, opt_indices=(3,))
+    _step_vjp_default_batcher = _make_batcher(step_vjp_p, opt_indices=(3,))
+
+    def _step_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[5] is None:
+            # Primal `kept` is unbatched across this vmap (e.g. jacrev over cotangents):
+            # kept factors are laid out for the unbatched primal batch size, not vmap_size * B.
+            return _step_vjp_default_batcher(vals[:5] + vals[6:], bdims[:5] + bdims[6:], **params)
+        return _step_vjp_kept_default_batcher(vals, bdims, **params)
+
+    batching.primitive_batchers[step_vjp_kept_p] = _step_vjp_kept_batcher
+
     def _step_jvp(primals, tangents, *, model_ref: ModelRef, threads: int, dt: float):
         qv, qc, v, tau, ext = primals
         _dqv, dqc, dv, dtau, dext = tangents
