@@ -116,21 +116,15 @@ class Loaded:
         fn_ag = jax.jit(lambda q: aj.centroidal_map(m, cfg_val(q), threads=threads))
         fn_cmm = jax.jit(lambda q, v: aj.centroidal_momentum(m, cfg_val(q), v, threads=threads))
 
-        # Derivatives: multi-tangent jacfwd (maps directly to TangentGroup FFI kernels)
-        def _rnea_deriv_one(q1, v1, a1):
-            z = jnp.zeros_like(v1)
-            f = lambda dq, dv: aj.rnea(m, cfg_tan(q1, dq), dv, a1, threads=threads)
-            dtau_dq, dtau_dv = jax.jacfwd(f, argnums=(0, 1))(z, v1)
-            M = aj.crba(m, cfg_val(q1), threads=threads)
-            return dtau_dq, dtau_dv, M
-
-        def _aba_deriv_one(q1, v1, t1):
-            z = jnp.zeros_like(v1)
-            f = lambda dq, dv, dt: aj.aba(m, cfg_tan(q1, dq), dv, dt, threads=threads)
-            return jax.jacfwd(f, argnums=(0, 1, 2))(z, v1, t1)
-
-        fn_rnea_deriv = jax.jit(jax.vmap(_rnea_deriv_one))
-        fn_aba_deriv = jax.jit(jax.vmap(_aba_deriv_one))
+        # Derivatives: analytical dense derivative FFI ops
+        fn_rnea_deriv = jax.jit(
+            lambda q, v, a: aj.rnea_derivatives(
+                m, cfg_val(q), v, a, mass_matrix=True, threads=threads
+            )
+        )
+        fn_aba_deriv = jax.jit(
+            lambda q, v, t: aj.aba_derivatives(m, cfg_val(q), v, t, threads=threads)[:3]
+        )
 
         # JVP
         def _rnea_jvp(q, v, a, d):
