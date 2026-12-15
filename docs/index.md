@@ -15,7 +15,6 @@ thousands of robots on the GPU.**
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Examples](examples/index.md){ .md-button }
-[GitHub](https://github.com/upatras-lar/articulus){ .md-button }
 
 </div>
 
