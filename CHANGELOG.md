@@ -21,9 +21,9 @@ robots on the GPU (CUDA).
   `childclass` inheritance, all orientation attributes, multi-joint bodies with joint `pos` and `ref`,
   analytic `inertiafromgeom` (`fromto` included), `<site>` frames, `<actuator>` effort limits, and linear
   `<equality><joint>` mimic constraints.
-- Per-robot parameters on scalar, SIMD, CUDA and PyTorch, for domain randomization and co-design: inertias,
+- Per-robot parameters on scalar, SIMD, CUDA, PyTorch and JAX, for domain randomization and co-design: inertias,
   parent-to-child body placements (6D `SE(3)` poses or 3D link offsets), gravity, armature, damping and friction,
-  uploaded in full or in part (and from device memory on CUDA).
+  uploaded in full or in part (and from device memory on CUDA), or passed as pure functional arrays in `articulus.jax`.
 
 ### Kinematics
 
@@ -43,16 +43,16 @@ robots on the GPU (CUDA).
 - Nonlinear effects, generalized gravity, the Coriolis matrix and its products, kinetic and potential energy.
 - Centroidal momentum, the centroidal map `A_G` (with the inertia at the center of mass) and its time variation.
 - Per-body external wrenches on the dynamics algorithms.
-- Simulation steps: `step` (ABA and semi-implicit Euler on the manifold) and `constrained_step`.
+- Simulation step: `step` (ABA and semi-implicit Euler on the manifold).
 
 ### Contacts and constrained dynamics
 
 - Contact sets of point forces and 6D wrenches at frames, in local, local-world-aligned or world axes, one set
   per batch with per-robot forces, taken by the RNEA and ABA families.
 - The stacked contact Jacobian, `J_c^T lambda` and the contact acceleration `J_c a + dJ_c v`.
-- Constrained forward dynamics: a recursive proximal solver (adaptive regularization, warm start) and a direct
-  solver on a tree-sparse factorization of the mass matrix; Baumgarte stabilization; least-norm forces for
-  redundant contacts.
+- Constrained forward dynamics (`constrained_aba`, `constrained_step`): a recursive proximal solver (adaptive
+  regularization, warm start) and a direct solver on a tree-sparse factorization of the mass matrix; Baumgarte
+  stabilization; least-norm forces for redundant contacts.
 - Impulse dynamics and the Delassus matrix.
 
 ### Derivatives
@@ -85,7 +85,11 @@ robots on the GPU (CUDA).
 - Optional joint-space mass matrix output (`dtau/da = M`) in `rnea_derivatives` across scalar CPU, SIMD, CUDA
   and Python, with zero overhead when omitted.
 - Forward-state reuse for reverse-mode VJPs (compact ABA, CRBA, RNEA, centroidal and direct-constraint factors
-  kept across forward and backward passes) and fused single-pass primal+tangent evaluation for forward-mode JVPs.
+  kept across forward and backward passes) and fused single-pass primal+tangent evaluation for forward-mode JVPs,
+  including public opaque `AbaFactors` and `ConstrainedAbaFactors` handles (`*_keep_factors` / `*_vjp_from_factors`
+  in C++ `articulus::`, `articulus::simd::`, and `articulus::cuda::`; `keep_factors=True` / `factors=` on
+  `aba`, `step`, `inverse_mass_matvec`, `constrained_aba`, `constrained_step`, and `impulse_dynamics` in
+  `articulus.batch` and `articulus.cuda`).
 - Constrained dynamics derivatives through the implicit function theorem, including redundant contacts.
 - Derivatives of the configuration operations `integrate`, `difference` and `interpolate` (JVPs, VJPs and dense
   Jacobians on every backend, and `at.integrate`, `at.difference`, `at.interpolate` in `articulus.torch`), for
@@ -101,7 +105,7 @@ robots on the GPU (CUDA).
 - **CUDA:** one generic kernel per algorithm that reads any model at runtime (no per-robot code generation), float
   and double; shared-memory scratch for small batches; RAII device memory, zero-copy device-resident bindings,
   stream-ordered allocations, per-stream batch isolation and CUDA graph capture.
-- **One batch layout:** every batch array, in C++ (SIMD and CUDA), NumPy and PyTorch, is batch-first
+- **One batch layout:** every batch array, in C++ (SIMD and CUDA), NumPy, PyTorch and JAX, is batch-first
   (robot-major): robot `r`'s block is exactly the single-robot array, so arrays and tensors pass between the
   backends and the frameworks without transposes.
 
@@ -118,14 +122,21 @@ robots on the GPU (CUDA).
   and Log-Cholesky SPD inertias; contacts, constrained dynamics, simulation steps, frames and per-robot
   parameters; `out=` buffers, `clear_traced_objects_cache` / `clear_parameter_overrides`, `at.cuda_graph` capture
   and `torch.compile(fullgraph=True)` support. Data never moves between devices behind the caller's back.
-- A browser viewer (`articulus.viz`, and in C++) for single- and multi-robot scenes.
+- `articulus.jax`: native XLA FFI custom calls (`jax.ffi`) on CPU SIMD and CUDA with zero build-time JAX
+  dependency (vendored header-only XLA FFI ABI in `third_party/xla_ffi`), composable with `jax.jit`, `jax.vmap`,
+  `jax.jvp`, `jax.vjp`, `jax.grad`, `jax.jacfwd`, `jax.jacrev`, `jax.lax.scan`, `jax.checkpoint`, and
+  `jax.shard_map`; automatic multi-tangent `TangentGroup` lowering under `vmap(jvp)` / `jacfwd`; Lie-group PyTrees
+  (`SE3`, `SO3`, `SE2`, `Configuration`); pure functional per-robot parameters, dense RNEA/ABA derivatives,
+  regressors, and Log-Cholesky SPD inertias; transparent `float32`/`float64` model auto-dispatch; XLA CUDA
+  command-buffer compatibility; and `clear_traced_objects_cache`.
 
 ### Documentation and tooling
 
-- Documentation website (tutorials, guides, core concepts, math lessons, algorithms & references overview, C++
-  and Python API reference), *Mathematics and Algorithms* and *Implementation Guide* (PDF), 11 unified examples
-  in C++, Python and PyTorch (including linear vs. physically-consistent Log-Cholesky system identification), and
-  a Doxygen reference.
+- Browser viewer (`articulus::viz` in C++ and `articulus.viz` in Python) for single- and multi-robot scenes.
+- Documentation website (14 tutorials including PyTorch and JAX, guides, core concepts, math lessons, algorithms
+  & references overview, C++ and Python API reference), *Mathematics and Algorithms* and *Implementation Guide*
+  (PDF), 11 unified examples across C++, Python, PyTorch and JAX (including linear vs. physically-consistent
+  Log-Cholesky system identification), and a Doxygen reference.
 - Tests: physics identities, finite-difference and adjoint checks, backend parity, allocation and device-residency
   checks, visualization unit tests (`articulus_viz_tests`), and comparisons against Pinocchio.
 - Benchmarks of every algorithm on every backend, against Pinocchio, GRiD, frax and Bard, and on whole problems
