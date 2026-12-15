@@ -1,71 +1,92 @@
-\section{Python and PyTorch}
+\section{Python, PyTorch, and JAX}
 \label{sec:bindings}
 
 \begin{ataglance}
 \textbf{Goal.} Expose Articulus's scalar, SIMD, and CUDA backends to Python
-via nanobind and to PyTorch as zero-copy, manifold-aware differentiable ops
-that work in both eager mode and \code{torch.compile(fn, fullgraph=True)}.
+via nanobind, to PyTorch as zero-copy, manifold-aware differentiable ops
+(eager and \code{torch.compile(fn, fullgraph=True)}), and to JAX as native
+XLA FFI custom calls (\code{jax.ffi}) with zero build-time JAX dependency.
 
 \textbf{Key mechanisms.} (1) The autograd \emph{carrier} keeps Lie-group
-gradients in minimal $n_v$ tangent coordinates; (2) CPU ops share PyTorch's
-OpenMP threads via \code{ExternalThreadTeam}; (3) CUDA ops bind PyTorch
-tensors directly via \code{Batch::bind} on the active stream; (4)
-\code{torch.library} custom ops with fake-tensor shape functions enable
-graph-break-free \code{torch.compile}.
+gradients in minimal $n_v$ tangent coordinates across both \code{articulus.torch}
+and \code{articulus.jax}; (2) PyTorch CPU ops share PyTorch's OpenMP threads via
+\code{ExternalThreadTeam}, while CUDA ops bind tensors directly via
+\code{Batch::bind}; (3) \code{torch.library} custom ops with fake-tensor shape
+functions enable graph-break-free \code{torch.compile}; (4) vendored header-only
+XLA FFI handlers (\code{third\_party/xla\_ffi}) export \code{PyCapsule} targets
+for CPU SIMD and CUDA command-buffer-compatible execution under \code{jax.jit},
+\code{jax.vmap}, \code{jax.lax.scan}, and automatic multi-tangent \code{TangentGroup}
+lowering.
 \end{ataglance}
 
-This section records the design of the bindings; \code{docs/guides/python.md} is the usage guide and describes how to
-expose a new algorithm.
+This section records the design of the bindings; \code{docs/guides/python.md},
+\code{docs/guides/pytorch.md}, and \code{docs/guides/jax.md} are the usage guides
+and describe how to expose a new algorithm.
 
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[
   >=stealth,
   font=\footnotesize,
-  py/.style={draw=blue!55!black, fill=blue!7, rounded corners=3pt, minimum height=9mm, inner xsep=8pt, align=center},
-  nb/.style={draw=orange!65!black, fill=orange!8, rounded corners=3pt, minimum width=124mm, minimum height=9.5mm, inner xsep=8pt, align=center},
-  be/.style={draw=teal!65!black, fill=teal!8, rounded corners=3pt, minimum width=58mm, minimum height=11mm, inner xsep=6pt, align=center}
+  py/.style={draw=blue!55!black, fill=blue!7, rounded corners=3pt, minimum height=9mm, inner xsep=6pt, align=center},
+  jx/.style={draw=violet!60!black, fill=violet!7, rounded corners=3pt, minimum height=9mm, inner xsep=6pt, align=center},
+  nb/.style={draw=orange!65!black, fill=orange!8, rounded corners=3pt, minimum height=9.5mm, inner xsep=6pt, align=center},
+  be/.style={draw=teal!65!black, fill=teal!8, rounded corners=3pt, minimum width=62mm, minimum height=11.5mm, inner xsep=6pt, align=center}
 ]
-  % Top layer: PyTorch
-  \node[py, minimum width=124mm] (pt) at (0, 2.55)
-    {\textbf{\code{articulus.torch}} (\code{Configuration} / \code{SE3}: \code{value} + \code{carrier})\\
+  % Top layer: PyTorch (left) and JAX (right)
+  \node[py, minimum width=74mm] (pt) at (-2.8, 2.7)
+    {\textbf{\code{articulus.torch}} (\code{Configuration} / \code{SE3})\\
      \scriptsize \code{torch.autograd.Function} (\code{forward} / \code{backward} / \code{jvp})};
+  \node[jx, minimum width=54mm] (jx) at (3.9, 2.7)
+    {\textbf{\code{articulus.jax}} (PyTrees)\\
+     \scriptsize \code{jax.ffi} primitives (\code{jit}/\code{vmap}/\code{jvp}/\code{vjp})};
 
-  % Middle: symmetric eager vs torch.compile boxes
-  \node[py, minimum width=58mm] (eager) at (-3.3, 1.05)
+  % Middle: eager vs torch.compile (left) and XLA FFI capsules (right)
+  \node[py, minimum width=35.5mm] (eager) at (-4.72, 1.15)
     {\textbf{Eager mode}\\
-     \scriptsize direct \code{\_call} bypass (zero dispatcher overhead)};
-  \node[py, minimum width=58mm] (comp)  at (3.3, 1.05)
-    {\textbf{\code{torch.compile} (\code{fullgraph=True})}\\
-     \scriptsize \code{torch.ops.articulus.*} + \code{register\_fake}};
+     \scriptsize direct \code{\_call}};
+  \node[py, minimum width=35.5mm] (comp)  at (-0.88, 1.15)
+    {\textbf{\code{torch.compile}}\\
+     \scriptsize \code{torch.ops.articulus.*}};
+  \node[jx, minimum width=54mm] (ffi)   at (3.9, 1.15)
+    {\textbf{XLA FFI (\code{PyCapsule})}\\
+     \scriptsize \code{third\_party/xla\_ffi} (header-only)};
 
-  \draw[->, thick, draw=blue!55!black] (-3.3, 2.08) -- (eager.north);
-  \draw[->, thick, draw=blue!55!black] ( 3.3, 2.08) -- (comp.north);
+  \draw[->, thick, draw=blue!55!black] (-4.72, 2.23) -- (eager.north);
+  \draw[->, thick, draw=blue!55!black] (-0.88, 2.23) -- (comp.north);
+  \draw[->, thick, draw=violet!60!black] (3.9, 2.23) -- (ffi.north);
 
-  % Nanobind bridge
-  \node[nb] (nb) at (0, -0.45)
+  % Unified native bridge bar (no crossing arrows!)
+  \node[nb, minimum width=131mm, minimum height=10.5mm] (bridge) at (0.05, -0.4) {};
+  \node[align=center] at (-2.8, -0.4)
     {\textbf{nanobind C++ extensions}\\
-     \scriptsize \code{articulus} \quad$\cdot$\quad \code{articulus.batch} \quad$\cdot$\quad \code{articulus.cuda} \quad$\cdot$\quad \code{articulus.manifold}};
+     \scriptsize \code{articulus} $\cdot$ \code{batch} $\cdot$ \code{cuda} $\cdot$ \code{manifold}};
+  \draw[dashed, draw=orange!65!black] (1.05, -0.88) -- (1.05, 0.08);
+  \node[align=center] at (3.9, -0.4)
+    {\textbf{XLA FFI C++/CUDA handlers}\\
+     \scriptsize \code{jax\_ffi\_cpu*.cpp} $\cdot$ \code{jax\_ffi\_cuda*.cpp}};
 
-  \draw[->, thick, draw=orange!65!black] (eager.south) -- (eager.south |- nb.north);
-  \draw[->, thick, draw=orange!65!black] (comp.south)  -- (comp.south |- nb.north);
+  \draw[->, thick, draw=orange!65!black] (eager.south) -- (eager.south |- bridge.north);
+  \draw[->, thick, draw=orange!65!black] (comp.south)  -- (comp.south |- bridge.north);
+  \draw[->, thick, draw=orange!65!black] (ffi.south)   -- (ffi.south |- bridge.north);
 
-  % Bottom: symmetric CPU SIMD vs CUDA backends
-  \node[be] (cpu) at (-3.3, -2.05)
+  % Bottom: CPU SIMD vs CUDA backends (straight vertical arrows from unified bridge)
+  \node[be] (cpu) at (-3.35, -2.1)
     {\textbf{CPU (SIMD backend)}\\
-     \scriptsize in-place host tensor read\\
-     \scriptsize PyTorch OpenMP (\code{ExternalThreadTeam})};
-  \node[be] (gpu) at (3.3, -2.05)
+     \scriptsize in-place host buffer read\\
+     \scriptsize OpenMP (\code{ExternalThreadTeam}) / SIMD pool};
+  \node[be] (gpu) at (3.45, -2.1)
     {\textbf{GPU (CUDA backend)}\\
-     \scriptsize zero-copy \code{Batch::bind}\\
-     \scriptsize active PyTorch CUDA stream};
+     \scriptsize zero-copy \code{Batch::bind} / XLA stream\\
+     \scriptsize CUDA graphs \& XLA command buffers};
 
-  \draw[->, thick, draw=teal!65!black] (-3.3, -0.93) -- (cpu.north);
-  \draw[->, thick, draw=teal!65!black] ( 3.3, -0.93) -- (gpu.north);
+  \draw[->, thick, draw=teal!65!black] (-3.35, -0.94) -- (cpu.north);
+  \draw[->, thick, draw=teal!65!black] ( 3.45, -0.94) -- (gpu.north);
 \end{tikzpicture}
-\caption{Architecture of the Python and PyTorch bindings. Eager calls dispatch directly to
-nanobind with zero \code{torch.library} overhead, while \code{torch.compile} traces through
-registered \code{torch.ops.articulus.*} operators with fake-tensor shape rules.}
+\caption{Architecture of the Python, PyTorch, and JAX bindings. PyTorch eager calls dispatch
+directly to nanobind with zero \code{torch.library} overhead, \code{torch.compile} traces
+through registered \code{torch.ops.articulus.*} operators, and \code{articulus.jax} lowers
+directly to vendored header-only XLA FFI handlers on CPU SIMD and CUDA.}
 \label{fig:bindings-arch}
 \end{figure}
 
@@ -74,21 +95,23 @@ registered \code{torch.ops.articulus.*} operators with fake-tensor shape rules.}
 \code{python/src/} holds the nanobind sources of the native modules: \code{articulus} (\code{module.cpp},
 \code{common.hpp}, \code{scalar.cpp}, \code{model.cpp}, \code{urdf.cpp}), \code{articulus.batch} (\code{simd.cpp}),
 \code{articulus.manifold} (\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda\_common.hpp} and \code{cuda\_*.cpp}),
-and the optional viewer (\code{viz.cpp}). \code{python/articulus/torch/} is pure Python on top of them. The native functions keep the
-library's own layouts and workspaces.
+the optional viewer (\code{viz.cpp}), and the XLA FFI handler translation units (\code{jax\_ffi\_cpu*.cpp} in \code{\_core} and
+\code{jax\_ffi\_cuda*.cpp} in \code{\_cuda}, compiled against the vendored header-only ABI in
+\code{third\_party/xla\_ffi/xla/ffi/api/}). \code{python/articulus/torch/} and \code{python/articulus/jax/}
+are pure Python packages on top of them. The native functions keep the library's own layouts and workspaces.
 
 \subsection{The autograd carrier}
 
 A pose's storage $(\boldsymbol{q},t)\in\R^7$ and its intrinsic perturbation in $\R^6$ have different dimensions, so an
-ordinary PyTorch gradient of the storage tensor would be the wrong object: a seven-dimensional ``gradient'' of a
-redundant quaternion. \code{articulus.torch} therefore represents a pose as a pair: \code{value}, the plain
-$(\dots,7)$ data that PyTorch never differentiates, and \code{carrier}, a $(\dots,6)$ tensor whose only purpose is to
-give PyTorch a correctly shaped autograd edge. The forward contents of a carrier are never read. During
-\code{loss.backward()}, the gradient PyTorch computes for a carrier is exactly the pose's body-tangent cotangent, so
-six-dimensional cotangents propagate end to end through PyTorch's native backward pass
+ordinary PyTorch or JAX gradient of the storage tensor would be the wrong object: a seven-dimensional ``gradient'' of a
+redundant quaternion. \code{articulus.torch} and \code{articulus.jax} therefore represent a pose as a pair: \code{value}, the plain
+$(\dots,7)$ data that autodiff never differentiates, and \code{carrier}, a $(\dots,6)$ tensor whose only purpose is to
+give the AD engine a correctly shaped edge. The forward contents of a carrier are never read. During
+reverse mode (\code{loss.backward()} or \code{jax.grad}), the gradient computed for a carrier is exactly the pose's body-tangent cotangent, so
+six-dimensional cotangents propagate end to end through native backward passes
 (Math.~Section~\ref{math:sec:se3-differentiation}).
 
-\subsection{Differentiable dynamics}
+\subsection{Differentiable dynamics (PyTorch)}
 
 \code{aba}, \code{rnea}, \code{mass\_matvec}, \code{inverse\_mass\_matvec}, \code{nonlinear\_effects},
 \code{generalized\_gravity}, \code{coriolis\_*}, \code{centroidal\_*}, energies, \code{constrained\_aba},
@@ -120,7 +143,7 @@ frames' cotangents. Each of these operations also defines a \code{jvp} hook, so 
 the closed-form JVPs rather than differentiating anything automatically. The mass-matrix products have no dedicated JVP:
 theirs is that of RNEA or ABA at $\dot{\boldsymbol{q}}=0$, minus the same at $\boldsymbol{x}=0$, which cancels gravity.
 
-\subsection{CUDA}
+\subsection{CUDA (PyTorch)}
 
 Passing CUDA tensors enqueues the call on PyTorch's current CUDA stream, so it is only ordered against work on that
 stream; crossing streams without synchronizing is the caller's responsibility, as with any custom CUDA PyTorch
@@ -160,4 +183,54 @@ function:
     reentrant host lock (\code{\_CUDA\_CALL\_LOCK}) while binding, launching,
     and unbinding the stream's cached batch so concurrent host threads cannot
     interleave uploads.
+\end{itemize}
+
+\subsection{JAX XLA FFI integration}
+
+\code{articulus.jax} exposes the same batched CPU SIMD and CUDA algorithms—dynamics
+(including dense \code{rnea\_derivatives} and \code{aba\_derivatives}), kinematics,
+Jacobians, center of mass, centroidal quantities, contacts, constrained dynamics,
+simulation steps, configuration ops, and functional parameter overrides—as native
+XLA FFI custom calls (\code{jax.ffi}), composable with \code{jax.jit}, \code{jax.vmap},
+\code{jax.jvp}, \code{jax.vjp}, \code{jax.grad}, \code{jax.jacfwd}, \code{jax.jacrev},
+\code{jax.lax.scan}, and \code{jax.checkpoint} (Figure~\ref{fig:bindings-arch}):
+\begin{itemize}
+  \item \textbf{Zero build-time JAX dependency.} The three header-only XLA FFI ABI
+    headers (\code{third\_party/xla\_ffi/xla/ffi/api/}) are compiled directly into
+    \code{\_core} (\code{jax\_ffi\_cpu*.cpp}) and \code{\_cuda}
+    (\code{jax\_ffi\_cuda*.cpp}) and exported as \code{PyCapsule} pointers.
+    \code{python/articulus/jax/\_ffi.py} registers those capsules lazily via
+    \code{jax.ffi.register\_ffi\_target} on first use; \code{import articulus} never
+    imports \code{jax}.
+  \item \textbf{Lie-group PyTrees and precision auto-dispatch.} \code{SE3}, \code{SO3},
+    \code{SE2}, and \code{Configuration} (\code{python/articulus/jax/\_manifold.py}) are
+    registered JAX PyTrees pairing a non-differentiated \code{value} array with a minimal
+    body-tangent \code{carrier} leaf, so \code{jax.jvp}, \code{jax.grad}, \code{jax.vmap},
+    and \code{jax.lax.scan} differentiate cleanly on the manifold. Because JAX defaults to
+    \code{float32} while \code{load\_urdf} returns a \code{float64} \code{Model},
+    \code{articulus.jax} caches both \code{float32} and \code{float64} model handles and
+    dispatches automatically to the input arrays' dtype.
+  \item \textbf{Opaque handles and CUDA command-buffer compatibility.} Static metadata
+    (\code{Model}, \code{ContactSet}, \code{ConstraintSettings}) crosses the XLA FFI
+    boundary as 64-bit integer handles pinned in \code{\_TRACED\_OBJECTS} (reclaimable via
+    \code{clear\_traced\_objects\_cache}). Every GPU handler declares
+    \code{ffi::Traits::kCmdBufferCompatible} and pre-allocates its
+    \code{DeviceModel}, \code{Batch}, contact buffers, and parameter-override storage in
+    the XLA FFI \code{initialize} stage (outside CUDA stream capture), allowing XLA to
+    capture compiled \code{jax.lax.scan} rollouts and BPTT passes into CUDA command buffers
+    directly on XLA's stream with zero host round trips.
+  \item \textbf{Automatic multi-tangent \code{TangentGroup} lowering.} Each JVP
+    primitive's \code{batching} rule inspects the \code{vmap} batch dimensions: when
+    primals are unbatched and tangents are batched along an axis of size $k$ (as produced
+    by \code{jax.jacfwd} or per-step \code{jax.vmap(jax.jvp(...))} inside
+    \code{jax.lax.scan}), it lowers directly to Articulus's multi-tangent
+    \code{TangentGroup} SIMD/CUDA FFI kernels so one primal factorization is shared across
+    all $k$ tangents.
+  \item \textbf{Functional parameter overrides and CPU sharding.} Per-robot physical
+    parameters (\code{mass}, \code{com}, \code{inertia\_com}, \code{inertial\_params},
+    \code{placements}, \code{gravity}, \code{armature}, \code{damping}, \code{friction})
+    are passed as pure functional array arguments—vmappable for domain randomization and
+    differentiable for system identification. On CPU, the static \code{threads=} attribute
+    selects Articulus's SIMD thread pool size, while \code{threads=1} composes cleanly
+    with \code{jax.shard\_map} across host devices.
 \end{itemize}
