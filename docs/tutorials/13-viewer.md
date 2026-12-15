@@ -57,6 +57,12 @@ that move independently:
 
 ![Go2, the Panda arm, a box and a cylinder in one viewer scene](../assets/viewer/multi-robot.webp)
 
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/09_multi_robot.mp4" type="video/mp4">
+</video>
+
+*From [Example 09 — Multi-robot viewer](../examples/09_multi_robot_viewer.md): animated multi-robot scene in the browser viewer.*
+
 === "Python"
 
     ```python

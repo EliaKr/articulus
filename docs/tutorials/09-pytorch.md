@@ -23,6 +23,12 @@ its configuration is a plain vector; for a floating base, the quaternion needs a
 
 ## Training through a rollout
 
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/10_dr_learning.mp4" type="video/mp4">
+</video>
+
+*From [Example 10 — Domain-randomized learning](../examples/10_pytorch_domain_randomized_learning.md): batched BPTT reaching on Panda in PyTorch.*
+
 Because `at.aba` is differentiable, a whole simulated rollout is too. Here Adam learns, for 64 arms at
 once, the constant torques that bring each arm to its own target in half a second:
 
@@ -89,6 +95,11 @@ between GPU buffers either.
     ```
 
 ## Compiling with `torch.compile`
+
+![Speed-up of torch.compile and CUDA graph capture over eager PyTorch rollouts](../assets/examples/11_cuda_graph_speedup-light.svg#only-light)
+![Speed-up of torch.compile and CUDA graph capture over eager PyTorch rollouts](../assets/examples/11_cuda_graph_speedup-dark.svg#only-dark)
+
+*From [Example 11 — Compiled rollouts](../examples/11_pytorch_compile_and_cuda_graphs.md): `torch.compile` and CUDA graph speed-up over eager PyTorch on floating-base Go2.*
 
 Every `articulus.torch` op traces into `torch.compile(..., fullgraph=True)` with zero graph breaks, so
 PyTorch compiles the surrounding policy, integration, and loss while Articulus's native forward and

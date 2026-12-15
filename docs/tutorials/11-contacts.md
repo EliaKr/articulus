@@ -84,6 +84,15 @@ the same call, and add to the contacts.
 
 ## Constrained dynamics
 
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/03_contact_sim.mp4" type="video/mp4">
+</video>
+
+![Ground-reaction contact forces across all four feet during standing and crouching](../assets/examples/03_contact_forces-light.svg#only-light)
+![Ground-reaction contact forces across all four feet during standing and crouching](../assets/examples/03_contact_forces-dark.svg#only-dark)
+
+*From [Example 03 — Floating-base contact simulation](../examples/03_contact_simulation.md): Unitree Go2 standing and crouching on four rigid point contacts under a lateral push.*
+
 When the contacts must hold, `constrained_aba` solves for the accelerations and the forces together:
 
 === "Python"

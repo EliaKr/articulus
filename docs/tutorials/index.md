@@ -1,27 +1,141 @@
+---
+hide:
+  - toc
+---
+
 # Tutorials
 
-A hands-on series of short tutorials taking you from loading a URDF model to differentiating batched
+Thirteen short, hands-on tutorials taking you from loading a URDF model to differentiating batched
 dynamics on the GPU with contacts, per-robot parameters, PyTorch, and JAX.
 
-Every tutorial is a complete, self-checking program built around the Unitree Go2 model in `assets/urdf/`
-(run the programs from the repository root). All non-ML tutorials are shown in both Python and C++ —
+Every tutorial is a complete, self-checking program built around the Unitree Go2 or Panda models in
+`assets/urdf/` (run from the repository root). All non-ML tutorials are shown in both Python and C++ —
 pick a language tab and your choice persists across pages.
 
-| | Tutorial | You will learn |
-|---|---|---|
-| 1 | [Models, URDF, and MJCF](01-models.md) | load robots from URDF and MJCF, read bodies, frames and coordinates, build a model by hand |
-| 2 | [Configurations and velocities](02-configurations.md) | why `q` and `v` have different sizes, and how to move on a robot's configuration space |
-| 3 | [Kinematics, frames and Jacobians](03-kinematics.md) | poses, velocities, accelerations, Jacobians, the center of mass, and reusing a workspace |
-| 4 | [Dynamics](04-dynamics.md) | RNEA, ABA, the mass matrix, external forces, and a first simulation loop |
-| 5 | [Derivatives](05-derivatives.md) | the analytical derivatives of the dynamics and of external forces, and a linearization for MPC |
-| 6 | [JVPs and VJPs](06-jvp-vjp.md) | derivatives along one direction, and gradients of a loss, without any matrix |
-| 7 | [Many robots: SIMD](07-simd.md) | evaluate thousands of robots on the CPU, with and without copies |
-| 8 | [Many robots: CUDA](08-cuda.md) | the same on a GPU: uploads, `bind` and `out=` |
-| 9 | [PyTorch](09-pytorch.md) | dynamics as differentiable PyTorch operations, training through a rollout, and `torch.compile` |
-| 10 | [JAX](10-jax.md) | dynamics as XLA FFI custom calls, `lax.scan` rollouts, `vmap` domain randomization, and `jacfwd` |
-| 11 | [Contacts and constrained dynamics](11-contacts.md) | given contact forces, solving for them, on one robot, SIMD and CUDA |
-| 12 | [Different parameters for every robot](12-parameters.md) | masses, gravity and friction per robot, for domain randomization |
-| 13 | [The viewer](13-viewer.md) | look at one robot, or a whole scene, in your browser |
+<div class="grid cards" markdown>
+
+-   **01 · Models, URDF & MJCF**
+
+    ![The Unitree Go2 quadruped model](../assets/viewer/go2.webp){ .example-gallery-media }
+
+    Load robots from URDF and MJCF, inspect bodies, frames and coordinates, and build a model by hand.
+
+    [:octicons-arrow-right-24: Start tutorial 1](01-models.md)
+
+-   **02 · Configurations & velocities**
+
+    ![Manifold integration vs naive addition](../assets/tutorials/02_manifold_integrate-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Manifold integration vs naive addition](../assets/tutorials/02_manifold_integrate-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Why `q` and `v` have different sizes, and how to move on a robot's configuration manifold with `integrate` and `difference`.
+
+    [:octicons-arrow-right-24: Start tutorial 2](02-configurations.md)
+
+-   **03 · Kinematics, frames & Jacobians**
+
+    ![Forward kinematics, CoM and foot Jacobian](../assets/tutorials/03_go2_kinematics-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Forward kinematics, CoM and foot Jacobian](../assets/tutorials/03_go2_kinematics-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Poses, velocities, accelerations, Jacobians, the center of mass, and reusing a workspace.
+
+    [:octicons-arrow-right-24: Start tutorial 3](03-kinematics.md)
+
+-   **04 · Dynamics**
+
+    <video autoplay loop muted playsinline class="example-gallery-media">
+      <source src="../assets/tutorials/04_free_fall.mp4" type="video/mp4">
+    </video>
+
+    RNEA, ABA, the mass matrix, external forces, and a first semi-implicit Euler simulation loop.
+
+    [:octicons-arrow-right-24: Start tutorial 4](04-dynamics.md)
+
+-   **05 · Derivatives**
+
+    ![Finite-difference verification and derivative cost](../assets/tutorials/05_derivatives_fd-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Finite-difference verification and derivative cost](../assets/tutorials/05_derivatives_fd-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Analytical derivatives of RNEA, ABA, and external forces, finite-difference checks, and linearizing a step for MPC.
+
+    [:octicons-arrow-right-24: Start tutorial 5](05-derivatives.md)
+
+-   **06 · JVPs & VJPs**
+
+    ![Matrix-free JVP and VJP speed-up over dense Jacobians](../benchmarks/figures/products-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Matrix-free JVP and VJP speed-up over dense Jacobians](../benchmarks/figures/products-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Directional derivatives (forward mode) and loss gradients (reverse mode) in $O(N_b)$ without forming any matrix.
+
+    [:octicons-arrow-right-24: Start tutorial 6](06-jvp-vjp.md)
+
+-   **07 · Many robots: SIMD**
+
+    ![Go2 ABA latency across scalar CPU, SIMD, and CUDA](../assets/tutorials/07_simd_cuda_crossover-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Go2 ABA latency across scalar CPU, SIMD, and CUDA](../assets/tutorials/07_simd_cuda_crossover-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Evaluate thousands of robots on the CPU with packed SIMD lanes, threads, and zero-copy views.
+
+    [:octicons-arrow-right-24: Start tutorial 7](07-simd.md)
+
+-   **08 · Many robots: CUDA**
+
+    ![Zero-copy CUDA bind and out= throughput](../assets/examples/04_zero_copy_bench-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![Zero-copy CUDA bind and out= throughput](../assets/examples/04_zero_copy_bench-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    Scale batches to the GPU: `DeviceModel`, uploads, derivatives, and zero-copy `bind` / `out=`.
+
+    [:octicons-arrow-right-24: Start tutorial 8](08-cuda.md)
+
+-   **09 · PyTorch & `torch.compile`**
+
+    <video autoplay loop muted playsinline class="example-gallery-media">
+      <source src="../assets/examples/10_dr_learning.mp4" type="video/mp4">
+    </video>
+
+    Differentiable dynamics on CPU & CUDA tensors, BPTT rollouts, zero-copy CUDA, and `torch.compile(..., fullgraph=True)`.
+
+    [:octicons-arrow-right-24: Start tutorial 9](09-pytorch.md)
+
+-   **10 · JAX**
+
+    ![JAX jit and lax.scan GPU speed-up](../assets/examples/11_jax_jit_speedup-light.svg#only-light){ .example-gallery-media .example-gallery-media--plot }
+    ![JAX jit and lax.scan GPU speed-up](../assets/examples/11_jax_jit_speedup-dark.svg#only-dark){ .example-gallery-media .example-gallery-media--plot }
+
+    XLA FFI custom calls on CPU SIMD and CUDA, `lax.scan` BPTT rollouts, `vmap` domain randomization, and `jacfwd`.
+
+    [:octicons-arrow-right-24: Start tutorial 10](10-jax.md)
+
+-   **11 · Contacts & constrained dynamics**
+
+    <video autoplay loop muted playsinline class="example-gallery-media">
+      <source src="../assets/examples/03_contact_sim.mp4" type="video/mp4">
+    </video>
+
+    Given contact forces and constrained forward dynamics (`constrained_aba`, `impulse_dynamics`) on CPU, SIMD, and CUDA.
+
+    [:octicons-arrow-right-24: Start tutorial 11](11-contacts.md)
+
+-   **12 · Per-robot parameters**
+
+    <video autoplay loop muted playsinline class="example-gallery-media">
+      <source src="../assets/examples/10_dr_go2.mp4" type="video/mp4">
+    </video>
+
+    Upload per-robot masses, inertias, placements, gravity, damping, and friction for domain randomization and SysID.
+
+    [:octicons-arrow-right-24: Start tutorial 12](12-parameters.md)
+
+-   **13 · The viewer**
+
+    <video autoplay loop muted playsinline class="example-gallery-media">
+      <source src="../assets/examples/09_multi_robot.mp4" type="video/mp4">
+    </video>
+
+    Visualize one robot or an animated multi-robot scene with geometric shapes directly in your browser.
+
+    [:octicons-arrow-right-24: Start tutorial 13](13-viewer.md)
+
+</div>
 
 Before you start, [install Articulus](../getting-started/installation.md). Every tutorial links to its
 complete program in

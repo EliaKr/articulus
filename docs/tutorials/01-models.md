@@ -10,6 +10,8 @@ Full runnable programs (run from the repository root):
 
 ## Load a URDF
 
+![The Unitree Go2 quadruped model loaded from URDF](../assets/viewer/go2.webp)
+
 === "Python"
 
     ```python

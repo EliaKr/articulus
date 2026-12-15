@@ -57,6 +57,9 @@ or a training set, sample instead:
 
 ## Never add a velocity to a configuration
 
+![Manifold integration versus naive Euclidean addition and Go2 nq/nv state layout](../assets/tutorials/02_manifold_integrate-light.svg#only-light)
+![Manifold integration versus naive Euclidean addition and Go2 nq/nv state layout](../assets/tutorials/02_manifold_integrate-dark.svg#only-dark)
+
 `q + v * dt` breaks the quaternion: the result is not a unit quaternion any more, and even its direction
 is wrong, because the base's angular velocity is in the base frame. `integrate` moves each joint along
 its own manifold instead (a rotation for the quaternion, a sum for a revolute joint):

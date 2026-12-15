@@ -93,6 +93,9 @@ returns the spatial acceleration of specific frames in any `ReferenceFrame`:
 
 ## Jacobians
 
+![Forward kinematics, center of mass, foot Jacobian columns, and ReferenceFrame conventions](../assets/tutorials/03_go2_kinematics-light.svg#only-light)
+![Forward kinematics, center of mass, foot Jacobian columns, and ReferenceFrame conventions](../assets/tutorials/03_go2_kinematics-dark.svg#only-dark)
+
 A frame's Jacobian `J` (6 x `nv`) maps the robot's velocity to the frame's: `J v` is the frame velocity,
 in the same reference frame.
 

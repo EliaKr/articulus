@@ -48,6 +48,9 @@ second scratch object next to the `Workspace` ([Workspaces](../concepts/workspac
 
 ## Checking a derivative
 
+![Finite-difference verification curve and cost comparison of primal ABA, matrix-free VJP, and dense derivatives](../assets/tutorials/05_derivatives_fd-light.svg#only-light)
+![Finite-difference verification curve and cost comparison of primal ABA, matrix-free VJP, and dense derivatives](../assets/tutorials/05_derivatives_fd-dark.svg#only-dark)
+
 The derivative in `q` is taken along the tangent directions of [tutorial 2](02-configurations.md), so a
 finite-difference check moves `q` with `integrate`:
 

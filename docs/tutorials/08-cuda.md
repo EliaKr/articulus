@@ -57,6 +57,11 @@ Python downloads the result of each call unless you ask it not to.
 
 ## Copies, and how to avoid them
 
+![Throughput impact of zero-copy bind and out= versus host-device copies across batch sizes](../assets/examples/04_zero_copy_bench-light.svg#only-light)
+![Throughput impact of zero-copy bind and out= versus host-device copies across batch sizes](../assets/examples/04_zero_copy_bench-dark.svg#only-dark)
+
+*From [Example 04 — Zero-copy batched rollouts](../examples/04_zero_copy_batched_rollouts.md): throughput with `bind`/`out=` versus copying buffers every step.*
+
 Copying between host and device usually costs more than the algorithms themselves. The batch has three
 ways to get data in and out, from the most copies to none:
 

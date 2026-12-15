@@ -52,6 +52,7 @@ nav = [
       "tutorials/13-viewer.md",
     ] },
     { "Core & Modeling" = [
+      "concepts/index.md",
       "guides/models.md",
       "concepts/configurations.md",
       "concepts/frames.md",
@@ -68,6 +69,7 @@ nav = [
       "differentiation/coverage.md",
     ] },
     { "Backends, ML & Tools" = [
+      "backends/index.md",
       "guides/backends.md",
       "guides/cpu.md",
       "guides/simd.md",

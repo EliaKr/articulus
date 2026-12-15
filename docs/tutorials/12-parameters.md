@@ -51,6 +51,12 @@ When every robot shares the values, change the model instead. Each `with_*` meth
 
 ## Values per robot
 
+<video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
+  <source src="../assets/examples/10_dr_go2.mp4" type="video/mp4">
+</video>
+
+*From [Example 10 — Domain-randomized learning](../examples/10_pytorch_domain_randomized_learning.md): batched Go2 rollouts with per-robot randomized masses and inertias.*
+
 Upload the values to the batch's workspace. Every array has the robot first:
 
 === "Python"
@@ -117,6 +123,11 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
     ```
 
 ## Differentiating with respect to parameters
+
+![System identification parameter recovery using analytical parameter derivatives and Log-Cholesky SPD inertias](../assets/examples/08_sysid-light.svg#only-light)
+![System identification parameter recovery using analytical parameter derivatives and Log-Cholesky SPD inertias](../assets/examples/08_sysid-dark.svg#only-dark)
+
+*From [Example 08 — System identification](../examples/08_system_identification.md): recovering inertial parameters, damping, and friction with analytical parameter derivatives and Log-Cholesky SPD inertias.*
 
 Beyond evaluating state derivatives at per-robot parameters, all six dynamics operators (`rnea`, `aba`,
 `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step`) compute **analytical JVPs and VJPs

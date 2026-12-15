@@ -23,7 +23,7 @@ Everything you need to model robots, simulate and differentiate dynamics, and sc
 
     Models (URDF & MJCF), manifold configurations, frames & state layout, workspaces, mimic joints, centroidal dynamics, contacts & constrained dynamics, simulation steps, and per-robot parameters / SysID.
 
-    [:octicons-arrow-right-24: Models, URDF & MJCF](models.md) · [:octicons-arrow-right-24: Contacts](contacts.md) · [:octicons-arrow-right-24: Parameters](parameters.md)
+    [:octicons-arrow-right-24: Explore Core & Modeling](../concepts/index.md)
 
 -   :material-function-variant: **Differentiation**
 
@@ -39,7 +39,7 @@ Everything you need to model robots, simulate and differentiate dynamics, and sc
 
     Execution backends (scalar CPU, SIMD, CUDA) and precision, native Python bindings, PyTorch (`articulus.torch` + `torch.compile` + CUDA graphs), JAX (`articulus.jax` XLA FFI), the browser viewer, and runtime checks.
 
-    [:octicons-arrow-right-24: Backends](../guides/backends.md) · [:octicons-arrow-right-24: PyTorch](pytorch.md) · [:octicons-arrow-right-24: JAX](jax.md)
+    [:octicons-arrow-right-24: Explore Backends, ML & Tools](../backends/index.md)
 
 </div>
 

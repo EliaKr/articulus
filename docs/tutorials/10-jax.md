@@ -58,6 +58,11 @@ Per-robot physical parameters (`mass`, `com`, `inertia_com`, `inertial_params`, 
 
 ## On the GPU
 
+![Speed-up of jax.jit and lax.scan over Python-loop rollouts on GPU](../assets/examples/11_jax_jit_speedup-light.svg#only-light)
+![Speed-up of jax.jit and lax.scan over Python-loop rollouts on GPU](../assets/examples/11_jax_jit_speedup-dark.svg#only-dark)
+
+*From [Example 11 — Compiled rollouts](../examples/11_pytorch_compile_and_cuda_graphs.md): `jax.jit` + `jax.lax.scan` speed-up over Python loops on GPU.*
+
 The exact same `jax.jit`-compiled functions lower to Articulus's CUDA kernels directly on XLA's CUDA
 stream whenever inputs reside on a JAX GPU device, with no host round trips:
 

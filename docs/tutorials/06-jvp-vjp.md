@@ -32,6 +32,10 @@ Full runnable programs (run from the repository root):
 
 ## JVP: one direction
 
+<figure class="math-figure" markdown>
+![Forward-mode JVP pushes a tangent forward; reverse-mode VJP pulls a cotangent backward](../mathematics/figures/jvp-vjp.svg)
+</figure>
+
 === "Python"
 
     ```python
@@ -128,6 +132,11 @@ Chained over the steps of a rollout, this is backpropagation through time; [tuto
 lets PyTorch do the chaining.
 
 ## Which one to use
+
+![Speed-up of matrix-free RNEA and ABA JVPs and VJPs over forming the dense Jacobian](../benchmarks/figures/products-light.svg#only-light)
+![Speed-up of matrix-free RNEA and ABA JVPs and VJPs over forming the dense Jacobian](../benchmarks/figures/products-dark.svg#only-dark)
+
+*From the [benchmarks](../benchmarks/index.md): speed-up of matrix-free RNEA and ABA JVPs/VJPs over forming the dense Jacobian and multiplying.*
 
 | You need | Use |
 |---|---|

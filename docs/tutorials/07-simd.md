@@ -107,6 +107,9 @@ The derivatives, JVPs and VJPs have the same batch versions, with one direction 
 
 ## How much faster
 
+![Go2 floating-base ABA per-robot latency across scalar CPU, SIMD 1T/8T/16T, and CUDA](../assets/tutorials/07_simd_cuda_crossover-light.svg#only-light)
+![Go2 floating-base ABA per-robot latency across scalar CPU, SIMD 1T/8T/16T, and CUDA](../assets/tutorials/07_simd_cuda_crossover-dark.svg#only-dark)
+
 === "Python"
 
     ```python
