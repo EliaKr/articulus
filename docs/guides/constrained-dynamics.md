@@ -1,7 +1,7 @@
 # Constrained dynamics
 
 The forward dynamics under contacts: the accelerations **and** the contact forces, so that the contacts do
-not accelerate. [Tutorial 11](../tutorials/11-contacts.md) is a gentler start.
+not accelerate. [Tutorial 12](../tutorials/12-contacts.md) is a gentler start.
 
 $$
 \boldsymbol{M} \boldsymbol{a} + \boldsymbol{h} - \boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}, \qquad \mathrm{contact\_acceleration}(\boldsymbol{q}, \boldsymbol{v}, \boldsymbol{a}) + \boldsymbol{\gamma} = \boldsymbol{0}
@@ -116,8 +116,8 @@ $\boldsymbol{\gamma}$ is zero, or the Baumgarte term below. $\boldsymbol{\lambda
     - With `Direct`, the primal comes from those factors almost for free.
     - With `Recursive`, the iterative solve runs first, so that the primal matches `constrained_aba` with
       the same settings exactly. That costs one more solve.
-    - For one direction, the `_jvp` and `_vjp` functions (which `articulus.torch` uses) are much cheaper
-      than a dense matrix, with either solver.
+    - For one direction, the `_jvp` and `_vjp` functions (which `articulus.torch` and `articulus.jax`
+      use) are much cheaper than a dense matrix, with either solver.
 
 ## Batches
 

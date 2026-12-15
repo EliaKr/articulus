@@ -71,7 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
         "--library",
-        choices=("articulus", "articulus-torch", "pinocchio", "frax", "bard", "grid"),
+        choices=("articulus", "articulus-torch", "articulus-jax", "pinocchio", "frax", "bard", "grid"),
         required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--precision", choices=("float", "double"), required=True)
@@ -378,6 +378,14 @@ def configure_threads(args) -> None:
             os.environ["JAX_PLATFORMS"] = "cpu"
         # TF32 matmuls on the GPU otherwise (frax recommends it).
         os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
+    if args.library == "articulus-jax":
+        if args.device == "cpu":
+            os.environ["JAX_PLATFORMS"] = "cpu"
+        else:
+            os.environ.setdefault(
+                "XLA_FLAGS",
+                "--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL",
+            )
     os.environ["OMP_NUM_THREADS"] = threads
     os.environ["MKL_NUM_THREADS"] = threads
 
@@ -391,6 +399,10 @@ def backend_name(args) -> str:
         if args.device == "cuda":
             return f"torch-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
         return "torch-CPU" if args.threads == 1 else f"torch-CPU-{args.threads}T"
+    if args.library == "articulus-jax":
+        if args.device == "cuda":
+            return f"jax-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        return "jax-CPU" if args.threads == 1 else f"jax-CPU-{args.threads}T"
     if args.library == "pinocchio":
         return "Pinocchio-Python" if args.threads == 1 else f"Pinocchio-Python-{args.threads}T"
     library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]
@@ -405,6 +417,8 @@ def main() -> None:
     articulus = import_articulus()
     if args.library in ("articulus", "articulus-torch"):
         from adapters.articulus_adapter import Adapter
+    elif args.library == "articulus-jax":
+        from adapters.articulus_jax_adapter import Adapter
     elif args.library == "pinocchio":
         from adapters.pinocchio_adapter import Adapter
     elif args.library == "frax":

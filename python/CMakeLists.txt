@@ -15,6 +15,7 @@ endif()
 find_package(nanobind CONFIG REQUIRED)
 
 option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
+option(ARTICULUS_BUILD_JAX_FFI "Build XLA FFI targets into _core and _cuda" ON)
 
 set(_articulus_cuda_python_sources
     src/cuda_batch.cpp
@@ -22,6 +23,15 @@ set(_articulus_cuda_python_sources
     src/cuda_contacts.cpp
     src/cuda_kinematics.cpp
     src/cuda_manifold.cpp)
+if(ARTICULUS_BUILD_JAX_FFI)
+    list(APPEND _articulus_cuda_python_sources
+        src/jax_ffi_cuda.cpp
+        src/jax_ffi_cuda_manifold.cpp
+        src/jax_ffi_cuda_dynamics.cpp
+        src/jax_ffi_cuda_kinematics.cpp
+        src/jax_ffi_cuda_contacts.cpp
+        src/jax_ffi_cuda_params.cpp)
+endif()
 
 # The CUDA plugin wheels (`articulus-cuda12`, `articulus-cuda13`, python/cuda*/pyproject.toml) set this to
 # their import package: only `_cuda` is built, and installed there; `articulus` finds it at import time.
@@ -33,6 +43,10 @@ if(ARTICULUS_PYTHON_CUDA_PACKAGE)
     endif()
     nanobind_add_module(_cuda NB_STATIC NOMINSIZE ${_articulus_cuda_python_sources})
     target_link_libraries(_cuda PRIVATE articulus_cuda)
+    if(ARTICULUS_BUILD_JAX_FFI)
+        target_include_directories(_cuda SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/xla_ffi")
+        target_compile_definitions(_cuda PRIVATE ARTICULUS_PYTHON_HAS_JAX_FFI=1)
+    endif()
     set_target_properties(_cuda PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${ARTICULUS_PYTHON_CUDA_PACKAGE}")
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cuda_plugin/__init__.py"
@@ -66,16 +80,32 @@ endif()
 
 # NOMINSIZE: nanobind otherwise appends -Os to Release builds, which made the algorithms run 1.5-3x slower
 # than the same code compiled by C++ (-O3); the library is the point of this module, not a small binary.
-nanobind_add_module(_core
-    NB_STATIC
-    NOMINSIZE
+set(_articulus_core_python_sources
     src/module.cpp
     src/model.cpp
     src/urdf.cpp
     src/scalar.cpp
     src/simd.cpp
     src/manifold.cpp)
+if(ARTICULUS_BUILD_JAX_FFI)
+    list(APPEND _articulus_core_python_sources
+        src/jax_ffi_cpu.cpp
+        src/jax_ffi_cpu_manifold.cpp
+        src/jax_ffi_cpu_dynamics.cpp
+        src/jax_ffi_cpu_kinematics.cpp
+        src/jax_ffi_cpu_contacts.cpp
+        src/jax_ffi_cpu_params.cpp)
+endif()
+
+nanobind_add_module(_core
+    NB_STATIC
+    NOMINSIZE
+    ${_articulus_core_python_sources})
 target_link_libraries(_core PRIVATE articulus)
+if(ARTICULUS_BUILD_JAX_FFI)
+    target_include_directories(_core SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/xla_ffi")
+    target_compile_definitions(_core PRIVATE ARTICULUS_PYTHON_HAS_JAX_FFI=1)
+endif()
 # No extra checking: the bindings behave like the C++ API (the library's runtime validation follows the
 # project option ARTICULUS_ENABLE_RUNTIME_VALIDATION, off by default, exactly as in C++ builds).
 if(TARGET articulus_io)
@@ -97,12 +127,21 @@ foreach(_file IN LISTS _articulus_torch_files)
     get_filename_component(_name "${_file}" NAME)
     configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/torch/${_name}" COPYONLY)
 endforeach()
+file(GLOB _articulus_jax_files "${CMAKE_CURRENT_SOURCE_DIR}/articulus/jax/*.py")
+foreach(_file IN LISTS _articulus_jax_files)
+    get_filename_component(_name "${_file}" NAME)
+    configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/jax/${_name}" COPYONLY)
+endforeach()
 
 # The CUDA extension (`articulus._cuda`): built when the CUDA backend is enabled; it links that backend and
 # shares the Model type with `_core` through nanobind's type registry.
 if(ARTICULUS_BUILD_CUDA AND TARGET articulus_cuda)
     nanobind_add_module(_cuda NB_STATIC NOMINSIZE ${_articulus_cuda_python_sources})
     target_link_libraries(_cuda PRIVATE articulus_cuda)
+    if(ARTICULUS_BUILD_JAX_FFI)
+        target_include_directories(_cuda SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/xla_ffi")
+        target_compile_definitions(_cuda PRIVATE ARTICULUS_PYTHON_HAS_JAX_FFI=1)
+    endif()
     set_target_properties(_cuda PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
     install(TARGETS _cuda LIBRARY DESTINATION articulus)

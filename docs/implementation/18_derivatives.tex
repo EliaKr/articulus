@@ -14,11 +14,18 @@ Proposition~\ref{math:prop:saddle} in Section~\ref{math:sec:constrained-derivati
 \code{aba\_vjp\_mimic.hpp}; multi-tangent JVP entry points across \code{algorithm/*\_jvp.hpp},
 \code{algorithm/simd/*\_jvp.hpp}, and \code{algorithm/cuda/*\_jvp.hpp}).
 
-\textbf{Kept-factor VJPs.} For frameworks that split forward and backward calls (\code{articulus.torch}),
-internal helpers (\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_factors.hpp},
+\textbf{Kept-factor VJPs.} For frameworks and user loops that split forward and backward calls
+(\code{articulus.torch}, \code{articulus.jax}, and direct C++/Python callers), public handles
+(\code{AbaFactors} and \code{ConstrainedAbaFactors} in \code{algorithm/kept\_factors.hpp},
+\code{algorithm/simd/kept\_factors.hpp}, and \code{algorithm/cuda/kept\_factors.hpp}, backed by
+\code{simd/detail/aba\_factors.hpp}, \code{cuda/detail/aba\_factors.hpp},
 \code{simd/detail/rnea\_state.hpp}, \code{src/cuda/aba\_factors.cu}, \code{src/cuda/rnea\_state.cu},
-\code{src/cuda/detail/kept\_factors\_context.hpp}) retain the primal ABA factorization or RNEA
-state from the forward pass so the backward pass skips recomputing the primal factorization.
+and \code{src/cuda/detail/kept\_factors\_context.hpp}) retain the primal ABA/constrained
+factorization or RNEA state from the forward pass so the backward pass skips recomputing the
+primal factorization. In Python, \code{articulus.batch} and \code{articulus.cuda} expose the same
+handles via \code{keep\_factors=True} and \code{factors=} on \code{aba}, \code{step},
+\code{inverse\_mass\_matvec}, \code{constrained\_aba}, \code{constrained\_step}, and
+\code{impulse\_dynamics}.
 \end{ataglance}
 
 \subsection{Matrix-free JVPs, multi-tangent JVPs, VJPs, and kept-factor reuse}
@@ -232,10 +239,11 @@ mimic-row folding and dirty-buffer zeroing. Missing \code{friction\_velocity} wh
 friction diagonal is rejected unconditionally across all three backends (including Release builds).
 In Python, \code{nanobind} exposes \code{param\_tangents=} and \code{param\_grads=} kwargs on all six
 dynamics JVP/VJP operators and dense regressor/Jacobian functions across \code{articulus},
-\code{articulus.batch}, and \code{articulus.cuda}; \code{articulus.torch} exposes differentiable
-parameter keyword arguments with isolated per-call workspace caches, batched and shared-across-batch
-broadcasting, \code{forward\_ad}, \code{tangent\_group}, \code{torch.compile(fullgraph=True)}
-(verified with \code{torch.library.opcheck}), and \code{at.cuda\_graph} capture/replay.
+\code{articulus.batch}, and \code{articulus.cuda}; \code{articulus.torch} and \code{articulus.jax} expose differentiable
+parameter keyword arguments with batched and shared-across-batch broadcasting, forward-mode JVPs
+(\code{forward\_ad} / \code{tangent\_group} in PyTorch; \code{jax.jvp} / multi-tangent \code{jax.jacfwd} in JAX),
+\code{torch.compile(fullgraph=True)} (verified with \code{torch.library.opcheck}), \code{at.cuda\_graph} capture/replay,
+and XLA FFI \code{jax.jit} / \code{jax.lax.scan} compilation.
 
 \paragraph{Log-Cholesky SPD parameterization.}
 \code{algorithm/\allowbreak parameter\_derivatives.hpp} provides \code{ARTICULUS\_HD} scalar helpers
@@ -245,7 +253,7 @@ broadcasting, \code{forward\_ad}, \code{tangent\_group}, \code{torch.compile(ful
 \code{spatial\_to\_\allowbreak log\_cholesky} (parameterizing the strict interior of physically realizable 3D inertias and returning \code{false} if $\boldsymbol{J}\not\succ 0$, e.g.\ degenerate thin rods or plates on $\partial\mathcal{S}_+^4$).
 Python (\code{python/\allowbreak src/\allowbreak scalar.cpp}) exposes vectorized \code{(..., 10)} bindings
 alongside \code{inertial\_params\_\allowbreak from\_inertia} and
-\code{inertia\_from\_\allowbreak inertial\_params}, while \code{articulus.torch} implements
+\code{inertia\_from\_\allowbreak inertial\_params}, while \code{articulus.torch} and \code{articulus.jax} expose
 \code{log\_cholesky\_\allowbreak to\_inertial\_params} and
-\code{inertial\_params\_\allowbreak to\_log\_cholesky} in pure differentiable PyTorch ops supporting
-CPU, CUDA, \code{backward}, \code{forward\_ad}, \code{torch.compile}, and CUDA graphs.
+\code{inertial\_params\_\allowbreak to\_log\_cholesky} on CPU and CUDA with full forward- and
+reverse-mode differentiation, compilation, and CUDA graph / command-buffer support.

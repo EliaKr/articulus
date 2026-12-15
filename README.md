@@ -50,8 +50,9 @@ public core is header-only with no mandatory dependencies.
   native Log-Cholesky SPD inertias — matrix-free where possible.
 - **Domain randomization & ML.** Per-robot inertias, body placements, gravity, armature, damping,
   and friction on SIMD and CUDA batches ([benchmarks](https://lar.upatras.gr/articulus/benchmarks/parameters/));
-  differentiable CPU/CUDA PyTorch ops (`articulus.torch`) powered by the analytical VJPs; URDF and
-  MuJoCo XML (MJCF) loading; plus an embedded browser viewer in C++ and Python.
+  differentiable CPU/CUDA PyTorch (`articulus.torch`) and JAX XLA FFI (`articulus.jax`) ops powered
+  by the analytical JVPs and VJPs; URDF and MuJoCo XML (MJCF) loading; plus an embedded browser
+  viewer in C++ and Python.
 - **Derived and verified.** Ships with two full PDF guides
   ([Mathematics](https://lar.upatras.gr/articulus/articulus_math.pdf), [Implementation](https://lar.upatras.gr/articulus/articulus_implementation.pdf)),
   eleven guided examples, and a test suite checked against physics identities, finite
@@ -66,11 +67,13 @@ code generation, and NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras
 [Building from source](https://lar.upatras.gr/articulus/developers/building/) for CMake options, CUDA, and dependency modes):
 
 ```sh
-pip install articulus             # Python: scalar CPU, SIMD batches, URDF, viewer
-pip install articulus[cuda13]     # + CUDA 13 plugin (or articulus[cuda12])
+pip install articulus                 # Python: scalar CPU, SIMD batches, URDF, viewer
+pip install "articulus[jax]"          # + JAX XLA FFI support (CPU SIMD)
+pip install "articulus[cuda13]"       # + CUDA 13 plugin (or articulus[cuda12])
+pip install "articulus[cuda13,jax]"   # + CUDA 13 + JAX XLA FFI (or cuda12,jax)
 ```
 
-**Python & PyTorch:**
+**Python, PyTorch & JAX:**
 
 ```python
 import numpy as np
@@ -87,6 +90,11 @@ q_b = torch.zeros(256, model.nq, dtype=torch.float64, requires_grad=True)
 v_b = torch.zeros(256, model.nv, dtype=torch.float64)
 tau_b = torch.ones(256, model.nv, dtype=torch.float64)
 at.aba(model, q_b, v_b, tau_b).sum().backward() # q_b.grad from the analytical VJP
+
+# Or in JAX via native XLA FFI (CPU SIMD or CUDA, composable with jit/vmap/grad/lax.scan):
+import jax, jax.numpy as jnp, articulus.jax as aj
+grad_fn = jax.jit(jax.grad(lambda q, v, tau: aj.aba(model, q, v, tau).sum(), argnums=(0, 1, 2)))
+dq, dv, dtau = grad_fn(jnp.zeros((256, model.nq)), jnp.zeros((256, model.nv)), jnp.ones((256, model.nv)))
 ```
 
 **C++** (header-only core; link `articulus::io` for URDF/MJCF loading):
@@ -124,8 +132,8 @@ For batched SIMD/CUDA loops, floating-base `Configuration`s, contacts, and train
 | Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) | ⚠️ (automatic: XLA traces and JIT-compiles each robot and batch shape on first call) |
 | CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) | ✅ (JAX `vmap`) |
 | GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) | ✅ (JAX; needs a CUDA-enabled `jaxlib`) |
-| ML lib integration | ✅ PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ PyTorch (written in PyTorch) | ✅ PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ JAX (written in JAX) |
-| Autodiff integration | ✅ Through PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ✅ Through [CppAD](https://github.com/coin-or/CppAD) and/or [CasADi](https://web.casadi.org/) | ✅ Through PyTorch (written in PyTorch) | ✅ Through PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ Through JAX (written in JAX) |
+| ML lib integration | ✅ PyTorch (`articulus.torch`) & JAX (`articulus.jax`, XLA FFI) — optional; analytical JVPs/VJPs on CPU SIMD and CUDA | ❌ | ✅ PyTorch (written in PyTorch) | ✅ PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ JAX (written in JAX) |
+| Autodiff integration | ✅ PyTorch & JAX (`jit`/`vmap`/`jvp`/`vjp`/`grad`/`lax.scan`, optional; analytical JVPs/VJPs on CPU SIMD and CUDA) | ✅ Through [CppAD](https://github.com/coin-or/CppAD) and/or [CasADi](https://web.casadi.org/) | ✅ Through PyTorch (written in PyTorch) | ✅ Through PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ Through JAX (written in JAX) |
 | Floating base | ✅ | ✅ | ✅ | ✅ | ✅ |
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ | ⚠️ RNEA and CRBA; forward dynamics by CRBA and a dense solve, no ABA |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (PyTorch autodiff instead) | ✅ | ❌ (JAX autodiff instead) |
@@ -179,7 +187,7 @@ reproduction commands:
 Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [`docs/`](docs/index.md)):
 
 - **Learn & use:** [Getting started](https://lar.upatras.gr/articulus/getting-started/installation/),
-  [13 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
+  [14 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
   [Differentiation](https://lar.upatras.gr/articulus/differentiation/), [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
   [FAQ](https://lar.upatras.gr/articulus/faq/).
 - **Examples & benchmarks:** [11 guided C++/Python/PyTorch examples](https://lar.upatras.gr/articulus/examples/) and the
@@ -245,11 +253,12 @@ its sources in [Mathematics and Algorithms](https://lar.upatras.gr/articulus/art
 
 </details>
 
-Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF/MJCF loaders), Three.js 0.160.0 (MIT,
-embedded in the optional browser viewer), the CUDA toolkit (CUDA backend), and, for the optional
-comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge. The
-URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are
-third-party assets and remain subject to their own licenses.
+Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF/MJCF loaders), vendored XLA FFI
+headers (Apache 2.0, header-only, used for optional `articulus.jax` with no build-time JAX
+dependency), Three.js 0.160.0 (MIT, embedded in the optional browser viewer), the CUDA toolkit
+(CUDA backend), and, for the optional comparison tests and benchmarks only, Pinocchio with Eigen,
+Boost, urdfdom, and console_bridge. The URDF robot descriptions under `assets/` (Unitree A1, G1,
+Go2; Franka Emika Panda; TALOS) are third-party assets and remain subject to their own licenses.
 
 ## Use of AI tools
 

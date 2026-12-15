@@ -1,4 +1,4 @@
-# 13. Compiling with `torch.compile`
+# 14. Compiling with `torch.compile`
 
 A training loop around robot dynamics mixes Articulus calls with ordinary PyTorch code: the policy, the
 integration, the loss. `torch.compile` turns the whole function, forward and backward, into one compiled
@@ -9,14 +9,14 @@ This tutorial requires PyTorch 2 (`pip install torch`) and, like [tutorial 9](09
 fixed-base Panda arm so the robot configuration is a plain tensor.
 
 Full runnable program (run from the repository root):
-[`13_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_compile.py).
+[`14_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/14_compile.py).
 
 ## Setup
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:setup"
+    --8<-- "docs/tutorials/code/14_compile.py:setup"
     ```
 
 ## Compile a function
@@ -24,7 +24,7 @@ Full runnable program (run from the repository root):
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:function"
+    --8<-- "docs/tutorials/code/14_compile.py:function"
     ```
 
 - **`fullgraph=True`** makes compilation fail on a graph break instead of silently splitting the function.
@@ -39,7 +39,7 @@ compiled function gives what the eager one gives:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:same"
+    --8<-- "docs/tutorials/code/14_compile.py:same"
     ```
 
 `torch._dynamo.explain` shows how PyTorch sees the function: one graph, and no break.
@@ -47,7 +47,7 @@ compiled function gives what the eager one gives:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:explain"
+    --8<-- "docs/tutorials/code/14_compile.py:explain"
     ```
 
 ## Train with it
@@ -58,7 +58,7 @@ loss:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:train"
+    --8<-- "docs/tutorials/code/14_compile.py:train"
     ```
 
 ```text
@@ -70,7 +70,7 @@ loss after training: 2.61e-03
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:timing"
+    --8<-- "docs/tutorials/code/14_compile.py:timing"
     ```
 
 ```text
@@ -91,7 +91,7 @@ eager 7.55 ms, compiled 4.61 ms per forward and backward
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:shapes"
+    --8<-- "docs/tutorials/code/14_compile.py:shapes"
     ```
 
 - **A second batch size** compiles the function once more, with the batch dimension dynamic. Any further
@@ -103,7 +103,7 @@ eager 7.55 ms, compiled 4.61 ms per forward and backward
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/13_compile.py:cuda"
+    --8<-- "docs/tutorials/code/14_compile.py:cuda"
     ```
 
 - **Inductor,** the default backend, needs Triton to generate CUDA code.
@@ -112,7 +112,7 @@ eager 7.55 ms, compiled 4.61 ms per forward and backward
 
 ## Next
 
-- [Compiling with `torch.compile`](../guides/torch-compile.md) in the guides: how it works, backends,
+- [PyTorch: compiling with `torch.compile`](../guides/pytorch.md#compiling-with-torchcompile) in the guides: how it works, backends,
   recompilation, debugging, and what is not supported.
 - [Example 11](../examples/11_pytorch_compile_and_cuda_graphs.md): a compiled / CUDA-graphed rollout of a floating-base robot, timed against
   eager mode, `at.step` and CUDA backends.

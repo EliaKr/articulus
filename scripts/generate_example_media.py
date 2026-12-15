@@ -1001,6 +1001,188 @@ def record_all_videos():
     record_viewer_video(OUT / "10_dr_learning.mp4", v10, gen10, cam_pos=[3.15, -3.15, 2.35], cam_target=[0.0, 0.0, 0.42], cam_fov=40, fps=24, setup_js=tint_js, setup_arg={"scales": scales10.tolist()})
 
 
+def plot_11_cuda_graph():
+    """Measure eager PyTorch CUDA vs at.cuda_graph GPU rollout latency on Go2 (float32) across batch sizes."""
+    import torch
+    import articulus.torch as at
+
+    if arti.cuda is None or not arti.cuda.is_available() or not torch.cuda.is_available():
+        print("  [skip] no PyTorch CUDA device for 11_cuda_graph_speedup")
+        return
+    model = py_common.load_robot("go2", True).model.to_float32()
+    nj = model.nv - 6
+    dt = 1e-3
+    steps = 100
+    reps = 10
+    batches = [16, 64, 256, 1024]
+    eager_ms, graph_ms = [], []
+    options = dict(dtype=torch.float32, device="cuda")
+
+    for B in batches:
+        gen = torch.Generator(device="cuda").manual_seed(1)
+        base0 = at.SE3.exp(0.1 * torch.randn(B, 6, generator=gen, **options))
+        joints0 = 0.2 * torch.randn(B, nj, generator=gen, **options)
+        v0 = 0.1 * torch.randn(B, model.nv, generator=gen, **options)
+        target0 = torch.zeros(B, nj, **options)
+
+        def rollout(base, joints, v, target):
+            for _ in range(steps):
+                tau = torch.cat([torch.zeros_like(v[:, :6]),
+                                 20.0 * (target - joints) - 1.0 * v[:, 6:]], dim=1)
+                cfg = at.Configuration.from_blocks(model, base, joints)
+                v = v + dt * at.aba(model, cfg, v, tau)
+                base = base.integrate(dt * v[:, :6])
+                joints = joints + dt * v[:, 6:]
+            return base, joints, v
+
+        graphed = at.cuda_graph(rollout, base0, joints0, v0, target0)
+        rollout(base0, joints0, v0, target0)
+        graphed(base0, joints0, v0, target0)
+        torch.cuda.synchronize()
+
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            rollout(base0, joints0, v0, target0)
+        torch.cuda.synchronize()
+        e_ms = 1e3 * (time.perf_counter() - t0) / reps
+
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            graphed(base0, joints0, v0, target0)
+        torch.cuda.synchronize()
+        g_ms = 1e3 * (time.perf_counter() - t0) / reps
+
+        eager_ms.append(e_ms)
+        graph_ms.append(g_ms)
+        print(f"    B={B:4d}: eager={e_ms:.2f} ms, cuda_graph={g_ms:.2f} ms ({e_ms / g_ms:.1f}x)")
+
+    def draw(th):
+        fig, ax = plt.subplots(figsize=(6.8, 3.2))
+        x = np.arange(len(batches))
+        w = 0.36
+        ax.bar(x - w / 2, eager_ms, w, label="Eager PyTorch CUDA", color=th["c2"], alpha=0.88)
+        ax.bar(x + w / 2, graph_ms, w, label="at.cuda_graph replay", color=th["c1"], alpha=0.92)
+        for xi, e, g in zip(x, eager_ms, graph_ms):
+            ax.text(
+                xi + w / 2,
+                g + 0.025 * max(eager_ms),
+                f"{e / g:.1f}×",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                fontweight="bold",
+                color=th["c1"],
+            )
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"B = {b}" for b in batches])
+        ax.set_ylabel("100-step rollout [ms]")
+        ax.set_ylim(0, max(eager_ms) * 1.28)
+        ax.set_title("GPU rollout latency: eager vs at.cuda_graph (float32)")
+        ax.legend(loc="upper center", ncol=2, frameon=False)
+        return fig
+
+    save_themed("11_cuda_graph_speedup", draw)
+
+
+def plot_11_jax_jit():
+    """Measure eager JAX vs jax.jit + jax.lax.scan GPU rollout latency on Go2 (float32) across batch sizes."""
+    import jax
+    import jax.numpy as jnp
+    import articulus.jax as aj
+
+    gpus = [d for d in jax.devices() if d.platform == "gpu"]
+    if not gpus:
+        print("  [skip] no JAX GPU device for 11_jax_jit_speedup")
+        return
+    gpu = gpus[0]
+    model = py_common.load_robot("go2", True).model
+    nj = model.nv - 6
+    dt = 1e-3
+    steps = 100
+    reps = 10
+    batches = [16, 64, 256, 1024]
+    eager_ms, scan_ms = [], []
+    rng = np.random.default_rng(1)
+
+    for B in batches:
+        xi0 = jax.device_put(jnp.asarray(0.1 * rng.standard_normal((B, 6)), dtype=jnp.float32), gpu)
+        base0 = aj.SE3.exp(xi0)
+        joints0 = jax.device_put(jnp.asarray(0.2 * rng.standard_normal((B, nj)), dtype=jnp.float32), gpu)
+        v0 = jax.device_put(jnp.asarray(0.1 * rng.standard_normal((B, model.nv)), dtype=jnp.float32), gpu)
+        target0 = jax.device_put(jnp.zeros((B, nj), dtype=jnp.float32), gpu)
+        zeros6 = jax.device_put(jnp.zeros((B, 6), dtype=jnp.float32), gpu)
+
+        def rollout_eager(base, joints, v, target):
+            for _ in range(steps):
+                tau = jnp.concatenate([zeros6, 20.0 * (target - joints) - 1.0 * v[:, 6:]], axis=1)
+                cfg = aj.Configuration.from_blocks(model, base, joints)
+                v = v + dt * aj.aba(model, cfg, v, tau)
+                base = base.integrate(dt * v[:, :6])
+                joints = joints + dt * v[:, 6:]
+            return base, joints, v
+
+        @jax.jit
+        def rollout_scan(base, joints, v, target):
+            def body(carry, _):
+                b, j, vel = carry
+                tau = jnp.concatenate([zeros6, 20.0 * (target - j) - 1.0 * vel[:, 6:]], axis=1)
+                cfg = aj.Configuration.from_blocks(model, b, j)
+                vel = vel + dt * aj.aba(model, cfg, vel, tau)
+                b = b.integrate(dt * vel[:, :6])
+                j = j + dt * vel[:, 6:]
+                return (b, j, vel), None
+
+            (b_f, j_f, v_f), _ = jax.lax.scan(body, (base, joints, v), None, length=steps)
+            return b_f, j_f, v_f
+
+        # Warm up
+        jax.block_until_ready(rollout_eager(base0, joints0, v0, target0)[2])
+        jax.block_until_ready(rollout_scan(base0, joints0, v0, target0)[2])
+
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            out = rollout_eager(base0, joints0, v0, target0)[2]
+        jax.block_until_ready(out)
+        e_ms = 1e3 * (time.perf_counter() - t0) / reps
+
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            out = rollout_scan(base0, joints0, v0, target0)[2]
+        jax.block_until_ready(out)
+        s_ms = 1e3 * (time.perf_counter() - t0) / reps
+
+        eager_ms.append(e_ms)
+        scan_ms.append(s_ms)
+        print(f"    B={B:4d}: eager={e_ms:.2f} ms, jit+scan={s_ms:.2f} ms ({e_ms / s_ms:.1f}x)")
+
+    def draw(th):
+        fig, ax = plt.subplots(figsize=(6.8, 3.2))
+        x = np.arange(len(batches))
+        w = 0.36
+        ax.bar(x - w / 2, eager_ms, w, label="Eager JAX CUDA", color=th["c2"], alpha=0.88)
+        bars_s = ax.bar(x + w / 2, scan_ms, w, label="jax.jit + lax.scan", color=th["c1"], alpha=0.92)
+        for xi, e, s, b in zip(x, eager_ms, scan_ms, bars_s):
+            ax.text(
+                xi + w / 2,
+                s + 0.025 * max(eager_ms),
+                f"{e / s:.1f}×",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+                fontweight="bold",
+                color=th["c1"],
+            )
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"B = {b}" for b in batches])
+        ax.set_ylabel("100-step rollout [ms]")
+        ax.set_ylim(0, max(eager_ms) * 1.28)
+        ax.set_title("GPU rollout latency: eager vs jax.jit + lax.scan (float32)")
+        ax.legend(loc="upper center", ncol=2, frameon=False)
+        return fig
+
+    save_themed("11_jax_jit_speedup", draw)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plots", action="store_true")
@@ -1011,10 +1193,12 @@ def main():
     do_videos = args.videos or args.all
 
     if do_plots:
-        print("Regenerating updated light/dark SVG plots (03, 04 w/ CUDA, 06)...")
+        print("Regenerating updated light/dark SVG plots (03, 04 w/ CUDA, 06, 11 JAX)...")
         plot_03_contact()
         plot_04_zero_copy()
         plot_06_jvp_lm()
+        plot_11_cuda_graph()
+        plot_11_jax_jit()
 
     if do_videos:
         print("Recording camera-framed 3-D viewer MP4 videos...")

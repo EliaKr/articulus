@@ -1,8 +1,9 @@
 # ML pipelines
 
 Articulus is built for the inner loop of learning and optimization: many robots, differentiated with
-respect to their state and controls, on the CPU or the GPU, inside PyTorch. This page puts together the
-pieces that matter for that use; the [PyTorch guide](../guides/pytorch.md) has the details.
+respect to their state, controls, and physical parameters, on the CPU or the GPU, inside **PyTorch**
+(`articulus.torch`) or **JAX** (`articulus.jax`). This page puts together the pieces that matter for
+that use; the [PyTorch guide](../guides/pytorch.md) and [JAX guide](../guides/jax.md) have the details.
 The [simulation and learning chapter](../mathematics/simulation-and-learning.md) derives the
 step products, rollout sensitivities, backward adjoints, and policy chain rule.
 
@@ -70,16 +71,51 @@ dynamics. Three tools remove them:
   inside) once and replays it without Python, autograd or launch overhead
   ([CUDA graphs](../guides/pytorch.md#cuda-graphs)).
 - **`torch.compile`** traces every operation with `fullgraph=True`, without graph breaks, the backward
-  pass included ([torch.compile](../guides/torch-compile.md)).
+  pass included ([PyTorch: `torch.compile`](../guides/pytorch.md#compiling-with-torchcompile)).
 
 [Cost of `articulus.torch`](../guides/pytorch.md#cost-of-articulustorch) has the measurements.
 
-## Without PyTorch
+## JAX (`articulus.jax`)
 
-The same VJPs are callable directly, from C++ or NumPy, for frameworks that bring their own autodiff
-(JAX, a custom optimizer, a C++ trajectory optimizer): compute the forward pass, then call the `_vjp`
-function with the cotangent your framework hands you. On batches, `articulus.batch` (CPU) and
-`articulus.cuda` (GPU) take `(batch, dims)` arrays.
+`articulus.jax` exposes the same batched CPU SIMD and CUDA algorithms as native **XLA FFI custom calls**
+(`jax.ffi`), composable with `jax.jit`, `jax.vmap`, `jax.jvp`, `jax.vjp`, `jax.grad`, `jax.jacfwd`,
+`jax.jacrev`, `jax.lax.scan`, and `jax.checkpoint`:
+
+```python
+import jax
+import articulus.jax as aj
+
+@jax.jit
+def rollout_loss(q0, v0, u_seq, mass):
+    def body(carry, u_t):
+        q, v = carry
+        qn, vn = aj.step(model, q, v, u_t, dt, mass=mass)
+        return (qn, vn), (vn ** 2).sum()
+    _, costs = jax.lax.scan(body, (q0, v0), u_seq)
+    return costs.sum()
+
+grads = jax.grad(rollout_loss, argnums=(2, 3))(q0, v0, u_seq, mass)
+```
+
+- **Zero Python loop overhead:** `jax.lax.scan` fuses the rollout and BPTT backward pass inside XLA,
+  dispatching directly to Articulus's CPU SIMD kernels or CUDA kernels on XLA's CUDA stream.
+- **Multi-tangent `jacfwd`:** `jax.jacfwd` automatically lowers to Articulus's multi-tangent
+  `TangentGroup` kernels, computing the forward pass once for all tangent columns.
+- **Pure functional parameters:** per-robot masses, inertias, placements, gravity, armature, damping,
+  and friction are passed as keyword arguments (e.g. `mass=`, `inertial_params=`, `gravity=`) — vmappable
+  for domain randomization and differentiable for system identification.
+- **Floating bases & Lie groups:** `aj.Configuration`, `aj.SE3`, `aj.SO3`, and `aj.SE2` are registered
+  JAX PyTrees carrying intrinsic tangent carriers.
+
+See the [JAX guide](../guides/jax.md) for the full API, threading/sharding, and CUDA command-buffer notes.
+
+## Without PyTorch or JAX
+
+The same VJPs are callable directly, from C++ or NumPy, for custom optimizers or frameworks that bring
+their own autodiff: compute the forward pass, then call the `_vjp` function with the cotangent your
+framework hands you. On batches, `articulus.batch` (CPU) and `articulus.cuda` (GPU) take `(batch, dims)`
+arrays, and support `keep_factors=True` / `factors=` (and `AbaFactors` / `ConstrainedAbaFactors` in C++)
+to reuse the forward ABA factorization in the reverse pass.
 
 ## Examples
 

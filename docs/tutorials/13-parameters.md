@@ -1,4 +1,4 @@
-# 12. Different parameters for every robot
+# 13. Different parameters for every robot
 
 Domain randomization, system identification and robust control evaluate the same robot with different
 physical parameters. A batch can give **each robot its own** values, without building a model per robot.
@@ -15,22 +15,22 @@ physical parameters. A batch can give **each robot its own** values, without bui
 Joint axes and the tree topology are the same for every robot.
 
 Full runnable programs (run from the repository root):
-[`12_parameters.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.py) ·
-[`12_parameters.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters.cpp) ·
-[`12_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters_cuda.cu).
+[`13_parameters.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_parameters.py) ·
+[`13_parameters.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_parameters.cpp) ·
+[`13_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_parameters_cuda.cu).
 
 ## Setup
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:setup"
+    --8<-- "docs/tutorials/code/13_parameters.py:setup"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:setup"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:setup"
     ```
 
 ## The same values for every robot
@@ -40,13 +40,13 @@ When every robot shares the values, change the model instead. Each `with_*` meth
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:shared"
+    --8<-- "docs/tutorials/code/13_parameters.py:shared"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:shared"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:shared"
     ```
 
 ## Values per robot
@@ -56,13 +56,13 @@ Upload the values to the batch's workspace. Every array has the robot first:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:upload"
+    --8<-- "docs/tutorials/code/13_parameters.py:upload"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:upload"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:upload"
     ```
 
 Every algorithm of the batch then uses each robot's own values: the dynamics, the center of mass, the
@@ -72,13 +72,13 @@ with that robot's values:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:check"
+    --8<-- "docs/tutorials/code/13_parameters.py:check"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:check"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:check"
     ```
 
 ## Resets
@@ -89,13 +89,13 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:reset"
+    --8<-- "docs/tutorials/code/13_parameters.py:reset"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:reset"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:reset"
     ```
 
 - **Cost.** An upload computes derived values on the host, so it belongs in a reset, not in every step.
@@ -107,13 +107,13 @@ theirs. `clear_parameter_overrides` returns every robot to the model's values an
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:derivatives"
+    --8<-- "docs/tutorials/code/13_parameters.py:derivatives"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:derivatives"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:derivatives"
     ```
 
 ## Differentiating with respect to parameters
@@ -130,13 +130,13 @@ RNEA parameter Jacobians directly:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:param_diff"
+    --8<-- "docs/tutorials/code/13_parameters.py:param_diff"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters.cpp:param_diff"
+    --8<-- "docs/tutorials/code/13_parameters.cpp:param_diff"
     ```
 
 - **Multi-tangent JVP:** `param_tangents=` also works with `tangent_group=k` (sharing one primal pass
@@ -172,25 +172,25 @@ device memory, one small kernel copies them into the batch instead, converting t
   goes through an upload.
 
 Full CUDA C++ program:
-[`12_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/12_parameters_cuda.cu).
+[`13_parameters_cuda.cu`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/13_parameters_cuda.cu).
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/12_parameters.py:cuda"
+    --8<-- "docs/tutorials/code/13_parameters.py:cuda"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/12_parameters_cuda.cu:cuda"
+    --8<-- "docs/tutorials/code/13_parameters_cuda.cu:cuda"
     ```
 
 **In PyTorch,** make a workspace with `at.make_workspace`, upload to it with `at.upload_gravity` and the
 others, and pass it with `workspace=`. CUDA tensors take the device path, with no host round trip:
 
 ```python
---8<-- "docs/tutorials/code/12_parameters.py:torch"
+--8<-- "docs/tutorials/code/13_parameters.py:torch"
 ```
 
 To **differentiate through the parameters in PyTorch**, pass them directly as keyword arguments (`mass`,
@@ -200,11 +200,11 @@ To **differentiate through the parameters in PyTorch**, pass them directly as ke
 batch and their gradients are automatically summed across all robots in `backward()`:
 
 ```python
---8<-- "docs/tutorials/code/12_parameters.py:torch_diff"
+--8<-- "docs/tutorials/code/13_parameters.py:torch_diff"
 ```
 
 ## Next
 
-- [Tutorial 13](13-compile.md): compiling with `torch.compile`.
+- [Tutorial 14](14-compile.md): compiling with `torch.compile`.
 - [Per-robot parameters](../guides/parameters.md) in the guides.
 - [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) in the core concepts.

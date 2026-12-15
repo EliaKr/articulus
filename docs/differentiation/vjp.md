@@ -30,8 +30,14 @@ are obtained through the body-velocity mapping; see
 [the advanced mathematical reference](../articulus_math.pdf).
 
 The scalar C++ calls use a reusable `VjpWorkspace`. SIMD and CUDA use their batch workspaces.
-[PyTorch](../guides/pytorch.md) uses these VJPs in its backward pass; see
+[PyTorch](../guides/pytorch.md) and [JAX](../guides/jax.md) use these VJPs in their backward passes; see
 [coverage](coverage.md) for the supported operations.
+
+When calling the forward pass and VJP separately (in C++ or Python `articulus.batch` / `articulus.cuda`),
+ABA-based operations (`aba`, `step`, `inverse_mass_matvec`, `constrained_aba`, `constrained_step`,
+`impulse_dynamics`) can also keep their forward factorization in an opaque `AbaFactors` or
+`ConstrainedAbaFactors` handle (`keep_factors=True` / `factors=` in Python; `*_keep_factors` /
+`*_vjp_from_factors` in C++) to skip recomputing the factorization in reverse mode.
 
 For runnable examples, see [Tutorial 6](../tutorials/06-jvp-vjp.md#the-gradient-of-a-loss),
 [07: contact policy learning with friction-cone penalties](../examples/07_vjp_contact_policy_friction.md)

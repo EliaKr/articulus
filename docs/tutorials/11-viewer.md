@@ -1,4 +1,4 @@
-# 10. The viewer
+# 11. The viewer
 
 Articulus has a small browser viewer for checking that a URDF loads as intended, watching a simulation,
 or debugging a controller. Because it runs as an embedded web server inside your program, you simply open
@@ -11,21 +11,21 @@ The viewer is included in the Python wheels and prebuilt Linux packages, and can
 builds with `-DARTICULUS_BUILD_VIEWER=ON`.
 
 Full runnable programs (run from the repository root):
-[`10_viewer.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.py) ·
-[`10_viewer.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/10_viewer.cpp).
+[`11_viewer.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_viewer.py) ·
+[`11_viewer.cpp`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/11_viewer.cpp).
 
 ## Open a viewer
 
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/10_viewer.py:open"
+    --8<-- "docs/tutorials/code/11_viewer.py:open"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/10_viewer.cpp:open"
+    --8<-- "docs/tutorials/code/11_viewer.cpp:open"
     ```
 
 The meshes come from the URDF's visual geometry; the viewer serves them to the browser, which caches
@@ -39,13 +39,13 @@ every step of a simulation:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/10_viewer.py:animate"
+    --8<-- "docs/tutorials/code/11_viewer.py:animate"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/10_viewer.cpp:animate"
+    --8<-- "docs/tutorials/code/11_viewer.cpp:animate"
     ```
 
 The viewer only displays configurations: it does not simulate anything itself.
@@ -60,13 +60,13 @@ that move independently:
 === "Python"
 
     ```python
-    --8<-- "docs/tutorials/code/10_viewer.py:scene"
+    --8<-- "docs/tutorials/code/11_viewer.py:scene"
     ```
 
 === "C++"
 
     ```cpp
-    --8<-- "docs/tutorials/code/10_viewer.cpp:scene"
+    --8<-- "docs/tutorials/code/11_viewer.cpp:scene"
     ```
 
 - **Models** are numbered in the order you give them, **objects** too. An update names them by index.
@@ -77,5 +77,5 @@ that move independently:
 
 ## Next
 
-- [Tutorial 11](11-contacts.md): contacts and constrained dynamics.
+- [Tutorial 12](12-contacts.md): contacts and constrained dynamics.
 - [Viewer](../guides/viewer.md): every option of the viewer.

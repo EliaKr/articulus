@@ -60,7 +60,7 @@ else
         fi
     done < <(
         git -C "${repo_root}" ls-files --cached --others --exclude-standard -z -- \
-            "${source_extensions[@]}"
+            "${source_extensions[@]}" ':!third_party'
     )
 fi
 

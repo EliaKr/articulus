@@ -1808,8 +1808,8 @@ namespace articulus_test::scalar_constrained
         Workspace<double> ws(model);
         const double q[1] = { 0.0 }, v[1] = { 0.0 }, tau[1] = { 0.0 };
 
-        // Initial penalized solve (0 refinement iterations) with mu = 1/9 (k = 9): a = -0.1, lambda_z = 0.9.
-        // After 1 refinement iteration: a = -0.01, lambda_z = 0.99.
+        // Initial penalized solve (0 refinement iterations) with mu = 1/9 (k = 9): a = -0.1,
+        // lambda_z = 0.9. After 1 refinement iteration: a = -0.01, lambda_z = 0.99.
         ConstraintSettings<double> step_cfg;
         step_cfg.solver = articulus::ConstraintSolver::Recursive;
         step_cfg.mu = 1.0 / 9.0;
@@ -1855,14 +1855,14 @@ namespace articulus_test::scalar_constrained
         const int pt = model.add_frame("pt", body, articulus::SE3<double>::identity());
         model = model.with_gravity({ 0.0, 0.0, -9.81 });
 
-        const ContactSet<double> set(
-            model, { { pt, ContactKind::Point, ReferenceFrame::Local } });
+        const ContactSet<double> set(model, { { pt, ContactKind::Point, ReferenceFrame::Local } });
         Workspace<double> ws(model);
         articulus::JvpWorkspace<double> jws(model);
         articulus::VjpWorkspace<double> vws(model);
 
         const double s = 0.7071067811865476; // sin(pi/4) = cos(pi/4) -> Rz(pi/2)
-        const Vector q = { s, 0.0, 0.0, s, 0.0, 1.0, 0.0 }; // Rz(pi/2), p=(0,1,0) -> local g_c=(1,0,0) vs ref p=0
+        const Vector q = { s, 0.0, 0.0, s, 0.0, 1.0,
+            0.0 }; // Rz(pi/2), p=(0,1,0) -> local g_c=(1,0,0) vs ref p=0
         const Vector v(6, 0.0), tau(6, 0.0);
         const Vector dq = { 0.0, 0.0, 1.0, 0.0, 0.0, 0.0 }; // local rotation about z
         const Vector dv(6, 0.0), dtau(6, 0.0);
@@ -1882,10 +1882,10 @@ namespace articulus_test::scalar_constrained
         Vector qp(7), qm(7), ap(6), am(6), lamp(3), lamm(3);
         articulus::integrate(model, q.data(), dq.data(), h, qp.data());
         articulus::integrate(model, q.data(), dq.data(), -h, qm.data());
-        articulus::constrained_aba(model, ws, set, qp.data(), v.data(), tau.data(), cfg, ap.data(),
-            lamp.data(), ref_pose);
-        articulus::constrained_aba(model, ws, set, qm.data(), v.data(), tau.data(), cfg, am.data(),
-            lamm.data(), ref_pose);
+        articulus::constrained_aba(
+            model, ws, set, qp.data(), v.data(), tau.data(), cfg, ap.data(), lamp.data(), ref_pose);
+        articulus::constrained_aba(
+            model, ws, set, qm.data(), v.data(), tau.data(), cfg, am.data(), lamm.data(), ref_pose);
         for (std::size_t i = 0; i < 6; ++i) {
             expect_near(da[i], (ap[i] - am[i]) / (2.0 * h), 1e-6, "T05 Baumgarte turn da vs FD");
         }

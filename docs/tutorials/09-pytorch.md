@@ -91,7 +91,7 @@ between GPU buffers either.
 ## Next
 
 - [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
-- [Tutorial 10](10-viewer.md): the viewer.
+- [Tutorial 10](10-jax.md): JAX (XLA FFI).
 - [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`
   and CUDA graphs.
 - [Differentiation in ML pipelines](../differentiation/ml.md).

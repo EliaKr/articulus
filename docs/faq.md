@@ -8,6 +8,7 @@
 | A few to a couple of thousand robots or states on the CPU | SIMD batches (`articulus::simd`, `articulus.batch`), with threads |
 | Thousands of robots, or data already on a GPU | CUDA batches (`articulus::cuda`, `articulus.cuda`) |
 | Training in PyTorch | `articulus.torch`, which picks SIMD or CUDA from the tensors' device |
+| Training or optimization in JAX | `articulus.jax`, native XLA FFI custom calls lowering to CPU SIMD or CUDA |
 
 From Python, one scalar call costs about half a microsecond on top of the algorithm; batches spread
 their fixed cost over the robots and run at the C++ speed. The [benchmarks](benchmarks/index.md) show
@@ -36,7 +37,8 @@ With a VJP: pass $\partial L/\partial \boldsymbol{y}$ for the output, get $\part
     articulus::aba_vjp(model, workspace, vjp, q, v, tau, dL_da, a, dL_dtau, dL_dq, dL_dv);
     ```
 
-In PyTorch, `at.aba(...)` and `loss.backward()` do the same. See [tutorial 6](tutorials/06-jvp-vjp.md)
+In PyTorch, `at.aba(...)` and `loss.backward()` do the same; in JAX, `jax.grad` / `jax.vjp` through
+`aj.aba(...)` lowers directly to the analytical VJP via XLA FFI. See [tutorial 6](tutorials/06-jvp-vjp.md)
 and [VJPs](differentiation/vjp.md).
 
 ## When should I use a JVP or VJP instead of the dense derivatives?
@@ -46,12 +48,16 @@ a Krylov or Newton-CG solve. A product costs about two to three times the algori
 costs about `nv` times. Build the matrix when you need it whole: a linearization for MPC, iLQR or DDP,
 or a small model. See [Differentiation](differentiation/index.md).
 
-## How do I use Articulus inside PyTorch training?
+## How do I use Articulus inside PyTorch or JAX training?
 
-`import articulus.torch as at`, then call `at.aba`, `at.rnea`, `at.step`, `at.frame_placement`, ... on
-`(batch, dims)` tensors. They are differentiable, run on CPU or CUDA tensors, and their backward pass is
-the analytical VJP. See [tutorial 9](tutorials/09-pytorch.md), [PyTorch](guides/pytorch.md) and
-[ML pipelines](differentiation/ml.md).
+- **PyTorch:** `import articulus.torch as at`, then call `at.aba`, `at.rnea`, `at.step`,
+  `at.frame_placement`, ... on `(batch, dims)` tensors. They are differentiable, run on CPU or CUDA
+  tensors, and their backward pass is the analytical VJP. See [tutorial 9](tutorials/09-pytorch.md),
+  [PyTorch](guides/pytorch.md), and [ML pipelines](differentiation/ml.md).
+- **JAX:** `import articulus.jax as aj`, then call `aj.aba`, `aj.rnea`, `aj.step`, `aj.constrained_step`,
+  ... inside `jax.jit`, `jax.vmap`, `jax.grad`, `jax.jacfwd`, and `jax.lax.scan`. Every op is a native
+  XLA FFI custom call on CPU SIMD and CUDA. See [JAX](guides/jax.md) and
+  [ML pipelines](differentiation/ml.md).
 
 ## How do I give every robot its own masses, gravity or friction?
 
@@ -170,8 +176,9 @@ loads them as independent joints. See [Mimic joints](concepts/mimic.md).
 
 In Python, pass `download=False` and chain calls on the batch, or use the `*_cuda` functions, which take
 and return CUDA tensors without touching the host. In C++, results stay on the device until you download
-them. For loops of small calls, capture them once with a CUDA graph (`at.cuda_graph` in PyTorch). See
-[CUDA batches](guides/cuda.md).
+them. For loops of small calls, capture them once with a CUDA graph (`at.cuda_graph` in PyTorch), or run
+inside `jax.jit` / `jax.lax.scan` with `articulus.jax` directly on XLA's CUDA stream. See
+[CUDA batches](guides/cuda.md) and [JAX](guides/jax.md).
 
 ## Single or double precision?
 
@@ -191,7 +198,7 @@ Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`, `model
 `arti.total_mass(model)`) and verify `aba(model, q, v, rnea(model, q, v, a)) == a` to check the bodies,
 coordinates, frames, and inertias. For URDF models, you can also inspect the geometry visually with
 `python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
-[tutorial 10](tutorials/10-viewer.md)), with `--collision` showing collision geometry.
+[tutorial 11](tutorials/11-viewer.md)), with `--collision` showing collision geometry.
 
 ## ABA returns NaN or throws. Why?
 
@@ -202,8 +209,8 @@ NaN. See [Errors and invalid input](guides/errors.md#aba-positive-definiteness).
 
 ## Can I use Articulus from C++ only, or from Python only?
 
-Yes. The C++ core is header-only with no dependency; the Python package needs only NumPy (and PyTorch
-for `articulus.torch`). See [Installation](getting-started/installation.md).
+Yes. The C++ core is header-only with no dependency; the Python package needs only NumPy (plus optional
+PyTorch for `articulus.torch` or JAX for `articulus.jax`). See [Installation](getting-started/installation.md).
 
 ## Is it thread-safe?
 

@@ -1,6 +1,6 @@
 # 06. JVP: Gauss–Newton through contacts
 
-[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/06_jvp_gauss_newton_contacts.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/06_jvp_gauss_newton_contacts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/06_jvp_gauss_newton_contacts.py){ .md-button }
+[:fontawesome-brands-github: C++](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/06_jvp_gauss_newton_contacts.cpp){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/06_jvp_gauss_newton_contacts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/06_jvp_gauss_newton_contacts.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/06_jvp_gauss_newton_contacts.py){ .md-button }
 
 **Robot:** Unitree Go2 (`go2`, floating base, $n_q = 19$, $n_v = 18$, 4 point foot contacts)
 
@@ -45,7 +45,7 @@ $$
 \end{bmatrix}, \qquad d = 1, \dots, k.
 $$
 
-Because the KKT matrix on the left-hand side depends only on the primal state $(\boldsymbol{q}_t, \boldsymbol{v}_t)$, **all $k$ tangents share a single Delassus / constrained-dynamics factorization per robot per step** via `TangentGroup` / `tangent_group=k` / `at.tangent_group(k)`!
+Because the KKT matrix on the left-hand side depends only on the primal state $(\boldsymbol{q}_t, \boldsymbol{v}_t)$, **all $k$ tangents share a single Delassus / constrained-dynamics factorization per robot per step** via `TangentGroup` (C++), `tangent_group=k` (Python), `at.tangent_group(k)` (PyTorch), or automatically under `jax.vmap(jax.jvp(...))` (JAX)!
 
 From the per-step residual Jacobian $\boldsymbol{J}_{b,t} = \frac{\partial \boldsymbol{r}_{b,t}}{\partial \boldsymbol{\theta}} \in \mathbb{R}^{m \times k}$, we accumulate the Gauss–Newton normal equations **on the fly** and immediately discard $(\boldsymbol{r}_{b,t}, \boldsymbol{J}_{b,t})$:
 
@@ -68,7 +68,8 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 | `SE3<T>::log_jvp` / `arti.manifold.se3_log6_jvp` | Exact analytical JVP of $\log_{\mathrm{SE}(3)}(\boldsymbol{T}_2^{-1}\boldsymbol{T}_1)$ on the Lie group. |
 | `arti.batch.constrained_step_jvp(..., tangent_group=k)` | Pure-Python SIMD batch JVP taking primals `(B, nq/nv)` and grouped tangents `(B*k, nv)`, returning the 7-tuple `(q_next, v_next, lam, dq_next, dv_next, dlam, info)`. |
 | `at.tangent_group(k)` | PyTorch context manager paired with `torch.autograd.forward_ad.dual_level()`. Inside `with torch.no_grad(), fwad.dual_level(), at.tangent_group(k):`, every `at.constrained_step` call automatically shares one primal factorization across each group of $k$ dual rows. |
-| `at.cuda_graph(jvp_fn, params)` | Captures the entire $T$-step multi-tangent JVP rollout into a single CUDA graph on GPU so each Levenberg–Marquardt iteration replays with zero Python or kernel-launch overhead. |
+| `at.cuda_graph(jvp_fn, params)` | Captures the entire $T$-step multi-tangent JVP rollout into a single CUDA graph on GPU in PyTorch so each Levenberg–Marquardt iteration replays with zero Python or kernel-launch overhead. |
+| `jax.vmap(jax.jvp)` + `aj.constrained_step` | In JAX (`articulus.jax`), calling `jax.vmap(jax.jvp(...), out_axes=(None, 0))` per step inside `jax.lax.scan` passes unbatched primals with $k$ batched tangents, lowering directly to Articulus's multi-tangent `TangentGroup(k)` FFI kernels while accumulating $\boldsymbol{J}^{\mathsf T}\boldsymbol{J}$ and $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ in the scan carry with $O(1)$ horizon memory. |
 
 ### Multi-tangent contact JVP
 
@@ -88,6 +89,12 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 
     ```python
     --8<-- "examples/pytorch/06_jvp_gauss_newton_contacts.py:jvp_step"
+    ```
+
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/06_jvp_gauss_newton_contacts.py:jvp_step"
     ```
 
 ### Levenberg–Marquardt update
@@ -110,6 +117,12 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
     --8<-- "examples/pytorch/06_jvp_gauss_newton_contacts.py:lm_step"
     ```
 
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/06_jvp_gauss_newton_contacts.py:lm_step"
+    ```
+
 ## Checks
 
 - Forward-mode gradient $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ matches central finite differences with relative error $< 10^{-4}$.
@@ -119,9 +132,9 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 ## Options
 
 - `--batch B` — number of robots / push scenarios (default `8`)
-- `--threads N` — CPU worker threads (C++ / Python, default `0` = automatic)
+- `--threads N` — CPU worker threads (C++ / Python / JAX CPU, default `0` = automatic)
 - `--steps T`, `--iters K`, `--dt DT`, `--seed S` — horizon, LM iterations, timestep, RNG seed
-- `--device auto|cpu|cuda`, `--no-cuda-graph` — device selection and CUDA graph toggle (PyTorch)
+- `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — device selection (PyTorch / JAX); `--no-cuda-graph` disables `at.cuda_graph` (PyTorch)
 
 ## Try it
 
@@ -141,4 +154,10 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 
     ```sh
     python examples/pytorch/06_jvp_gauss_newton_contacts.py --batch 8 --steps 30 --iters 8
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/06_jvp_gauss_newton_contacts.py --batch 8 --steps 30 --iters 8
     ```

@@ -2,7 +2,7 @@
 
 Contact forces as an input of the dynamics: you give the forces $\boldsymbol{\lambda}$, and RNEA and ABA add
 $\boldsymbol{J}_c^{\mathsf T}\boldsymbol{\lambda}$. To solve for the forces, see [Constrained dynamics](constrained-dynamics.md).
-[Tutorial 11](../tutorials/11-contacts.md) is a gentler start.
+[Tutorial 12](../tutorials/12-contacts.md) is a gentler start.
 
 $$
 \boldsymbol{M}(\boldsymbol{q})\,\boldsymbol{a} + \boldsymbol{h}(\boldsymbol{q}, \boldsymbol{v}) - \boldsymbol{J}_c(\boldsymbol{q})^{\mathsf T}\boldsymbol{\lambda} = \boldsymbol{\tau}
@@ -139,6 +139,8 @@ $$
   `upload_contacts(contacts, reallocate=True)` frees them and sizes them for this set.
 - **In PyTorch,** contact calls on CUDA copy the state and the forces into a cached batch per set
   ([PyTorch](pytorch.md#copies)).
+- **In JAX,** `ContactSet` is captured statically at trace time and contact forces flow directly through
+  XLA FFI on both CPU SIMD and CUDA ([JAX — Contacts and constrained dynamics](jax.md#contacts-and-constrained-dynamics)).
 
 The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".
 **C++ API reference:** [`articulus`](../reference/cpp/articulus/contacts.md), [`articulus::simd`](../reference/cpp/simd/contacts.md), [`articulus::cuda`](../reference/cpp/cuda/contacts.md).

@@ -1,10 +1,10 @@
-# 10. PyTorch: domain-randomized learning
+# 10. Domain-randomized learning (PyTorch & JAX)
 
-[:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/10_pytorch_domain_randomized_learning.py){ .md-button }
+[:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/10_pytorch_domain_randomized_learning.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/10_jax_domain_randomized_learning.py){ .md-button }
 
-**Robots:** Franka Emika Panda (`panda`, fixed base, $B = 64$ domain-randomized batch) & Unitree Go2 (`go2`, floating base, `at.Configuration`)
+**Robots:** Franka Emika Panda (`panda`, fixed base, $B = 64$ domain-randomized batch) & Unitree Go2 (`go2`, floating base, `at.Configuration` / `aj.Configuration`)
 
-End-to-end tour of `articulus.torch` for differentiable robotics learning on CPU or CUDA: per-robot **domain randomization** (masses, inertias, gravity, armature, damping, Coulomb friction) inside a single batched workspace, analytical **BPTT** reaching, selective robot resets with stale-graph protection, **JVP/VJP consistency**, and floating-base manifold differentiation through `at.Configuration`.
+End-to-end tour of `articulus.torch` and `articulus.jax` for differentiable robotics learning on CPU or CUDA: per-robot **domain randomization** (masses, inertias, gravity, armature, damping, Coulomb friction), analytical **BPTT** reaching, **JVP/VJP consistency**, and floating-base manifold differentiation through `Configuration`. PyTorch stores per-robot parameters on a mutable batch workspace (with selective resets and stale-graph protection); JAX passes per-robot parameters as pure functional keyword arguments inside `jax.lax.scan`.
 
 <video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
   <source src="../assets/examples/10_dr_learning.mp4" type="video/mp4">
@@ -53,48 +53,82 @@ for both `at.aba` and floating-base `at.center_of_mass` through `at.Configuratio
 
 | API | Role and signature |
 |---|---|
-| `at.make_workspace(model, B, device)` | Allocates a persistent CPU/CUDA batch workspace holding per-robot parameter override buffers (`workspace.parameter_override_bytes`). |
-| `at.upload_inertias / upload_gravity / upload_armature / upload_damping / upload_friction` | Uploads per-robot physical parameters for all robots (`robots=None`) or a subset of indices (`robots=[0, 32]`, e.g., on environment reset). Modifying a workspace invalidates any live autograd graph that captured the previous parameters, raising a clear `RuntimeError` if `backward()` is called on a stale graph. |
+| `at.make_workspace(model, B, device)` | *(PyTorch)* Allocates a persistent CPU/CUDA batch workspace holding per-robot parameter override buffers (`workspace.parameter_override_bytes`). |
+| `at.upload_inertias / upload_gravity / upload_armature / upload_damping / upload_friction` | *(PyTorch)* Uploads per-robot physical parameters for all robots (`robots=None`) or a subset of indices (`robots=[0, 32]`, e.g., on environment reset). Modifying a workspace invalidates any live autograd graph that captured the previous parameters, raising a clear `RuntimeError` if `backward()` is called on a stale graph. |
+| `aj.step / aj.rnea / aj.constrained_step(..., mass=..., gravity=..., ...)` | *(JAX)* Pure functional per-robot parameter overrides passed directly as batched keyword arguments inside `jax.jit` + `jax.lax.scan` (no mutable workspace or stale-graph state). |
 | `model.with_armature(...).with_damping(...).with_friction(...)` | When all robots share the same parameters, store them directly on the `Model` for zero per-robot override memory. |
-| `at.Configuration(model)` | Manifold container indexing body `1` with an `at.SE3` (floating base) and bodies `2..num_bodies-1` with joint tensors; accepted seamlessly by `at.frame_pose`, `at.center_of_mass`, `at.aba`, `at.rnea`, and `at.frame_jacobian`. |
-| `at.SE3.exp(xi)` & `at.log6(pose, target)` | Differentiable $\mathrm{SE}(3)$ exponential and logarithmic maps supporting both reverse-mode `backward()` and forward-mode `torch.autograd.forward_ad`. |
+| `at.Configuration` / `aj.Configuration` | Manifold container (and registered JAX PyTree) holding an `SE3` for the floating base and plain arrays for joint angles; accepted seamlessly by `frame_pose`, `center_of_mass`, `aba`, `rnea`, `constrained_step`, and `frame_jacobian`. |
+| `SE3.exp(xi)` & `log6(pose, target)` | Differentiable $\mathrm{SE}(3)$ exponential and logarithmic maps supporting both reverse mode (`backward()` / `jax.grad`) and forward mode (`torch.autograd.forward_ad` / `jax.jvp`). |
 
 ### Per-robot domain randomization
 
-```python
---8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:randomize"
-```
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:randomize"
+    ```
+
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/10_jax_domain_randomized_learning.py:randomize"
+    ```
 
 ### Differentiable gravity-compensated rollout
 
-```python
---8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:rollout"
-```
+=== "PyTorch"
 
-### Floating-base manifold differentiation (`at.Configuration`)
+    ```python
+    --8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:rollout"
+    ```
 
-```python
---8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:manifold"
-```
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/10_jax_domain_randomized_learning.py:rollout"
+    ```
+
+### Floating-base manifold differentiation (`Configuration`)
+
+=== "PyTorch"
+
+    ```python
+    --8<-- "examples/pytorch/10_pytorch_domain_randomized_learning.py:manifold"
+    ```
+
+=== "JAX"
+
+    ```python
+    --8<-- "examples/jax/10_jax_domain_randomized_learning.py:manifold"
+    ```
 
 ## Checks
 
-- Full-rollout analytical BPTT gradient matches a directional finite difference to $< 10^{-5}$.
+- Full-rollout analytical BPTT gradient matches a directional finite difference to $< 10^{-5}$ (both PyTorch and JAX).
 - Adam reduces the domain-randomized tracking loss by more than $10\times$.
-- Calling `backward()` after overwriting workspace parameters via `robots=[...]` raises a `RuntimeError` ("parameters changed").
-- `at.rnea` inverts `at.aba` to $< 10^{-9}$ with shared model armature/damping/friction.
-- Forward-mode JVP and reverse-mode VJP agree to $< 10^{-8}$ on both `at.aba` and floating-base `at.center_of_mass`.
-- `at.frame_jacobian` differentiates cleanly with respect to `q`.
+- *(PyTorch)* Calling `backward()` after overwriting workspace parameters via `robots=[...]` raises a `RuntimeError` ("parameters changed").
+- `rnea` inverts `aba` to $< 10^{-9}$ with shared model armature/damping/friction.
+- Forward-mode JVP and reverse-mode VJP agree to $< 10^{-8}$ on both `aba` and floating-base `center_of_mass`.
+- `frame_jacobian` differentiates cleanly with respect to `q`, and the domain-randomized floating-base Go2 batch steps cleanly through `constrained_step`.
 
 ## Options
 
 - `--batch B` — number of randomized robots (default `64`)
 - `--rollout-steps T`, `--dt DT`, `--epochs E`, `--lr LR` — horizon, timestep, Adam epochs, learning rate
-- `--device auto|cpu|cuda`, `--seed S` — execution device and RNG seed
+- `--device auto|cpu|cuda` (`gpu` also accepted in JAX), `--seed S` — execution device and RNG seed
 
 ## Try it
 
-```sh
-python examples/pytorch/10_pytorch_domain_randomized_learning.py --batch 64 --epochs 120
-python examples/pytorch/10_pytorch_domain_randomized_learning.py --device cpu --batch 16
-```
+=== "PyTorch"
+
+    ```sh
+    python examples/pytorch/10_pytorch_domain_randomized_learning.py --batch 64 --epochs 120
+    python examples/pytorch/10_pytorch_domain_randomized_learning.py --device cpu --batch 16
+    ```
+
+=== "JAX"
+
+    ```sh
+    python examples/jax/10_jax_domain_randomized_learning.py --batch 64 --epochs 120
+    python examples/jax/10_jax_domain_randomized_learning.py --device cpu --batch 16
+    ```

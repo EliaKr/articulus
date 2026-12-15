@@ -456,11 +456,103 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
   graph; 20 iterations of differentiable IK with backward, 80 ms and 13 ms. At 4,096 robots the kernels
   dominate, and the two are within a few percent.
 
-## `torch.compile`
+## Compiling with `torch.compile`
 
-Every op of `articulus.torch` traces into `torch.compile(fn, fullgraph=True)` with no graph break, on the CPU
-and on CUDA, forward and backward, and gives the eager values and gradients. Backends, recompilation,
-debugging, limitations and timings are in [Compiling with `torch.compile`](torch-compile.md).
+Every `articulus.torch` operation traces into `torch.compile(..., fullgraph=True)` with no graph break, on
+the CPU and on CUDA, and the compiled function gives the eager values and gradients.
+[Tutorial 14](../tutorials/14-compile.md) is a gentler start.
+
+```python
+@torch.compile(fullgraph=True)
+def loss(xi, joints, v, taus):
+    q = at.Configuration.from_blocks(model, at.SE3.exp(xi), joints)
+    for k in range(taus.shape[0]):
+        v = v + dt * at.aba(model, q, v, taus[k])     # native calls...
+        q = at.integrate(model, q, v, dt)             # ...and PyTorch code between them
+    base, joints = q.blocks()
+    return at.log6(base).square().sum() + v.square().sum()
+
+loss(xi, joints, v, taus).backward()      # the backward pass is compiled too
+```
+
+!!! tip "In eager mode, `at.step` gets most of the gain"
+
+    `at.step` does ABA, the velocity update and the integration as one native call and one autograd node.
+    In eager mode that removes most of what compiling removes, and then there is little left for
+    `torch.compile` to do. Compile when the loop has PyTorch code of its own between the Articulus calls: a
+    custom integrator, a policy network, a loss on every step.
+
+### What traces
+
+All of `articulus.torch`, forward and backward:
+
+- the SE(3), SO(3) and SE(2) maps and `Configuration`;
+- the dynamics (`aba`, `rnea`, the mass products), with contacts and external forces;
+- frames, Jacobians and the center of mass;
+- the nonlinear effects, Coriolis and centroidal quantities;
+- the constrained solves (`constrained_aba`, `impulse_dynamics`) and the steps (`step`, `constrained_step`);
+- the configuration operations (`integrate`, `difference`, `interpolate`);
+- the per-robot parameters of a `workspace=`, differentiable parameter kwargs, dense regressors, and `out=`.
+
+`torch._dynamo.explain(function)(*arguments)` shows it: one graph, no break.
+
+### How it works
+
+- **Custom ops.** While compiling, each native call is an op of the `articulus` library
+  (`torch.ops.articulus.aba`, `torch.ops.articulus.step`, ...), registered with its output shape, so PyTorch
+  can trace through it without running it. Its backward pass is another op.
+- **Eager mode is unchanged.** Outside `torch.compile`, the same functions call the native code directly,
+  with no op dispatch.
+- **What gets faster** is the PyTorch code around the native calls (integration, losses, a policy network)
+  and the autograd bookkeeping between them. The native calls run the same kernels either way.
+- **`torch.library.opcheck`** passes for every op (`python/tests/test_torch_compile.py`).
+
+### Backends
+
+| Backend | CPU | CUDA |
+|---|---|---|
+| `"inductor"` (default) | generates C++ for the PyTorch code around the native calls | needs Triton |
+| `"aot_eager"` | traces forward and backward, generates no code | works without Triton |
+| `"cudagraphs"` | | traces, then replays forward and backward as CUDA graphs |
+
+- **Triton** comes with PyTorch's CUDA wheels on Linux. Without it, Inductor fails on CUDA with
+  `TritonMissing`; pick `"aot_eager"` or `"cudagraphs"`.
+- **`at.cuda_graph`** is Articulus's own CUDA-graph capture, without `torch.compile`
+  ([CUDA graphs](#cuda-graphs)). Use one or the other, not both on the same function.
+
+### Recompilation
+
+PyTorch guards a compiled function on what it saw. With Articulus, it recompiles for:
+
+| Change | Recompiles |
+|---|---|
+| another model (a different `Model` object) | yes |
+| another contact set or workspace | yes |
+| a second batch size | once; the batch dimension is dynamic after that |
+| new values in the same tensors, new torques, new parameters in the same workspace | no |
+
+- **`dynamic=True`** compiles a dynamic batch dimension from the first call, so there is no second
+  compilation.
+- **Keep one model object:** `model.with_gravity(...)` returns a new model, so calling it inside the
+  compiled function, or alternating models, recompiles. For values that change, use
+  [per-robot parameters](parameters.md) on a workspace.
+- **Objects a trace saw stay alive.** A compiled graph refers to the models, contact sets and settings it
+  traced, so `articulus.torch` keeps those objects (not their workspaces) alive until you call
+  `at.clear_traced_objects_cache()` (after `torch._dynamo.reset()`). A new temporary contact set on each call
+  then recompiles rather than running with a stale one: create it once.
+- **`TORCH_LOGS=recompiles`** prints every recompilation and the guard that failed.
+
+### Debugging and limitations
+
+- **`fullgraph=True`** turns a graph break into an error, with the line that caused it;
+  `TORCH_LOGS=graph_breaks` lists breaks without failing, and `torch._dynamo.explain(fn)(*args)` shows
+  the graph count and reasons. Articulus ops do not break the graph.
+- **Forward mode:** `torch.autograd.forward_ad` inside a compiled function raises "Attempted to wrap a dual
+  tensor input". Use it eagerly; [forward mode](#forward-mode) works there.
+- **Uploading parameters between forward and backward:** as in eager mode, the backward pass raises
+  `RuntimeError` rather than return wrong gradients.
+- **`out=` does not save the copy:** a compiled call with `out=` computes the result, then copies it into
+  `out`.
 
 ## Cost of `articulus.torch`
 

@@ -5,6 +5,12 @@ namespace articulus_py
     void bind_scalar(nb::module_& m);
     void bind_simd(nb::module_& m);
     void bind_manifold(nb::module_& m);
+#ifdef ARTICULUS_PYTHON_HAS_JAX_FFI
+    namespace jax_ffi
+    {
+        void bind_jax_ffi_cpu(nb::module_& m);
+    }
+#endif
 } // namespace articulus_py
 
 NB_MODULE(_core, m)
@@ -90,4 +96,7 @@ NB_MODULE(_core, m)
     bind_scalar(m);
     bind_simd(m);
     bind_manifold(m);
+#ifdef ARTICULUS_PYTHON_HAS_JAX_FFI
+    jax_ffi::bind_jax_ffi_cpu(m);
+#endif
 }

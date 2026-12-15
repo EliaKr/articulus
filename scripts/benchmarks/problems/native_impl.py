@@ -145,11 +145,17 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
         steps, dt, jq, jv = spec.BPTT_STEPS, spec.DT, self.jq, self.jv
         q, v = self.q0, self.v0
         states, loss = [], 0.0
+        use_factors = self.scheme == "simd"
         for k in range(steps):
             tau = np.zeros((self.robots, nv), self.dtype)
             tau[:, jv:] = self.control_scale * u[k]
-            q_next, v_next = (np.asarray(x) for x in batch.step(ws, q, v, tau, dt))
-            states.append((q, v, tau, v_next, q_next))
+            if use_factors:
+                q_next, v_next, factors = batch.step(ws, q, v, tau, dt, keep_factors=True)
+                q_next, v_next = np.asarray(q_next), np.asarray(v_next)
+            else:
+                q_next, v_next = (np.asarray(x) for x in batch.step(ws, q, v, tau, dt))
+                factors = None
+            states.append((q, v, tau, v_next, q_next, factors))
             loss += float(((q_next[:, jq:] - self.target) ** 2).sum())
             q, v = q_next, v_next
         loss = loss / steps + spec.BPTT_EFFORT_WEIGHT * float((u * u).sum())
@@ -159,11 +165,16 @@ class ArticulusSimdBptt(_ArticulusSimdProblem):
         v_bar = np.zeros_like(q_bar)
         u_bar = 2.0 * spec.BPTT_EFFORT_WEIGHT * u
         for k in reversed(range(steps)):
-            q_k, v_k, tau, v_next, q_next = states[k]
+            q_k, v_k, tau, v_next, q_next, factors = states[k]
             q_bar[:, jv:] += (2.0 / steps) * (q_next[:, jq:] - self.target)
-            q_bar, v_bar, tau_bar = (np.asarray(x) for x in batch.step_vjp(
-                ws, q_k, v_k, tau, dt, v_next, q_next_bar=self.rows(q_bar),
-                v_next_bar=self.rows(v_bar)))
+            if use_factors:
+                q_bar, v_bar, tau_bar = (np.asarray(x) for x in batch.step_vjp(
+                    ws, q_k, v_k, tau, dt, v_next, q_next_bar=self.rows(q_bar),
+                    v_next_bar=self.rows(v_bar), factors=factors))
+            else:
+                q_bar, v_bar, tau_bar = (np.asarray(x) for x in batch.step_vjp(
+                    ws, q_k, v_k, tau, dt, v_next, q_next_bar=self.rows(q_bar),
+                    v_next_bar=self.rows(v_bar)))
             u_bar[k] += self.control_scale * tau_bar[:, jv:]
         return loss, u_bar
 

@@ -28,6 +28,7 @@ classifiers = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+jax = ["jax>=0.4.35"]
 # The GPU backend (`articulus.cuda`) as a plugin wheel per CUDA major version, of exactly this release.
 cuda12 = ["articulus-cuda12==0.1.0"]
 cuda13 = ["articulus-cuda13==0.1.0"]
@@ -49,7 +50,7 @@ wheel.packages = ["python/articulus"]
 # 170 MB), and nothing from local build directories.
 sdist.inclusion-mode = "explicit"
 sdist.include = ["/CMakeLists.txt", "/LICENSE", "/README.md", "/CHANGELOG.md", "/pyproject.toml",
-                 "/include/", "/src/", "/cmake/", "/python/articulus/", "/python/src/",
+                 "/include/", "/src/", "/cmake/", "/third_party/xla_ffi/", "/python/articulus/", "/python/src/",
                  "/python/tests/", "/python/CMakeLists.txt", "/python/README.md",
                  "/assets/urdf/go2/go2.urdf", "/assets/urdf/g1/g1_23dof.urdf",
                  "/assets/urdf/panda/panda.urdf",

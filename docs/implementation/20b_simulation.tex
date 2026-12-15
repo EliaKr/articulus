@@ -5,8 +5,10 @@
 \textbf{Math reference.} Math.~Section~\ref{math:sec:simulation-learning}.
 
 \textbf{Headers and sources.} \code{algorithm/step*.hpp}, \code{algorithm/detail/core/step\_derivatives.hpp},
-\code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp}, \code{src/cuda/step.cu}, and
-kept-factor PyTorch helpers in \code{algorithm/simd/detail/step\_factors.hpp}.
+\code{algorithm/simd/step.hpp}, \code{algorithm/cuda/step.hpp}, \code{src/cuda/step.cu}, public
+kept-factor wrappers in \code{algorithm/simd/kept\_factors.hpp} and
+\code{algorithm/cuda/kept\_factors.hpp}, and internal kept-factor helpers in
+\code{algorithm/simd/detail/step\_factors.hpp}.
 
 \textbf{Role.} Composes forward dynamics (\code{aba} or \code{constrained\_aba}) with semi-implicit
 Euler velocity update and manifold configuration integration in one entry point (scalar CPU, SIMD,
@@ -33,17 +35,19 @@ Each batched step evaluates Math.~equation~\eqref{math:eq:learning-primal-step}:
     into $\bar{\boldsymbol{q}}$ and $\bar{\boldsymbol{v}}$.
 \end{enumerate}
 
-\subsection{Kept-factor reuse for PyTorch and BPTT}
+\subsection{Kept-factor reuse for BPTT}
 
-In a multi-step rollout under \code{articulus.torch}, forward and backward passes execute as
-separate framework calls. Recomputing ABA's backward elimination inside every backward step would
-duplicate the cost of the forward factorization. The internal SIMD path
-(\code{algorithm/simd/detail/step\_factors.hpp}) therefore pairs \code{step\_keep\_factors}
-(which runs \code{aba\_keep\_factors} and retains the articulated factors and acceleration) with
+In a multi-step rollout under \code{articulus.torch}, \code{articulus.jax}, or a custom C++/Python
+optimizer, forward and backward passes execute as separate calls. Recomputing ABA's backward elimination inside every backward step would
+duplicate the cost of the forward factorization. The SIMD and CUDA paths
+(\code{algorithm/simd/kept\_factors.hpp}, \code{algorithm/cuda/kept\_factors.hpp}, backed by
+\code{algorithm/simd/detail/step\_factors.hpp}) therefore pair \code{step\_keep\_factors}
+(which runs \code{aba\_keep\_factors} and retains the articulated factors and acceleration in an
+opaque \code{AbaFactors} handle) with
 \code{step\_vjp\_from\_factors} (which calls \code{aba\_vjp\_from\_factors} directly). The
 integration's own VJP is inexpensive and needs only the saved $\boldsymbol{v}^+$. Analogous
 kept-factor paths exist for CUDA (\code{src/cuda/step.cu}, \code{src/cuda/aba\_factors.cu}) and
-for constrained steps (\code{algorithm/simd/detail/constrained\_factors.hpp}).
+for constrained steps (\code{ConstrainedAbaFactors}, \code{algorithm/simd/detail/constrained\_factors.hpp}).
 
 \subsection{Backends, scratch, and CUDA graphs}
 

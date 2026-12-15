@@ -316,6 +316,41 @@ class Bptt(_Cell):
         return {"loss": losses.sum(axis=0), "u": u}
 
 
+@jax.custom_vjp
+def _dls_step(jac, error, damping):
+    """Damped least-squares step ``dq = J^T (J J^T + lambda I)^(-1) e``.
+
+    Uses Cholesky on the SPD Gram matrix ``A = J J^T + lambda I`` and exploits the
+    rank-1 structure of ``dA = -v y^T`` in the backward pass:
+        ``dJ = y (dq_bar - J^T v)^T - v dq^T``
+    avoiding full ``(M x M) @ (M x nv)`` backward GEMMs and LU pivot sorting.
+    """
+    gram = jnp.matmul(jac, jnp.swapaxes(jac, -1, -2)) + damping
+    c, lower = jax.scipy.linalg.cho_factor(gram, lower=True)
+    y = jax.scipy.linalg.cho_solve((c, lower), error[..., None])[..., 0]
+    return jnp.einsum("...ji,...j->...i", jac, y)
+
+
+def _dls_step_fwd(jac, error, damping):
+    gram = jnp.matmul(jac, jnp.swapaxes(jac, -1, -2)) + damping
+    c, lower = jax.scipy.linalg.cho_factor(gram, lower=True)
+    y = jax.scipy.linalg.cho_solve((c, lower), error[..., None])[..., 0]
+    dq = jnp.einsum("...ji,...j->...i", jac, y)
+    return dq, (jac, c, y, dq)
+
+
+def _dls_step_bwd(res, dq_bar):
+    jac, c, y, dq = res
+    y_bar = jnp.einsum("...ij,...j->...i", jac, dq_bar)
+    v = jax.scipy.linalg.cho_solve((c, True), y_bar[..., None])[..., 0]
+    w = jnp.einsum("...ji,...j->...i", jac, v)
+    jac_bar = y[..., :, None] * (dq_bar - w)[..., None, :] - v[..., :, None] * dq[..., None, :]
+    return jac_bar, v, None
+
+
+_dls_step.defvjp(_dls_step_fwd, _dls_step_bwd)
+
+
 class InverseKinematics(_Cell):
     def __init__(self, lib, inputs, info):
         rows = 6 * len(lib.frame_joints)
@@ -325,11 +360,11 @@ class InverseKinematics(_Cell):
             def iteration(q, _):
                 rot, pos, jac = lib.frames(q)
                 e_lin = target_p - pos
-                e_ang = jax.vmap(_skew_vee)(target_r @ jnp.swapaxes(rot, -1, -2))
+                e_ang = 0.5 * jnp.sum(jnp.cross(rot, target_r, axis=-2), axis=-1)
                 error = jnp.concatenate([e_lin, e_ang], axis=-1).reshape(-1)
                 jac = jac.reshape(rows, -1)
-                step = jnp.linalg.solve(jac @ jac.T + damping, error)
-                return lib.integrate(q, jac.T @ step, 1.0), None
+                dq = _dls_step(jac, error, damping)
+                return lib.integrate(q, dq, 1.0), None
             q, _ = jax.lax.scan(iteration, q, None, length=spec.IK_ITERATIONS)
             return q
 

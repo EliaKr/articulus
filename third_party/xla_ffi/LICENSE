@@ -1,0 +1,6 @@
+The headers in this directory (`xla/ffi/api/c_api.h`, `xla/ffi/api/api.h`,
+`xla/ffi/api/ffi.h`) are vendored from OpenXLA (https://github.com/openxla/xla)
+and are licensed under the Apache License, Version 2.0.
+
+See the license header at the top of each file, or:
+http://www.apache.org/licenses/LICENSE-2.0

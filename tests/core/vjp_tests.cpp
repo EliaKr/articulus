@@ -595,8 +595,8 @@ namespace articulus_test::scalar_vjp
         using T = double;
         articulus::Model<T> model;
         model.add_root();
-        const auto inertia = articulus::SpatialInertia<T>::from_com(
-            T(1.0), articulus::Vec3<T> { T(1.0), T(0.0), T(0.0) },
+        const auto inertia = articulus::SpatialInertia<T>::from_com(T(1.0),
+            articulus::Vec3<T> { T(1.0), T(0.0), T(0.0) },
             articulus::Mat3<T>::identity() * T(0.01));
         model.add_body("link", 0, articulus::JointModel<T>::revolute({ T(0.0), T(0.0), T(1.0) }),
             articulus::SE3<T>::identity(), inertia);

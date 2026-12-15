@@ -39,7 +39,7 @@ import os
 import sys
 from pathlib import Path
 
-LIBRARIES = ("articulus", "pinocchio", "frax", "bard", "grid")
+LIBRARIES = ("articulus", "articulus-jax", "pinocchio", "frax", "bard", "grid")
 CSV_FIELDS = ("family", "model", "pose", "precision", "scenario", "backend", "robots",
               "algorithm", "mode", "ns_per_batch", "ns_per_robot", "checksum")
 
@@ -89,6 +89,17 @@ def configure_environment(args) -> None:
     os.environ["OMP_NUM_THREADS"] = threads
     os.environ["MKL_NUM_THREADS"] = threads
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    if args.library == "articulus-jax":
+        if args.device == "cpu":
+            os.environ["JAX_PLATFORMS"] = "cpu"
+            if args.threads > 1:
+                flags = ["--xla_cpu_multi_thread_eigen=false",
+                         f"--xla_force_host_platform_device_count={threads}"]
+                existing = os.environ.get("XLA_FLAGS", "").strip()
+                os.environ["XLA_FLAGS"] = f"{existing} {' '.join(flags)}".strip()
+        os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+        os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
+        os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
     if args.library == "frax":
         flags = ["--xla_cpu_multi_thread_eigen=false",
                  "--xla_cpu_scheduler_type=CPU_SCHEDULER_TYPE_MEMORY_OPTIMIZED"]
@@ -112,6 +123,10 @@ def backend_name(args) -> str:
             return f"CUDA-{'f32' if args.precision == 'float' else 'f64'}"
         name = "SIMD" if args.scheme == "simd" else "CPU"
         return name if args.threads == 1 else f"{name}-{args.threads}T"
+    if args.library == "articulus-jax":
+        if args.device == "cuda":
+            return f"JAX-CUDA-{'f32' if args.precision == 'float' else 'f64'}"
+        return "JAX-CPU" if args.threads == 1 else f"JAX-CPU-{args.threads}T"
     if args.library == "pinocchio":
         return "Pinocchio" if args.threads == 1 else f"Pinocchio-{args.threads}T"
     library = {"frax": "frax", "bard": "Bard", "grid": "GRiD"}[args.library]
@@ -241,8 +256,11 @@ def host_memory_fits(base: tuple[int, int] | None, robots: int, next_robots: int
 def release_device_memory(args) -> None:
     """Frees what a model's cells held on the device (or in JAX's JIT cache) before the next."""
     gc.collect()
-    if args.library == "frax":
+    if args.library in ("frax", "articulus-jax"):
         import jax
+        if args.library == "articulus-jax":
+            import articulus.jax as aj
+            aj.clear_traced_objects_cache()
         jax.clear_caches()
         gc.collect()
     if args.library == "grid":
@@ -272,6 +290,11 @@ def make_cells(args, problem, model_name, robots, inputs, info):
             cell = native_impl.SIMD_PROBLEMS[problem](problem, model_name, robots, precision,
                                                       threads, args.scheme, inputs, info)
         return {"compute": (cell, cell.run)}
+    if library == "articulus-jax":
+        from problems import jax_impl
+        cell = jax_impl.make(problem, model_name, robots, precision, device, threads, inputs, info)
+        modes = ("compute",) if device == "cpu" else ("compute", "end-to-end")
+        return {mode: (cell, lambda mode=mode: cell.run(mode)) for mode in modes}
     if trajopt and library != "frax":
         cells = {}
         modes = ("compute",) if device == "cpu" else ("compute", "end-to-end")
