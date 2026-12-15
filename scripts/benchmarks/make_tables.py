@@ -258,14 +258,38 @@ def summarize(values):
             "p75": percentile(values, 75), "p90": percentile(values, 90), "max": max(values)}
 
 
+OTHER_LIBRARY_PREFIXES = ("Bard", "GRiD", "Pinocchio", "frax")
+
+
 class Cells:
     """Medians of a Store. Families: the C++ and cross-library rows share their algorithm
     names, so an algorithm cell is looked up in whichever family holds it."""
 
-    def __init__(self, store):
+    def __init__(self, store, base_csv=None):
         self.store = store
         self.stats = {k: summarize([v[0] for v in vs]) for k, vs in store.values.items()}
         self.batch = {k: statistics.median([v[1] for v in vs]) for k, vs in store.values.items()}
+        if base_csv:
+            with open(base_csv, newline="") as handle:
+                for row in csv.DictReader(handle):
+                    backend = row["backend"]
+                    if not backend.startswith(OTHER_LIBRARY_PREFIXES):
+                        continue
+                    key = (row["family"], row["model"], row["pose"], backend,
+                           int(row["robots"]), row["algorithm"], row["mode"])
+                    if key in self.stats:
+                        continue
+                    self.stats[key] = {
+                        "n": int(row["n"]),
+                        "min": float(row["min"]),
+                        "p10": float(row["p10"]),
+                        "p25": float(row["p25"]),
+                        "median": float(row["median"]),
+                        "p75": float(row["p75"]),
+                        "p90": float(row["p90"]),
+                        "max": float(row["max"]),
+                    }
+                    self.batch[key] = float(row["median_ns_per_batch"])
         index = {}
         for key in self.stats:
             index.setdefault(key[1:], key[0])
@@ -862,10 +886,6 @@ def build_blocks(cells):
         blocks[f"problem-{problem}"] = problem_block(cells, problem)
     for name, _, surfaces in OVERHEAD_SURFACES:
         blocks[f"overhead-{name}"] = overhead_block(cells, surfaces)
-    blocks["sweep-g1-aba"] = sweep_table(cells, SCALING_MODEL, "ABA")
-    blocks["sweep-g1-aba-deriv"] = sweep_table(cells, SCALING_MODEL, "ABA-deriv")
-    blocks["speedup-ranges"] = speedup_ranges(cells)
-    blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
     blocks["headline"] = headline(cells)
     blocks["variability"] = variability(cells, cells.store.reps)
     return {k: v for k, v in blocks.items() if v}
@@ -894,6 +914,10 @@ def main():
                         help="run_benchmarks.sh's directory (C++ rows, Python overhead rows)")
     parser.add_argument("--cross", help="run_cross_library.sh's directory")
     parser.add_argument("--problems", help="run_problems.sh's directory")
+    parser.add_argument("--base-csv",
+                        help="existing aggregated benchmarks_data.csv from which to preserve "
+                        "non-Articulus rows (Pinocchio, frax, Bard, GRiD) when re-running only "
+                        "Articulus")
     parser.add_argument("--doc", nargs="+", help="markdown documents with bench:begin/end blocks")
     parser.add_argument("--csv", help="write per-cell statistics here")
     parser.add_argument("--tex", help="write the implementation guide's teaser here (and its "
@@ -925,7 +949,7 @@ def main():
     if store.reps["C++"] < args.min_reps and not args.preview:
         sys.exit(f"only {store.reps['C++']} C++ repetitions; medians and percentiles need at "
                  f"least {args.min_reps} (use --min-reps to override)")
-    cells = Cells(store)
+    cells = Cells(store, base_csv=args.base_csv)
     blocks = build_blocks(cells)
     if args.doc:
         rewrite_docs(args.doc, blocks)
