@@ -233,7 +233,7 @@ and the outputs, in that order. [Tutorials 3 and 4](../tutorials/03-kinematics.m
 - **`joint_info()`** (C++) keeps each joint's URDF name, limits, damping and friction.
 - **None of these is applied** by the kinematics or dynamics automatically. Joint damping and friction are
   applied via `with_damping`, `with_friction`, or `with_joint_info_dynamics` (or `apply_joint_dynamics=True`
-  when loading MJCF), and on batches via per-robot uploads ([Armature, damping and friction](joint-dynamics.md)).
+  when loading MJCF), and on batches via per-robot uploads ([Armature, damping and friction](parameters.md#armature-damping-and-friction)).
 
 **C++ API reference:** [`articulus` kinematics](../reference/cpp/articulus/kinematics.md),
 [`articulus` dynamics](../reference/cpp/articulus/dynamics.md),

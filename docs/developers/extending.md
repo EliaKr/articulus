@@ -37,7 +37,7 @@ document the representative returned by `difference` and validity checks.
 Add the type to `JointVariant<T>`. Check every visitor in the same file. Most
 visitors are generic, but random configuration and validity logic use
 `if constexpr` for manifold-specific behavior. Update those branches and the
-joint table in [State layout](../concepts/state-layout.md#one-robot) and this guide.
+joint table in [State layout](../concepts/frames.md#one-robot) and this guide.
 
 ### Step 4: add model and backend tests
 

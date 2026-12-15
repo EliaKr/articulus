@@ -173,5 +173,5 @@ computes those products directly, at a cost close to the dynamics alone.
 ## Next
 
 - [Tutorial 6](06-jvp-vjp.md): JVPs and VJPs.
-- [Dense derivatives](../differentiation/dense.md) in the Differentiation section: every option and
+- [Dense derivatives](../differentiation/index.md#dense) in the Differentiation section: every option and
   backend.

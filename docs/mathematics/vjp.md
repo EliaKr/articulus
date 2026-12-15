@@ -243,6 +243,6 @@ After calculating the input cotangents, how would you improve the torques?
     step improves it. A large step may overshoot because the derivative describes local behavior.
 
 !!! tip "In Articulus"
-    `articulus.rnea_vjp` and `articulus.aba_vjp` return the primal output and every input cotangent in one pass, and power the backward passes of `articulus.torch`. See [VJPs: reverse mode](../differentiation/vjp.md), [Tutorial 6](../tutorials/06-jvp-vjp.md), and the [C++ derivatives API](../reference/cpp/articulus/dynamics-derivatives.md).
+    `articulus.rnea_vjp` and `articulus.aba_vjp` return the primal output and every input cotangent in one pass, and power the backward passes of `articulus.torch`. See [VJPs: reverse mode](../differentiation/index.md#vjp), [Tutorial 6](../tutorials/06-jvp-vjp.md), and the [C++ derivatives API](../reference/cpp/articulus/dynamics-derivatives.md).
 
 [Next: use these pullbacks through an entire simulation →](simulation-and-learning.md)

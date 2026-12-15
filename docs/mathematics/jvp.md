@@ -252,6 +252,6 @@ and random directions in all dynamics inputs, and compare `rnea_jvp` and `aba_jv
     The complete checks exercise both algorithms on a planar arm and a 3D branching tree.
 
 !!! tip "In Articulus"
-    `articulus.rnea_jvp` and `articulus.aba_jvp` compute both the primal output and its directional derivative in one call, reusing ABA's articulated-body factors for the mass solve. See [JVPs: forward mode](../differentiation/jvp.md), [Tutorial 6](../tutorials/06-jvp-vjp.md), and the [C++ derivatives API](../reference/cpp/articulus/dynamics-derivatives.md).
+    `articulus.rnea_jvp` and `articulus.aba_jvp` compute both the primal output and its directional derivative in one call, reusing ABA's articulated-body factors for the mass solve. See [JVPs: forward mode](../differentiation/index.md#jvp), [Tutorial 6](../tutorials/06-jvp-vjp.md), and the [C++ derivatives API](../reference/cpp/articulus/dynamics-derivatives.md).
 
 [Next: differentiate a loss with respect to all the inputs →](vjp.md)

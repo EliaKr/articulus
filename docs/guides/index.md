@@ -1,41 +1,46 @@
-# Guides
+---
+hide:
+  - toc
+---
 
-Each guide is the reference for one topic: its functions, options and conventions, with Python and C++
-side by side. If you are new to Articulus, the [tutorials](../tutorials/index.md) are a faster start.
+# User guide
 
-## Basics
+Everything you need to model robots, simulate and differentiate dynamics, and scale across CPU SIMD, CUDA, PyTorch, and JAX.
 
-| Guide | |
-|---|---|
-| [Models, URDF, and MJCF](models.md) | loading URDF and MJCF files, floating bases, the bundled robots, building models in code |
-| [One robot on the CPU](cpu.md) | the scalar API: kinematics, Jacobians and their time derivatives, the center of mass, dynamics |
-| [SIMD batches](simd.md) | many robots on the CPU: batches, threads, memory, zero-copy views |
-| [CUDA batches](cuda.md) | many robots on a GPU: device models, uploads and downloads, launch configuration |
+<div class="grid cards grid-2" markdown>
 
-## Dynamics
+-   :material-school-outline: **Tutorials**
 
-| Guide | |
-|---|---|
-| [Nonlinear effects, Coriolis and centroidal dynamics](centroidal.md) | $\boldsymbol{h}(\boldsymbol{q},\boldsymbol{v})$, $\boldsymbol{g}(\boldsymbol{q})$, the Coriolis matrix, energies, centroidal momentum and maps |
-| [Contacts](contacts.md) | contact sets, contact forces in RNEA and ABA, the contact Jacobian and acceleration |
-| [Constrained dynamics](constrained-dynamics.md) | forward dynamics under contacts, impulses, the Delassus matrix, the solvers |
-| [Simulation steps](simulation.md) | semi-implicit Euler steps and their derivatives (scalar and batched) |
-| [Armature, damping and friction](joint-dynamics.md) | joint effects on the model or per robot |
-| [Per-robot parameters](parameters.md) | domain randomization & parameter differentiation: inertias, body placements, gravity, joint effects, Log-Cholesky |
+    ---
 
-## Python
+    Thirteen short, runnable Python & C++ walkthroughs from loading your first URDF to GPU batches, PyTorch, JAX, contacts, and per-robot parameters.
 
-| Guide | |
-|---|---|
-| [Python bindings](python.md) | the modules, array conventions, copies and `out=`, threads, cached state, cost per call |
-| [PyTorch](pytorch.md) | `articulus.torch`: differentiable dynamics on CPU and CUDA tensors, copies, CUDA graphs, `torch.compile` |
-| [JAX](jax.md) | `articulus.jax`: XLA FFI on CPU SIMD and CUDA, `jit`/`vmap`/`grad`/`lax.scan`, contacts, domain randomization |
+    [:octicons-arrow-right-24: Start the tutorials](../tutorials/index.md)
 
-## Tools
+-   :material-robot-industrial-outline: **Core & Modeling**
 
-| Guide | |
-|---|---|
-| [Viewer](viewer.md) | the browser viewer, for one robot or a scene |
-| [Errors and invalid input](errors.md) | what is checked, what throws, and runtime validation |
+    ---
 
-Derivatives have their own section: [Differentiation](../differentiation/index.md).
+    Models (URDF & MJCF), manifold configurations, frames & state layout, workspaces, mimic joints, centroidal dynamics, contacts & constrained dynamics, simulation steps, and per-robot parameters / SysID.
+
+    [:octicons-arrow-right-24: Models, URDF & MJCF](models.md) · [:octicons-arrow-right-24: Contacts](contacts.md) · [:octicons-arrow-right-24: Parameters](parameters.md)
+
+-   :material-function-variant: **Differentiation**
+
+    ---
+
+    Closed-form analytical dense Jacobians, forward-mode JVPs, and reverse-mode VJPs across every backend, plus kinematics/manifold derivatives and the full coverage matrix.
+
+    [:octicons-arrow-right-24: Analytical derivatives](../differentiation/index.md) · [:octicons-arrow-right-24: Coverage](../differentiation/coverage.md)
+
+-   :material-chip: **Backends, ML & Tools**
+
+    ---
+
+    Execution backends (scalar CPU, SIMD, CUDA) and precision, native Python bindings, PyTorch (`articulus.torch` + `torch.compile` + CUDA graphs), JAX (`articulus.jax` XLA FFI), the browser viewer, and runtime checks.
+
+    [:octicons-arrow-right-24: Backends](../guides/backends.md) · [:octicons-arrow-right-24: PyTorch](pytorch.md) · [:octicons-arrow-right-24: JAX](jax.md)
+
+</div>
+
+Looking for the mathematical derivations or the 12-lesson *Robot dynamics from scratch* course? See the [Mathematics](../mathematics/index.md) tab.

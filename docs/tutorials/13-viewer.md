@@ -1,4 +1,4 @@
-# 11. The viewer
+# 13. The viewer
 
 Articulus has a small browser viewer for checking that a URDF loads as intended, watching a simulation,
 or debugging a controller. Because it runs as an embedded web server inside your program, you simply open
@@ -77,5 +77,13 @@ that move independently:
 
 ## Next
 
-- [Tutorial 12](12-contacts.md): contacts and constrained dynamics.
-- [Viewer](../guides/viewer.md): every option of the viewer.
+- [Viewer](../guides/viewer.md): every shape and option of the browser viewer.
+
+## Where to go from here
+
+You have seen the whole library at a glance. From here:
+
+- [User guide](../guides/index.md): deep-dive guides on modeling, dynamics, backends, and ML frameworks.
+- [Differentiation](../differentiation/index.md): dense derivatives, JVPs, VJPs, and coverage across backends.
+- [Examples](../examples/index.md): eleven complete applications, from inverse kinematics to contact-rich policy training.
+- [Mathematics](../mathematics/index.md): the 12-lesson *Robot dynamics from scratch* course, algorithm references, and formal PDFs.

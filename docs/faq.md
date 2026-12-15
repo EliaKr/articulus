@@ -39,7 +39,7 @@ With a VJP: pass $\partial L/\partial \boldsymbol{y}$ for the output, get $\part
 
 In PyTorch, `at.aba(...)` and `loss.backward()` do the same; in JAX, `jax.grad` / `jax.vjp` through
 `aj.aba(...)` lowers directly to the analytical VJP via XLA FFI. See [tutorial 6](tutorials/06-jvp-vjp.md)
-and [VJPs](differentiation/vjp.md).
+and [VJPs](differentiation/index.md#vjp).
 
 ## When should I use a JVP or VJP instead of the dense derivatives?
 
@@ -53,11 +53,11 @@ or a small model. See [Differentiation](differentiation/index.md).
 - **PyTorch:** `import articulus.torch as at`, then call `at.aba`, `at.rnea`, `at.step`,
   `at.frame_placement`, ... on `(batch, dims)` tensors. They are differentiable, run on CPU or CUDA
   tensors, and their backward pass is the analytical VJP. See [tutorial 9](tutorials/09-pytorch.md),
-  [PyTorch](guides/pytorch.md), and [ML pipelines](differentiation/ml.md).
+  [PyTorch](guides/pytorch.md), and [ML pipelines](guides/pytorch.md).
 - **JAX:** `import articulus.jax as aj`, then call `aj.aba`, `aj.rnea`, `aj.step`, `aj.constrained_step`,
   ... inside `jax.jit`, `jax.vmap`, `jax.grad`, `jax.jacfwd`, and `jax.lax.scan`. Every op is a native
   XLA FFI custom call on CPU SIMD and CUDA. See [JAX](guides/jax.md) and
-  [ML pipelines](differentiation/ml.md).
+  [ML pipelines](guides/pytorch.md).
 
 ## How do I give every robot its own masses, gravity or friction?
 
@@ -149,7 +149,7 @@ same tangent directions, so it has `nv` columns.
 
 The wrench on the base (angular, then linear), in the base frame: the force an invisible hand would
 apply to produce the accelerations. A legged robot gets it from its contacts instead; see
-[Contacts](guides/contacts.md) and [Constrained dynamics](guides/constrained-dynamics.md).
+[Contacts](guides/contacts.md) and [Constrained dynamics](guides/contacts.md#constrained-dynamics).
 
 ## In which frame are velocities and Jacobians expressed?
 
@@ -162,7 +162,7 @@ origin). Spatial vectors are always angular first. See [Frames and conventions](
 Describe the contacts as a `ContactSet` (frames, each with a point force or a wrench). RNEA and ABA take
 given contact forces; `constrained_aba` solves for the accelerations and the forces together, and
 `impulse_dynamics` for an impact. All have JVPs, VJPs and dense derivatives. See
-[Contacts](guides/contacts.md) and [Constrained dynamics](guides/constrained-dynamics.md). There is no
+[Contacts](guides/contacts.md) and [Constrained dynamics](guides/contacts.md#constrained-dynamics). There is no
 collision detection: you choose which contacts are active.
 
 ## My URDF or MJCF has mimic joints. What happens?
@@ -190,7 +190,7 @@ Both, on every backend. The model decides which one runs (`model.to_float32()` i
 - **`double`** is the default. Prefer it for optimization, finite-difference checks, long rollouts and
   badly conditioned problems, such as constrained dynamics with nearly redundant contacts.
 
-See [Single and double precision](concepts/precision.md).
+See [Single and double precision](guides/backends.md#precision).
 
 ## How do I check that my URDF or MJCF loaded correctly?
 
@@ -198,7 +198,7 @@ Print the model (`print(model)`, `model.body_names`, `model.joint_kinds`, `model
 `arti.total_mass(model)`) and verify `aba(model, q, v, rnea(model, q, v, a)) == a` to check the bodies,
 coordinates, frames, and inertias. For URDF models, you can also inspect the geometry visually with
 `python examples/python/09_multi_robot_viewer.py --viewer` (or the viewer snippet in
-[tutorial 11](tutorials/11-viewer.md)), with `--collision` showing collision geometry.
+[tutorial 11](tutorials/13-viewer.md)), with `--collision` showing collision geometry.
 
 ## ABA returns NaN or throws. Why?
 

@@ -2,7 +2,7 @@
 
 A small web server inside your program: open the address it prints in a browser on the same machine, and
 every update shows the new configuration. It shows one robot, or a scene of robots
-and simple shapes, and never simulates anything itself. [Tutorial 11](../tutorials/11-viewer.md) is a
+and simple shapes, and never simulates anything itself. [Tutorial 11](../tutorials/13-viewer.md) is a
 gentler start.
 
 ![The viewer showing the Go2 quadruped](../assets/viewer/go2.webp)

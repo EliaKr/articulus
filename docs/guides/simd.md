@@ -193,7 +193,7 @@ The batch has the same algorithms as one robot, with the same names, on `articul
 - **Dynamics:** `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `nonlinear_effects`, `generalized_gravity`,
   the energies, the Coriolis matrix and products, the centroidal maps
   ([Centroidal dynamics](centroidal.md)).
-- **Contacts and constraints:** [Contacts](contacts.md), [Constrained dynamics](constrained-dynamics.md),
+- **Contacts and constraints:** [Contacts](contacts.md), [Constrained dynamics](contacts.md#constrained-dynamics),
   [Simulation steps](simulation.md).
 - **Configurations:** `integrate`, `difference`, `interpolate`, `distance`, `neutral`, `zero`,
   `random_configuration`, `is_configuration_valid`. `random_configuration` samples robots in order from

@@ -88,10 +88,29 @@ between GPU buffers either.
     --8<-- "docs/tutorials/code/09_pytorch.py:cuda_copies"
     ```
 
+## Compiling with `torch.compile`
+
+Every `articulus.torch` op traces into `torch.compile(..., fullgraph=True)` with zero graph breaks, so
+PyTorch compiles the surrounding policy, integration, and loss while Articulus's native forward and
+backward kernels run inside the compiled graph. Full runnable program:
+[`14_compile.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/14_compile.py).
+
+=== "Python"
+
+    ```python
+    --8<-- "docs/tutorials/code/14_compile.py:function"
+    ```
+
+The first call compiles the forward pass and the first `backward()` compiles the backward pass; after
+warmup, values and gradients match eager mode while eliminating Python/autograd bookkeeping overhead
+between steps (on this 64-arm rollout: `eager 7.55 ms` vs. `compiled 4.61 ms` per forward + backward).
+On the GPU, use Inductor (requires Triton) or `backend="cudagraphs"` / `at.cuda_graph`.
+
 ## Next
 
-- [Example 04](../examples/04_zero_copy_batched_rollouts.md): a control loop with and without copies, timed.
 - [Tutorial 10](10-jax.md): JAX (XLA FFI).
-- [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`
+- [PyTorch](../guides/pytorch.md): floating bases, frames, contacts, per-robot parameters, `torch.compile`,
   and CUDA graphs.
-- [Differentiation in ML pipelines](../differentiation/ml.md).
+- [Example 04](../examples/04_zero_copy_batched_rollouts.md) &
+  [Example 11](../examples/11_pytorch_compile_and_cuda_graphs.md): zero-copy rollouts and compiled /
+  CUDA-graphed loops.

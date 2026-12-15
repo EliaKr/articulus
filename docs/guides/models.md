@@ -157,7 +157,7 @@ mimic constraints.
   `<dynamics>` values, and nonzero axes. Errors throw `std::invalid_argument` (C++) or `ValueError`
   (Python), naming what is wrong.
 - **`<dynamics>` tags** (damping, friction) are read but not applied. `with_joint_info_dynamics` applies
-  them ([Armature, damping and friction](joint-dynamics.md)).
+  them ([Armature, damping and friction](parameters.md#armature-damping-and-friction)).
 - **`<limit>` tags** are stored. Only `is_configuration_valid` and `random_configuration` use them.
 
 ## The bundled robots

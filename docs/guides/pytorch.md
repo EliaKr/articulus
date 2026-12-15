@@ -174,7 +174,7 @@ v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2)
 - **Constants:** `references`, `lambda_guess` and `impulse_guess`.
 - **The solve's status** is not returned. Check it with `arti.batch.constrained_aba` (CPU) or
   `Batch.download_constraint_status` (CUDA).
-- **Redundant contacts:** see [Constrained dynamics](constrained-dynamics.md#redundant-contacts).
+- **Redundant contacts:** see [Constrained dynamics](contacts.md#redundant-contacts).
 
 ## Simulation steps
 
@@ -460,7 +460,7 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
 
 Every `articulus.torch` operation traces into `torch.compile(..., fullgraph=True)` with no graph break, on
 the CPU and on CUDA, and the compiled function gives the eager values and gradients.
-[Tutorial 14](../tutorials/14-compile.md) is a gentler start.
+[Tutorial 14](../tutorials/09-pytorch.md#compiling-with-torchcompile) is a gentler start.
 
 ```python
 @torch.compile(fullgraph=True)

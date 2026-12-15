@@ -69,10 +69,9 @@ stream whenever inputs reside on a JAX GPU device, with no host round trips:
 
 ## Next
 
-- [Tutorial 11](11-viewer.md): the viewer.
+- [Tutorial 11](11-contacts.md): contacts and constrained dynamics.
 - [JAX](../guides/jax.md): floating bases (`Configuration`, `SE3`), contacts, constrained dynamics,
   multi-core CPU sharding, and CUDA command buffers.
 - [Example 10](../examples/10_pytorch_domain_randomized_learning.md) &
   [Example 11](../examples/11_pytorch_compile_and_cuda_graphs.md): domain-randomized BPTT and compiled
   rollouts in PyTorch and JAX.
-- [Differentiation in ML pipelines](../differentiation/ml.md).

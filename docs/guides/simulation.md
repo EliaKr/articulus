@@ -125,6 +125,6 @@ $$
   batches, capture it with `at.cuda_graph` ([PyTorch](pytorch.md#cuda-graphs)).
 - **JAX:** wrap `aj.step` or `aj.constrained_step` inside `jax.lax.scan` (and `jax.checkpoint` for long
   horizons) to fuse the rollout and BPTT inside XLA with zero Python per-step overhead
-  ([JAX](jax.md#rollouts-laxscan-checkpointing-remat-and-threads)).
+  ([JAX](jax.md#simulation-steps)).
 
 **C++ API reference:** [`articulus::simd` dynamics & steps](../reference/cpp/simd/dynamics.md), [`articulus::cuda` dynamics & steps](../reference/cpp/cuda/dynamics.md).

@@ -364,4 +364,4 @@ so C++ pointers remain valid across cached `jit` calls. Call `aj.clear_traced_ob
 with `jax.clear_caches()`) if you create many distinct models in a long-running process and want to reclaim
 CPU/CUDA workspace memory immediately.
 
-**Python API reference:** [`articulus.jax`](../reference/python/jax.md).
+**Python API reference:** [`articulus.jax`](../reference/python/).

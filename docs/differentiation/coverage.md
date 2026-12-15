@@ -41,11 +41,11 @@ VJP) and forward mode (`torch.autograd.forward_ad` / `jax.jvp` & multi-tangent `
 | **Model, inertial & placement parameters** | | | | | | |
 | `rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step` w.r.t. parameters | | ✓ | ✓ | ✓ | ✓ | physical `(mass, com, inertia_com)` or standard `inertial_params`, 6D `placements` / 3D link offsets, `gravity`, `armature`, `damping`, `friction`; supports `tangent_group` |
 | `joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian` | ✓ | | | ✓ | ✓ | $O(N_b\bar{d})$ dense $\partial\boldsymbol{\tau}/\partial\boldsymbol{\pi}$, plus optional placement, gravity, and joint-dynamics Jacobians; in PyTorch and JAX these return dense Jacobian arrays directly |
-| `log_cholesky_to_inertial_params` | | ✓ | ✓ | ✓ | ✓ | smooth $\mathbb{R}^{10} \to \mathcal{S}_{++}^4$ map with analytical `_jvp`/`_vjp` across C++, Python, PyTorch, and JAX ([Log-Cholesky](../concepts/log-cholesky.md)) |
+| `log_cholesky_to_inertial_params` | | ✓ | ✓ | ✓ | ✓ | smooth $\mathbb{R}^{10} \to \mathcal{S}_{++}^4$ map with analytical `_jvp`/`_vjp` across C++, Python, PyTorch, and JAX ([Log-Cholesky](../guides/parameters.md#physically-consistent-inertias-log-cholesky)) |
 | `inertial_params_to_log_cholesky` | | | | ✓ | ✓ | inverse map $\mathcal{S}_{++}^4 \to \mathbb{R}^{10}$; differentiable in PyTorch and JAX via Cholesky autograd (no standalone C++/Python `_jvp`/`_vjp`) |
 
 The dynamics derivatives include [mimic joints](../concepts/mimic.md),
-[armature, damping and friction](../guides/joint-dynamics.md), external forces, and
+[armature, damping and friction](../guides/parameters.md#armature-damping-and-friction), external forces, and
 [per-robot parameters](../guides/parameters.md) on the batched backends.
 
 **Not differentiated:** second-order derivatives; `crba` and `inverse_mass_matrix` themselves (use the

@@ -1,4 +1,4 @@
-# 12. Contacts and constrained dynamics
+# 11. Contacts and constrained dynamics
 
 A legged robot stands, walks and pushes through its contacts. Articulus handles contacts in two ways:
 
@@ -105,7 +105,7 @@ When the contacts must hold, `constrained_aba` solves for the accelerations and 
   gains (`Kp`, `Kd` in the settings) pull the contacts back to reference poses.
 - **Impacts.** `impulse_dynamics` gives the velocity jump when contacts close.
 - **Redundant contacts** (four flat feet, say) have unique accelerations but not unique forces. See
-  [Constrained dynamics](../guides/constrained-dynamics.md) for which forces you get.
+  [Constrained dynamics](../guides/contacts.md#constrained-dynamics) for which forces you get.
 
 ## Derivatives
 
@@ -201,7 +201,6 @@ and [8](08-cuda.md#copies-and-how-to-avoid-them):
 
 ## Next
 
-- [Tutorial 13](13-parameters.md): different masses, gravity and friction for every robot.
-- [Contacts](../guides/contacts.md) and [Constrained dynamics](../guides/constrained-dynamics.md): every
-  option.
+- [Tutorial 12](12-parameters.md): different masses, gravity and friction for every robot.
+- [Contacts and constrained dynamics](../guides/contacts.md): every option and solver detail.
 - [Simulation steps](../guides/simulation.md): a whole constrained step, with its derivatives.

@@ -308,7 +308,7 @@ batch's own arrays and bound arrays, in C++ and Python, and times them.
 - **Batch state:** the uploaded forces apply to every later call until they are cleared.
 - **Contact arrays** are kept when the set changes and grow only for a larger set.
   `upload_contacts(contacts, reallocate=True)` frees them and sizes them for this set.
-- [Contacts](contacts.md) and [Constrained dynamics](constrained-dynamics.md) have the algorithms.
+- [Contacts](contacts.md) and [Constrained dynamics](contacts.md#constrained-dynamics) have the algorithms.
 
 ## Launch configuration
 
@@ -332,7 +332,7 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 - **Per-robot inertias, body placements, gravity, armature, damping and friction** upload to the batch, from the host or
   from device memory ([Per-robot parameters](parameters.md)).
 - **Armature, damping and friction for every robot** go on the model ([Armature, damping and
-  friction](joint-dynamics.md)).
+  friction](parameters.md#armature-damping-and-friction)).
 
 ## Not in the Python `articulus.cuda` bindings
 

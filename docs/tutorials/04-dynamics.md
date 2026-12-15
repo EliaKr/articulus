@@ -20,7 +20,7 @@ $$
 | $\boldsymbol{J}_B(\boldsymbol{q})$ | the Jacobian of body $B$, in its own frame (`LOCAL`) | 6 x `nv` |
 
 Without external forces, the sum vanishes. Contacts enter the same way, except Articulus can solve for the
-contact forces directly ([Contacts](../guides/contacts.md), [tutorial 12](12-contacts.md)).
+contact forces directly ([Contacts](../guides/contacts.md), [tutorial 12](11-contacts.md)).
 
 ## Setup
 
@@ -131,5 +131,5 @@ and batches, with its derivatives ([Simulation steps](../guides/simulation.md)).
 
 - [Tutorial 5](05-derivatives.md): derivatives.
 - [Nonlinear effects, Coriolis and centroidal dynamics](../guides/centroidal.md),
-  [Contacts](../guides/contacts.md), [Constrained dynamics](../guides/constrained-dynamics.md) and
-  [Armature, damping and friction](../guides/joint-dynamics.md).
+  [Contacts](../guides/contacts.md), [Constrained dynamics](../guides/contacts.md#constrained-dynamics) and
+  [Armature, damping and friction](../guides/parameters.md#armature-damping-and-friction).

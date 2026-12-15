@@ -1,4 +1,4 @@
-# 13. Different parameters for every robot
+# 12. Different parameters for every robot
 
 Domain randomization, system identification and robust control evaluate the same robot with different
 physical parameters. A batch can give **each robot its own** values, without building a model per robot.
@@ -144,7 +144,7 @@ RNEA parameter Jacobians directly:
 - **Physically consistent inertias:** when optimizing full 10-DoF link inertias `inertial_params`,
   parameterize them through `log_cholesky_to_inertial_params` (and `inertial_params_to_log_cholesky`,
   available in C++, Python, and `articulus.torch`) so every unconstrained update stays strictly SPD.
-  See [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) and
+  See [Physically consistent inertias (Log-Cholesky)](../guides/parameters.md#physically-consistent-inertias-log-cholesky) and
   [Example 08 — System identification](../examples/08_system_identification.md).
 - **CUDA:** the exact same `param_tangents=` / `param_grads=` kwargs and `*_cuda` zero-copy regressor
   bindings are available on `articulus.cuda`.
@@ -205,6 +205,6 @@ batch and their gradients are automatically summed across all robots in `backwar
 
 ## Next
 
-- [Tutorial 14](14-compile.md): compiling with `torch.compile`.
-- [Per-robot parameters](../guides/parameters.md) in the guides.
-- [Physically consistent inertias (Log-Cholesky)](../concepts/log-cholesky.md) in the core concepts.
+- [Tutorial 13](13-viewer.md): the browser viewer.
+- [Per-robot parameters & system ID](../guides/parameters.md) in the guides (including Log-Cholesky SPD
+  inertias and joint dynamics).

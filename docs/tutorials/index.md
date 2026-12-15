@@ -17,12 +17,11 @@ pick a language tab and your choice persists across pages.
 | 6 | [JVPs and VJPs](06-jvp-vjp.md) | derivatives along one direction, and gradients of a loss, without any matrix |
 | 7 | [Many robots: SIMD](07-simd.md) | evaluate thousands of robots on the CPU, with and without copies |
 | 8 | [Many robots: CUDA](08-cuda.md) | the same on a GPU: uploads, `bind` and `out=` |
-| 9 | [PyTorch](09-pytorch.md) | dynamics as differentiable PyTorch operations, and training through a rollout |
+| 9 | [PyTorch](09-pytorch.md) | dynamics as differentiable PyTorch operations, training through a rollout, and `torch.compile` |
 | 10 | [JAX](10-jax.md) | dynamics as XLA FFI custom calls, `lax.scan` rollouts, `vmap` domain randomization, and `jacfwd` |
-| 11 | [The viewer](11-viewer.md) | look at one robot, or a whole scene, in your browser |
-| 12 | [Contacts and constrained dynamics](12-contacts.md) | given contact forces, solving for them, on one robot, SIMD and CUDA |
-| 13 | [Different parameters for every robot](13-parameters.md) | masses, gravity and friction per robot, for domain randomization |
-| 14 | [Compiling with `torch.compile`](14-compile.md) | compile a training loop around the dynamics, forward and backward |
+| 11 | [Contacts and constrained dynamics](11-contacts.md) | given contact forces, solving for them, on one robot, SIMD and CUDA |
+| 12 | [Different parameters for every robot](12-parameters.md) | masses, gravity and friction per robot, for domain randomization |
+| 13 | [The viewer](13-viewer.md) | look at one robot, or a whole scene, in your browser |
 
 Before you start, [install Articulus](../getting-started/installation.md). Every tutorial links to its
 complete program in
@@ -45,7 +44,7 @@ tutorial (in C++, close `main()` with `}` at the end, or download the linked `.c
     target_link_libraries(tutorial PRIVATE articulus::articulus articulus::io)
     ```
 
-    - Tutorials 7, 12 and 13 run fastest built with `-march=native`. The SIMD backend comes with
+    - Tutorials 7, 11 and 12 run fastest built with `-march=native`. The SIMD backend comes with
       `articulus::articulus`.
-    - Tutorials 8, 12 and 13 have `.cu` programs that link `articulus::cuda`.
-    - Tutorial 11 links `articulus::viewer`.
+    - Tutorials 8, 11 and 12 have `.cu` programs that link `articulus::cuda`.
+    - Tutorial 13 links `articulus::viewer`.

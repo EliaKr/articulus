@@ -166,7 +166,7 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
     Scalar CPU, packed SIMD lanes and CUDA run the same algorithm templates, in single and double
     precision, with the same batch layout.
 
-    [:octicons-arrow-right-24: Backends](concepts/backends.md)
+    [:octicons-arrow-right-24: Backends](guides/backends.md)
 
 -   :material-function-variant: **Derivatives of everything**
 
@@ -185,7 +185,7 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
     analytical forward and reverse passes, per-robot parameters for domain randomization,
     CUDA graphs, `torch.compile`, and `jax.jit`/`vmap`/`lax.scan`.
 
-    [:octicons-arrow-right-24: ML pipelines](differentiation/ml.md)
+    [:octicons-arrow-right-24: ML pipelines](guides/pytorch.md)
 
 -   :material-speedometer: **Fast**
 
