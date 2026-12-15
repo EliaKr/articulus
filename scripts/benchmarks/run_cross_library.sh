@@ -3,14 +3,16 @@
 # thread count of the published comparison, one pinned process each, and store the CSVs.
 #
 #   scripts/benchmarks/run_cross_library.sh --python VENV/bin/python --articulus BUILD/python \
-#       --out cross-results [--libraries "articulus articulus-torch pinocchio frax bard grid grid-cpp"] [--reps 1]
+#       --out cross-results [--libraries "articulus articulus-torch articulus-jax pinocchio frax bard grid grid-cpp"] [--reps 1]
 #
 # Dual-surface policy:
-# - Libraries with both C++ and Python/PyTorch APIs are measured on BOTH surfaces:
+# - Libraries with both C++ and Python/PyTorch/JAX APIs are measured on all surfaces:
 #     * Articulus: C++ (run_benchmarks.sh) + native Python (`articulus`: Python-SIMD*, Python-CUDA-*)
-#                  + PyTorch (`articulus-torch`: torch-CPU*, torch-CUDA-*). Measured once here and
-#                  reused in both cross-library tables and docs/benchmarks/overhead.md (pair with
-#                  `run_benchmarks.sh --overhead-extra-only` to avoid duplicate runs).
+#                  + PyTorch (`articulus-torch`: torch-CPU*, torch-CUDA-*)
+#                  + JAX (`articulus-jax`: jax-CPU*, jax-CUDA-*, JIT-compiled XLA FFI).
+#                  Measured once here and reused in both cross-library tables and
+#                  docs/benchmarks/overhead.md (pair with `run_benchmarks.sh --overhead-extra-only`
+#                  to avoid duplicate runs).
 #     * Pinocchio: C++ (run_benchmarks.sh) + Python (`pinocchio`: Pinocchio-Python*, CPU double only).
 #     * GRiD:      pure C++/CUDA (`grid-cpp` via run_grid_cpp.py: GRiD-C++-CUDA-*) + PyTorch (`grid`:
 #                  GRiD-CUDA-*).
@@ -23,7 +25,7 @@ set -euo pipefail
 python=""
 articulus=""
 out_dir=""
-libraries="articulus articulus-torch pinocchio frax bard grid grid-cpp"
+libraries="articulus articulus-torch articulus-jax pinocchio frax bard grid grid-cpp"
 reps=1
 core=1
 thread_sets=("8:0-7" "16:0-15")

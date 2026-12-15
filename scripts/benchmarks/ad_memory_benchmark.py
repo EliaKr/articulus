@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Reproducible GPU memory (VRAM) and time benchmark for T-step BPTT:
-Articulus matrix-free VJP vs dense Jacobian backward vs frax (JAX auto-diff).
+Articulus PyTorch matrix-free VJP vs Articulus JAX matrix-free VJP vs dense Jacobian backward
+vs frax (JAX auto-diff).
 
 Examples:
-    # Articulus VJP vs Dense (and frax if installed in the current Python):
+    # Articulus Torch VJP vs Articulus JAX VJP vs Dense (and frax if installed):
     python scripts/benchmarks/ad_memory_benchmark.py --robots panda,go2,g1 --batches 128,1024 --horizon 50 --markdown
 
     # With frax/JAX in a separate virtualenv:
@@ -167,6 +168,136 @@ def bench_frax_subprocess(
 
 
 # ---------------------------------------------------------------------------
+# Isolated Articulus JAX worker — runs in a fresh subprocess per (robot, B) so
+# XLA's memory pool never contends with PyTorch's caching allocator and
+# device.memory_stats()["peak_bytes_in_use"] is uncontaminated per cell.
+# ---------------------------------------------------------------------------
+
+def _run_articulus_jax_worker(args) -> None:
+    os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
+    os.environ.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
+    os.environ.setdefault(
+        "XLA_FLAGS",
+        "--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL",
+    )
+    try:
+        import jax
+        jax.config.update("jax_enable_x64", args.dtype == "float64")
+        import jax.numpy as jnp
+        import articulus as arti
+        import articulus.jax as aj
+    except Exception as exc:
+        print(json.dumps({"error": f"import failed: {exc}"}))
+        sys.exit(2)
+
+    try:
+        gpu = jax.devices("gpu")[0]
+    except Exception as exc:
+        print(json.dumps({"error": f"no JAX GPU device: {exc}"}))
+        sys.exit(2)
+
+    m = arti.load_urdf(args.urdf, allow_mimic_joints=True)
+    model = m.to_float32() if args.dtype == "float32" else m
+    nv = model.nv
+    B, T, dt = args.batch, args.horizon, args.dt
+    jdtype = jnp.float64 if args.dtype == "float64" else jnp.float32
+    npdtype = np.float64 if args.dtype == "float64" else np.float32
+
+    def step_fn(carry, tau_t):
+        q, v = carry
+        q_next, v_next = aj.step(model, q, v, tau_t, dt)
+        return (q_next, v_next), None
+
+    def batch_loss(q0, v0, tau_seq):
+        (q_T, v_T), _ = jax.lax.scan(step_fn, (q0, v0), tau_seq)
+        return (jnp.sum(q_T * q_T) + jnp.sum(v_T * v_T)) / B
+
+    grad_fn = jax.jit(jax.grad(batch_loss, argnums=2))
+
+    q0_np = np.repeat(np.asarray(arti.neutral(model), dtype=npdtype)[None], B, axis=0)
+    q0 = jax.device_put(q0_np, gpu)
+    v0 = jax.device_put(np.zeros((B, nv), dtype=npdtype), gpu)
+    tau_seq = jax.device_put(np.zeros((T, B, nv), dtype=npdtype), gpu)
+
+    try:
+        g = grad_fn(q0, v0, tau_seq)
+        jax.block_until_ready(g)
+
+        times = []
+        for _ in range(args.reps):
+            t0 = time.perf_counter()
+            g = grad_fn(q0, v0, tau_seq)
+            jax.block_until_ready(g)
+            times.append((time.perf_counter() - t0) * 1e3)
+
+        stats = gpu.memory_stats() or {}
+        peak_bytes = stats.get("peak_bytes_in_use", 0)
+        peak_mb = peak_bytes / (1024 * 1024)
+        print(json.dumps({"ms": float(np.median(times)), "mb": float(peak_mb), "oom": False}))
+    except Exception as exc:
+        msg = str(exc)
+        is_oom = ("RESOURCE_EXHAUSTED" in msg) or ("Out of memory" in msg) or ("OOM" in msg)
+        print(json.dumps({"oom": is_oom, "error": msg}))
+        sys.exit(0 if is_oom else 1)
+
+
+def _probe_articulus_jax(jax_python: str) -> tuple[bool, str]:
+    cmd = [
+        jax_python,
+        "-c",
+        "import jax, articulus.jax; jax.devices('gpu')[0]; print('ok')",
+    ]
+    env = dict(os.environ)
+    env.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+    except Exception as exc:
+        return False, str(exc)
+    if proc.returncode == 0 and "ok" in proc.stdout:
+        return True, ""
+    err = (proc.stderr or proc.stdout).strip().splitlines()
+    return False, err[-1] if err else f"exit code {proc.returncode}"
+
+
+def bench_articulus_jax_subprocess(
+    jax_python: str,
+    urdf_path: str,
+    B: int,
+    T: int,
+    dt: float,
+    dtype_str: str,
+    reps: int,
+) -> tuple[float, float]:
+    cmd = [
+        jax_python,
+        str(pathlib.Path(__file__).resolve()),
+        "--_jax-worker",
+        "--urdf", urdf_path,
+        "--batch", str(B),
+        "--horizon", str(T),
+        "--dt", str(dt),
+        "--dtype", dtype_str,
+        "--reps", str(reps),
+    ]
+    env = dict(os.environ)
+    env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+    env.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
+    env.setdefault("JAX_DEFAULT_MATMUL_PRECISION", "float32")
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        return float("nan"), float("nan")
+    try:
+        data = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return float("nan"), float("nan")
+    if data.get("oom") or "ms" not in data:
+        return float("nan"), float("nan")
+    return float(data["ms"]), float(data["mb"])
+
+
+# ---------------------------------------------------------------------------
 # Articulus (PyTorch + CUDA) benchmarks
 # ---------------------------------------------------------------------------
 
@@ -282,8 +413,13 @@ def main():
     parser.add_argument("--reps", type=int, default=5)
     parser.add_argument(
         "--backends",
-        default="vjp,dense,frax",
-        help="comma-separated subset of: vjp, dense, frax",
+        default="vjp,jax,dense,frax",
+        help="comma-separated subset of: vjp, jax, dense, frax",
+    )
+    parser.add_argument(
+        "--jax-python",
+        default=None,
+        help="Python interpreter with articulus.jax + jax installed (defaults to --frax-python or current Python)",
     )
     parser.add_argument(
         "--frax-python",
@@ -297,8 +433,9 @@ def main():
         default="",
         help="rewrite <!-- bench:begin ad_memory --> ... <!-- bench:end ad_memory --> in this Markdown file",
     )
-    # Internal worker arguments for isolated frax subprocesses
+    # Internal worker arguments for isolated JAX / frax subprocesses
     parser.add_argument("--_frax-worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--_jax-worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--urdf", default="", help=argparse.SUPPRESS)
     parser.add_argument("--joints", default="", help=argparse.SUPPRESS)
     parser.add_argument("--batch", type=int, default=0, help=argparse.SUPPRESS)
@@ -306,6 +443,9 @@ def main():
 
     if args._frax_worker:
         _run_frax_worker(args)
+        return
+    if args._jax_worker:
+        _run_articulus_jax_worker(args)
         return
 
     import torch
@@ -316,8 +456,18 @@ def main():
         sys.exit("CUDA GPU and articulus.cuda are required for ad_memory_benchmark.py")
 
     requested = {b.strip().lower() for b in args.backends.split(",") if b.strip()}
+    use_jax = "jax" in requested
     use_dense = "dense" in requested
     use_frax = "frax" in requested
+    jax_python = args.jax_python or args.frax_python or sys.executable
+    if use_jax:
+        ok, reason = _probe_articulus_jax(jax_python)
+        if not ok:
+            print(
+                f"Note: articulus.jax GPU not available via {jax_python} ({reason}); "
+                f"skipping Articulus JAX column (pass --jax-python PATH to include it)."
+            )
+            use_jax = False
     if use_frax:
         ok, reason = _probe_frax(args.frax_python)
         if not ok:
@@ -340,6 +490,14 @@ def main():
             vjp_ms, vjp_mb = bench_articulus_vjp(
                 arti, at, torch, model, B, args.horizon, args.dt, tdtype, args.reps
             )
+
+            jax_ms = jax_mb = float("nan")
+            if use_jax:
+                gc.collect()
+                torch.cuda.empty_cache()
+                jax_ms, jax_mb = bench_articulus_jax_subprocess(
+                    jax_python, urdf_path, B, args.horizon, args.dt, args.dtype, args.reps
+                )
 
             dense_ms = dense_mb = float("nan")
             if use_dense:
@@ -368,7 +526,13 @@ def main():
                 "vjp_ms": vjp_ms,
                 "vjp_mb": vjp_mb,
             }
-            parts = [f"{rname:6s} (nv={model.nv:2d}) B={B:4d}: VJP {vjp_ms:6.2f} ms / {vjp_mb:6.1f} MB"]
+            parts = [f"{rname:6s} (nv={model.nv:2d}) B={B:4d}: Torch VJP {vjp_ms:6.2f} ms / {vjp_mb:6.1f} MB"]
+            if use_jax:
+                row["jax_ms"] = jax_ms
+                row["jax_mb"] = jax_mb
+                parts.append(
+                    f"JAX VJP {_fmt(jax_ms, '6.2f')} ms / {_fmt(jax_mb, '6.1f')} MB"
+                )
             if use_dense:
                 row["dense_ms"] = dense_ms
                 row["dense_mb"] = dense_mb
@@ -398,8 +562,11 @@ def main():
         print(f"Wrote {args.out}")
 
     if args.markdown or args.doc:
-        headers = ["Robot ($n_v$)", "Batch", "VJP (ms)", "VJP VRAM (MB)"]
+        headers = ["Robot ($n_v$)", "Batch", "Torch VJP (ms)", "Torch VJP VRAM (MB)"]
         aligns = ["---", "---:", "---:", "---:"]
+        if use_jax:
+            headers += ["JAX VJP (ms)", "JAX VJP VRAM (MB)"]
+            aligns += ["---:", "---:"]
         if use_dense:
             headers += ["Dense (ms)", "Dense VRAM (MB)", "Dense / VJP VRAM"]
             aligns += ["---:", "---:", "---:"]
@@ -417,6 +584,11 @@ def main():
                 f"**{r['vjp_ms']:.2f}**",
                 f"**{r['vjp_mb']:,.1f}**",
             ]
+            if use_jax:
+                cells += [
+                    _fmt(r["jax_ms"], ".2f"),
+                    _fmt(r["jax_mb"], ",.1f"),
+                ]
             if use_dense:
                 cells += [
                     _fmt(r["dense_ms"], ".2f"),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what the Python bindings and the PyTorch layer add on top of the C++ calls.
+"""Measure what the Python bindings, PyTorch, and JAX layers add on top of the C++ calls.
 
 For every published C++ row of the six algorithms (RNEA, ABA, CRBA, Minv, constrained ABA, the
 centroidal map and momentum), their dense derivatives, JVPs and VJPs, it times the same call
@@ -13,6 +13,8 @@ the C++ batch sizes 1, 16, 128 and 1024:
                      results in fresh tensors); the C++ CUDA "compute" row
     torch-CPU        articulus.torch on CPU tensors, one thread; the C++ "SIMD" row
     torch-CUDA-f*    articulus.torch on CUDA tensors, resident; the C++ CUDA "compute" row
+    jax-CPU          articulus.jax (jax.jit) on CPU arrays, one thread; the C++ "SIMD" row
+    jax-CUDA-f*      articulus.jax (jax.jit) on CUDA arrays, resident; the C++ CUDA "compute" row
 
 PyTorch's rows are the value rows (under no_grad), the VJP rows as the forward call plus
 torch.autograd.grad with the C++ rows' cotangents (compared with the C++ "-vjp" row, which
@@ -50,15 +52,15 @@ from cross_library import FAMILIES as CROSS_LIBRARY_ROWS, VARIANTS, make_states,
 ROBOTS = (1, 16, 128, 1024)
 GPU_WARM_SECONDS = 0.2
 # The Python backend -> the C++ backend it is compared with (CUDA: the precision's).
-CPP_BACKEND = {"Python-CPU": "CPU", "Python-SIMD": "SIMD", "torch-CPU": "SIMD"}
+CPP_BACKEND = {"Python-CPU": "CPU", "Python-SIMD": "SIMD", "torch-CPU": "SIMD", "jax-CPU": "SIMD"}
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--models", nargs="+", default=list(VARIANTS), choices=list(VARIANTS))
     parser.add_argument("--robots", nargs="+", type=int, default=list(ROBOTS))
-    parser.add_argument("--surfaces", nargs="+", default=["bindings", "torch"],
-                        choices=("bindings", "torch"))
+    parser.add_argument("--surfaces", nargs="+", default=["bindings", "torch", "jax"],
+                        choices=("bindings", "torch", "jax"))
     parser.add_argument("--devices", nargs="+", default=["cpu", "cuda"], choices=("cpu", "cuda"))
     parser.add_argument("--cuda-precisions", nargs="+", default=["float", "double"],
                         choices=("float", "double"))
@@ -68,9 +70,9 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--extra-only", action="store_true",
                         help="skip the 16 cross-library rows on Python-SIMD / Python-CUDA-* / "
-                        "torch-CPU / torch-CUDA-* (already measured by cross_library.py) and run "
-                        "only Python-CPU (B=1) plus the Articulus-only rows (Constrained-ABA*, "
-                        "CMM-jvp/vjp, Centroidal-deriv)")
+                        "torch-CPU / torch-CUDA-* / jax-CPU / jax-CUDA-* (already measured by "
+                        "cross_library.py) and run only Python-CPU (B=1) plus the Articulus-only "
+                        "rows (Constrained-ABA*, CMM-jvp/vjp, Centroidal-deriv)")
     parser.add_argument("--rows", nargs="+", default=None,
                         help="optional subset of row names to measure")
     parser.add_argument("--csv", help="write the rows to this CSV file")
@@ -319,6 +321,166 @@ def torch_calls(articulus, torch, model, x: Inputs, device: str, floating: bool)
     }
 
 
+def jax_calls(articulus, jax, model, x: Inputs, device: str, floating: bool):
+    """articulus.jax (jax.jit): value rows, analytical dense derivatives, jax.jvp and jax.vjp
+    rows on resident CPU or GPU JAX arrays."""
+    import articulus.jax as aj
+    jnp = jax.numpy
+
+    kind = "gpu" if device == "cuda" else "cpu"
+    dev = jax.devices(kind)[0]
+    dtype = x.q.dtype
+    put = lambda arr: jax.device_put(np.ascontiguousarray(arr, dtype=dtype), dev)
+    q, v, a, tau, d = (put(y) for y in (x.q, x.v, x.a, x.tau, x.d))
+    h_bar, lambda_bar = put(x.h_bar), put(x.lambda_bar)
+    cs = x.contacts
+    m = model
+    nv = v.shape[1]
+    eye_nv = jax.device_put(np.eye(nv, dtype=dtype), dev)
+    threads = 1
+
+    def cfg_val(q_arr):
+        if not floating:
+            return q_arr
+        return aj.Configuration.from_q(m, q_arr)
+
+    def cfg_tan(q_arr, dq_arr):
+        if not floating:
+            return q_arr + dq_arr
+        base = aj.SE3.from_value(q_arr[..., :7]).integrate(dq_arr[..., :6])
+        return aj.Configuration.from_blocks(m, base, q_arr[..., 7:] + dq_arr[..., 6:])
+
+    def _minv(q_):
+        def col(e):
+            e_b = jnp.broadcast_to(e, (q_.shape[0], nv))
+            return aj.inverse_mass_matvec(m, cfg_val(q_), e_b, threads=threads)
+        return jax.vmap(col, out_axes=-1)(eye_nv)
+
+    fn_rnea = jax.jit(lambda q_, v_, a_: aj.rnea(m, cfg_val(q_), v_, a_, threads=threads))
+    fn_aba = jax.jit(lambda q_, v_, t_: aj.aba(m, cfg_val(q_), v_, t_, threads=threads))
+    fn_crba = jax.jit(lambda q_: aj.crba(m, cfg_val(q_), threads=threads))
+    fn_minv = jax.jit(_minv)
+    fn_rnea_deriv = jax.jit(lambda q_, v_, a_: aj.rnea_derivatives(
+        m, cfg_val(q_), v_, a_, mass_matrix=True, threads=threads))
+    fn_aba_deriv = jax.jit(lambda q_, v_, t_: aj.aba_derivatives(
+        m, cfg_val(q_), v_, t_, threads=threads)[:3])
+    fn_mvp = jax.jit(lambda q_, x_: aj.mass_matvec(m, cfg_val(q_), x_, threads=threads))
+    fn_minvvp = jax.jit(lambda q_, x_: aj.inverse_mass_matvec(m, cfg_val(q_), x_, threads=threads))
+    fn_caba = jax.jit(lambda q_, v_, t_: aj.constrained_aba(
+        m, cs, cfg_val(q_), v_, t_, threads=threads))
+    fn_ag = jax.jit(lambda q_: aj.centroidal_map(m, cfg_val(q_), threads=threads))
+    fn_cmm = jax.jit(lambda q_, v_: aj.centroidal_momentum(m, cfg_val(q_), v_, threads=threads))
+
+    def _rnea_jvp(q_, v_, a_, d_):
+        z = jnp.zeros_like(v_)
+        return jax.jvp(lambda dq, dv, da: aj.rnea(m, cfg_tan(q_, dq), dv, da, threads=threads),
+                       (z, v_, a_), (d_, d_, d_))
+
+    def _aba_jvp(q_, v_, t_, d_):
+        z = jnp.zeros_like(v_)
+        return jax.jvp(lambda dq, dv, dt: aj.aba(m, cfg_tan(q_, dq), dv, dt, threads=threads),
+                       (z, v_, t_), (d_, d_, d_))
+
+    def _caba_jvp(q_, v_, t_, d_):
+        z = jnp.zeros_like(v_)
+        return jax.jvp(
+            lambda dq, dv, dt: aj.constrained_aba(m, cs, cfg_tan(q_, dq), dv, dt, threads=threads),
+            (z, v_, t_), (d_, d_, d_))
+
+    def _cmm_jvp(q_, v_, d_):
+        z = jnp.zeros_like(v_)
+        return jax.jvp(
+            lambda dq, dv: aj.centroidal_momentum(m, cfg_tan(q_, dq), dv, threads=threads),
+            (z, v_), (d_, d_))
+
+    def _rnea_vjp(q_, v_, a_, bar):
+        z = jnp.zeros_like(v_)
+        out, pb = jax.vjp(lambda dq, dv, da: aj.rnea(m, cfg_tan(q_, dq), dv, da, threads=threads),
+                          z, v_, a_)
+        return (out, *pb(bar))
+
+    def _aba_vjp(q_, v_, t_, bar):
+        z = jnp.zeros_like(v_)
+        out, pb = jax.vjp(lambda dq, dv, dt: aj.aba(m, cfg_tan(q_, dq), dv, dt, threads=threads),
+                          z, v_, t_)
+        return (out, *pb(bar))
+
+    def _mvp_vjp(q_, x_, bar):
+        z = jnp.zeros_like(x_)
+        out, pb = jax.vjp(lambda dq, dx: aj.mass_matvec(m, cfg_tan(q_, dq), dx, threads=threads),
+                          z, x_)
+        return (out, *pb(bar))
+
+    def _minvvp_vjp(q_, x_, bar):
+        z = jnp.zeros_like(x_)
+        out, pb = jax.vjp(
+            lambda dq, dx: aj.inverse_mass_matvec(m, cfg_tan(q_, dq), dx, threads=threads),
+            z, x_)
+        return (out, *pb(bar))
+
+    def _caba_vjp(q_, v_, t_, a_bar, l_bar):
+        z = jnp.zeros_like(v_)
+        out, pb = jax.vjp(
+            lambda dq, dv, dt: aj.constrained_aba(m, cs, cfg_tan(q_, dq), dv, dt, threads=threads),
+            z, v_, t_)
+        return (out, *pb((a_bar, l_bar)))
+
+    def _cmm_vjp(q_, v_, bar):
+        z = jnp.zeros_like(v_)
+        out, pb = jax.vjp(
+            lambda dq, dv: aj.centroidal_momentum(m, cfg_tan(q_, dq), dv, threads=threads),
+            z, v_)
+        return (out, *pb(bar))
+
+    fn_rnea_jvp = jax.jit(_rnea_jvp)
+    fn_aba_jvp = jax.jit(_aba_jvp)
+    fn_caba_jvp = jax.jit(_caba_jvp)
+    fn_cmm_jvp = jax.jit(_cmm_jvp)
+    fn_rnea_vjp = jax.jit(_rnea_vjp)
+    fn_aba_vjp = jax.jit(_aba_vjp)
+    fn_mvp_vjp = jax.jit(_mvp_vjp)
+    fn_minvvp_vjp = jax.jit(_minvvp_vjp)
+    fn_caba_vjp = jax.jit(_caba_vjp)
+    fn_cmm_vjp = jax.jit(_cmm_vjp)
+
+    last = [None]
+
+    def wrap(fn, *fn_args):
+        def call():
+            last[0] = fn(*fn_args)
+            return last[0]
+        return call
+
+    def jax_sync():
+        if last[0] is not None:
+            jax.block_until_ready(last[0])
+
+    calls = {
+        "RNEA": wrap(fn_rnea, q, v, a),
+        "ABA": wrap(fn_aba, q, v, tau),
+        "CRBA": wrap(fn_crba, q),
+        "Minv": wrap(fn_minv, q),
+        "RNEA-deriv": wrap(fn_rnea_deriv, q, v, a),
+        "ABA-deriv": wrap(fn_aba_deriv, q, v, tau),
+        "M-matvec": wrap(fn_mvp, q, d),
+        "Minv-matvec": wrap(fn_minvvp, q, d),
+        "Constrained-ABA": wrap(fn_caba, q, v, tau),
+        "AG": wrap(fn_ag, q),
+        "CMM": wrap(fn_cmm, q, v),
+        "RNEA-jvp": wrap(fn_rnea_jvp, q, v, a, d),
+        "ABA-jvp": wrap(fn_aba_jvp, q, v, tau, d),
+        "Constrained-ABA-jvp": wrap(fn_caba_jvp, q, v, tau, d),
+        "CMM-jvp": wrap(fn_cmm_jvp, q, v, d),
+        "RNEA-vjp": wrap(fn_rnea_vjp, q, v, a, d),
+        "ABA-vjp": wrap(fn_aba_vjp, q, v, tau, d),
+        "M-matvec-vjp": wrap(fn_mvp_vjp, q, d, d),
+        "Minv-matvec-vjp": wrap(fn_minvvp_vjp, q, d, d),
+        "Constrained-ABA-vjp": wrap(fn_caba_vjp, q, v, tau, d, lambda_bar),
+        "CMM-vjp": wrap(fn_cmm_vjp, q, v, h_bar),
+    }
+    return calls, jax_sync
+
+
 # ---- main ------------------------------------------------------------------------------------
 
 
@@ -345,11 +507,33 @@ def main():
     args = parse_args()
     articulus = import_articulus()
     torch = None
-    if "torch" in args.surfaces or "cuda" in args.devices:
+    if "torch" in args.surfaces or ("bindings" in args.surfaces and "cuda" in args.devices):
         import torch
         torch.set_num_threads(1)
+    jax = None
+    have_jax_cuda = False
+    if "jax" in args.surfaces:
+        os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+        os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
+        os.environ.setdefault(
+            "XLA_FLAGS",
+            "--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL",
+        )
+        try:
+            import jax as _jax
+            _jax.config.update("jax_enable_x64", True)
+            jax = _jax
+            try:
+                have_jax_cuda = bool(jax.devices("gpu"))
+            except RuntimeError:
+                have_jax_cuda = False
+        except ImportError:
+            print("Note: jax not installed; skipping jax overhead surface.", flush=True)
+            jax = None
     have_cuda = (torch is not None and torch.cuda.is_available()
                  and articulus.cuda is not None and articulus.cuda.is_available())
+    any_cuda = have_cuda or (have_jax_cuda and articulus.cuda is not None
+                             and articulus.cuda.is_available())
     handle = open(args.csv, "w", newline="") if args.csv else None
     writer = csv.writer(handle) if handle else None
     if writer:
@@ -386,7 +570,7 @@ def main():
                     captured = capture_cuda_graph(torch, call, [], label=f"{backend} {row}")
                     if captured is not None:
                         timed = captured[0].replay
-                if sync:
+                if sync and "CUDA" in backend:
                     end = time.perf_counter() + GPU_WARM_SECONDS
                     while time.perf_counter() < end:
                         timed()
@@ -408,7 +592,7 @@ def main():
         precisions = []
         if "cpu" in args.devices:
             precisions.append(("cpu", "double"))
-        if "cuda" in args.devices and have_cuda:
+        if "cuda" in args.devices and any_cuda:
             precisions += [("cuda", p) for p in args.cuda_precisions]
         for device, precision in precisions:
             double_model = load_model(articulus, urdf, "double", floating_base=floating)
@@ -431,13 +615,23 @@ def main():
                     if "torch" in args.surfaces:
                         run(variant, pose, precision, "torch-CPU", robots,
                             torch_calls(articulus, torch, model, x, "cpu", floating))
+                    if "jax" in args.surfaces and jax is not None:
+                        j_calls, j_sync = jax_calls(articulus, jax, model, x, "cpu", floating)
+                        run(variant, pose, precision, "jax-CPU", robots, j_calls, j_sync)
                 else:
-                    if "bindings" in args.surfaces:
+                    if "bindings" in args.surfaces and have_cuda:
                         run(variant, pose, precision, f"Python-CUDA-{tag}", robots,
                             cuda_calls(articulus, torch, model, x), sync)
-                    if "torch" in args.surfaces:
+                    if "torch" in args.surfaces and have_cuda:
                         run(variant, pose, precision, f"torch-CUDA-{tag}", robots,
                             torch_calls(articulus, torch, model, x, "cuda", floating), sync)
+                    if "jax" in args.surfaces and jax is not None and have_jax_cuda:
+                        j_calls, j_sync = jax_calls(articulus, jax, model, x, "cuda", floating)
+                        run(variant, pose, precision, f"jax-CUDA-{tag}", robots, j_calls, j_sync)
+            if jax is not None:
+                import articulus.jax as aj
+                aj.clear_traced_objects_cache()
+                jax.clear_caches()
     if handle:
         handle.close()
 

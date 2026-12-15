@@ -297,9 +297,14 @@ if (( run_parameters )); then
                 param_cpus="${set#*:}"
             fi
         done
+        param_jax_args=()
+        if [[ -n "$python" ]]; then
+            param_jax_args=(--python "$python" --python-path "${python_path:-$build_dir/python}")
+        fi
         if python3 "$(dirname "$0")/parameter_overhead.py" --build "$build_dir" \
             --output-dir "$out_dir/parameters" --host-threads "$param_threads" \
             --host-cpus "$param_cpus" --cuda-cpu "${cores[6]}" \
+            "${param_jax_args[@]}" \
             > "$out_dir/parameters.log" 2>&1; then
             mark_done "$out_dir/.done-parameters"
         else

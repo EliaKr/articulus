@@ -28,6 +28,8 @@ DEFAULT_MODELS = ("panda", "go2", "g1", "talos", "talos-mimic")
 COST_MODELS = "arm,panda,a1,go2,g1,talos"
 JOINT_DYNAMICS_MODELS = ("g1", "talos")
 JOINT_DYNAMICS_ROWS = "RNEA,ABA,ABA-vjp"
+JAX_DEFAULT_MODELS = ("g1", "talos")
+JAX_ALGORITHMS = ("ABA", "ABA-jvp", "ABA-vjp", "RNEA", "RNEA-vjp")
 
 
 def maybe_pin(cmd, cpulist):
@@ -266,6 +268,228 @@ def collect_cost(args, output):
     return text
 
 
+def _run_jax_worker(args) -> int:
+    """Measure shared vs per-robot latencies in `articulus.jax` (jax.jit) on CPU or CUDA."""
+    import json
+    import os
+    import time
+    import numpy as np
+
+    os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+    os.environ.setdefault("XLA_PYTHON_CLIENT_MEM_FRACTION", "0.95")
+    if args.jax_device == "cpu":
+        os.environ["JAX_PLATFORMS"] = "cpu"
+    else:
+        os.environ.setdefault(
+            "XLA_FLAGS",
+            "--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUDNN,CUSTOM_CALL,CONDITIONAL",
+        )
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    from common import import_articulus, load_model
+    from cross_library import make_states, time_samples
+
+    import jax
+    jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+    import articulus.jax as aj
+
+    articulus = import_articulus()
+    kind = "gpu" if args.jax_device == "cuda" else "cpu"
+    try:
+        dev = jax.devices(kind)[0]
+    except RuntimeError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+
+    models = [m.strip() for m in args.jax_models.split(",") if m.strip()]
+    robots_list = [int(r.strip()) for r in args.jax_robots.split(",") if r.strip()]
+    precisions = [p.strip() for p in args.jax_precisions.split(",") if p.strip()]
+    threads = args.host_threads if args.jax_device == "cpu" else 1
+    backend = f"jax-CPU-{threads}T" if args.jax_device == "cpu" else "jax-CUDA"
+    sample_ms = 5.0 if args.jax_device == "cpu" else 2.0
+
+    times = {"shared": defaultdict(list), "per-robot": defaultdict(list)}
+    mismatches = 0
+
+    for round_index in range(args.rounds):
+        for model_name in models:
+            for precision in precisions:
+                dtype = np.float64 if precision == "double" else np.float32
+                double_model = load_model(articulus, model_name, "double", floating_base=False)
+                model = double_model if precision == "double" else double_model.to_float32()
+                nb = model.num_bodies
+                mass_0 = np.array([model.inertia(i).mass for i in range(nb)], dtype=dtype)
+                com_0 = np.stack([np.asarray(model.inertia(i).com, dtype=dtype) for i in range(nb)])
+                ic_0 = np.stack([np.asarray(model.inertia(i).inertia_com, dtype=dtype) for i in range(nb)])
+                grav_0 = np.asarray(model.gravity, dtype=dtype)
+
+                for B in robots_list:
+                    states = make_states(articulus, double_model, model_name.split("-")[0], "nominal", B, 1)
+                    put = lambda x: jax.device_put(np.ascontiguousarray(x, dtype=dtype), dev)
+                    q_d = put(states.q)
+                    v_d = put(states.v)
+                    a_d = put(states.a)
+                    tau_d = put(states.tau)
+                    d_d = put(states.direction)
+
+                    mass_b = put(np.broadcast_to(mass_0[None, :], (B, nb)))
+                    com_b = put(np.broadcast_to(com_0[None, :, :], (B, nb, 3)))
+                    ic_b = put(np.broadcast_to(ic_0[None, :, :, :], (B, nb, 3, 3)))
+                    grav_b = put(np.broadcast_to(grav_0[None, :], (B, 3)))
+                    packed = aj.pack_parameters(
+                        model, mass=mass_b, com=com_b, inertia_com=ic_b, gravity=grav_b,
+                    )
+
+                    def build_ops(params):
+                        kw = {"threads": threads} if params is None else {"threads": threads, "params": params}
+                        def _aba_jvp(q, v, t, d):
+                            return jax.jvp(lambda q_, v_, t_: aj.aba(model, q_, v_, t_, **kw),
+                                           (q, v, t), (d, d, d))
+                        def _aba_vjp(q, v, t, bar):
+                            out, pb = jax.vjp(lambda q_, v_, t_: aj.aba(model, q_, v_, t_, **kw),
+                                              q, v, t)
+                            return (out, *pb(bar))
+                        def _rnea_vjp(q, v, a, bar):
+                            out, pb = jax.vjp(lambda q_, v_, a_: aj.rnea(model, q_, v_, a_, **kw),
+                                              q, v, a)
+                            return (out, *pb(bar))
+                        return {
+                            "ABA": (jax.jit(lambda q, v, t: aj.aba(model, q, v, t, **kw)), (q_d, v_d, tau_d)),
+                            "ABA-jvp": (jax.jit(_aba_jvp), (q_d, v_d, tau_d, d_d)),
+                            "ABA-vjp": (jax.jit(_aba_vjp), (q_d, v_d, tau_d, d_d)),
+                            "RNEA": (jax.jit(lambda q, v, a: aj.rnea(model, q, v, a, **kw)), (q_d, v_d, a_d)),
+                            "RNEA-vjp": (jax.jit(_rnea_vjp), (q_d, v_d, a_d, d_d)),
+                        }
+
+                    shared_ops = build_ops(None)
+                    per_ops = build_ops(packed)
+                    for algo in JAX_ALGORITHMS:
+                        outs = {}
+                        for variant, ops in (("shared", shared_ops), ("per-robot", per_ops)):
+                            fn, fn_args = ops[algo]
+                            last = [None]
+                            def call(fn=fn, fn_args=fn_args, last=last):
+                                last[0] = fn(*fn_args)
+                            def sync(last=last):
+                                jax.block_until_ready(last[0])
+                            sec = time_samples(
+                                call, sync, samples=3, sample_ms=sample_ms, warmup_ms=5.0,
+                                min_warmup_s=0.15 if args.jax_device == "cuda" else 0.0,
+                            )
+                            rk = (backend, precision, model_name, str(B), algo)
+                            times[variant][rk].append(sec * 1e9 / B)
+                            if round_index == 0:
+                                val = last[0][0] if isinstance(last[0], tuple) else last[0]
+                                outs[variant] = np.asarray(val, dtype=np.float64)
+                        if round_index == 0:
+                            tol = 1e-4 if precision == "float" else 1e-10
+                            if not np.allclose(outs["shared"], outs["per-robot"], rtol=tol, atol=tol):
+                                mismatches += 1
+                aj.clear_traced_objects_cache()
+                jax.clear_caches()
+        print(f"jax ({args.jax_device}): round {round_index + 1}/{args.rounds} done",
+              file=sys.stderr, flush=True)
+
+    rows_out = []
+    for rk in sorted(times["shared"]):
+        s_best = min(times["shared"][rk])
+        p_best = min(times["per-robot"][rk])
+        rows_out.append({
+            "backend": rk[0], "precision": rk[1], "model": rk[2], "robots": int(rk[3]),
+            "algorithm": rk[4], "shared_ns_per_robot": s_best, "per_robot_ns_per_robot": p_best,
+            "per_robot_percent": percent(p_best, s_best),
+        })
+    print(json.dumps({"rows": rows_out, "mismatches": mismatches}))
+    return 0
+
+
+def collect_jax(args, output):
+    """Run JAX shared vs per-robot latency benchmarks in isolated pinned subprocesses."""
+    import json
+    import os
+
+    python_exe = args.python or sys.executable
+    py_path = str(args.python_path or (args.build / "python"))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = f"{py_path}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else py_path
+
+    # Quick probe for articulus.jax + jax
+    probe = subprocess.run(
+        [python_exe, "-c", "import jax, articulus.jax; print('ok')"],
+        capture_output=True, text=True, env=env,
+    )
+    if probe.returncode != 0 or "ok" not in probe.stdout:
+        print("Note: articulus.jax not available; skipping JAX parameter latencies.",
+              file=sys.stderr, flush=True)
+        return 0, ""
+
+    all_rows = []
+    mismatches = 0
+    targets = []
+    if args.only != "cuda":
+        targets.append(("cpu", args.host_robots, "double", args.host_cpus))
+    if args.only != "host":
+        targets.append(("cuda", args.cuda_robots, "double,float", args.cuda_cpu))
+
+    for device, robots, precs, cpulist in targets:
+        cmd = maybe_pin([
+            python_exe, str(pathlib.Path(__file__).resolve()),
+            "--_jax-worker",
+            "--build", str(args.build),
+            "--output-dir", str(output),
+            "--jax-device", device,
+            "--jax-models", args.jax_models,
+            "--jax-robots", robots,
+            "--jax-precisions", precs,
+            "--host-threads", str(args.host_threads),
+            "--rounds", str(args.rounds),
+        ], cpulist)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        try:
+            data = json.loads(lines[-1])
+        except json.JSONDecodeError:
+            continue
+        if "error" in data:
+            print(f"Note: JAX {device} skipped: {data['error']}", file=sys.stderr, flush=True)
+            continue
+        all_rows.extend(data.get("rows", []))
+        mismatches += int(data.get("mismatches", 0))
+
+    if not all_rows:
+        return mismatches, ""
+
+    with open(output / "jax_rows.csv", "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["backend", "precision", "model", "robots", "algorithm",
+                         "shared_ns_per_robot", "per_robot_ns_per_robot", "per_robot_percent"])
+        for r in all_rows:
+            writer.writerow([
+                r["backend"], r["precision"], r["model"], r["robots"], r["algorithm"],
+                f"{r['shared_ns_per_robot']:.2f}", f"{r['per_robot_ns_per_robot']:.2f}",
+                f"{r['per_robot_percent']:.2f}",
+            ])
+
+    lines = ["\nJAX (articulus.jax, jax.jit) per-robot vs shared time per robot (ns/robot):"]
+    lines.append(f"{'backend':12s} {'precision':9s} {'model':6s} {'robots':>6s} {'algorithm':10s} "
+                 f"{'shared':>9s} {'per-robot':>10s} {'delta':>8s}")
+    for r in all_rows:
+        lines.append(
+            f"{r['backend']:12s} {r['precision']:9s} {r['model']:6s} {r['robots']:6d} "
+            f"{r['algorithm']:10s} {r['shared_ns_per_robot']:9.1f} "
+            f"{r['per_robot_ns_per_robot']:10.1f} {r['per_robot_percent']:+7.1f}%"
+        )
+    lines.append(f"jax checksum mismatches: {mismatches}")
+    text = "\n".join(lines)
+    print(text)
+    return mismatches, text
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=pathlib.Path, default=None,
@@ -282,8 +506,22 @@ def main():
     parser.add_argument("--only", choices=["cuda", "host"])
     parser.add_argument("--no-joint-dynamics", action="store_true")
     parser.add_argument("--no-cost", action="store_true")
+    parser.add_argument("--no-jax", action="store_true")
+    parser.add_argument("--python", default=None,
+                        help="Python interpreter with articulus + jax for JAX parameter latencies")
+    parser.add_argument("--python-path", type=pathlib.Path, default=None,
+                        help="PYTHONPATH for articulus (default: BUILD/python)")
+    parser.add_argument("--jax-models", default=",".join(JAX_DEFAULT_MODELS))
+    # Internal worker arguments
+    parser.add_argument("--_jax-worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--jax-device", default="cpu", help=argparse.SUPPRESS)
+    parser.add_argument("--jax-robots", default="1024,2048", help=argparse.SUPPRESS)
+    parser.add_argument("--jax-precisions", default="double", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args._jax_worker:
+        return _run_jax_worker(args)
 
     has_baseline = args.baseline is not None
     mismatches = 0
@@ -320,6 +558,12 @@ def main():
 
     if not has_baseline and not args.no_cost:
         summary_parts.append(collect_cost(args, args.output_dir))
+
+    if not has_baseline and not args.no_jax:
+        m, text = collect_jax(args, args.output_dir)
+        mismatches += m
+        if text:
+            summary_parts.append(text)
 
     (args.output_dir / "summary.txt").write_text("\n\n".join(summary_parts) + "\n")
     return 1 if mismatches else 0

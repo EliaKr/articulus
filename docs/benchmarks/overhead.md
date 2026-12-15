@@ -3,16 +3,17 @@ hide:
   - toc
 ---
 
-# Python and PyTorch overhead
+# Python, PyTorch & JAX overhead
 
-What calling Articulus from Python adds to the C++ call: every published row of the six algorithms, timed from the direct Python nanobind bindings (`articulus`, `articulus.batch`, `articulus.cuda`) and from `articulus.torch` (eager on CPU; CUDA-graph-captured on GPU, matching the other PyTorch GPU adapters), on the C++ benchmarks' states. Each shared row is measured once (via `run_cross_library.sh`, paired with `python_overhead.py --extra-only` for the scalar `Python-CPU` and Articulus-only rows) and reused across both the cross-library tables and the overhead tables below. Each cell is the Python time per call and, in parentheses, its excess over the matching C++ row, in microseconds; tabs select the model.
+What calling Articulus from Python, PyTorch, and JAX adds to the C++ call: every published row of the six algorithms, timed from the direct Python nanobind bindings (`articulus`, `articulus.batch`, `articulus.cuda`), from `articulus.torch` (eager on CPU; CUDA-graph-captured on GPU, matching the other PyTorch GPU adapters), and from `articulus.jax` (JIT-compiled XLA FFI on CPU SIMD and CUDA with GPU command buffers), on the C++ benchmarks' states. Each shared row is measured once (via `run_cross_library.sh`, paired with `python_overhead.py --extra-only` for the scalar `Python-CPU` and Articulus-only rows) and reused across both the cross-library tables and the overhead tables below. Each cell is the Python/PyTorch/JAX time per call and, in parentheses, its excess over the matching C++ row, in microseconds; tabs select the model.
 
 - `Python-CPU`: the scalar bindings on one robot, against the C++ `CPU` row.
 - `Python-SIMD`: `articulus.batch` on one thread, against `SIMD`.
 - `torch-CPU`: `articulus.torch` on CPU tensors, one thread, against `SIMD`. Value rows run under `no_grad`; VJP rows time the forward call plus `torch.autograd.grad` against the C++ `-vjp` row (which also computes the value); JVP rows run on forward-mode dual tensors (`torch.autograd.forward_ad`) against `-jvp`. Forward-mode JVPs are fused into a single call, and reverse-mode VJPs reuse saved forward state on `aba`, `inverse_mass_matvec`, `centroidal_momentum`, and `constrained_aba` (avoiding a second full forward pass); ops without saved forward state on CPU (`rnea` and `M-matvec`) re-run the forward pass in backward, so their VJP excess grows with the batch by roughly the C++ value row.
-- `Python-CUDA`, `torch-CUDA`: the same on resident CUDA tensors, against the CUDA compute rows (on CUDA, `rnea` also saves forward state for backward); here the excess is also given relative to the call, since the GPU's own time varies by a few percent between runs.
+- `jax-CPU`: `articulus.jax` under `jax.jit` on CPU arrays, one thread, against `SIMD`. Includes value rows, analytical dense derivatives (`rnea_derivatives`, `aba_derivatives`), `jax.jvp`, and `jax.vjp`.
+- `Python-CUDA`, `torch-CUDA`, `jax-CUDA`: the same on resident CUDA tensors/arrays, against the CUDA compute rows (on CUDA, `rnea` also saves forward state for backward); here the excess is also given relative to the call, since the GPU's own time varies by a few percent between runs.
 
-On G1 (floating), direct bindings add `+0.1–1.3 µs` on 1-robot `Python-CPU` calls and `+0.3–2.0 µs` on 1-robot `Python-SIMD` calls — amortizing to low single-digit percent at 1,024 robots on SIMD and CUDA. For `articulus.torch`, eager CPU execution (`torch-CPU`) adds PyTorch's fixed autograd dispatch floor (`+16.4–22.1 µs` for 1-robot values, `+45.5–58.7 µs` for JVPs, and `+52.4–72.7 µs` for VJPs), which dominates 1-robot calls but shrinks at 1,024 robots (e.g., `+2%–22%` on G1 CPU `ABA`/`Constrained-ABA` value, JVP, and VJP). On GPU, CUDA-graph capture (`torch-CUDA-f32`) eliminates eager dispatch overhead, bringing 1-robot excess down to `+3.5–7.0 µs` for values, `+6.9–13.9 µs` for JVPs, and `+19.7–57.3 µs` for VJPs (e.g., `+2%–5%` on G1 `ABA`/`Constrained-ABA` values and JVPs and `+12%–24%` on VJPs at 1,024 robots), and amortizes further across multi-step CUDA-graphed rollouts (see [Whole problems](problems.md)).
+On G1 (floating), direct bindings add `+0.1–1.3 µs` on 1-robot `Python-CPU` calls and `+0.3–2.0 µs` on 1-robot `Python-SIMD` calls — amortizing to low single-digit percent at 1,024 robots on SIMD and CUDA. For `articulus.torch`, eager CPU execution (`torch-CPU`) adds PyTorch's fixed autograd dispatch floor (`+16.4–22.1 µs` for 1-robot values, `+45.5–58.7 µs` for JVPs, and `+52.4–72.7 µs` for VJPs), which dominates 1-robot calls but shrinks at 1,024 robots (e.g., `+2%–22%` on G1 CPU `ABA`/`Constrained-ABA` value, JVP, and VJP). On GPU, CUDA-graph capture (`torch-CUDA-f32`) eliminates eager dispatch overhead, bringing 1-robot excess down to `+3.5–7.0 µs` for values, `+6.9–13.9 µs` for JVPs, and `+19.7–57.3 µs` for VJPs (e.g., `+2%–5%` on G1 `ABA`/`Constrained-ABA` values and JVPs and `+12%–24%` on VJPs at 1,024 robots), and amortizes further across multi-step CUDA-graphed rollouts (see [Whole problems](problems.md)). For `articulus.jax`, JIT-compiled XLA FFI calls (`jax-CPU`, `jax-CUDA`) carry XLA's fixed host-dispatch floor on single-op calls, which amortizes at larger batches and inside fused `jax.lax.scan` rollouts (tables below will be populated on the next full benchmark run).
 
 ## Python bindings, CPU
 
@@ -679,6 +680,12 @@ On G1 (floating), direct bindings add `+0.1–1.3 µs` on 1-robot `Python-CPU` c
     | CMM-vjp | 55.4 (+51.6) | 72.9 (+57.2) | 221.2 (+94.5) | 1412.2 (+412.5) |
 
 <!-- bench:end overhead-torch-cpu -->
+
+## JAX, CPU
+
+<!-- bench:begin overhead-jax-cpu -->
+_Pending full benchmark run (populated automatically by `make_tables.py` from `run_cross_library.sh` + `python_overhead.py`)._
+<!-- bench:end overhead-jax-cpu -->
 
 ## Python bindings, CUDA
 
@@ -1521,3 +1528,9 @@ On G1 (floating), direct bindings add `+0.1–1.3 µs` on 1-robot `Python-CPU` c
     | CMM-vjp | +200.7 (+33%) | +202.8 (+31%) | +211.3 (+31%) | +212.7 (+31%) |
 
 <!-- bench:end overhead-torch-cuda -->
+
+## JAX, CUDA
+
+<!-- bench:begin overhead-jax-cuda -->
+_Pending full benchmark run (populated automatically by `make_tables.py` from `run_cross_library.sh` + `python_overhead.py`)._
+<!-- bench:end overhead-jax-cuda -->

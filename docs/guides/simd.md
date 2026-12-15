@@ -129,7 +129,7 @@ On the CPU every copy is a plain memory copy, but at a few hundred nanoseconds o
   (23 KB per robot), plus about 0.8 KB per pack for each frame. The scratch of the dynamics passes is held
   once per worker, so it grows with the threads, not the batch.
 - **Batch sizes.** The SIMD backend targets batches up to about 2,000 robots. For more, prefer CUDA
-  ([scaling benchmarks](../benchmarks/scaling.md)).
+  ([benchmarks](../benchmarks/index.md)).
 
 ## External forces
 

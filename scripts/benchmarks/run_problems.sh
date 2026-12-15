@@ -5,11 +5,12 @@
 #
 #   scripts/benchmarks/run_problems.sh --python VENV/bin/python --articulus BUILD/python \
 #       --out problem-results \
-#       [--libraries "articulus articulus-cpp pinocchio pinocchio-cpp frax bard grid grid-cpp"] \
+#       [--libraries "articulus articulus-cpp articulus-jax pinocchio pinocchio-cpp frax bard grid grid-cpp"] \
 #       [--build-dir BUILD] [--reps 1]
 #
-# Dual-surface policy:
-# - Articulus: Python/PyTorch (`articulus` via problem_benchmark.py: SIMD*, CPU*, CUDA-f32/f64)
+# Multi-surface policy:
+# - Articulus: Python/PyTorch (`articulus` via problem_benchmark.py: SIMD*, CPU*, CUDA-f32/f64),
+#              JAX (`articulus-jax` via problem_benchmark.py: JAX-CPU*, JAX-CUDA-f32/f64),
 #              AND pure C++/CUDA (`articulus-cpp` via run_cpp_problems.py: SIMD-C++*, CPU-C++*,
 #              CUDA-C++-f32/f64).
 # - Pinocchio: Python (`pinocchio`: Pinocchio*) AND pure C++ (`pinocchio-cpp`: Pinocchio-C++*).
@@ -26,7 +27,7 @@ python=""
 articulus=""
 build_dir=""
 out_dir=""
-libraries="articulus articulus-cpp pinocchio pinocchio-cpp frax bard grid grid-cpp"
+libraries="articulus articulus-cpp articulus-jax pinocchio pinocchio-cpp frax bard grid grid-cpp"
 reps=1
 core=1
 thread_sets=("8:0-7" "16:0-15")
@@ -175,7 +176,7 @@ for rep in $(seq 1 "$reps"); do
                     done
                 done
                 ;;
-            frax|bard)
+            articulus-jax|frax|bard)
                 cpu_runs "$script" "$library" "$library" ""
                 for precision in float double; do
                     run "$library-cuda-$precision" "$core" --library "$library" --device cuda \

@@ -54,6 +54,12 @@ CUDA:
 | RNEA VJP | 159 / 164 | 110 / 112 | 318 / 328 | 214 / 217 |
 | ABA derivatives | 713 / 727 | 510 / 516 | 2,468 / 2,482 | 1,718 / 1,730 |
 
+JAX (`articulus.jax`, `jax.jit`, passing pre-packed `ModelParameters` via `params=...` zero-copy to XLA FFI):
+
+<!-- bench:begin params-jax -->
+_Pending full benchmark run (measured by `scripts/benchmarks/parameter_overhead.py` on JAX CPU 8T at 1,024 / 2,048 robots and JAX CUDA at 4,096 / 8,192 robots in `double` and `float`)._
+<!-- bench:end params-jax -->
+
 Median cost of per-robot parameters against shared across Panda, Go2, G1, Talos and Talos with
 mimics, with the extremes in brackets:
 

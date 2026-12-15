@@ -28,8 +28,7 @@ Generated blocks replace what lies between marker comments in the documents give
                         end-to-end times and the random configuration in collapsibles, and a
                         tab with every model's batch sweep
     problem-<problem>   problems.md: the same layout, milliseconds per whole batch
-    overhead-<surface>  overhead.md: what the Python bindings and PyTorch add to the C++ call
-    sweep-g1-aba, sweep-g1-aba-deriv, speedup-ranges, cuda-precision-gain   scaling.md
+    overhead-<surface>  overhead.md: what the Python bindings, PyTorch, and JAX add to the C++ call
     variability         methodology.md
     headline            index.md
 
@@ -99,6 +98,7 @@ CPU_COLUMNS = [
     ("Python-SIMD", "SIMD (Py)"), ("Python-SIMD-8T", "SIMD 8T (Py)"),
     ("Python-SIMD-16T", "SIMD 16T (Py)"),
     ("torch-CPU", "Torch"), ("torch-CPU-8T", "Torch 8T"), ("torch-CPU-16T", "Torch 16T"),
+    ("jax-CPU", "JAX"), ("jax-CPU-8T", "JAX 8T"), ("jax-CPU-16T", "JAX 16T"),
     ("Pinocchio", "Pin (C++)"), ("Pinocchio-8T", "Pin 8T (C++)"),
     ("Pinocchio-16T", "Pin 16T (C++)"),
     ("Pinocchio-Python", "Pin (Py)"), ("Pinocchio-Python-8T", "Pin 8T (Py)"),
@@ -110,13 +110,14 @@ GPU_COLUMNS = [
     ("CUDA-f32", "Articulus C++ f32"), ("CUDA-f64", "Articulus C++ f64"),
     ("Python-CUDA-f32", "Articulus Py f32"), ("Python-CUDA-f64", "Articulus Py f64"),
     ("torch-CUDA-f32", "Articulus Torch f32"), ("torch-CUDA-f64", "Articulus Torch f64"),
+    ("jax-CUDA-f32", "Articulus JAX f32"), ("jax-CUDA-f64", "Articulus JAX f64"),
     ("GRiD-C++-CUDA-f32", "GRiD C++ f32"), ("GRiD-C++-CUDA-f64", "GRiD C++ f64"),
     ("GRiD-CUDA-f32", "GRiD Torch f32"), ("GRiD-CUDA-f64", "GRiD Torch f64"),
     ("frax-CUDA-f32", "frax f32"), ("frax-CUDA-f64", "frax f64"),
     ("Bard-CUDA-f32", "Bard f32"), ("Bard-CUDA-f64", "Bard f64"),
 ]
 SINGLE_ROBOT = ("CPU", "Pinocchio")
-# Whole-problem CPU columns: pure C++ and Python/PyTorch side by side.
+# Whole-problem CPU columns: pure C++, Python, and JAX side by side.
 PROBLEM_CPU_COLUMNS = [
     ("SIMD-C++", "SIMD (C++)"), ("SIMD-C++-8T", "SIMD 8T (C++)"),
     ("SIMD-C++-16T", "SIMD 16T (C++)"),
@@ -124,6 +125,7 @@ PROBLEM_CPU_COLUMNS = [
     ("CPU-C++-16T", "CPU 16T (C++)"),
     ("SIMD", "SIMD (Py)"), ("SIMD-8T", "SIMD 8T (Py)"), ("SIMD-16T", "SIMD 16T (Py)"),
     ("CPU", "CPU (Py)"), ("CPU-8T", "CPU 8T (Py)"), ("CPU-16T", "CPU 16T (Py)"),
+    ("JAX-CPU", "JAX"), ("JAX-CPU-8T", "JAX 8T"), ("JAX-CPU-16T", "JAX 16T"),
     ("Pinocchio-C++", "Pin (C++)"), ("Pinocchio-C++-8T", "Pin 8T (C++)"),
     ("Pinocchio-C++-16T", "Pin 16T (C++)"),
     ("Pinocchio", "Pin (Py)"), ("Pinocchio-8T", "Pin 8T (Py)"),
@@ -134,6 +136,7 @@ PROBLEM_CPU_COLUMNS = [
 PROBLEM_GPU_COLUMNS = [
     ("CUDA-C++-f32", "Articulus C++ f32"), ("CUDA-C++-f64", "Articulus C++ f64"),
     ("CUDA-f32", "Articulus Torch f32"), ("CUDA-f64", "Articulus Torch f64"),
+    ("JAX-CUDA-f32", "Articulus JAX f32"), ("JAX-CUDA-f64", "Articulus JAX f64"),
     ("GRiD-C++-CUDA-f32", "GRiD C++ f32"), ("GRiD-C++-CUDA-f64", "GRiD C++ f64"),
     ("GRiD-CUDA-f32", "GRiD Torch f32"), ("GRiD-CUDA-f64", "GRiD Torch f64"),
     ("frax-CUDA-f32", "frax f32"), ("frax-CUDA-f64", "frax f64"),
@@ -143,16 +146,20 @@ PROBLEM_GPU_COLUMNS = [
 THREAD_COUNTS = {"CPU": ("CPU", "CPU-8T", "CPU-16T"),
                  "Pinocchio": ("Pinocchio", "Pinocchio-8T", "Pinocchio-16T"),
                  "SIMD": ("SIMD", "SIMD-8T", "SIMD-16T"),
+                 "jax-CPU": ("jax-CPU", "jax-CPU-8T", "jax-CPU-16T"),
+                 "JAX-CPU": ("JAX-CPU", "JAX-CPU-8T", "JAX-CPU-16T"),
                  "frax-CPU": ("frax-CPU", "frax-CPU-8T", "frax-CPU-16T"),
                  "Bard-CPU": ("Bard-CPU", "Bard-CPU-8T", "Bard-CPU-16T")}
-# The Python overhead surfaces: (block, title, [(Python backend, C++ backend)]).
+# The Python/PyTorch/JAX overhead surfaces: (block, title, [(Python backend, C++ backend)]).
 OVERHEAD_SURFACES = [
     ("bindings-cpu", "Python bindings, CPU",
      [("Python-CPU", "CPU"), ("Python-SIMD", "SIMD")]),
     ("torch-cpu", "PyTorch, CPU", [("torch-CPU", "SIMD")]),
+    ("jax-cpu", "JAX, CPU", [("jax-CPU", "SIMD")]),
     ("bindings-cuda", "Python bindings, CUDA",
      [("Python-CUDA-f32", "CUDA-f32"), ("Python-CUDA-f64", "CUDA-f64")]),
     ("torch-cuda", "PyTorch, CUDA", [("torch-CUDA-f32", "CUDA-f32"), ("torch-CUDA-f64", "CUDA-f64")]),
+    ("jax-cuda", "JAX, CUDA", [("jax-CUDA-f32", "CUDA-f32"), ("jax-CUDA-f64", "CUDA-f64")]),
 ]
 OVERHEAD_BATCHES = (1, 16, 128, 1024)
 SCALING_MODEL = "g1-floating"
@@ -590,6 +597,7 @@ def headline(cells, model=SNAPSHOT_MODEL):
         ("Articulus CPU (C++)", ["CPU", "SIMD", "CPU-8T", "CPU-16T", "SIMD-8T", "SIMD-16T"]),
         ("Articulus CPU (Py)", ["Python-SIMD", "Python-SIMD-8T", "Python-SIMD-16T"]),
         ("Articulus CPU (Torch)", ["torch-CPU", "torch-CPU-8T", "torch-CPU-16T"]),
+        ("Articulus CPU (JAX)", ["jax-CPU", "jax-CPU-8T", "jax-CPU-16T"]),
         ("Pinocchio (C++)", list(THREAD_COUNTS["Pinocchio"])),
         ("Pinocchio (Py)", ["Pinocchio-Python", "Pinocchio-Python-8T", "Pinocchio-Python-16T"]),
         ("frax CPU", list(THREAD_COUNTS["frax-CPU"])),
@@ -597,6 +605,7 @@ def headline(cells, model=SNAPSHOT_MODEL):
         ("Articulus GPU (C++)", ["CUDA-f32", "CUDA-f64"]),
         ("Articulus GPU (Py)", ["Python-CUDA-f32", "Python-CUDA-f64"]),
         ("Articulus GPU (Torch)", ["torch-CUDA-f32", "torch-CUDA-f64"]),
+        ("Articulus GPU (JAX)", ["jax-CUDA-f32", "jax-CUDA-f64"]),
         ("GRiD (C++)", ["GRiD-C++-CUDA-f32", "GRiD-C++-CUDA-f64"]),
         ("GRiD (Torch)", ["GRiD-CUDA-f32", "GRiD-CUDA-f64"]),
         ("frax GPU", ["frax-CUDA-f32", "frax-CUDA-f64"]),

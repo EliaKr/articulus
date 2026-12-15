@@ -3,8 +3,8 @@
 Reverse-mode autodiff through multi-step rollouts (BPTT) is often **memory-bound** on the GPU rather than
 compute-bound. This page records reproducible GPU VRAM and wall-clock measurements for:
 
-1. **Matrix-free VJP vs dense Jacobians vs frax (JAX auto-diff)** over a $T = 50$ rollout, and
-2. **Forward-mode JVP (`tangent_group(k)`) vs reverse-mode VJP** across rollout horizons $T \in \{20, 50, 100, 200\}$.
+1. **Articulus PyTorch VJP vs Articulus JAX VJP vs dense Jacobians vs frax (JAX auto-diff)** over a $T = 50$ rollout, and
+2. **Forward-mode JVP vs reverse-mode VJP** across rollout horizons $T \in \{20, 50, 100, 200\}$, for both `articulus.torch` (`tangent_group(k)`) and `articulus.jax` (`jax.jvp` / `jax.vmap(jax.jvp)`).
 
 ## Snapshot
 
@@ -21,7 +21,8 @@ compute-bound. This page records reproducible GPU VRAM and wall-clock measuremen
 $T = 50$ semi-implicit Euler steps of forward dynamics (`dt = 0.005`, `float32`), backpropagating a terminal state
 loss into the full torque sequence `(T, B, nv)`.
 
-- **Articulus VJP** (`at.step`): analytic matrix-free backward saving $O(n_v)$ per robot per step.
+- **Articulus Torch VJP** (`at.step`): analytic matrix-free backward saving $O(n_v)$ per robot per step.
+- **Articulus JAX VJP** (`aj.step`): `jax.jit(jax.grad(...))` over `jax.lax.scan` of Articulus's XLA FFI `step` primitive, using the same $O(n_v)$ analytic matrix-free backward (measured in an isolated subprocess per cell so XLA's `peak_bytes_in_use` is uncontaminated).
 - **Articulus Dense** (`step_derivatives_cuda`): stores per-step dense `(B, nv, nv)` Jacobians and pulls cotangents back via `torch.bmm`, scaling as $O(n_v^2)$ per robot per step.
 - **frax (JAX AD)**: `jax.jit(jax.grad(...))` over `jax.lax.scan` of `jax.vmap(robot.forward_dynamics)`, which traces through CRBA and Cholesky factorization.
 
@@ -50,10 +51,11 @@ Key takeaways:
 - **3.3×–16.1× less VRAM than dense Jacobians** — scaling linearly with $n_v$ as expected from $O(n_v)$ vs
   $O(n_v^2)$ storage. On Talos at $B = 4096$, dense Jacobians OOM while VJP stays under 600 MB.
 
-Reproduce and update this table in place:
+Reproduce and update this table in place (including `articulus.jax` via `--jax-python`):
 
 ```sh
 python scripts/benchmarks/ad_memory_benchmark.py \
+  --jax-python /path/to/venv/bin/python \
   --frax-python /path/to/frax-venv/bin/python \
   --robots panda,go2,g1,talos --batches 128,1024,4096 \
   --horizon 50 --dtype float32 --reps 5 --doc docs/benchmarks/ad_memory.md
@@ -61,9 +63,10 @@ python scripts/benchmarks/ad_memory_benchmark.py \
 
 ## Forward-mode JVP vs reverse-mode VJP {#jvp-vs-vjp}
 
-G1 ($n_v = 23$), $B = 1024$ robots, `float32`, comparing forward-mode `at.step` with `torch.autograd.forward_ad` +
-`at.tangent_group(k)` under `torch.no_grad()` (zero autograd tape) against reverse-mode BPTT for a single scalar
-loss.
+G1 ($n_v = 23$), $B = 1024$ robots, `float32`, comparing forward-mode JVP (zero autograd tape) against
+reverse-mode BPTT for a single scalar loss in both `articulus.torch` (`at.step` with
+`torch.autograd.forward_ad` + `at.tangent_group(k)` under `torch.no_grad()`) and `articulus.jax`
+(`aj.step` under `jax.jit` + `jax.lax.scan` with `jax.jvp` / `jax.vmap(jax.jvp)` vs `jax.grad`).
 
 <!-- bench:begin jvp_vs_vjp -->
 | Horizon $T$ | Tangents $k$ | JVP time (ms) | JVP VRAM (MB) | VJP time (ms) | VJP VRAM (MB) | VJP / JVP VRAM |
@@ -91,10 +94,11 @@ Key takeaways:
   tangents per robot, so propagating 8× more tangents ($k = 1 \to 8$) takes only **3.8×** more time
   (`35.64 -> 138.68 ms` at $T = 200$).
 
-Reproduce and update this table in place:
+Reproduce and update this table in place (including `articulus.jax` via `--jax-python`):
 
 ```sh
 python scripts/benchmarks/jvp_vs_vjp_benchmark.py \
+  --jax-python /path/to/venv/bin/python \
   --robot g1 --batch 1024 --horizons 20,50,100,200 \
   --tangents 1,3,8 --dtype float32 --reps 5 --doc docs/benchmarks/ad_memory.md
 ```

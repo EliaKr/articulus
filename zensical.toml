@@ -151,7 +151,6 @@ nav = [
     "benchmarks/algorithms.md",
     "benchmarks/problems.md",
     "benchmarks/overhead.md",
-    "benchmarks/scaling.md",
     "benchmarks/parameters.md",
     "benchmarks/ad_memory.md",
     "benchmarks/running.md",

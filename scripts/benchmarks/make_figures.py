@@ -77,8 +77,10 @@ PICKS = {
     "libraries_robots": ["go2-floating", "g1-floating", "talos-floating"],
     "libraries_batches": [1, 16, 128, 1024, 4096],
     "libraries_panels": [("frax-CPU", "SIMD", "frax vs Articulus C++, 1T"),
+                         ("frax-CPU", "jax-CPU", "frax vs Articulus JAX, 1T"),
                          ("Bard-CPU", "SIMD", "Bard vs Articulus C++, 1T"),
                          ("frax-CUDA-f32", "CUDA-f32", "frax vs Articulus C++, f32"),
+                         ("frax-CUDA-f32", "jax-CUDA-f32", "frax vs Articulus JAX, f32"),
                          ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus C++, f32"),
                          ("GRiD-C++-CUDA-f32", "CUDA-f32", "GRiD C++ vs Articulus C++, f32"),
                          ("GRiD-CUDA-f32", "torch-CUDA-f32", "GRiD Torch vs Articulus Torch, f32")],
@@ -89,20 +91,39 @@ PICKS = {
     "problems_best_opt": ("trajopt_fd", "trajopt_id", "ik"),
     "problems_robots": ("panda", "go2", "g1", "talos"),
     "problems_batches": [1, 16, 128, 1024, 4096],
-    "problems_panels": [("Pinocchio-C++-16T", "SIMD-C++-16T", "Pinocchio C++ vs SIMD C++, 16T"),
-                        ("frax-CPU-16T", "SIMD-C++-16T", "frax 16T vs SIMD C++, 16T"),
-                        ("frax-CUDA-f32", "CUDA-C++-f32", "frax vs Articulus C++, f32"),
-                        ("Bard-CUDA-f32", "CUDA-C++-f32", "Bard vs Articulus C++, f32"),
-                        ("GRiD-C++-CUDA-f32", "CUDA-C++-f32", "GRiD C++ vs Articulus C++, f32"),
-                        ("GRiD-CUDA-f32", "CUDA-f32", "GRiD Torch vs Articulus Torch, f32")],
+    # Figure 5: split into four surface groups: C++ only, Python only (no PyTorch, no JAX),
+    # PyTorch only, and JAX only.
+    "problems_groups": [
+        ("C++ only", [
+            ("Pinocchio-C++-16T", "SIMD-C++-16T", "Pinocchio C++ vs SIMD C++, 16T"),
+            ("GRiD-C++-CUDA-f32", "CUDA-C++-f32", "GRiD C++ vs Articulus C++, f32"),
+        ]),
+        ("Python only", [
+            ("Pinocchio", "SIMD", "Pinocchio Py vs SIMD Py, 1T"),
+            ("Pinocchio-16T", "SIMD-16T", "Pinocchio Py vs SIMD Py, 16T"),
+        ]),
+        ("PyTorch only", [
+            ("GRiD-CUDA-f32", "CUDA-f32", "GRiD Torch vs Articulus Torch, f32"),
+            ("Bard-CUDA-f32", "CUDA-f32", "Bard vs Articulus Torch, f32"),
+        ]),
+        ("JAX only", [
+            ("frax-CPU-16T", "JAX-CPU-16T", "frax vs Articulus JAX, 16T"),
+            ("frax-CUDA-f32", "JAX-CUDA-f32", "frax vs Articulus JAX, f32"),
+        ]),
+    ],
     # Figure 7: the model of the overhead bars, and its panels: (title, robots, [(label, Python
     # backend)]).
     "overhead_model": "g1-floating",
     "overhead_panels": [("1 robot", 1, [("bindings", "Python-CPU"), ("batch", "Python-SIMD"),
                                         ("torch CPU", "torch-CPU"),
-                                        ("torch CUDA f32", "torch-CUDA-f32")]),
-                        ("1,024 robots", 1024, [("batch", "Python-SIMD"), ("torch CPU", "torch-CPU"),
-                                                ("torch CUDA f32", "torch-CUDA-f32")])],
+                                        ("torch CUDA f32", "torch-CUDA-f32"),
+                                        ("JAX CPU", "jax-CPU"),
+                                        ("JAX CUDA f32", "jax-CUDA-f32")]),
+                        ("1,024 robots", 1024, [("batch", "Python-SIMD"),
+                                                ("torch CPU", "torch-CPU"),
+                                                ("torch CUDA f32", "torch-CUDA-f32"),
+                                                ("JAX CPU", "jax-CPU"),
+                                                ("JAX CUDA f32", "jax-CUDA-f32")])],
 }
 
 # Figure 1's bars: (backend, implementation, threads), one hue per implementation, lighter for
@@ -516,11 +537,12 @@ def figure_libraries(run, theme):
 # ---------------------------------------------------------------------------- problems
 def figure_problems(run, theme):
     """Whole problems: another library's time per batch over Articulus's on the matching
-    backend (the same thread count, the same GPU precision), compute, per problem, robot and
-    batch size."""
+    backend, split into four surface groups (C++ only, Python only, PyTorch only, JAX only),
+    compute, per problem, robot and batch size."""
     cells = run.cells
     rows = [(problem, model) for problem in PICKS["problems"]
             for model in PICKS["problems_robots"]]
+    batches = PICKS["problems_batches"]
 
     def value(row, other, ours, n):
         problem, model = row
@@ -529,15 +551,61 @@ def figure_problems(run, theme):
             return "OOM"
         return theirs / mine if isinstance(theirs, float) and isinstance(mine, float) else None
 
-    return ratio_heatmaps(run, theme, rows,
-                          lambda r: f"{PROBLEM_TITLES.get(r[0], r[0])} · {NAMES[r[1]]}",
-                          PICKS["problems_panels"], PICKS["problems_batches"], value,
-                          "Compute (inputs and results where each library computes); OOM: the "
-                          "other library ran out of device memory.")
+    all_panels = [p for _, grp in PICKS["problems_groups"] for p in grp]
+    keep = [r for r in rows if any(value(r, o, a, n) is not None
+                                   for o, a, _ in all_panels for n in batches)]
+    if not keep:
+        return None
+
+    active_groups = []
+    for gtitle, grp in PICKS["problems_groups"]:
+        gpanels = [p for p in grp if any(value(r, p[0], p[1], n) is not None
+                                         for r in keep for n in batches)]
+        if gpanels:
+            active_groups.append((gtitle, gpanels))
+    if not active_groups:
+        return None
+
+    flat_panels = [p for _, grp in active_groups for p in grp]
+    width = 2.3 * len(flat_panels) + 1.6
+    height = 0.24 * len(keep) + 1.85
+    fig, axes = new_figure(theme, width, height, len(flat_panels))
+    fig.subplots_adjust(left=1.45 / width, right=0.995, top=1 - 0.82 / height,
+                        bottom=0.85 / height, wspace=0.08)
+    row_labels = [f"{PROBLEM_TITLES.get(r[0], r[0])} · {NAMES[r[1]]}" for r in keep]
+    idx = 0
+    for g_idx, (gtitle, grp) in enumerate(active_groups):
+        start_idx = idx
+        for other, ours, title in grp:
+            ax = axes[idx]
+            heatmap(ax, theme, row_labels, batches,
+                    [[value(r, other, ours, n) for n in batches] for r in keep], title)
+            if idx > 0:
+                ax.set_yticklabels([])
+            idx += 1
+        end_idx = idx - 1
+        # Group super-header centered above this group's panels
+        box_l = axes[start_idx].get_position()
+        box_r = axes[end_idx].get_position()
+        cx = 0.5 * (box_l.x0 + box_r.x1)
+        top_y = box_l.y1 + 0.34 / height
+        fig.text(cx, top_y, gtitle, ha="center", va="bottom", fontsize=9, fontweight="bold",
+                 color=theme["text"])
+        if g_idx > 0:
+            prev_r = axes[start_idx - 1].get_position().x1
+            sep_x = 0.5 * (prev_r + box_l.x0)
+            fig.add_artist(plt.Line2D([sep_x, sep_x], [box_l.y0, top_y + 0.16 / height],
+                                      transform=fig.transFigure, color=theme["axis"],
+                                      linewidth=0.9, linestyle="-"))
+    heat_footer(fig, theme, "Other library",
+                "Compute (inputs and results where each library computes), grouped by surface: "
+                "C++ only, Python only (no PyTorch/JAX), PyTorch only, and JAX only; OOM: the "
+                "other library ran out of device memory.")
+    return fig
 
 
 # Which Articulus scheme + surface a problem backend is: (color, linestyle) per theme.
-# Solid borders: C++ / CUDA-C++ harnesses; dashed borders: Python / PyTorch interfaces.
+# Solid borders: C++ / CUDA-C++ harnesses; dashed borders: Python / PyTorch; dotted: JAX.
 SCHEME_EDGES = {
     "light": {
         "CPU (C++)":    ("#15803d", "-"),   # forest emerald
@@ -546,6 +614,8 @@ SCHEME_EDGES = {
         "CPU (Py)":     ("#0891b2", "--"),  # deep cyan
         "SIMD (Py)":    ("#c026d3", "--"),  # vivid fuchsia
         "CUDA (Torch)": ("#ca8a04", "--"),  # rich gold
+        "JAX (CPU)":    ("#0284c7", ":"),   # sky blue
+        "JAX (CUDA)":   ("#dc2626", ":"),   # crimson
     },
     "dark": {
         "CPU (C++)":    ("#22c55e", "-"),   # bright green
@@ -554,11 +624,17 @@ SCHEME_EDGES = {
         "CPU (Py)":     ("#22d3ee", "--"),  # bright cyan
         "SIMD (Py)":    ("#e879f9", "--"),  # bright fuchsia
         "CUDA (Torch)": ("#facc15", "--"),  # bright yellow
+        "JAX (CPU)":    ("#38bdf8", ":"),   # bright sky
+        "JAX (CUDA)":   ("#f87171", ":"),   # bright coral
     },
 }
 
 
 def scheme(backend):
+    if backend.startswith("JAX-CUDA"):
+        return "JAX (CUDA)"
+    if backend.startswith("JAX-CPU"):
+        return "JAX (CPU)"
     family = "CUDA" if backend.startswith("CUDA") else backend.split("-")[0]
     if "-C++" in backend:
         return f"{family} (C++)"
@@ -566,17 +642,34 @@ def scheme(backend):
 
 
 def articulus_backend(backend):
-    """Articulus's problem backends: SIMD, its scalar loops (CPU) and CUDA, any thread count."""
-    return backend.split("-")[0] in ("SIMD", "CPU", "CUDA")
+    """Articulus's problem backends: SIMD, scalar CPU, CUDA (C++/Torch), and JAX."""
+    return backend.split("-")[0] in ("SIMD", "CPU", "CUDA", "JAX")
+
+
+def _is_cpp_problem(b):
+    return "-C++" in b and not b.endswith("-f64")
+
+
+def _is_python_only_problem(b):
+    # Pure Python (no PyTorch, no JAX, no C++): Articulus CPU*/SIMD* and Pinocchio*
+    return "-C++" not in b and not b.startswith(("CUDA", "JAX-", "frax-", "Bard-", "GRiD-"))
+
+
+def _is_pytorch_only_problem(b):
+    # PyTorch only (GPU f32): Articulus CUDA-f32, GRiD-CUDA-f32, Bard-CUDA-f32
+    return b in ("CUDA-f32", "GRiD-CUDA-f32", "Bard-CUDA-f32")
+
+
+def _is_jax_only_problem(b):
+    # JAX only (CPU f64 + GPU f32): Articulus JAX-* and frax-*
+    return (b.startswith("JAX-") or b.startswith("frax-")) and not b.endswith("-f64")
 
 
 PROBLEMS_BEST_REGIMES = [
-    ("All surfaces (GPU f32 + CPU f64)", "All surfaces\n(GPU f32 + CPU f64)",
-     lambda b: not b.endswith("-f64")),
-    ("All surfaces (double only)", "All surfaces\n(double only)",
-     lambda b: not b.endswith("-f32")),
-    ("Python / PyTorch only (GPU f32 + CPU f64)", "Python / PyTorch only\n(GPU f32 + CPU f64)",
-     lambda b: "-C++" not in b and not b.endswith("-f64")),
+    ("C++ only (GPU f32 + CPU f64)", "C++ only\n(GPU f32 + CPU f64)", _is_cpp_problem),
+    ("Python only (CPU f64)", "Python only\n(CPU f64)", _is_python_only_problem),
+    ("PyTorch only (GPU f32)", "PyTorch only\n(GPU f32)", _is_pytorch_only_problem),
+    ("JAX only (GPU f32 + CPU f64)", "JAX only\n(GPU f32 + CPU f64)", _is_jax_only_problem),
 ]
 
 
@@ -593,10 +686,11 @@ def fastest_problem_backend(cells, backends, problem, model, n, ours, allow):
 
 
 def figure_problems_best(run, theme):
-    """Whole problems, best against best in three regimes (columns) for the website:
-      1. All surfaces: GPU float32 + CPU double (C++ and Python/PyTorch/JAX);
-      2. All surfaces: double precision only (CPU double + GPU float64);
-      3. Python / PyTorch only: GPU float32 + CPU double (excluding C++ harnesses).
+    """Whole problems, best against best in four surface regimes (columns) for the website:
+      1. C++ only (GPU float32 + CPU double);
+      2. Python only (CPU double, no PyTorch, no JAX);
+      3. PyTorch only (GPU float32);
+      4. JAX only (GPU float32 + CPU double).
     Per problem, robot and batch size: the fastest other library over the fastest Articulus scheme,
     with the cell border naming Articulus's scheme and the small line naming the other library."""
     cells = run.cells
@@ -605,6 +699,7 @@ def figure_problems_best(run, theme):
     edge_map = SCHEME_EDGES["dark" if theme is THEMES["dark"] else "light"]
     kept = []
     panel_data = [([], [], []) for _ in PROBLEMS_BEST_REGIMES]  # (values, notes, edges) per regime
+    used_schemes = set()
     for problem in PICKS["problems"]:
         for model in PICKS["problems_robots"]:
             row_panels = []
@@ -621,7 +716,9 @@ def figure_problems_best(run, theme):
                     any_val = True
                     line.append(theirs[0] / mine[0])
                     note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
-                    edge.append(edge_map[scheme(mine[1])])
+                    sc = scheme(mine[1])
+                    used_schemes.add(sc)
+                    edge.append(edge_map[sc])
                 row_panels.append((line, note, edge))
             if any_val:
                 kept.append((problem, model))
@@ -631,33 +728,36 @@ def figure_problems_best(run, theme):
                     panel_data[idx][2].append(edge)
     if not kept:
         return None
+    active = [(reg, dat) for reg, dat in zip(PROBLEMS_BEST_REGIMES, panel_data)
+              if any(v is not None for row in dat[0] for v in row)]
+    if not active:
+        return None
     height = 0.36 * len(kept) + 1.85
-    width = 18.0
-    fig, axes = new_figure(theme, width, height, len(PROBLEMS_BEST_REGIMES))
+    width = 4.6 * len(active) + 2.0
+    fig, axes = new_figure(theme, width, height, len(active))
     fig.subplots_adjust(left=1.55 / width, right=0.992, top=1 - 0.78 / height,
                         bottom=1.02 / height, wspace=0.05)
     row_labels = [f"{PROBLEM_TITLES.get(p, p)} · {NAMES[m]}" for p, m in kept]
-    for c, (ax, (title, _, _), (values, notes, edges)) in enumerate(
-            zip(axes, PROBLEMS_BEST_REGIMES, panel_data)):
+    for c, (ax, ((title, _, _), (values, notes, edges))) in enumerate(zip(axes, active)):
         heatmap(ax, theme, row_labels, batches, values, title, notes, edges)
         if c:
             ax.set_yticklabels([])
     handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
                                         linestyle=style, linewidth=1.8, label=f"Articulus {name}")
-               for name, (color, style) in edge_map.items()]
+               for name, (color, style) in edge_map.items() if name in used_schemes]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.04 / height),
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
     heat_footer(
         fig, theme, "Other library",
-        "All CPU backends run in double precision; left allows GPU float32 across all surfaces, "
-        "center restricts GPU to float64, right compares Python/PyTorch/JAX interfaces only.\n"
+        "Split by surface: C++ only (GPU f32 + CPU f64), Python only (CPU f64, no PyTorch/JAX), "
+        "PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
         "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
-        "scheme (solid: C++, dashed: Python/PyTorch); small line: fastest other library.")
+        "scheme (solid: C++, dashed: Python/PyTorch, dotted: JAX); small line: fastest other library.")
     return fig
 
 
 def figure_problems_best_columns(run, theme, problems):
-    """Paper layout of problems-best: three regimes as rows and one column per problem."""
+    """Paper layout of problems-best: four surface regimes as rows and one column per problem."""
     cells = run.cells
     batches = PICKS["problems_batches"]
     backends = sorted({k[3] for k in cells.batch if k[0] == "problems"})
@@ -665,6 +765,7 @@ def figure_problems_best_columns(run, theme, problems):
     robots = list(PICKS["problems_robots"])
     kept_problems = []
     grid_data = [[] for _ in PROBLEMS_BEST_REGIMES]
+    used_schemes = set()
     for problem in problems:
         col_panels = []
         any_val = False
@@ -682,7 +783,9 @@ def figure_problems_best_columns(run, theme, problems):
                     any_val = True
                     line.append(theirs[0] / mine[0])
                     note.append(theirs[1].replace("-CUDA", "").replace("-", " "))
-                    edge.append(edge_map[scheme(mine[1])])
+                    sc = scheme(mine[1])
+                    used_schemes.add(sc)
+                    edge.append(edge_map[sc])
                 values.append(line)
                 notes.append(note)
                 edges.append(edge)
@@ -694,7 +797,11 @@ def figure_problems_best_columns(run, theme, problems):
     if not kept_problems:
         return None
 
-    nrows, ncols = len(PROBLEMS_BEST_REGIMES), len(kept_problems)
+    active_rows = [(reg, row_panels) for reg, row_panels in zip(PROBLEMS_BEST_REGIMES, grid_data)
+                   if any(v is not None for vals, _, _ in row_panels for line in vals for v in line)]
+    if not active_rows:
+        return None
+    nrows, ncols = len(active_rows), len(kept_problems)
     width = 4.4 * ncols + 1.15
     height = 0.44 * len(robots) * nrows + 2.05
     fig, grid = plt.subplots(nrows, ncols, figsize=(width, height), squeeze=False)
@@ -702,10 +809,10 @@ def figure_problems_best_columns(run, theme, problems):
     fig.subplots_adjust(left=1.05 / width, right=0.992, top=1 - 0.78 / height,
                         bottom=0.95 / height, wspace=0.05, hspace=0.14)
     row_labels = [NAMES[m] for m in robots]
-    for r, (_, regime_label, _) in enumerate(PROBLEMS_BEST_REGIMES):
+    for r, ((_, regime_label, _), row_panels) in enumerate(active_rows):
         for c, problem in enumerate(kept_problems):
             ax = grid[r][c]
-            values, notes, edges = grid_data[r][c]
+            values, notes, edges = row_panels[c]
             title = PROBLEM_TITLES.get(problem, problem) if r == 0 else None
             heatmap(ax, theme, row_labels, batches, values, title, notes, edges,
                     val_fontsize=7.2, note_fontsize=5.2, show_xlabel=(r == nrows - 1))
@@ -719,15 +826,15 @@ def figure_problems_best_columns(run, theme, problems):
                 ax.set_xticklabels([])
     handles = [matplotlib.patches.Patch(facecolor=theme["surface"], edgecolor=color,
                                         linestyle=style, linewidth=1.6, label=f"Articulus {name}")
-               for name, (color, style) in edge_map.items()]
+               for name, (color, style) in edge_map.items() if name in used_schemes]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1 - 0.04 / height),
                ncol=len(handles), frameon=False, fontsize=7.8, labelcolor=theme["text"])
     heat_footer(
         fig, theme, "Other library",
-        "All CPU backends run in double precision; top row allows GPU float32 across all surfaces, "
-        "middle row restricts GPU to float64, bottom row compares Python/PyTorch/JAX interfaces only.\n"
+        "Rows split by surface: C++ only (GPU f32 + CPU f64), Python only (CPU f64, no PyTorch/JAX), "
+        "PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
         "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
-        "scheme (solid: C++, dashed: Python/PyTorch); small line: fastest other library.")
+        "scheme (solid: C++, dashed: Python/PyTorch, dotted: JAX); small line: fastest other library.")
     return fig
 
 
@@ -769,15 +876,23 @@ def figure_overhead(run, theme):
             return None
         return statistics.median(relative), statistics.median(absolute)
 
-    panels = [(title, [[excess(python, n, kind) for _, kind in OVERHEAD_KINDS]
-                       for _, python in groups], groups)
-              for title, n, groups in PICKS["overhead_panels"]]
-    if not any(bar for _, data, _ in panels for line in data for bar in line):
+    panels = []
+    for title, n, raw_groups in PICKS["overhead_panels"]:
+        data, groups = [], []
+        for label, python in raw_groups:
+            bars = [excess(python, n, kind) for _, kind in OVERHEAD_KINDS]
+            if any(bars):
+                data.append(bars)
+                groups.append((label, python))
+        if groups:
+            panels.append((title, data, groups))
+    if not panels:
         return None
     width_ratios = [len(groups) for _, _, groups in panels]
-    fig, axes = new_figure(theme, 7.6, 3.4, ncols=len(panels), sharey=True,
+    fig_w = max(7.6, 0.92 * sum(width_ratios) + 1.2)
+    fig, axes = new_figure(theme, fig_w, 3.5, ncols=len(panels), sharey=True,
                            gridspec_kw={"width_ratios": width_ratios, "wspace": 0.06})
-    fig.subplots_adjust(left=0.1, right=0.99, top=0.78, bottom=0.2)
+    fig.subplots_adjust(left=0.08, right=0.99, top=0.78, bottom=0.2)
     width = 0.8 / len(OVERHEAD_KINDS)
     for ax, (title, data, groups) in zip(axes, panels):
         style_axes(ax, theme, logx=False, logy=True)
@@ -804,10 +919,10 @@ def figure_overhead(run, theme):
                for k, (name, _) in enumerate(OVERHEAD_KINDS)]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.54, 0.93),
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
-    fig.suptitle(f"Python overhead over the C++ call, {NAMES[model]}", fontsize=9,
+    fig.suptitle(f"Python, PyTorch & JAX overhead over the C++ call, {NAMES[model]}", fontsize=9,
                  color=theme["text"], y=0.985)
-    fig.text(0.54, 0.02, "Bar: the median, over each kind of row, of the Python call's excess "
-             "in % of the C++ call; label: that excess in µs.", ha="center", fontsize=6.5,
+    fig.text(0.54, 0.02, "Bar: the median, over each kind of row, of the Python/PyTorch/JAX call's "
+             "excess in % of the C++ call; label: that excess in µs.", ha="center", fontsize=6.5,
              color=theme["muted"])
     return fig
 

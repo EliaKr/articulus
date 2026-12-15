@@ -21,14 +21,15 @@ safeguards and cutoffs are enforced, and where structural or environment limitat
   resident on device, outputs left on device) from `end-to-end` (host-to-device + compute +
   device-to-host). Host backends are timed `compute` only because inputs and outputs already live in
   host memory.
-- **Dual-surface C++ and Python/PyTorch parity.** Every library that exposes a direct C++/CUDA API
+- **Multi-surface C++, Python, PyTorch, and JAX parity.** Every library that exposes a direct C++/CUDA API
   (**Articulus**, **Pinocchio**, **GRiD**) is benchmarked on **both** its pure C++/CUDA path (zero
-  Python/PyTorch dispatch) **and** its Python/PyTorch surface, across both individual algorithms and
+  Python/PyTorch dispatch) **and** its Python/PyTorch/JAX surfaces, across both individual algorithms and
   whole problems. Python-only libraries (**frax** on JAX, **Bard** on PyTorch) are benchmarked on
-  their Python path. For Articulus, native Python bindings (`articulus.batch` / `articulus.cuda`) and
-  the PyTorch autograd layer (`articulus.torch`) are reported separately because they carry distinct
-  dispatch costs, and each shared row is measured **once** and reused across both the cross-library
-  tables and [Python and PyTorch overhead](overhead.md).
+  their Python path. For Articulus, native Python bindings (`articulus.batch` / `articulus.cuda`),
+  the PyTorch autograd layer (`articulus.torch`), and the JIT-compiled JAX XLA FFI layer
+  (`articulus.jax`) are reported separately because they carry distinct dispatch costs, and each
+  shared row is measured **once** and reused across both the cross-library tables and
+  [Python, PyTorch & JAX overhead](overhead.md).
 
 ## Models, poses, and batch sizes
 
@@ -80,9 +81,10 @@ Timed by `articulus_benchmarks` and `articulus_cuda_benchmarks` (`run_benchmarks
 for Articulus C++ and Pinocchio C++, by `benchmarks/cuda/grid_single_op.cu` (`run_grid_cpp.py`,
 invoked by `run_cross_library.sh`) for GRiD C++/CUDA, and by `scripts/benchmarks/cross_library.py`
 (`run_cross_library.sh`) for Articulus native Python (`articulus.batch` / `articulus.cuda`),
-Articulus PyTorch (`articulus.torch`), Pinocchio Python, `frax`, `Bard`, and GRiD PyTorch:
+Articulus PyTorch (`articulus.torch`), Articulus JAX (`articulus.jax`, JIT-compiled XLA FFI),
+Pinocchio Python, `frax`, `Bard`, and GRiD PyTorch:
 
-| Row / family | Articulus (C++, Py, Torch) | Pinocchio (C++, Py) | frax (JAX; CPU, GPU) | Bard (PyTorch; CPU, GPU) | GRiD (C++/CUDA, Torch) |
+| Row / family | Articulus (C++, Py, Torch, JAX) | Pinocchio (C++, Py) | frax (JAX; CPU, GPU) | Bard (PyTorch; CPU, GPU) | GRiD (C++/CUDA, Torch) |
 |---|---|---|---|---|---|
 | `RNEA`, `ABA`, `CRBA` | native | native (Py 8T/16T: `rneaInParallel`, `abaInParallel`) | native (`ABA` = CRBA + Cholesky solve) | native | native |
 | `Minv` | native $O(N_b n_v)$ | native | CRBA + Cholesky inverse | - | native |
@@ -120,15 +122,15 @@ via `scripts/benchmarks/run_cpp_problems.py`, and `benchmarks/problems/grid_prob
 `scripts/benchmarks/problems/spec.py`). Every problem runs on the models listed above except
 `sim_contacts`, which runs on the three legged robots (`Go2`, `G1`, `Talos`):
 
-| Problem | Definition | Articulus (C++, Py/Torch) | Pinocchio (C++, Py) | frax (JAX) | Bard (PyTorch) | GRiD (C++/CUDA, Torch) |
+| Problem | Definition | Articulus (C++, Py/Torch, JAX) | Pinocchio (C++, Py) | frax (JAX) | Bard (PyTorch) | GRiD (C++/CUDA, Torch) |
 |---|---|---|---|---|---|---|
-| `sim` | Fixed-base PD control + semi-implicit Euler, **200 steps** ($\Delta t = 1\text{ ms}$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1, 8, 16T `abaInParallel`) | yes (`lax.scan`) | yes (GPU: CUDA graph) | C++ & Torch (CUDA graph) |
-| `sim_contacts` | Floating-base contact sim on feet/soles, Baumgarte $K_d = 20$, **200 steps** | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1T) | - (no contacts) | - (no contacts) | - (no contacts) |
-| `sim_dr` | Same as `sim` with per-robot randomized body masses & inertias ($\pm 20\%$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch | C++ (1, 8, 16T) + Py (1T) | yes | - (shared inertia only) | - (shared inertia only) |
-| `trajopt_fd` | Forward-dynamics trajopt step: $a, \partial a/\partial(q, v, \tau)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
-| `trajopt_id` | Inverse-dynamics trajopt step: $\tau, \partial\tau/\partial(q, v, a)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
-| `bptt` | **10 gradient steps** on an open-loop control sequence over a **50-step** rollout | C++ (CPU, SIMD, CUDA graph) + Py/Torch | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | - (in-place reverse failure) | C++ (manual reverse CUDA graph) + Torch (eager) |
-| `ik` | **20 unrolled** damped least-squares iterations ($\lambda = 10^{-2}$) + gradient w.r.t. target poses | C++ (CPU, SIMD, CUDA graph) + Py/Torch | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | yes | C++ (manual reverse CUDA graph) + Torch (eager); Panda, Go2, G1 |
+| `sim` | Fixed-base PD control + semi-implicit Euler, **200 steps** ($\Delta t = 1\text{ ms}$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch + JAX (`lax.scan`) | C++ (1, 8, 16T) + Py (1, 8, 16T `abaInParallel`) | yes (`lax.scan`) | yes (GPU: CUDA graph) | C++ & Torch (CUDA graph) |
+| `sim_contacts` | Floating-base contact sim on feet/soles, Baumgarte $K_d = 20$, **200 steps** | C++ (CPU, SIMD, CUDA graph) + Py/Torch + JAX (`lax.scan`) | C++ (1, 8, 16T) + Py (1T) | - (no contacts) | - (no contacts) | - (no contacts) |
+| `sim_dr` | Same as `sim` with per-robot randomized body masses & inertias ($\pm 20\%$) | C++ (CPU, SIMD, CUDA graph) + Py/Torch + JAX (`lax.scan`) | C++ (1, 8, 16T) + Py (1T) | yes | - (shared inertia only) | - (shared inertia only) |
+| `trajopt_fd` | Forward-dynamics trajopt step: $a, \partial a/\partial(q, v, \tau)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA + JAX (`jax.jit`) | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
+| `trajopt_id` | Inverse-dynamics trajopt step: $\tau, \partial\tau/\partial(q, v, a)$ at $B$ knots | C++ (CPU, SIMD, CUDA graph) + Py/CUDA + JAX (`jax.jit`) | C++ (1, 8, 16T) + Py (1T) | yes | forward mode (fixed base on GPU) | C++ & Torch (CUDA graph) |
+| `bptt` | **10 gradient steps** on an open-loop control sequence over a **50-step** rollout | C++ (CPU, SIMD, CUDA graph) + Py/Torch + JAX (`lax.scan` + `jax.grad`) | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | - (in-place reverse failure) | C++ (manual reverse CUDA graph) + Torch (eager) |
+| `ik` | **20 unrolled** damped least-squares iterations ($\lambda = 10^{-2}$) + gradient w.r.t. target poses | C++ (CPU, SIMD, CUDA graph) + Py/Torch + JAX (`lax.scan` + `jax.grad`) | - (no autodiff) | yes (`lax.scan` + `jax.grad`) | yes | C++ (manual reverse CUDA graph) + Torch (eager); Panda, Go2, G1 |
 
 Key implementation notes for whole problems:
 
@@ -173,7 +175,7 @@ Key implementation notes for whole problems:
 ### 3. Overhead and per-robot parameter sweeps
 
 - **Python / PyTorch overhead** (`scripts/benchmarks/python_overhead.py`; see
-  [Python and PyTorch overhead](overhead.md)): measures direct Python bindings (`Python-CPU`,
+  [Python, PyTorch & JAX overhead](overhead.md)): measures direct Python bindings (`Python-CPU`,
   `Python-SIMD`, `Python-CUDA-f*`) and `articulus.torch` (eager `torch-CPU`, CUDA-graph-captured
   `torch-CUDA-f*`) against the C++ baseline. When paired with `run_cross_library.sh`, passing
   `--overhead-extra-only` to `run_benchmarks.sh` avoids duplicating the 16 cross-library rows:
