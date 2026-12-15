@@ -50,7 +50,6 @@ namespace articulus_py
             using B = PyCudaBatch<T>;
             using FactorsHandle = CudaAbaFactorsHandle<T>;
             const auto none = nb::none();
-            const ReferenceFrame local = ReferenceFrame::Local;
             const char* suffix = std::is_same_v<T, float> ? "32" : "";
 
             nb::class_<FactorsHandle>(m, (std::string("AbaFactors") + suffix).c_str(),

@@ -1,4 +1,9 @@
+import os
 import pathlib
+
+# Prevent JAX from pre-allocating 75% of GPU VRAM on import so PyTorch CUDA tests and child
+# subprocesses can coexist cleanly in the same pytest session on a single GPU.
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import numpy as np
 import pytest

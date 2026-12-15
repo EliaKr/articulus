@@ -28,7 +28,7 @@ backend and loader below is opt-in through a CMake option.
 | `sanitizers` | Debug GCC with AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`), AVX2 SIMD included: runs the CPU tests (core, SIMD, structural, I/O URDF/MJCF, assets) |
 | `pinocchio` | the comparison tests, against a cached dependency prefix |
 | `cuda` | compiles the CUDA backend and its tests; hosted runners have no GPU, so the CUDA tests report as skipped |
-| `python` | builds the package and runs `python/tests`, with CPU PyTorch |
+| `python` | builds the package and runs `python/tests`, with CPU PyTorch and JAX |
 
 `.github/workflows/docs.yml` runs on documentation, public-header, and Python-binding changes: it builds the
 Python bindings and stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`) and prepares `docs/api/python/` for
