@@ -1157,6 +1157,395 @@ namespace articulus_py::jax_ffi
         }
 
         // ========================================================================================
+        // Fused val+JVP & saved-state VJP handlers (kinematics & centroidal)
+        // ========================================================================================
+
+        template <class T>
+        ffi::Error frame_kinematics_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::ResultBuffer<ffi_dtype_v<T>> pose_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> vel_out, ffi::ResultBuffer<ffi_dtype_v<T>> acc_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dpose_out, ffi::ResultBuffer<ffi_dtype_v<T>> dvel_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dacc_out, std::int64_t model_handle,
+            std::int64_t threads, ffi::Span<const std::int32_t> frames, std::int64_t reference)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                const int nf = static_cast<int>(frames.size());
+                if (batch_size == 0 || nf == 0) {
+                    return;
+                }
+                const auto ref = decode_reference(reference);
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::frame_kinematics_jvp(lease.model(), *lease, q.typed_data(), opt_ptr<T>(v),
+                    opt_ptr<T>(a), dq.typed_data(), opt_ptr<T>(dv), opt_ptr<T>(da), frames.begin(),
+                    nf, dpose_out->typed_data(), opt_out_ptr<T>(dvel_out), opt_out_ptr<T>(dacc_out),
+                    pose_out->typed_data(), opt_out_ptr<T>(vel_out), opt_out_ptr<T>(acc_out), ref,
+                    1);
+            });
+        }
+
+        template <class T, bool IsFrame>
+        ffi::Error target_jacobian_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> J_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dJ_out, std::int64_t model_handle,
+            std::int64_t threads, ffi::Span<const std::int32_t> targets, std::int64_t reference)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                const int count = static_cast<int>(targets.size());
+                if (batch_size == 0 || count == 0) {
+                    return;
+                }
+                const auto ref = decode_reference(reference);
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                if constexpr (IsFrame) {
+                    simd::frame_jacobian_jvp(lease.model(), *lease, q.typed_data(), dq.typed_data(),
+                        targets.begin(), count, J_out->typed_data(), dJ_out->typed_data(), ref, 1);
+                } else {
+                    simd::body_jacobian_jvp(lease.model(), *lease, q.typed_data(), dq.typed_data(),
+                        targets.begin(), count, J_out->typed_data(), dJ_out->typed_data(), ref, 1);
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::ResultBuffer<ffi_dtype_v<T>> com_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> vel_out, ffi::ResultBuffer<ffi_dtype_v<T>> acc_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dcom_out, ffi::ResultBuffer<ffi_dtype_v<T>> dvel_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dacc_out, std::int64_t model_handle,
+            std::int64_t threads, std::int64_t level)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::center_of_mass_jvp(lease.model(), *lease, q.typed_data(),
+                    level >= 1 ? v.typed_data() : static_cast<const T*>(nullptr),
+                    level >= 2 ? a.typed_data() : static_cast<const T*>(nullptr), dq.typed_data(),
+                    level >= 1 ? opt_ptr<T>(dv) : static_cast<const T*>(nullptr),
+                    level >= 2 ? opt_ptr<T>(da) : static_cast<const T*>(nullptr),
+                    com_out->typed_data(), dcom_out->typed_data(),
+                    level >= 1 ? vel_out->typed_data() : static_cast<T*>(nullptr),
+                    level >= 1 ? dvel_out->typed_data() : static_cast<T*>(nullptr),
+                    level >= 2 ? acc_out->typed_data() : static_cast<T*>(nullptr),
+                    level >= 2 ? dacc_out->typed_data() : static_cast<T*>(nullptr), 1);
+            });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_jacobian_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> J_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dJ_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::center_of_mass_jacobian_jvp(lease.model(), *lease, q.typed_data(),
+                    dq.typed_data(), J_out->typed_data(), dJ_out->typed_data(), 1);
+            });
+        }
+
+        template <class T>
+        ffi::Error integrate_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> q_next,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dq_next, std::int64_t model_handle,
+            std::int64_t threads, double dt)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::integrate_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    static_cast<T>(dt), dq.typed_data(), dv.typed_data(), q_next->typed_data(),
+                    dq_next->typed_data(), 1);
+            });
+        }
+
+        template <class T>
+        ffi::Error difference_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q0,
+            ffi::Buffer<ffi_dtype_v<T>> q1, ffi::Buffer<ffi_dtype_v<T>> dq0,
+            ffi::Buffer<ffi_dtype_v<T>> dq1, ffi::ResultBuffer<ffi_dtype_v<T>> v_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dv_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q0);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::difference_jvp(lease.model(), *lease, q0.typed_data(), q1.typed_data(),
+                    dq0.typed_data(), dq1.typed_data(), v_out->typed_data(), dv_out->typed_data(),
+                    1);
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_momentum_time_variation_keep_center(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), a.typed_data(), dh_out->typed_data(),
+                    kept->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>> dh_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_momentum_time_variation_vjp_from_center(lease.model(),
+                    *lease, q.typed_data(), v.typed_data(), a.typed_data(), kept.typed_data(),
+                    dh_bar.typed_data(), q_bar->typed_data(), v_bar->typed_data(),
+                    a_bar->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> ddh_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_momentum_time_variation_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), a.typed_data(), dq.typed_data(), dv.typed_data(),
+                    da.typed_data(), dh_out->typed_data(), ddh_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> A_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dA_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_jvp(lease.model(), *lease, q.typed_data(), dq.typed_data(),
+                    A_out->typed_data(), dA_out->typed_data(), static_cast<T*>(nullptr),
+                    static_cast<T*>(nullptr), 1);
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_state_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> A_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> I_out, ffi::ResultBuffer<ffi_dtype_v<T>> h_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dA_out, ffi::ResultBuffer<ffi_dtype_v<T>> dI_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_jvp(lease.model(), *lease, q.typed_data(), dq.typed_data(),
+                    A_out->typed_data(), dA_out->typed_data(), I_out->typed_data(),
+                    dI_out->typed_data(), 1);
+                simd::centroidal_momentum_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    dq.typed_data(), dv.typed_data(), h_out->typed_data(), dh_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> h_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    x.typed_data(), dq.typed_data(), dx.typed_data(), h_out->typed_data(),
+                    dh_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> f, ffi::ResultBuffer<ffi_dtype_v<T>> y_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> center_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_map_transpose_matvec_keep_center(lease.model(), *lease,
+                    q.typed_data(), f.typed_data(), y_out->typed_data(), center_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> f, ffi::Buffer<ffi_dtype_v<T>> center,
+            ffi::Buffer<ffi_dtype_v<T>> y_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> f_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_map_transpose_matvec_vjp_from_center(lease.model(), *lease,
+                    q.typed_data(), center.typed_data(), f.typed_data(), y_bar.typed_data(),
+                    q_bar->typed_data(), f_bar->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> f, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> df, ffi::ResultBuffer<ffi_dtype_v<T>> y_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dy_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_transpose_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    dq.typed_data(), f.typed_data(), df.typed_data(), y_out->typed_data(),
+                    dy_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> dA_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> ddA_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_time_variation_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), dq.typed_data(), dv.typed_data(), dA_out->typed_data(),
+                    ddA_out->typed_data(), 1);
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> h_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_time_variation_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), x.typed_data(), dq.typed_data(),
+                    dv.typed_data(), dx.typed_data(), h_out->typed_data(), dh_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_transpose_matvec_val_jvp_cpu(
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> f, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> df,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y_out, ffi::ResultBuffer<ffi_dtype_v<T>> dy_out,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_map_time_variation_transpose_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), dq.typed_data(), dv.typed_data(),
+                    f.typed_data(), df.typed_data(), y_out->typed_data(), dy_out->typed_data());
+            });
+        }
+
+        // ========================================================================================
         // Registration
         // ========================================================================================
 
@@ -1193,6 +1582,14 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("reference")
                             .template Attr<std::int64_t>("group_count")
                             .To(frame_kinematics_jvp_cpu<T>)));
+            add("frame_kinematics_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(6, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("frames")
+                            .template Attr<std::int64_t>("reference")
+                            .To(frame_kinematics_val_jvp_cpu<T>)));
             add("frame_kinematics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
                         ARTICULUS_FFI_TRETS(3, T)
@@ -1220,6 +1617,14 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("reference")
                             .template Attr<std::int64_t>("group_count")
                             .To(target_jacobian_jvp_cpu<T, true>)));
+            add("frame_jacobian_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_val_jvp_cpu<T, true>)));
             add("frame_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
                         ARTICULUS_FFI_TRETS(1, T)
@@ -1245,6 +1650,14 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("reference")
                             .template Attr<std::int64_t>("group_count")
                             .To(target_jacobian_jvp_cpu<T, false>)));
+            add("body_jacobian_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<ffi::Span<const std::int32_t>>("targets")
+                            .template Attr<std::int64_t>("reference")
+                            .To(target_jacobian_val_jvp_cpu<T, false>)));
             add("body_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(2, T)
                         ARTICULUS_FFI_TRETS(1, T)
@@ -1270,6 +1683,13 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("level")
                             .template Attr<std::int64_t>("group_count")
                             .To(center_of_mass_jvp_cpu<T>)));
+            add("center_of_mass_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
+                        ARTICULUS_FFI_TRETS(6, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<std::int64_t>("level")
+                            .To(center_of_mass_val_jvp_cpu<T>)));
             add("center_of_mass_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(6, T)
                         ARTICULUS_FFI_TRETS(3, T)
@@ -1285,6 +1705,7 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("threads")
                             .template Attr<std::int64_t>("group_count")
                             .To(center_of_mass_jacobian_jvp_cpu<T>)));
+            REG_MODEL(center_of_mass_jacobian_val_jvp, 2, 2, center_of_mass_jacobian_val_jvp_cpu);
             REG_MODEL(center_of_mass_jacobian_vjp, 2, 1, center_of_mass_jacobian_vjp_cpu);
 
             // Configuration: integrate & difference
@@ -1302,6 +1723,13 @@ namespace articulus_py::jax_ffi
                             .template Attr<std::int64_t>("threads")
                             .template Attr<double>("dt")
                             .To(integrate_jvp_cpu<T>)));
+            add("integrate_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(4, T)
+                        ARTICULUS_FFI_TRETS(2, T)
+                            .template Attr<std::int64_t>("model_handle")
+                            .template Attr<std::int64_t>("threads")
+                            .template Attr<double>("dt")
+                            .To(integrate_val_jvp_cpu<T>)));
             add("integrate_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::Bind() ARTICULUS_FFI_TARGS(3, T)
                         ARTICULUS_FFI_TRETS(2, T)
@@ -1311,6 +1739,7 @@ namespace articulus_py::jax_ffi
                             .To(integrate_vjp_cpu<T>)));
             REG_MODEL(difference, 2, 1, difference_cpu);
             REG_MODEL(difference_jvp, 4, 1, difference_jvp_cpu);
+            REG_MODEL(difference_val_jvp, 4, 2, difference_val_jvp_cpu);
             REG_MODEL(difference_vjp, 3, 2, difference_vjp_cpu);
 
             // Centroidal dynamics
@@ -1323,31 +1752,50 @@ namespace articulus_py::jax_ffi
 
             REG_MODEL(
                 centroidal_momentum_time_variation, 3, 1, centroidal_momentum_time_variation_cpu);
+            REG_MODEL(centroidal_momentum_time_variation_keep, 3, 2,
+                centroidal_momentum_time_variation_keep_cpu);
             REG_MODEL(centroidal_momentum_time_variation_jvp, 6, 1,
                 centroidal_momentum_time_variation_jvp_cpu);
+            REG_MODEL(centroidal_momentum_time_variation_val_jvp, 6, 2,
+                centroidal_momentum_time_variation_val_jvp_cpu);
             REG_MODEL(centroidal_momentum_time_variation_vjp, 4, 3,
                 centroidal_momentum_time_variation_vjp_cpu);
+            REG_MODEL(centroidal_momentum_time_variation_vjp_kept, 5, 3,
+                centroidal_momentum_time_variation_vjp_kept_cpu);
 
             REG_MODEL(centroidal_map, 1, 1, centroidal_map_cpu);
             REG_MODEL(centroidal_map_jvp, 2, 1, centroidal_map_jvp_cpu);
+            REG_MODEL(centroidal_map_val_jvp, 2, 2, centroidal_map_val_jvp_cpu);
             REG_MODEL(centroidal_map_vjp, 3, 1, centroidal_map_vjp_cpu);
 
             REG_MODEL(centroidal_map_state, 2, 3, centroidal_map_state_cpu);
             REG_MODEL(centroidal_map_state_jvp, 4, 3, centroidal_map_state_jvp_cpu);
+            REG_MODEL(centroidal_map_state_val_jvp, 4, 6, centroidal_map_state_val_jvp_cpu);
 
             REG_MODEL(centroidal_map_matvec, 2, 1, centroidal_map_matvec_cpu);
+            REG_MODEL(centroidal_map_matvec_keep, 2, 2, centroidal_momentum_keep_cpu);
             REG_MODEL(centroidal_map_matvec_jvp, 4, 1, centroidal_map_matvec_jvp_cpu);
+            REG_MODEL(centroidal_map_matvec_val_jvp, 4, 2, centroidal_map_matvec_val_jvp_cpu);
             REG_MODEL(centroidal_map_matvec_vjp, 3, 2, centroidal_map_matvec_vjp_cpu);
+            REG_MODEL(centroidal_map_matvec_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_cpu);
 
             REG_MODEL(centroidal_map_transpose_matvec, 2, 1, centroidal_map_transpose_matvec_cpu);
+            REG_MODEL(centroidal_map_transpose_matvec_keep, 2, 2,
+                centroidal_map_transpose_matvec_keep_cpu);
             REG_MODEL(
                 centroidal_map_transpose_matvec_jvp, 4, 1, centroidal_map_transpose_matvec_jvp_cpu);
+            REG_MODEL(centroidal_map_transpose_matvec_val_jvp, 4, 2,
+                centroidal_map_transpose_matvec_val_jvp_cpu);
             REG_MODEL(
                 centroidal_map_transpose_matvec_vjp, 3, 2, centroidal_map_transpose_matvec_vjp_cpu);
+            REG_MODEL(centroidal_map_transpose_matvec_vjp_kept, 4, 2,
+                centroidal_map_transpose_matvec_vjp_kept_cpu);
 
             REG_MODEL(centroidal_map_time_variation, 2, 1, centroidal_map_time_variation_cpu);
             REG_MODEL(
                 centroidal_map_time_variation_jvp, 4, 1, centroidal_map_time_variation_jvp_cpu);
+            REG_MODEL(centroidal_map_time_variation_val_jvp, 4, 2,
+                centroidal_map_time_variation_val_jvp_cpu);
             REG_MODEL(
                 centroidal_map_time_variation_vjp, 3, 2, centroidal_map_time_variation_vjp_cpu);
 
@@ -1355,6 +1803,8 @@ namespace articulus_py::jax_ffi
                 centroidal_map_time_variation_matvec_cpu);
             REG_MODEL(centroidal_map_time_variation_matvec_jvp, 6, 1,
                 centroidal_map_time_variation_matvec_jvp_cpu);
+            REG_MODEL(centroidal_map_time_variation_matvec_val_jvp, 6, 2,
+                centroidal_map_time_variation_matvec_val_jvp_cpu);
             REG_MODEL(centroidal_map_time_variation_matvec_vjp, 4, 3,
                 centroidal_map_time_variation_matvec_vjp_cpu);
 
@@ -1362,6 +1812,8 @@ namespace articulus_py::jax_ffi
                 centroidal_map_time_variation_transpose_matvec_cpu);
             REG_MODEL(centroidal_map_time_variation_transpose_matvec_jvp, 6, 1,
                 centroidal_map_time_variation_transpose_matvec_jvp_cpu);
+            REG_MODEL(centroidal_map_time_variation_transpose_matvec_val_jvp, 6, 2,
+                centroidal_map_time_variation_transpose_matvec_val_jvp_cpu);
             REG_MODEL(centroidal_map_time_variation_transpose_matvec_vjp, 4, 3,
                 centroidal_map_time_variation_transpose_matvec_vjp_cpu);
 

@@ -140,6 +140,10 @@ namespace articulus_py::jax_ffi
         kOp2StepJvpGroup = 1ULL << 54,
         kOp2CentroidalMomKeep = 1ULL << 55,
         kOp2CentroidalMomVjpKept = 1ULL << 56,
+        kOp2CentroidalMapTMvKeep = 1ULL << 57,
+        kOp2CentroidalMapTMvVjpKept = 1ULL << 58,
+        kOp2CentroidalMomRateKeep = 1ULL << 59,
+        kOp2CentroidalMomRateVjpKept = 1ULL << 60,
     };
 
     // Extended op bitmask for Phase 3 ops (warmed_ops_3).

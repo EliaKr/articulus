@@ -19,6 +19,7 @@
 #include <articulus/algorithm/cuda/centroidal_jvp.hpp>
 #include <articulus/algorithm/cuda/centroidal_vjp.hpp>
 #include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
+#include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/configuration_jvp.hpp>
 #include <articulus/algorithm/cuda/configuration_vjp.hpp>
@@ -2334,6 +2335,833 @@ namespace articulus_py::jax_ffi
         }
 
         // ========================================================================================
+        // Fused val+JVP & saved-state VJP handlers (CUDA kinematics & centroidal)
+        // ========================================================================================
+
+        template <class T>
+        ffi::Error frame_kinematics_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> frames,
+            std::int64_t reference)
+        {
+            const int B = batch_rows(q);
+            const auto fvec = to_int_vec(frames);
+            if (B == 0 || fvec.empty()) {
+                return ffi::Error::Success();
+            }
+            const auto ref = decode_reference(reference);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2FrameKinematicsJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    (void)slot.batch.frame_list_device(fvec, stream);
+                    if (need_warm) {
+                        const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
+                        T* ztan = slot.ensure_scratch(0, static_cast<std::size_t>(B) * nv);
+                        T* zout = slot.ensure_scratch(1, static_cast<std::size_t>(B) * fvec.size() * 6u);
+                        articulus::TangentGroup<T> tg;
+                        tg.count = 1;
+                        tg.dq = ztan;
+                        tg.dv = ztan;
+                        tg.da = ztan;
+                        cu::frame_kinematics_jvp(dev, slot.batch, fvec, tg, zout, zout, zout,
+                            static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), ref, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error frame_kinematics_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> da,
+            ffi::ResultBuffer<ffi_dtype_v<T>> pose_out, ffi::ResultBuffer<ffi_dtype_v<T>> vel_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> acc_out, ffi::ResultBuffer<ffi_dtype_v<T>> dpose_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dvel_out, ffi::ResultBuffer<ffi_dtype_v<T>> dacc_out,
+            std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> frames,
+            std::int64_t reference)
+        {
+            const int B = batch_rows(q);
+            const auto fvec = to_int_vec(frames);
+            if (B == 0 || fvec.empty()) {
+                return ffi::Error::Success();
+            }
+            const auto ref = decode_reference(reference);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, opt_cuda_ptr<T>(v));
+                    binder.bind_input(cu::BatchArray::a, opt_cuda_ptr<T>(a));
+                    articulus::TangentGroup<T> tg;
+                    tg.count = 1;
+                    tg.dq = dq.typed_data();
+                    tg.dv = opt_cuda_ptr<T>(dv);
+                    tg.da = opt_cuda_ptr<T>(da);
+                    cu::frame_kinematics_jvp(dev, slot.batch, fvec, tg, dpose_out->typed_data(),
+                        opt_out_cuda<T>(dvel_out), opt_out_cuda<T>(dacc_out), pose_out->typed_data(),
+                        opt_out_cuda<T>(vel_out), opt_out_cuda<T>(acc_out), ref, stream);
+                });
+        }
+
+        template <class T, bool IsFrame>
+        ffi::Error target_jacobian_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> targets,
+            std::int64_t reference)
+        {
+            const int B = batch_rows(q);
+            const auto tvec = to_int_vec(targets);
+            if (B == 0 || tvec.empty()) {
+                return ffi::Error::Success();
+            }
+            const auto ref = decode_reference(reference);
+            const std::uint64_t bit = IsFrame ? kOp2FrameJacobianJvp : kOp2BodyJacobianJvp;
+            return cuda_init_op2<T>(device_id, model_handle, B, bit, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if constexpr (IsFrame) {
+                        (void)slot.batch.frame_list_device(tvec, stream);
+                    } else {
+                        (void)slot.batch.body_list_device(tvec, stream);
+                    }
+                    if (need_warm) {
+                        const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
+                        const std::size_t j_elems = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
+                        T* J_tmp = slot.ensure_scratch(0, j_elems);
+                        T* dJ_tmp = slot.ensure_scratch(1, j_elems);
+                        T* dq_tmp = slot.ensure_scratch(2, static_cast<std::size_t>(B) * nv);
+                        articulus::TangentGroup<T> tg;
+                        tg.count = 1;
+                        tg.dq = dq_tmp;
+                        if constexpr (IsFrame) {
+                            cu::frame_jacobian_jvp(dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, stream);
+                        } else {
+                            cu::body_jacobian_jvp(dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, stream);
+                        }
+                    }
+                });
+        }
+
+        template <class T, bool IsFrame>
+        ffi::Error target_jacobian_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> J_out, ffi::ResultBuffer<ffi_dtype_v<T>> dJ_out,
+            std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> targets,
+            std::int64_t reference)
+        {
+            const int B = batch_rows(q);
+            const auto tvec = to_int_vec(targets);
+            if (B == 0 || tvec.empty()) {
+                return ffi::Error::Success();
+            }
+            const auto ref = decode_reference(reference);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    articulus::TangentGroup<T> tg;
+                    tg.count = 1;
+                    tg.dq = dq.typed_data();
+                    if constexpr (IsFrame) {
+                        cu::frame_jacobian_jvp(dev, slot.batch, tvec, tg, J_out->typed_data(),
+                            dJ_out->typed_data(), ref, stream);
+                    } else {
+                        cu::body_jacobian_jvp(dev, slot.batch, tvec, tg, J_out->typed_data(),
+                            dJ_out->typed_data(), ref, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t, std::int64_t level)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2ComJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
+                        T* ztan = slot.ensure_scratch(0, static_cast<std::size_t>(B) * nv);
+                        T* z3 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 3u);
+                        articulus::TangentGroup<T> tg;
+                        tg.count = 1;
+                        tg.dq = ztan;
+                        tg.dv = ztan;
+                        tg.da = ztan;
+                        cu::center_of_mass_jvp(dev, slot.batch, tg, z3, z3, z3, z3, z3, z3, stream);
+                    }
+                    (void)level;
+                });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> da,
+            ffi::ResultBuffer<ffi_dtype_v<T>> com_out, ffi::ResultBuffer<ffi_dtype_v<T>> vel_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> acc_out, ffi::ResultBuffer<ffi_dtype_v<T>> dcom_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dvel_out, ffi::ResultBuffer<ffi_dtype_v<T>> dacc_out,
+            std::int64_t model_handle, std::int64_t, std::int64_t level)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    if (level >= 1) {
+                        binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    }
+                    if (level >= 2) {
+                        binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    }
+                    articulus::TangentGroup<T> tg;
+                    tg.count = 1;
+                    tg.dq = dq.typed_data();
+                    tg.dv = level >= 1 ? opt_cuda_ptr<T>(dv) : nullptr;
+                    tg.da = level >= 2 ? opt_cuda_ptr<T>(da) : nullptr;
+                    cu::center_of_mass_jvp(dev, slot.batch, tg, com_out->typed_data(),
+                        dcom_out->typed_data(), level >= 1 ? vel_out->typed_data() : nullptr,
+                        level >= 1 ? dvel_out->typed_data() : nullptr,
+                        level >= 2 ? acc_out->typed_data() : nullptr,
+                        level >= 2 ? dacc_out->typed_data() : nullptr, stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_jacobian_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2ComJacobianJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
+                        const std::size_t j_elems = static_cast<std::size_t>(B) * nv * 3u;
+                        T* J_tmp = slot.ensure_scratch(0, j_elems);
+                        T* dJ_tmp = slot.ensure_scratch(1, j_elems);
+                        T* dq_tmp = slot.ensure_scratch(2, static_cast<std::size_t>(B) * nv);
+                        articulus::TangentGroup<T> tg;
+                        tg.count = 1;
+                        tg.dq = dq_tmp;
+                        cu::center_of_mass_jacobian_jvp(dev, slot.batch, tg, J_tmp, dJ_tmp, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error center_of_mass_jacobian_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> J_out, ffi::ResultBuffer<ffi_dtype_v<T>> dJ_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    zero_async(J_out->typed_data(), J_out->element_count(), stream);
+                    zero_async(dJ_out->typed_data(), dJ_out->element_count(), stream);
+                    articulus::TangentGroup<T> tg;
+                    tg.count = 1;
+                    tg.dq = dq.typed_data();
+                    cu::center_of_mass_jacobian_jvp(dev, slot.batch, tg, J_out->typed_data(),
+                        dJ_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error integrate_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t, double dt)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2IntegrateJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        T* qn = slot.ensure_scratch(
+                            0, static_cast<std::size_t>(B) * dev.host_model().nq());
+                        T* dqn = slot.ensure_scratch(
+                            1, static_cast<std::size_t>(B) * dev.host_model().nv());
+                        cu::integrate_jvp(dev, slot.batch, slot.batch.q_data(), slot.batch.v_data(),
+                            static_cast<T>(dt), dqn, dqn, qn, dqn, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error integrate_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> dq_next,
+            std::int64_t model_handle, std::int64_t, double dt)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    cu::integrate_jvp(dev, slot.batch, q.typed_data(), v.typed_data(),
+                        static_cast<T>(dt), dq.typed_data(), dv.typed_data(), q_next->typed_data(),
+                        dq_next->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error difference_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q0, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q0);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2DifferenceJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        T* z = slot.ensure_scratch(
+                            0, static_cast<std::size_t>(B) * dev.host_model().nv());
+                        T* dz = slot.ensure_scratch(
+                            1, static_cast<std::size_t>(B) * dev.host_model().nv());
+                        cu::difference_jvp(dev, slot.batch, slot.batch.q_data(),
+                            slot.batch.q_data(), dz, dz, z, dz, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error difference_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q0, ffi::Buffer<ffi_dtype_v<T>> q1,
+            ffi::Buffer<ffi_dtype_v<T>> dq0, ffi::Buffer<ffi_dtype_v<T>> dq1,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_out, ffi::ResultBuffer<ffi_dtype_v<T>> dv_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q0);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    cu::difference_jvp(dev, slot.batch, q0.typed_data(), q1.typed_data(),
+                        dq0.typed_data(), dq1.typed_data(), v_out->typed_data(),
+                        dv_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_keep_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomRateKeep, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        T* dh = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* ktmp = slot.ensure_scratch(1, kept_n);
+                        cu::detail::centroidal_momentum_time_variation_keep_state(
+                            dev, slot.batch, dh, ktmp, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_keep_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    cu::detail::centroidal_momentum_time_variation_keep_state(
+                        dev, slot.batch, dh_out->typed_data(), kept->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_vjp_kept_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomRateVjpKept, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.rnea_vjp_q_bar_device();
+                        (void)slot.batch.rnea_vjp_v_bar_device();
+                        (void)slot.batch.rnea_vjp_a_bar_device();
+                        T* z6 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* ktmp = slot.ensure_scratch(1, kept_n);
+                        cu::detail::centroidal_momentum_time_variation_keep_state(
+                            dev, slot.batch, z6, ktmp, stream);
+                        cu::detail::centroidal_momentum_time_variation_vjp_from_state(
+                            dev, slot.batch, ktmp, z6, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_vjp_kept_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>> dh_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, ffi::ResultBuffer<ffi_dtype_v<T>> a_bar,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_v_bar, v_bar->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_a_bar, a_bar->typed_data());
+                    cu::detail::centroidal_momentum_time_variation_vjp_from_state(
+                        dev, slot.batch, kept.typed_data(), dh_bar.typed_data(), stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_val_jvp_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomRateJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        (void)slot.batch.da_data();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* z1 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_momentum_time_variation_jvp(dev, slot.batch, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_time_variation_val_jvp_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> da,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, ffi::ResultBuffer<ffi_dtype_v<T>> ddh_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::da, da.typed_data());
+                    cu::centroidal_momentum_time_variation_jvp(
+                        dev, slot.batch, dh_out->typed_data(), ddh_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        const std::size_t a_elems
+                            = static_cast<std::size_t>(B) * dev.host_model().nv() * 6u;
+                        T* z0 = slot.ensure_scratch(0, a_elems);
+                        T* z1 = slot.ensure_scratch(1, a_elems);
+                        cu::centroidal_map_jvp(dev, slot.batch, z0, z1, static_cast<T*>(nullptr),
+                            static_cast<T*>(nullptr), stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::ResultBuffer<ffi_dtype_v<T>> A_out, ffi::ResultBuffer<ffi_dtype_v<T>> dA_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    cu::centroidal_map_jvp(dev, slot.batch, A_out->typed_data(),
+                        dA_out->typed_data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr),
+                        stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_state_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapStateJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        const std::size_t a_elems
+                            = static_cast<std::size_t>(B) * dev.host_model().nv() * 6u;
+                        T* z0 = slot.ensure_scratch(0, a_elems);
+                        T* z1 = slot.ensure_scratch(1, a_elems);
+                        T* z2 = slot.ensure_scratch(2, static_cast<std::size_t>(B) * 36u);
+                        cu::centroidal_map_jvp(dev, slot.batch, z0, z1, z2, z2, stream);
+                        cu::centroidal_momentum_jvp(dev, slot.batch, z2, z2, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_state_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> A_out, ffi::ResultBuffer<ffi_dtype_v<T>> I_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> h_out, ffi::ResultBuffer<ffi_dtype_v<T>> dA_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dI_out, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    cu::centroidal_map_jvp(dev, slot.batch, A_out->typed_data(),
+                        dA_out->typed_data(), I_out->typed_data(), dI_out->typed_data(), stream);
+                    cu::centroidal_momentum_jvp(
+                        dev, slot.batch, h_out->typed_data(), dh_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_matvec_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapMvJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.da_data();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* z1 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_map_matvec_jvp(dev, slot.batch, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_matvec_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> h_out, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::a, x.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::da, dx.typed_data());
+                    cu::centroidal_map_matvec_jvp(
+                        dev, slot.batch, h_out->typed_data(), dh_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_keep_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapTMvKeep, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* z1 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::detail::centroidal_map_transpose_matvec_keep_center(
+                            dev, slot.batch, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_keep_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> f,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y_out, ffi::ResultBuffer<ffi_dtype_v<T>> center_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, y_out->typed_data());
+                    cu::detail::centroidal_map_transpose_matvec_keep_center(
+                        dev, slot.batch, f.typed_data(), center_out->typed_data(), stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_vjp_kept_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapTMvVjpKept, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.array_data(cu::BatchArray::tau_bar);
+                        (void)slot.batch.rnea_vjp_q_bar_device();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* z1 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::detail::centroidal_map_transpose_matvec_vjp_from_center(
+                            dev, slot.batch, z0, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_vjp_kept_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> f,
+            ffi::Buffer<ffi_dtype_v<T>> center, ffi::Buffer<ffi_dtype_v<T>> y_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> f_bar,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::tau_bar, y_bar.typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
+                    cu::detail::centroidal_map_transpose_matvec_vjp_from_center(dev, slot.batch,
+                        center.typed_data(), f.typed_data(), f_bar->typed_data(), stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_val_jvp_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapTMvJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.rnea_jvp_dtau_device();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_map_transpose_matvec_jvp(dev, slot.batch, z0, z0, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_transpose_matvec_val_jvp_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> f,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> df,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y_out, ffi::ResultBuffer<ffi_dtype_v<T>> dy_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, y_out->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dy_out->typed_data());
+                    cu::centroidal_map_transpose_matvec_jvp(
+                        dev, slot.batch, f.typed_data(), df.typed_data(), stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_val_jvp_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapRateJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        const std::size_t a_elems
+                            = static_cast<std::size_t>(B) * dev.host_model().nv() * 6u;
+                        T* z0 = slot.ensure_scratch(0, a_elems);
+                        T* z1 = slot.ensure_scratch(1, a_elems);
+                        cu::centroidal_map_time_variation_jvp(dev, slot.batch, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_val_jvp_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dA_out, ffi::ResultBuffer<ffi_dtype_v<T>> ddA_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    cu::centroidal_map_time_variation_jvp(
+                        dev, slot.batch, dA_out->typed_data(), ddA_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_matvec_val_jvp_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapRateMvJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        (void)slot.batch.da_data();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* z1 = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_map_time_variation_matvec_jvp(
+                            dev, slot.batch, z0, z1, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_matvec_val_jvp_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> h_out, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, x.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::da, dx.typed_data());
+                    cu::centroidal_map_time_variation_matvec_jvp(
+                        dev, slot.batch, h_out->typed_data(), dh_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_transpose_matvec_val_jvp_init(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMapRateTMvJvp, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        (void)slot.batch.rnea_jvp_dtau_device();
+                        T* z0 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_map_time_variation_transpose_matvec_jvp(
+                            dev, slot.batch, z0, z0, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_map_time_variation_transpose_matvec_val_jvp_exec(cudaStream_t stream,
+            int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> f, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> df,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y_out, ffi::ResultBuffer<ffi_dtype_v<T>> dy_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, y_out->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dy_out->typed_data());
+                    cu::centroidal_map_time_variation_transpose_matvec_jvp(
+                        dev, slot.batch, f.typed_data(), df.typed_data(), stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        // ========================================================================================
         // Registration
         // ========================================================================================
 
@@ -2403,6 +3231,26 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("reference")
                         .template Attr<std::int64_t>("group_count")
                         .To(frame_kinematics_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+            add("frame_kinematics_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("frames")
+                        .template Attr<std::int64_t>("reference")
+                        .To(frame_kinematics_val_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
@@ -2464,6 +3312,26 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("reference")
                         .template Attr<std::int64_t>("group_count")
                         .To(target_jacobian_jvp_exec<T, true>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+            add("frame_jacobian_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_val_jvp_init<T, true>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_val_jvp_exec<T, true>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
@@ -2527,6 +3395,26 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(target_jacobian_jvp_exec<T, false>,
                             { ffi::Traits::kCmdBufferCompatible })));
+            add("body_jacobian_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_val_jvp_init<T, false>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<ffi::Span<const std::int32_t>>("targets")
+                        .template Attr<std::int64_t>("reference")
+                        .To(target_jacobian_val_jvp_exec<T, false>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
@@ -2585,6 +3473,24 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("level")
                         .template Attr<std::int64_t>("group_count")
                         .To(center_of_mass_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+            add("center_of_mass_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<std::int64_t>("level")
+                        .To(center_of_mass_val_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
@@ -2622,6 +3528,8 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(center_of_mass_jacobian_jvp_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
+            REG_CU_MODEL(center_of_mass_jacobian_val_jvp, 2, 2,
+                center_of_mass_jacobian_val_jvp_init, center_of_mass_jacobian_val_jvp_exec);
             REG_CU_MODEL(center_of_mass_jacobian_vjp, 2, 1, center_of_mass_jacobian_vjp_init,
                 center_of_mass_jacobian_vjp_exec);
 
@@ -2660,6 +3568,23 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("threads")
                         .template Attr<double>("dt")
                         .To(integrate_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+            add("integrate_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("threads")
+                        .template Attr<double>("dt")
+                        .To(integrate_val_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
@@ -2679,6 +3604,8 @@ namespace articulus_py::jax_ffi
                         .To(integrate_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             REG_CU_MODEL(difference, 2, 1, difference_init, difference_exec);
             REG_CU_MODEL(difference_jvp, 4, 1, difference_jvp_init, difference_jvp_exec);
+            REG_CU_MODEL(
+                difference_val_jvp, 4, 2, difference_val_jvp_init, difference_val_jvp_exec);
             REG_CU_MODEL(difference_vjp, 3, 2, difference_vjp_init, difference_vjp_exec);
 
             // Centroidal dynamics
@@ -2697,16 +3624,27 @@ namespace articulus_py::jax_ffi
 
             REG_CU_MODEL(centroidal_momentum_time_variation, 3, 1,
                 centroidal_momentum_time_variation_init, centroidal_momentum_time_variation_exec);
+            REG_CU_MODEL(centroidal_momentum_time_variation_keep, 3, 2,
+                centroidal_momentum_time_variation_keep_init,
+                centroidal_momentum_time_variation_keep_exec);
             REG_CU_MODEL(centroidal_momentum_time_variation_jvp, 6, 1,
                 centroidal_momentum_time_variation_jvp_init,
                 centroidal_momentum_time_variation_jvp_exec);
+            REG_CU_MODEL(centroidal_momentum_time_variation_val_jvp, 6, 2,
+                centroidal_momentum_time_variation_val_jvp_init,
+                centroidal_momentum_time_variation_val_jvp_exec);
             REG_CU_MODEL(centroidal_momentum_time_variation_vjp, 4, 3,
                 centroidal_momentum_time_variation_vjp_init,
                 centroidal_momentum_time_variation_vjp_exec);
+            REG_CU_MODEL(centroidal_momentum_time_variation_vjp_kept, 5, 3,
+                centroidal_momentum_time_variation_vjp_kept_init,
+                centroidal_momentum_time_variation_vjp_kept_exec);
 
             REG_CU_MODEL(centroidal_map, 1, 1, centroidal_map_init, centroidal_map_exec);
             REG_CU_MODEL(
                 centroidal_map_jvp, 2, 1, centroidal_map_jvp_init, centroidal_map_jvp_exec);
+            REG_CU_MODEL(centroidal_map_val_jvp, 2, 2, centroidal_map_val_jvp_init,
+                centroidal_map_val_jvp_exec);
             REG_CU_MODEL(
                 centroidal_map_vjp, 3, 1, centroidal_map_vjp_init, centroidal_map_vjp_exec);
 
@@ -2714,25 +3652,45 @@ namespace articulus_py::jax_ffi
                 centroidal_map_state, 2, 3, centroidal_map_state_init, centroidal_map_state_exec);
             REG_CU_MODEL(centroidal_map_state_jvp, 4, 3, centroidal_map_state_jvp_init,
                 centroidal_map_state_jvp_exec);
+            REG_CU_MODEL(centroidal_map_state_val_jvp, 4, 6, centroidal_map_state_val_jvp_init,
+                centroidal_map_state_val_jvp_exec);
 
             REG_CU_MODEL(centroidal_map_matvec, 2, 1, centroidal_map_matvec_init,
                 centroidal_map_matvec_exec);
+            REG_CU_MODEL(centroidal_map_matvec_keep, 2, 2, centroidal_momentum_keep_init,
+                centroidal_momentum_keep_exec);
             REG_CU_MODEL(centroidal_map_matvec_jvp, 4, 1, centroidal_map_matvec_jvp_init,
                 centroidal_map_matvec_jvp_exec);
+            REG_CU_MODEL(centroidal_map_matvec_val_jvp, 4, 2, centroidal_map_matvec_val_jvp_init,
+                centroidal_map_matvec_val_jvp_exec);
             REG_CU_MODEL(centroidal_map_matvec_vjp, 3, 2, centroidal_map_matvec_vjp_init,
                 centroidal_map_matvec_vjp_exec);
+            REG_CU_MODEL(centroidal_map_matvec_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_init,
+                centroidal_momentum_vjp_kept_exec);
 
             REG_CU_MODEL(centroidal_map_transpose_matvec, 2, 1,
                 centroidal_map_transpose_matvec_init, centroidal_map_transpose_matvec_exec);
+            REG_CU_MODEL(centroidal_map_transpose_matvec_keep, 2, 2,
+                centroidal_map_transpose_matvec_keep_init,
+                centroidal_map_transpose_matvec_keep_exec);
             REG_CU_MODEL(centroidal_map_transpose_matvec_jvp, 4, 1,
                 centroidal_map_transpose_matvec_jvp_init, centroidal_map_transpose_matvec_jvp_exec);
+            REG_CU_MODEL(centroidal_map_transpose_matvec_val_jvp, 4, 2,
+                centroidal_map_transpose_matvec_val_jvp_init,
+                centroidal_map_transpose_matvec_val_jvp_exec);
             REG_CU_MODEL(centroidal_map_transpose_matvec_vjp, 3, 2,
                 centroidal_map_transpose_matvec_vjp_init, centroidal_map_transpose_matvec_vjp_exec);
+            REG_CU_MODEL(centroidal_map_transpose_matvec_vjp_kept, 4, 2,
+                centroidal_map_transpose_matvec_vjp_kept_init,
+                centroidal_map_transpose_matvec_vjp_kept_exec);
 
             REG_CU_MODEL(centroidal_map_time_variation, 2, 1, centroidal_map_time_variation_init,
                 centroidal_map_time_variation_exec);
             REG_CU_MODEL(centroidal_map_time_variation_jvp, 4, 1,
                 centroidal_map_time_variation_jvp_init, centroidal_map_time_variation_jvp_exec);
+            REG_CU_MODEL(centroidal_map_time_variation_val_jvp, 4, 2,
+                centroidal_map_time_variation_val_jvp_init,
+                centroidal_map_time_variation_val_jvp_exec);
             REG_CU_MODEL(centroidal_map_time_variation_vjp, 3, 2,
                 centroidal_map_time_variation_vjp_init, centroidal_map_time_variation_vjp_exec);
 
@@ -2742,6 +3700,9 @@ namespace articulus_py::jax_ffi
             REG_CU_MODEL(centroidal_map_time_variation_matvec_jvp, 6, 1,
                 centroidal_map_time_variation_matvec_jvp_init,
                 centroidal_map_time_variation_matvec_jvp_exec);
+            REG_CU_MODEL(centroidal_map_time_variation_matvec_val_jvp, 6, 2,
+                centroidal_map_time_variation_matvec_val_jvp_init,
+                centroidal_map_time_variation_matvec_val_jvp_exec);
             REG_CU_MODEL(centroidal_map_time_variation_matvec_vjp, 4, 3,
                 centroidal_map_time_variation_matvec_vjp_init,
                 centroidal_map_time_variation_matvec_vjp_exec);
@@ -2752,6 +3713,9 @@ namespace articulus_py::jax_ffi
             REG_CU_MODEL(centroidal_map_time_variation_transpose_matvec_jvp, 6, 1,
                 centroidal_map_time_variation_transpose_matvec_jvp_init,
                 centroidal_map_time_variation_transpose_matvec_jvp_exec);
+            REG_CU_MODEL(centroidal_map_time_variation_transpose_matvec_val_jvp, 6, 2,
+                centroidal_map_time_variation_transpose_matvec_val_jvp_init,
+                centroidal_map_time_variation_transpose_matvec_val_jvp_exec);
             REG_CU_MODEL(centroidal_map_time_variation_transpose_matvec_vjp, 4, 3,
                 centroidal_map_time_variation_transpose_matvec_vjp_init,
                 centroidal_map_time_variation_transpose_matvec_vjp_exec);

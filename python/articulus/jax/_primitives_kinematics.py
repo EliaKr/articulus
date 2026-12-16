@@ -309,6 +309,109 @@ def register_kinematics_primitives(
 
         return _batcher
 
+    def _can_fuse_kin(tangents) -> bool:
+        for t in tangents:
+            if _is_zero(t):
+                continue
+            cur = t
+            while cur is not None:
+                if isinstance(cur, pe.JaxprTracer):
+                    return False
+                cur = getattr(cur, "val", None)
+        return True
+
+    def _register_kin_val_jvp_rules(
+        val_jvp_prim,
+        keep_prim,
+        jvp_prim,
+        *,
+        n_primals: int,
+        n_primal_outs: int,
+        kept_aval_fn=None,
+        opt_indices: tuple[int, ...] = (),
+        jvp_extra_params: dict[str, Any] | None = None,
+        primal_in_fn=None,
+    ):
+        """Register vmap batcher + partial_eval_jaxpr_custom rule for fused kinematics/centroidal
+        `*_val_jvp` primitives."""
+        import jax
+        from jax._src.core import Var as _Var
+        from jax._src.interpreters import partial_eval as _pe
+
+        fallback = _make_batcher(val_jvp_prim, opt_indices=opt_indices)
+
+        def _make_p_ins(prim_seq):
+            if primal_in_fn is not None:
+                return primal_in_fn(prim_seq)
+            return [prim_seq[0], prim_seq[0], *prim_seq[1:]]
+
+        def _batcher(vals, bdims, **params):
+            prim_vals = vals[:n_primals]
+            prim_bdims = bdims[:n_primals]
+            tang_vals = vals[n_primals:]
+            tang_bdims = bdims[n_primals:]
+            if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+                k_res = keep_prim.bind(*_make_p_ins(prim_vals), **params)
+                if kept_aval_fn is not None:
+                    p_outs = k_res[:n_primal_outs]
+                    kept_mid = (k_res[n_primal_outs],)
+                else:
+                    p_outs = k_res if keep_prim.multiple_results else (k_res,)
+                    kept_mid = ()
+                jvp_params = dict(params)
+                if jvp_extra_params:
+                    jvp_params.update(jvp_extra_params)
+                t_res = jax.vmap(
+                    lambda *ts: jvp_prim.bind(*prim_vals, *kept_mid, *ts, **jvp_params),
+                    in_axes=tang_bdims,
+                )(*tang_vals)
+                if not jvp_prim.multiple_results:
+                    t_res = (t_res,)
+                t_bdims = tuple(None if r.shape == (0,) else 0 for r in t_res)
+                return (*p_outs, *t_res), (*((None,) * n_primal_outs), *t_bdims)
+            return fallback(vals, bdims, **params)
+
+        batching.primitive_batchers[val_jvp_prim] = _batcher
+
+        def _pe_rule(saveable, unks_in, inst_in, eqn):
+            if not any(unks_in):
+                n_out = len(eqn.outvars)
+                return eqn, None, [False] * n_out, [False] * n_out, []
+            if any(unks_in[:n_primals]):
+                res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _Var)]
+                n_out = len(eqn.outvars)
+                return None, eqn, [True] * n_out, [True] * n_out, res
+            prim_ins = list(eqn.invars[:n_primals])
+            tang_ins = list(eqn.invars[n_primals:])
+            primal_outs = list(eqn.outvars[:n_primal_outs])
+            tangent_outs = list(eqn.outvars[n_primal_outs:])
+            if kept_aval_fn is not None:
+                kept_var = _Var(kept_aval_fn(prim_ins[0].aval, eqn.params))
+                kept_out = [kept_var]
+            else:
+                kept_out = []
+            eqn1 = eqn.replace(
+                primitive=keep_prim,
+                invars=_make_p_ins(prim_ins),
+                outvars=[*primal_outs, *kept_out],
+            )
+            jvp_params = dict(eqn.params)
+            if jvp_extra_params:
+                jvp_params.update(jvp_extra_params)
+            eqn2 = eqn.replace(
+                primitive=jvp_prim,
+                invars=[*prim_ins, *kept_out, *tang_ins],
+                outvars=tangent_outs,
+                params=jvp_params,
+            )
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _Var)]
+            res.extend(kept_out)
+            unks_out = [False] * n_primal_outs + [True] * len(tangent_outs)
+            inst_out = [False] * n_primal_outs + [True] * len(tangent_outs)
+            return eqn1, eqn2, unks_out, inst_out, res
+
+        _pe.partial_eval_jaxpr_custom_rules[val_jvp_prim] = _pe_rule
+
     def _register_model_ffi(
         prim,
         target_base: str,
@@ -459,15 +562,75 @@ def register_kinematics_primitives(
         },
     )
 
+    frame_kinematics_val_jvp_p = jcore.Primitive("articulus_frame_kinematics_val_jvp")
+    frame_kinematics_val_jvp_p.multiple_results = True
+
+    def _fk_val_jvp_ae(q, v, a, dq, dv, da, *, model_ref, threads, frames, reference, has_v, has_a):
+        B = q.shape[0]
+        F = len(frames)
+        dt = q.dtype
+        return (
+            ShapedArray((B, F, 12), dt),
+            ShapedArray((B, F, 6), dt),
+            ShapedArray((B, F, 6), dt) if has_v else ShapedArray((0,), dt),
+            ShapedArray((B, F, 6), dt) if has_a else ShapedArray((0,), dt),
+            ShapedArray((B, F, 6), dt),
+            ShapedArray((B, F, 6), dt) if has_v else ShapedArray((0,), dt),
+            ShapedArray((B, F, 6), dt) if has_a else ShapedArray((0,), dt),
+        )
+
+    frame_kinematics_val_jvp_p.def_abstract_eval(_fk_val_jvp_ae)
+    frame_kinematics_val_jvp_p.def_impl(partial(xla.apply_primitive, frame_kinematics_val_jvp_p))
+
+    def _make_fk_val_jvp_lowering(platform: str):
+        def _rule(ctx, q, v, a, dq, dv, da, *, model_ref, threads, frames, reference, has_v, has_a):
+            av_out = (
+                ctx.avals_out[0], ctx.avals_out[2], ctx.avals_out[3],
+                ctx.avals_out[4], ctx.avals_out[5], ctx.avals_out[6],
+            )
+            pose_12, vel, acc, dpose, dvel, dacc = ffi_lower(
+                "articulus.frame_kinematics_val_jvp",
+                ctx,
+                (q, v, a, dq, dv, da),
+                platform=platform,
+                model_ref=model_ref,
+                avals_out=av_out,
+                extra_attrs={
+                    "threads": threads,
+                    "frames": np.asarray(frames, dtype=np.int32),
+                    "reference": int(reference),
+                },
+            )
+            car_aval = ctx.avals_out[1]
+            car_ctx = ctx.replace(avals_in=[], avals_out=[car_aval])
+            (pose_car,) = mlir.lower_fun(
+                lambda: jnp.zeros(car_aval.shape, dtype=car_aval.dtype), multiple_results=False
+            )(car_ctx)
+            return (pose_12, pose_car, vel, acc, dpose, dvel, dacc)
+
+        return _rule
+
+    mlir.register_lowering(frame_kinematics_val_jvp_p, _make_fk_val_jvp_lowering("cpu"), platform="cpu")
+    mlir.register_lowering(frame_kinematics_val_jvp_p, _make_fk_val_jvp_lowering("cuda"), platform="cuda")
+    _register_kin_val_jvp_rules(
+        frame_kinematics_val_jvp_p,
+        frame_kinematics_p,
+        frame_kinematics_jvp_p,
+        n_primals=3,
+        n_primal_outs=4,
+        opt_indices=(1, 2, 4, 5),
+        jvp_extra_params={"group_count": 1},
+    )
+
     def _fk_jvp(primals, tangents, *, model_ref, threads, frames, reference, has_v, has_a):
         qv, qc, v, a = primals
         _dqv, dqc, dv, da = tangents
-        pose_12, pose_car, vel, acc = frame_kinematics_p.bind(
-            qv, qc, v, a,
-            model_ref=model_ref, threads=threads, frames=frames, reference=reference,
-            has_v=has_v, has_a=has_a,
-        )
         if _is_zero(dqc) and (not has_v or _is_zero(dv)) and (not has_a or _is_zero(da)):
+            pose_12, pose_car, vel, acc = frame_kinematics_p.bind(
+                qv, qc, v, a,
+                model_ref=model_ref, threads=threads, frames=frames, reference=reference,
+                has_v=has_v, has_a=has_a,
+            )
             return (pose_12, pose_car, vel, acc), (
                 _zero_like(pose_12),
                 _zero_like(pose_car),
@@ -477,6 +640,23 @@ def register_kinematics_primitives(
         dq_in = _mat_t(dqc, qc)
         dv_in = _mat_t(dv, v) if has_v else v
         da_in = _mat_t(da, a) if has_a else a
+        if _can_fuse_kin((dqc,) + ((dv,) if has_v else ()) + ((da,) if has_a else ())):
+            pose_12, pose_car, vel, acc, dpose, dvel, dacc = frame_kinematics_val_jvp_p.bind(
+                qv, v, a, dq_in, dv_in, da_in,
+                model_ref=model_ref, threads=threads, frames=frames, reference=reference,
+                has_v=has_v, has_a=has_a,
+            )
+            return (pose_12, pose_car, vel, acc), (
+                _zero_like(pose_12),
+                dpose,
+                dvel if has_v else _zero_like(vel),
+                dacc if has_a else _zero_like(acc),
+            )
+        pose_12, pose_car, vel, acc = frame_kinematics_p.bind(
+            qv, qc, v, a,
+            model_ref=model_ref, threads=threads, frames=frames, reference=reference,
+            has_v=has_v, has_a=has_a,
+        )
         dpose, dvel, dacc = frame_kinematics_jvp_p.bind(
             qv, v, a, dq_in, dv_in, da_in,
             model_ref=model_ref, threads=threads, frames=frames, reference=reference,
@@ -576,12 +756,43 @@ def register_kinematics_primitives(
             },
         )
 
+        p_val_jvp = jcore.Primitive(f"articulus_{name}_val_jvp")
+        p_val_jvp.multiple_results = True
+        p_val_jvp.def_abstract_eval(
+            lambda q, dq, *, model_ref, threads, targets, reference: (
+                ShapedArray((q.shape[0], len(targets), model_ref.nv, 6), q.dtype),
+                ShapedArray((q.shape[0], len(targets), model_ref.nv, 6), q.dtype),
+            )
+        )
+        _register_model_ffi(
+            p_val_jvp,
+            f"articulus.{target_base}_val_jvp",
+            extra_attr_fn=lambda e: {
+                "targets": np.asarray(e["targets"], dtype=np.int32),
+                "reference": int(e["reference"]),
+            },
+            register_batcher=False,
+        )
+        _register_kin_val_jvp_rules(
+            p_val_jvp,
+            p,
+            p_jvp,
+            n_primals=1,
+            n_primal_outs=1,
+            jvp_extra_params={"group_count": 1},
+        )
+
         def _jvp(primals, tangents, *, model_ref, threads, targets, reference):
             qv, qc = primals
             _dqv, dqc = tangents
-            J = p.bind(qv, qc, model_ref=model_ref, threads=threads, targets=targets, reference=reference)
             if _is_zero(dqc):
+                J = p.bind(qv, qc, model_ref=model_ref, threads=threads, targets=targets, reference=reference)
                 return J, _zero_like(J)
+            if _can_fuse_kin((dqc,)):
+                return p_val_jvp.bind(
+                    qv, dqc, model_ref=model_ref, threads=threads, targets=targets, reference=reference
+                )
+            J = p.bind(qv, qc, model_ref=model_ref, threads=threads, targets=targets, reference=reference)
             dJ = p_jvp.bind(
                 qv, dqc, model_ref=model_ref, threads=threads, targets=targets, reference=reference,
                 group_count=1,
@@ -671,17 +882,59 @@ def register_kinematics_primitives(
         extra_attr_fn=lambda e: {"level": int(e["level"])},
     )
 
+    center_of_mass_val_jvp_p = jcore.Primitive("articulus_center_of_mass_val_jvp")
+    center_of_mass_val_jvp_p.multiple_results = True
+    center_of_mass_val_jvp_p.def_abstract_eval(
+        lambda q, v, a, dq, dv, da, *, model_ref, threads, level: (
+            ShapedArray((q.shape[0], 3), q.dtype),
+            ShapedArray((q.shape[0], 3), q.dtype) if level >= 1 else ShapedArray((0,), q.dtype),
+            ShapedArray((q.shape[0], 3), q.dtype) if level >= 2 else ShapedArray((0,), q.dtype),
+            ShapedArray((q.shape[0], 3), q.dtype),
+            ShapedArray((q.shape[0], 3), q.dtype) if level >= 1 else ShapedArray((0,), q.dtype),
+            ShapedArray((q.shape[0], 3), q.dtype) if level >= 2 else ShapedArray((0,), q.dtype),
+        )
+    )
+    _register_model_ffi(
+        center_of_mass_val_jvp_p,
+        "articulus.center_of_mass_val_jvp",
+        opt_indices=(1, 2, 4, 5),
+        extra_attr_fn=lambda e: {"level": int(e["level"])},
+        register_batcher=False,
+    )
+    _register_kin_val_jvp_rules(
+        center_of_mass_val_jvp_p,
+        center_of_mass_p,
+        center_of_mass_jvp_p,
+        n_primals=3,
+        n_primal_outs=3,
+        opt_indices=(1, 2, 4, 5),
+        jvp_extra_params={"group_count": 1},
+    )
+
     def _com_jvp(primals, tangents, *, model_ref, threads, level):
         qv, qc, v, a = primals
         _dqv, dqc, dv, da = tangents
-        c, cv, ca = center_of_mass_p.bind(
-            qv, qc, v, a, model_ref=model_ref, threads=threads, level=level
-        )
         if _is_zero(dqc) and (level < 1 or _is_zero(dv)) and (level < 2 or _is_zero(da)):
+            c, cv, ca = center_of_mass_p.bind(
+                qv, qc, v, a, model_ref=model_ref, threads=threads, level=level
+            )
             return (c, cv, ca), (_zero_like(c), _zero_like(cv), _zero_like(ca))
         dq_in = _mat_t(dqc, qc)
         dv_in = _mat_t(dv, v) if level >= 1 else v
         da_in = _mat_t(da, a) if level >= 2 else a
+        if _can_fuse_kin((dqc,) + ((dv,) if level >= 1 else ()) + ((da,) if level >= 2 else ())):
+            c, cv, ca, dc, dcv, dca = center_of_mass_val_jvp_p.bind(
+                qv, v, a, dq_in, dv_in, da_in,
+                model_ref=model_ref, threads=threads, level=level,
+            )
+            return (c, cv, ca), (
+                dc,
+                dcv if level >= 1 else _zero_like(cv),
+                dca if level >= 2 else _zero_like(ca),
+            )
+        c, cv, ca = center_of_mass_p.bind(
+            qv, qc, v, a, model_ref=model_ref, threads=threads, level=level
+        )
         dc, dcv, dca = center_of_mass_jvp_p.bind(
             qv, v, a, dq_in, dv_in, da_in,
             model_ref=model_ref, threads=threads, level=level, group_count=1,
@@ -750,12 +1003,39 @@ def register_kinematics_primitives(
     )
     _register_model_ffi(center_of_mass_jacobian_vjp_p, "articulus.center_of_mass_jacobian_vjp")
 
+    center_of_mass_jacobian_val_jvp_p = jcore.Primitive("articulus_center_of_mass_jacobian_val_jvp")
+    center_of_mass_jacobian_val_jvp_p.multiple_results = True
+    center_of_mass_jacobian_val_jvp_p.def_abstract_eval(
+        lambda q, dq, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv, 3), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv, 3), q.dtype),
+        )
+    )
+    _register_model_ffi(
+        center_of_mass_jacobian_val_jvp_p,
+        "articulus.center_of_mass_jacobian_val_jvp",
+        register_batcher=False,
+    )
+    _register_kin_val_jvp_rules(
+        center_of_mass_jacobian_val_jvp_p,
+        center_of_mass_jacobian_p,
+        center_of_mass_jacobian_jvp_p,
+        n_primals=1,
+        n_primal_outs=1,
+        jvp_extra_params={"group_count": 1},
+    )
+
     def _com_jac_jvp(primals, tangents, *, model_ref, threads):
         qv, qc = primals
         _dqv, dqc = tangents
-        J = center_of_mass_jacobian_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         if _is_zero(dqc):
+            J = center_of_mass_jacobian_p.bind(qv, qc, model_ref=model_ref, threads=threads)
             return J, _zero_like(J)
+        if _can_fuse_kin((dqc,)):
+            return center_of_mass_jacobian_val_jvp_p.bind(
+                qv, dqc, model_ref=model_ref, threads=threads
+            )
+        J = center_of_mass_jacobian_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         dJ = center_of_mass_jacobian_jvp_p.bind(
             qv, dqc, model_ref=model_ref, threads=threads, group_count=1
         )
@@ -835,12 +1115,61 @@ def register_kinematics_primitives(
         integrate_vjp_p, "articulus.integrate_vjp", extra_attr_fn=lambda e: {"dt": float(e["dt"])}
     )
 
+    integrate_val_jvp_p = jcore.Primitive("articulus_integrate_val_jvp")
+    integrate_val_jvp_p.multiple_results = True
+    integrate_val_jvp_p.def_abstract_eval(
+        lambda q, v, dq, dv, *, model_ref, threads, dt: (
+            ShapedArray((q.shape[0], model_ref.nq), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    integrate_val_jvp_p.def_impl(partial(xla.apply_primitive, integrate_val_jvp_p))
+
+    def _make_integrate_val_jvp_lowering(platform: str):
+        def _rule(ctx, q, v, dq, dv, *, model_ref, threads, dt):
+            qn_val, dqn = ffi_lower(
+                "articulus.integrate_val_jvp",
+                ctx,
+                (q, v, dq, dv),
+                platform=platform,
+                model_ref=model_ref,
+                avals_out=(ctx.avals_out[0], ctx.avals_out[2]),
+                extra_attrs={"threads": threads, "dt": float(dt)},
+            )
+            if not model_ref.layout.requires_configuration:
+                qn_car = qn_val
+            else:
+                car_ctx = ctx.replace(avals_in=[ctx.avals_out[0]], avals_out=[ctx.avals_out[1]])
+                (qn_car,) = mlir.lower_fun(
+                    make_step_carrier_fn(model_ref), multiple_results=False
+                )(car_ctx, qn_val)
+            return (qn_val, qn_car, dqn)
+
+        return _rule
+
+    mlir.register_lowering(integrate_val_jvp_p, _make_integrate_val_jvp_lowering("cpu"), platform="cpu")
+    mlir.register_lowering(integrate_val_jvp_p, _make_integrate_val_jvp_lowering("cuda"), platform="cuda")
+    _register_kin_val_jvp_rules(
+        integrate_val_jvp_p,
+        integrate_p,
+        integrate_jvp_p,
+        n_primals=2,
+        n_primal_outs=2,
+    )
+
     def _integrate_jvp(primals, tangents, *, model_ref, threads, dt):
         qv, qc, v = primals
         _dqv, dqc, dv = tangents
-        qn_val, qn_car = integrate_p.bind(qv, qc, v, model_ref=model_ref, threads=threads, dt=dt)
         if _is_zero(dqc) and _is_zero(dv):
+            qn_val, qn_car = integrate_p.bind(qv, qc, v, model_ref=model_ref, threads=threads, dt=dt)
             return (qn_val, qn_car), (_zero_like(qn_val), _zero_like(qn_car))
+        if _can_fuse_kin((dqc, dv)):
+            qn_val, qn_car, dqn = integrate_val_jvp_p.bind(
+                qv, v, _mat_t(dqc, qc), _mat_t(dv, v), model_ref=model_ref, threads=threads, dt=dt
+            )
+            return (qn_val, qn_car), (_zero_like(qn_val), dqn)
+        qn_val, qn_car = integrate_p.bind(qv, qc, v, model_ref=model_ref, threads=threads, dt=dt)
         dqn = integrate_jvp_p.bind(
             qv, v, _mat_t(dqc, qc), _mat_t(dv, v), model_ref=model_ref, threads=threads, dt=dt
         )
@@ -889,12 +1218,38 @@ def register_kinematics_primitives(
     )
     _register_model_ffi(difference_vjp_p, "articulus.difference_vjp")
 
+    difference_val_jvp_p = jcore.Primitive("articulus_difference_val_jvp")
+    difference_val_jvp_p.multiple_results = True
+    difference_val_jvp_p.def_abstract_eval(
+        lambda q0, q1, dq0, dq1, *, model_ref, threads: (
+            ShapedArray((q0.shape[0], model_ref.nv), q0.dtype),
+            ShapedArray((q0.shape[0], model_ref.nv), q0.dtype),
+        )
+    )
+    _register_model_ffi(
+        difference_val_jvp_p, "articulus.difference_val_jvp", register_batcher=False
+    )
+    _register_kin_val_jvp_rules(
+        difference_val_jvp_p,
+        difference_p,
+        difference_jvp_p,
+        n_primals=2,
+        n_primal_outs=1,
+        primal_in_fn=lambda ps: [ps[0], ps[0], ps[1], ps[1]],
+    )
+
     def _difference_jvp(primals, tangents, *, model_ref, threads):
         q0v, q0c, q1v, q1c = primals
         _dq0v, dq0c, _dq1v, dq1c = tangents
-        v = difference_p.bind(q0v, q0c, q1v, q1c, model_ref=model_ref, threads=threads)
         if _is_zero(dq0c) and _is_zero(dq1c):
+            v = difference_p.bind(q0v, q0c, q1v, q1c, model_ref=model_ref, threads=threads)
             return v, _zero_like(v)
+        if _can_fuse_kin((dq0c, dq1c)):
+            return difference_val_jvp_p.bind(
+                q0v, q1v, _mat_t(dq0c, q0c), _mat_t(dq1c, q1c),
+                model_ref=model_ref, threads=threads,
+            )
+        v = difference_p.bind(q0v, q0c, q1v, q1c, model_ref=model_ref, threads=threads)
         dv = difference_jvp_p.bind(
             q0v, q1v, _mat_t(dq0c, q0c), _mat_t(dq1c, q1c), model_ref=model_ref, threads=threads
         )
@@ -1077,12 +1432,31 @@ def register_kinematics_primitives(
             )
             _register_model_ffi(p_jvp, f"articulus.{name}_jvp")
 
+            p_val_jvp = jcore.Primitive(f"articulus_{name}_val_jvp")
+            p_val_jvp.multiple_results = True
+            p_val_jvp.def_abstract_eval(
+                lambda q, x, dq, dx, *, model_ref, threads: (
+                    ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
+                    ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
+                )
+            )
+            _register_model_ffi(p_val_jvp, f"articulus.{name}_val_jvp", register_batcher=False)
+            _register_kin_val_jvp_rules(
+                p_val_jvp, p, p_jvp, n_primals=2, n_primal_outs=1
+            )
+
             def _jvp(primals, tangents, *, model_ref, threads):
                 qv, qc, x = primals
                 _dqv, dqc, dx = tangents
-                y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
                 if _is_zero(dqc) and _is_zero(dx):
+                    y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
                     return y, _zero_like(y)
+                if _can_fuse_kin((dqc, dx)):
+                    return p_val_jvp.bind(
+                        qv, x, _mat_t(dqc, qc), _mat_t(dx, x),
+                        model_ref=model_ref, threads=threads,
+                    )
+                y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
                 dy = p_jvp.bind(
                     qv, x, _mat_t(dqc, qc), _mat_t(dx, x), model_ref=model_ref, threads=threads
                 )
@@ -1106,7 +1480,7 @@ def register_kinematics_primitives(
         ad.primitive_transposes[p_jvp] = _transpose
         return p, p_jvp, p_vjp
 
-    def _make_q_v_arg_family(name: str, out_shape_fn, arg_dim_fn):
+    def _make_q_v_arg_family(name: str, out_shape_fn, arg_dim_fn, *, kept_shape_fn=None):
         """Generic 3-input (q, v, x) -> y primitive family with JVP and VJP."""
         p = jcore.Primitive(f"articulus_{name}")
         p.def_abstract_eval(
@@ -1115,14 +1489,6 @@ def register_kinematics_primitives(
             )
         )
         _register_model_ffi(p, f"articulus.{name}", drop_indices=(1,))
-
-        p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
-        p_jvp.def_abstract_eval(
-            lambda q, v, x, dq, dv, dx, *, model_ref, threads: ShapedArray(
-                (q.shape[0], *out_shape_fn(model_ref)), q.dtype
-            )
-        )
-        _register_model_ffi(p_jvp, f"articulus.{name}_jvp")
 
         p_vjp = jcore.Primitive(f"articulus_{name}_vjp")
         p_vjp.multiple_results = True
@@ -1135,33 +1501,144 @@ def register_kinematics_primitives(
         )
         _register_model_ffi(p_vjp, f"articulus.{name}_vjp")
 
-        def _jvp(primals, tangents, *, model_ref, threads):
-            qv, qc, v, x = primals
-            _dqv, dqc, dv, dx = tangents
-            y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
-            if _is_zero(dqc) and _is_zero(dv) and _is_zero(dx):
-                return y, _zero_like(y)
-            dy = p_jvp.bind(
-                qv, v, x, _mat_t(dqc, qc), _mat_t(dv, v), _mat_t(dx, x),
-                model_ref=model_ref, threads=threads,
+        p_val_jvp = jcore.Primitive(f"articulus_{name}_val_jvp")
+        p_val_jvp.multiple_results = True
+        p_val_jvp.def_abstract_eval(
+            lambda q, v, x, dq, dv, dx, *, model_ref, threads: (
+                ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
+                ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
             )
-            return y, dy
+        )
+        _register_model_ffi(p_val_jvp, f"articulus.{name}_val_jvp", register_batcher=False)
 
-        def _transpose(ct, q, v, x, dq, dv, dx, *, model_ref, threads):
-            if _is_zero(ct):
+        if kept_shape_fn is not None:
+            p_keep = jcore.Primitive(f"articulus_{name}_keep")
+            p_keep.multiple_results = True
+            p_keep.def_abstract_eval(
+                lambda qv, qc, v, x, *, model_ref, threads: (
+                    ShapedArray((qv.shape[0], *out_shape_fn(model_ref)), qv.dtype),
+                    ShapedArray((qv.shape[0], *kept_shape_fn(model_ref)), qv.dtype),
+                )
+            )
+            _register_model_ffi(p_keep, f"articulus.{name}_keep", drop_indices=(1,))
+
+            p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
+            p_jvp.def_abstract_eval(
+                lambda q, v, x, kept, dq, dv, dx, *, model_ref, threads: ShapedArray(
+                    (q.shape[0], *out_shape_fn(model_ref)), q.dtype
+                )
+            )
+            _register_model_ffi(p_jvp, f"articulus.{name}_jvp", drop_indices=(3,))
+
+            p_vjp_kept = jcore.Primitive(f"articulus_{name}_vjp_kept")
+            p_vjp_kept.multiple_results = True
+            p_vjp_kept.def_abstract_eval(
+                lambda q, v, x, kept, bar, *, model_ref, threads: (
+                    ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+                    ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+                    ShapedArray((q.shape[0], arg_dim_fn(model_ref)), q.dtype),
+                )
+            )
+            _register_model_ffi(p_vjp_kept, f"articulus.{name}_vjp_kept")
+            _vjp_kept_default = _make_batcher(p_vjp_kept)
+            _vjp_default = _make_batcher(p_vjp)
+
+            def _vjp_kept_batcher(vals, bdims, **params):
+                if bdims[3] is None:
+                    return _vjp_default(vals[:3] + vals[4:], bdims[:3] + bdims[4:], **params)
+                return _vjp_kept_default(vals, bdims, **params)
+
+            batching.primitive_batchers[p_vjp_kept] = _vjp_kept_batcher
+
+            _register_kin_val_jvp_rules(
+                p_val_jvp,
+                p_keep,
+                p_jvp,
+                n_primals=3,
+                n_primal_outs=1,
+                kept_aval_fn=lambda q_av, prm: ShapedArray(
+                    (q_av.shape[0], *kept_shape_fn(prm["model_ref"])), q_av.dtype
+                ),
+            )
+
+            def _jvp(primals, tangents, *, model_ref, threads):
+                qv, qc, v, x = primals
+                _dqv, dqc, dv, dx = tangents
+                if _is_zero(dqc) and _is_zero(dv) and _is_zero(dx):
+                    y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
+                    return y, _zero_like(y)
+                if _can_fuse_kin((dqc, dv, dx)):
+                    return p_val_jvp.bind(
+                        qv, v, x, _mat_t(dqc, qc), _mat_t(dv, v), _mat_t(dx, x),
+                        model_ref=model_ref, threads=threads,
+                    )
+                y, kept = p_keep.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
+                dy = p_jvp.bind(
+                    qv, v, x, kept, _mat_t(dqc, qc), _mat_t(dv, v), _mat_t(dx, x),
+                    model_ref=model_ref, threads=threads,
+                )
+                return y, dy
+
+            def _transpose(ct, q, v, x, kept, dq, dv, dx, *, model_ref, threads):
+                if _is_zero(ct):
+                    return (
+                        None, None, None, None,
+                        ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
+                        ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
+                        ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    )
+                qb, vb, xb = p_vjp_kept.bind(q, v, x, kept, ct, model_ref=model_ref, threads=threads)
+                return (
+                    None, None, None, None,
+                    qb if ad.is_undefined_primal(dq) else None,
+                    vb if ad.is_undefined_primal(dv) else None,
+                    xb if ad.is_undefined_primal(dx) else None,
+                )
+        else:
+            p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
+            p_jvp.def_abstract_eval(
+                lambda q, v, x, dq, dv, dx, *, model_ref, threads: ShapedArray(
+                    (q.shape[0], *out_shape_fn(model_ref)), q.dtype
+                )
+            )
+            _register_model_ffi(p_jvp, f"articulus.{name}_jvp")
+            _register_kin_val_jvp_rules(
+                p_val_jvp, p, p_jvp, n_primals=3, n_primal_outs=1
+            )
+
+            def _jvp(primals, tangents, *, model_ref, threads):
+                qv, qc, v, x = primals
+                _dqv, dqc, dv, dx = tangents
+                if _is_zero(dqc) and _is_zero(dv) and _is_zero(dx):
+                    y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
+                    return y, _zero_like(y)
+                if _can_fuse_kin((dqc, dv, dx)):
+                    return p_val_jvp.bind(
+                        qv, v, x, _mat_t(dqc, qc), _mat_t(dv, v), _mat_t(dx, x),
+                        model_ref=model_ref, threads=threads,
+                    )
+                y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
+                dy = p_jvp.bind(
+                    qv, v, x, _mat_t(dqc, qc), _mat_t(dv, v), _mat_t(dx, x),
+                    model_ref=model_ref, threads=threads,
+                )
+                return y, dy
+
+            def _transpose(ct, q, v, x, dq, dv, dx, *, model_ref, threads):
+                if _is_zero(ct):
+                    return (
+                        None, None, None,
+                        ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
+                        ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
+                        ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    )
+                qb, vb, xb = p_vjp.bind(q, v, x, ct, model_ref=model_ref, threads=threads)
                 return (
                     None, None, None,
-                    ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
-                    ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
-                    ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    qb if ad.is_undefined_primal(dq) else None,
+                    vb if ad.is_undefined_primal(dv) else None,
+                    xb if ad.is_undefined_primal(dx) else None,
                 )
-            qb, vb, xb = p_vjp.bind(q, v, x, ct, model_ref=model_ref, threads=threads)
-            return (
-                None, None, None,
-                qb if ad.is_undefined_primal(dq) else None,
-                vb if ad.is_undefined_primal(dv) else None,
-                xb if ad.is_undefined_primal(dx) else None,
-            )
 
         ad.primitive_jvps[p] = _jvp
         ad.primitive_transposes[p_jvp] = _transpose
@@ -1173,13 +1650,18 @@ def register_kinematics_primitives(
         )
     )
     centroidal_map_matvec_p, centroidal_map_matvec_jvp_p, centroidal_map_matvec_vjp_p = (
-        _make_q_arg_family("centroidal_map_matvec", lambda _m: (6,), lambda m: m.nv)
+        _make_q_arg_family(
+            "centroidal_map_matvec", lambda _m: (6,), lambda m: m.nv, kept_shape_fn=lambda _m: (6,)
+        )
     )
     (
         centroidal_map_transpose_matvec_p,
         centroidal_map_transpose_matvec_jvp_p,
         centroidal_map_transpose_matvec_vjp_p,
-    ) = _make_q_arg_family("centroidal_map_transpose_matvec", lambda m: (m.nv,), lambda _m: 6)
+    ) = _make_q_arg_family(
+        "centroidal_map_transpose_matvec", lambda m: (m.nv,), lambda _m: 6,
+        kept_shape_fn=lambda _m: (6,),
+    )
 
     (
         centroidal_map_time_variation_p,
@@ -1193,7 +1675,10 @@ def register_kinematics_primitives(
         centroidal_momentum_time_variation_p,
         centroidal_momentum_time_variation_jvp_p,
         centroidal_momentum_time_variation_vjp_p,
-    ) = _make_q_v_arg_family("centroidal_momentum_time_variation", lambda _m: (6,), lambda m: m.nv)
+    ) = _make_q_v_arg_family(
+        "centroidal_momentum_time_variation", lambda _m: (6,), lambda m: m.nv,
+        kept_shape_fn=lambda m: (30 * m.num_bodies + 6,),
+    )
     (
         centroidal_map_time_variation_matvec_p,
         centroidal_map_time_variation_matvec_jvp_p,
@@ -1230,12 +1715,34 @@ def register_kinematics_primitives(
         centroidal_map_vjp_p, "articulus.centroidal_map_vjp", opt_indices=(1, 2)
     )
 
+    centroidal_map_val_jvp_p = jcore.Primitive("articulus_centroidal_map_val_jvp")
+    centroidal_map_val_jvp_p.multiple_results = True
+    centroidal_map_val_jvp_p.def_abstract_eval(
+        lambda q, dq, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv, 6), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv, 6), q.dtype),
+        )
+    )
+    _register_model_ffi(
+        centroidal_map_val_jvp_p, "articulus.centroidal_map_val_jvp", register_batcher=False
+    )
+    _register_kin_val_jvp_rules(
+        centroidal_map_val_jvp_p,
+        centroidal_map_p,
+        centroidal_map_jvp_p,
+        n_primals=1,
+        n_primal_outs=1,
+    )
+
     def _cmap_jvp(primals, tangents, *, model_ref, threads):
         qv, qc = primals
         _dqv, dqc = tangents
-        A = centroidal_map_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         if _is_zero(dqc):
+            A = centroidal_map_p.bind(qv, qc, model_ref=model_ref, threads=threads)
             return A, _zero_like(A)
+        if _can_fuse_kin((dqc,)):
+            return centroidal_map_val_jvp_p.bind(qv, dqc, model_ref=model_ref, threads=threads)
+        A = centroidal_map_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         return A, centroidal_map_jvp_p.bind(qv, dqc, model_ref=model_ref, threads=threads)
 
     def _cmap_transpose(ct, q, dq, *, model_ref, threads):
@@ -1276,12 +1783,43 @@ def register_kinematics_primitives(
     )
     _register_model_ffi(centroidal_map_state_jvp_p, "articulus.centroidal_map_state_jvp")
 
+    centroidal_map_state_val_jvp_p = jcore.Primitive("articulus_centroidal_map_state_val_jvp")
+    centroidal_map_state_val_jvp_p.multiple_results = True
+    centroidal_map_state_val_jvp_p.def_abstract_eval(
+        lambda q, v, dq, dv, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv, 6), q.dtype),
+            ShapedArray((q.shape[0], 6, 6), q.dtype),
+            ShapedArray((q.shape[0], 6), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv, 6), q.dtype),
+            ShapedArray((q.shape[0], 6, 6), q.dtype),
+            ShapedArray((q.shape[0], 6), q.dtype),
+        )
+    )
+    _register_model_ffi(
+        centroidal_map_state_val_jvp_p,
+        "articulus.centroidal_map_state_val_jvp",
+        register_batcher=False,
+    )
+    _register_kin_val_jvp_rules(
+        centroidal_map_state_val_jvp_p,
+        centroidal_map_state_p,
+        centroidal_map_state_jvp_p,
+        n_primals=2,
+        n_primal_outs=3,
+    )
+
     def _cmap_state_jvp(primals, tangents, *, model_ref, threads):
         qv, qc, v = primals
         _dqv, dqc, dv = tangents
-        A, I, h = centroidal_map_state_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         if _is_zero(dqc) and _is_zero(dv):
+            A, I, h = centroidal_map_state_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
             return (A, I, h), (_zero_like(A), _zero_like(I), _zero_like(h))
+        if _can_fuse_kin((dqc, dv)):
+            A, I, h, dA, dI, dh = centroidal_map_state_val_jvp_p.bind(
+                qv, v, _mat_t(dqc, qc), _mat_t(dv, v), model_ref=model_ref, threads=threads
+            )
+            return (A, I, h), (dA, dI, dh)
+        A, I, h = centroidal_map_state_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         dA, dI, dh = centroidal_map_state_jvp_p.bind(
             qv, v, _mat_t(dqc, qc), _mat_t(dv, v), model_ref=model_ref, threads=threads
         )
