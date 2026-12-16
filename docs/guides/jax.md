@@ -96,8 +96,9 @@ Articulus's CUDA FFI kernels on JAX GPU devices, with no host round trip.
     y   = aj.mass_matvec(model, q, x)              # M(q) x
     z   = aj.inverse_mass_matvec(model, q, y)      # M(q)^-1 y
     M   = aj.crba(model, q)                        # (..., nv, nv)
+    Minv = aj.inverse_mass_matrix(model, q)        # (..., nv, nv)
     dtau_dq, dtau_dv, M_rnea = aj.rnea_derivatives(model, q, v, a)
-    da_dq, da_dv, Minv = aj.aba_derivatives(model, q, v, tau)
+    da_dq, da_dv, Minv_aba = aj.aba_derivatives(model, q, v, tau)
     ```
 
 === "Configuration, from blocks (recommended for `jit` / `scan`)"
@@ -237,12 +238,17 @@ a, da = jax.jvp(lambda q_: aj.aba(model, q_, v, tau), (q,), (dq,))
 J = jax.jacfwd(lambda q_: aj.aba(model, q_, v, tau))(q)
 ```
 
-- **Closed-form JVPs:** `jax.jvp` and `jax.jacfwd` lower directly to Articulus's analytical JVPs across
-  dynamics, kinematics, Jacobians, COM, contacts, constrained dynamics, and simulation steps.
+- **Fused single-call JVPs:** `jax.jvp` lowers directly to Articulus's analytical JVPs across dynamics,
+  kinematics, Jacobians, COM, contacts, constrained dynamics, simulation steps, and per-robot parameters,
+  computing both primal and tangent in a single C++/CUDA FFI call.
 - **Automatic multi-tangent `jacfwd`:** calling `jax.jacfwd` (or `jax.vmap(jax.jacfwd(...))`) automatically
   detects batched tangents with unbatched primals and lowers to Articulus's multi-tangent `TangentGroup`
   FFI kernels. The forward pass is computed once and all tangent columns are propagated together in a
   single C++/CUDA kernel call — no manual context manager needed.
+- **Saved-state reverse mode:** `jax.vjp` and `jax.grad` reuse saved forward factorizations and state
+  (on `aba`, `inverse_mass_matvec`, `step`, `rnea` / `nonlinear_effects` / `generalized_gravity` on CUDA,
+  centroidal ops, `constrained_aba`, `impulse_dynamics`, and `constrained_step`), avoiding a redundant
+  forward pass in backward.
 
 ## Different parameters per robot (domain randomization)
 
@@ -319,7 +325,8 @@ All of `articulus.jax`, forward and backward, composes with `jax.jit`, `jax.vmap
 `jax.grad`, `jax.jacfwd`, `jax.jacrev`, `jax.lax.scan`, and `jax.checkpoint` (`remat`):
 
 - `SE3`, `SO3`, `SE2`, and `Configuration` PyTrees;
-- core dynamics (`aba`, `rnea`, `crba`, mass products, `rnea_derivatives`, `aba_derivatives`);
+- core dynamics (`aba`, `rnea`, `crba`, `inverse_mass_matrix`, mass products, `rnea_derivatives`,
+  `aba_derivatives`);
 - kinematics, frame/body Jacobians, center of mass, and configuration operations;
 - nonlinear effects, Coriolis, energies, and centroidal quantities;
 - contacts, constrained solves (`constrained_aba`, `impulse_dynamics`), and simulation steps (`step`,

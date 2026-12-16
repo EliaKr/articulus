@@ -320,6 +320,116 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
         return _batch
 
+    def _make_val_jvp_group_batcher(prim, *, n_primals: int, n_primal_outs: int):
+        """Batcher for fused `*_val_jvp` primitives with `group_count`:
+        - jacfwd / value_and_jacfwd (unbatched primals, batched tangents) -> single `TangentGroup` call!
+        - outer vmap (batched primals, e.g. `vmap(jvp)` or `vmap(jacfwd)`) -> single flattened call!
+        """
+
+        def _batch(vector_arg_values, batch_axes, **params):
+            group_count = params.get("group_count", 1)
+            p_vals = vector_arg_values[:n_primals]
+            p_axes = batch_axes[:n_primals]
+            t_vals = vector_arg_values[n_primals:]
+            t_axes = batch_axes[n_primals:]
+
+            vmap_size = None
+            for val, bdim in zip(vector_arg_values, batch_axes):
+                if bdim is not None:
+                    vmap_size = val.shape[bdim]
+                    break
+            assert vmap_size is not None
+
+            all_primals_unbatched = all(b is None for b in p_axes)
+            any_tangent_batched = any(b is not None for b in t_axes)
+
+            if all_primals_unbatched and any_tangent_batched:
+                B = p_vals[0].shape[0]
+                K = vmap_size
+                new_group = group_count * K
+                new_t = []
+                for val, bdim in zip(t_vals, t_axes):
+                    if _is_empty(val):
+                        new_t.append(val)
+                        continue
+                    if bdim is None:
+                        tail = val.shape[1:]
+                        reshaped = val.reshape((B, group_count, *tail))
+                        bcast = jnp.broadcast_to(reshaped[:, None, ...], (B, K, group_count, *tail))
+                        new_t.append(bcast.reshape((B * new_group, *tail)))
+                    else:
+                        moved = jnp.moveaxis(val, bdim, 0)
+                        tail = moved.shape[2:]
+                        reshaped = moved.reshape((K, B, group_count, *tail))
+                        trans = jnp.swapaxes(reshaped, 0, 1)
+                        new_t.append(trans.reshape((B * new_group, *tail)))
+                new_params = dict(params)
+                new_params["group_count"] = new_group
+                out = prim.bind(*p_vals, *new_t, **new_params)
+                p_outs = out[:n_primal_outs]
+                t_outs = out[n_primal_outs:]
+
+                def _unshape(o):
+                    if _is_empty(o):
+                        return o
+                    tail = o.shape[1:]
+                    r = o.reshape((B, K, group_count, *tail))
+                    return jnp.swapaxes(r, 0, 1).reshape((K, B * group_count, *tail))
+
+                unshaped_t = tuple(_unshape(o) for o in t_outs)
+                t_bdims = tuple(None if _is_empty(o) else 0 for o in t_outs)
+                return (*p_outs, *unshaped_t), (*(None,) * n_primal_outs, *t_bdims)
+
+            inner_B = None
+            for val, bdim in zip(p_vals, p_axes):
+                if _is_empty(val):
+                    continue
+                if bdim is None:
+                    inner_B = val.shape[0]
+                    break
+                inner_B = jnp.moveaxis(val, bdim, 0).shape[1]
+                break
+            assert inner_B is not None
+
+            flat_p = []
+            for val, bdim in zip(p_vals, p_axes):
+                if _is_empty(val):
+                    flat_p.append(val)
+                elif bdim is None:
+                    bcast = jnp.broadcast_to(val[None, ...], (vmap_size, *val.shape))
+                    flat_p.append(bcast.reshape((vmap_size * inner_B, *val.shape[1:])))
+                else:
+                    moved = jnp.moveaxis(val, bdim, 0)
+                    flat_p.append(moved.reshape((vmap_size * inner_B, *moved.shape[2:])))
+
+            flat_t = []
+            for val, bdim in zip(t_vals, t_axes):
+                if _is_empty(val):
+                    flat_t.append(val)
+                elif bdim is None:
+                    bcast = jnp.broadcast_to(val[None, ...], (vmap_size, *val.shape))
+                    flat_t.append(bcast.reshape((vmap_size * inner_B * group_count, *val.shape[1:])))
+                else:
+                    moved = jnp.moveaxis(val, bdim, 0)
+                    flat_t.append(moved.reshape((vmap_size * inner_B * group_count, *moved.shape[2:])))
+
+            out = prim.bind(*flat_p, *flat_t, **params)
+            p_outs = out[:n_primal_outs]
+            t_outs = out[n_primal_outs:]
+            res_p = tuple(
+                o if _is_empty(o) else o.reshape((vmap_size, inner_B, *o.shape[1:]))
+                for o in p_outs
+            )
+            res_t = tuple(
+                o if _is_empty(o) else o.reshape((vmap_size, inner_B * group_count, *o.shape[1:]))
+                for o in t_outs
+            )
+            bdims_p = tuple(None if _is_empty(o) else 0 for o in p_outs)
+            bdims_t = tuple(None if _is_empty(o) else 0 for o in t_outs)
+            return (*res_p, *res_t), (*bdims_p, *bdims_t)
+
+        return _batch
+
     def _register_ffi(
         prim,
         target_base: str,
@@ -477,22 +587,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("group_count",),
     )
 
-    _cacc_val_jvp_fallback = _make_batcher(contact_acceleration_val_jvp_p)
-
-    def _cacc_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:3], vals[3:]
-        prim_bdims, tang_bdims = bdims[:3], bdims[3:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            r = contact_acceleration_p.bind(prim_vals[0], prim_vals[1], prim_vals[1], prim_vals[2], **p_params)
-            dr = jax.vmap(
-                lambda *ts: contact_acceleration_jvp_p.bind(*prim_vals, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (r, dr), (None, 0)
-        return _cacc_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[contact_acceleration_val_jvp_p] = _cacc_val_jvp_batcher
+    batching.primitive_batchers[contact_acceleration_val_jvp_p] = _make_val_jvp_group_batcher(
+        contact_acceleration_val_jvp_p, n_primals=3, n_primal_outs=1
+    )
 
     def _cacc_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
         if not any(unks_in):
@@ -612,22 +709,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("group_count",),
     )
 
-    _cjt_val_jvp_fallback = _make_batcher(contact_jt_mv_val_jvp_p)
-
-    def _cjt_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:2], vals[2:]
-        prim_bdims, tang_bdims = bdims[:2], bdims[2:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            y = contact_jt_mv_p.bind(prim_vals[0], prim_vals[0], prim_vals[1], **p_params)
-            dy = jax.vmap(
-                lambda *ts: contact_jt_mv_jvp_p.bind(*prim_vals, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (y, dy), (None, 0)
-        return _cjt_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[contact_jt_mv_val_jvp_p] = _cjt_val_jvp_batcher
+    batching.primitive_batchers[contact_jt_mv_val_jvp_p] = _make_val_jvp_group_batcher(
+        contact_jt_mv_val_jvp_p, n_primals=2, n_primal_outs=1
+    )
 
     def _cjt_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
         if not any(unks_in):
@@ -825,28 +909,12 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("group_count",),
     )
 
-    import jax
     from jax._src.core import Var as _CabaVar
     from jax._src.interpreters import partial_eval as _caba_pe
 
-    _caba_val_jvp_fallback = _make_batcher(constrained_aba_val_jvp_p)
-
-    def _caba_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:6], vals[6:]
-        prim_bdims, tang_bdims = bdims[:6], bdims[6:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            keep_params = {k: v for k, v in params.items() if k != "group_count"}
-            a, lam, kept = constrained_aba_keep_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: constrained_aba_jvp_p.bind(*prim_vals, a, lam, kept, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (a, lam, *t_res), (None, None, 0, 0)
-        return _caba_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[constrained_aba_val_jvp_p] = _caba_val_jvp_batcher
+    batching.primitive_batchers[constrained_aba_val_jvp_p] = _make_val_jvp_group_batcher(
+        constrained_aba_val_jvp_p, n_primals=6, n_primal_outs=2
+    )
 
     def _caba_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
         if not any(unks_in):
@@ -1074,24 +1142,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("restitution", "group_count"),
     )
 
-    _imp_val_jvp_fallback = _make_batcher(impulse_dynamics_val_jvp_p)
-
-    def _imp_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:3], vals[3:]
-        prim_bdims, tang_bdims = bdims[:3], bdims[3:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            keep_params = {k: v for k, v in params.items() if k != "group_count"}
-            vp, imp, kept = impulse_dynamics_keep_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: impulse_dynamics_jvp_p.bind(*prim_vals, imp, kept, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (vp, imp, *t_res), (None, None, 0, 0)
-        return _imp_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[impulse_dynamics_val_jvp_p] = _imp_val_jvp_batcher
+    batching.primitive_batchers[impulse_dynamics_val_jvp_p] = _make_val_jvp_group_batcher(
+        impulse_dynamics_val_jvp_p, n_primals=3, n_primal_outs=2
+    )
 
     def _imp_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
         if not any(unks_in):
@@ -1309,24 +1362,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         extra_outputs_after_vn=4,
     )
 
-    _cstep_val_jvp_fallback = _make_batcher(constrained_step_val_jvp_p)
-
-    def _cstep_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:6], vals[6:]
-        prim_bdims, tang_bdims = bdims[:6], bdims[6:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            keep_params = {k: v for k, v in params.items() if k != "group_count"}
-            qn_val, qn_car, vn, lam, kept = constrained_step_keep_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: constrained_step_jvp_p.bind(*prim_vals, vn, lam, kept, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (qn_val, qn_car, vn, lam, *t_res), (None, None, None, None, 0, 0, 0)
-        return _cstep_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[constrained_step_val_jvp_p] = _cstep_val_jvp_batcher
+    batching.primitive_batchers[constrained_step_val_jvp_p] = _make_val_jvp_group_batcher(
+        constrained_step_val_jvp_p, n_primals=6, n_primal_outs=4
+    )
 
     def _cstep_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
         if not any(unks_in):
@@ -1596,24 +1634,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_contact_jt_mv_val_jvp_p.def_impl(partial(xla.apply_primitive, param_contact_jt_mv_val_jvp_p))
-    _pcjt_val_jvp_fallback = _make_batcher(param_contact_jt_mv_val_jvp_p)
-
-    def _pcjt_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:3], vals[3:]
-        prim_bdims, tang_bdims = bdims[:3], bdims[3:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            y = param_contact_jt_mv_p.bind(
-                prim_vals[0], prim_vals[0], prim_vals[1], prim_vals[2], prim_vals[2], prim_vals[2], **p_params
-            )
-            dy = jax.vmap(
-                lambda *ts: param_contact_jt_mv_jvp_p.bind(*prim_vals, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (y, dy), (None, 0)
-        return _pcjt_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[param_contact_jt_mv_val_jvp_p] = _pcjt_val_jvp_batcher
+    batching.primitive_batchers[param_contact_jt_mv_val_jvp_p] = _make_val_jvp_group_batcher(
+        param_contact_jt_mv_val_jvp_p, n_primals=3, n_primal_outs=1
+    )
 
     def _pcjt_val_jvp_lower(platform: str):
         def _rule(ctx, q, f, p_xtree, dq, df, dpl, dtr, *, model_ref, contact_ref, param_mask, group_count, threads):
@@ -1787,24 +1810,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
             )
         )
         p_val_jvp.def_impl(partial(xla.apply_primitive, p_val_jvp))
-        _val_jvp_fallback = _make_batcher(p_val_jvp)
-
-        def _val_jvp_batcher(vals, bdims, **params):
-            prim_vals, tang_vals = vals[:12], vals[12:]
-            prim_bdims, tang_bdims = bdims[:12], bdims[12:]
-            if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-                p_params = {k: v for k, v in params.items() if k != "group_count"}
-                y = p_primal.bind(
-                    prim_vals[0], prim_vals[1], *prim_vals[1:], *(prim_vals[0],) * 6, **p_params
-                )
-                dy = jax.vmap(
-                    lambda *ts: p_jvp.bind(*prim_vals, *ts, **params),
-                    in_axes=tang_bdims,
-                )(*tang_vals)
-                return (y, dy), (None, 0)
-            return _val_jvp_fallback(vals, bdims, **params)
-
-        batching.primitive_batchers[p_val_jvp] = _val_jvp_batcher
+        batching.primitive_batchers[p_val_jvp] = _make_val_jvp_group_batcher(
+            p_val_jvp, n_primals=12, n_primal_outs=1
+        )
 
         def _val_jvp_lower(platform: str):
             def _rule(ctx, *ops, model_ref, param_mask, group_count, threads):
@@ -1997,24 +2005,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_step_val_jvp_p.def_impl(partial(xla.apply_primitive, param_step_val_jvp_p))
-    _pstep_val_jvp_fallback = _make_batcher(param_step_val_jvp_p)
-
-    def _pstep_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:12], vals[12:]
-        prim_bdims, tang_bdims = bdims[:12], bdims[12:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            qn_val, qn_car, vn = param_step_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], *(prim_vals[0],) * 6, **p_params
-            )
-            dqn, dvn = jax.vmap(
-                lambda *ts: param_step_jvp_p.bind(*prim_vals[:4], vn, *prim_vals[4:], *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (qn_val, qn_car, vn, dqn, dvn), (None, None, None, 0, 0)
-        return _pstep_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[param_step_val_jvp_p] = _pstep_val_jvp_batcher
+    batching.primitive_batchers[param_step_val_jvp_p] = _make_val_jvp_group_batcher(
+        param_step_val_jvp_p, n_primals=12, n_primal_outs=3
+    )
 
     def _pstep_val_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, param_mask, dt, group_count, threads):
@@ -2215,24 +2208,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_constrained_aba_val_jvp_p.def_impl(partial(xla.apply_primitive, param_constrained_aba_val_jvp_p))
-    _pcaba_val_jvp_fallback = _make_batcher(param_constrained_aba_val_jvp_p)
-
-    def _pcaba_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:14], vals[14:]
-        prim_bdims, tang_bdims = bdims[:14], bdims[14:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            a, lam = param_constrained_aba_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], *(prim_vals[0],) * 6, **p_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: param_constrained_aba_jvp_p.bind(*prim_vals, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (a, lam, *t_res), (None, None, 0, 0)
-        return _pcaba_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[param_constrained_aba_val_jvp_p] = _pcaba_val_jvp_batcher
+    batching.primitive_batchers[param_constrained_aba_val_jvp_p] = _make_val_jvp_group_batcher(
+        param_constrained_aba_val_jvp_p, n_primals=14, n_primal_outs=2
+    )
 
     def _pcaba_val_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, group_count, threads):
@@ -2437,24 +2415,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_impulse_dynamics_val_jvp_p.def_impl(partial(xla.apply_primitive, param_impulse_dynamics_val_jvp_p))
-    _pimp_val_jvp_fallback = _make_batcher(param_impulse_dynamics_val_jvp_p)
-
-    def _pimp_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:11], vals[11:]
-        prim_bdims, tang_bdims = bdims[:11], bdims[11:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            vp, imp = param_impulse_dynamics_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], *(prim_vals[0],) * 6, **p_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: param_impulse_dynamics_jvp_p.bind(*prim_vals, *ts, **params),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (vp, imp, *t_res), (None, None, 0, 0)
-        return _pimp_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[param_impulse_dynamics_val_jvp_p] = _pimp_val_jvp_batcher
+    batching.primitive_batchers[param_impulse_dynamics_val_jvp_p] = _make_val_jvp_group_batcher(
+        param_impulse_dynamics_val_jvp_p, n_primals=11, n_primal_outs=2
+    )
 
     def _pimp_val_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, restitution, group_count, threads):
@@ -2652,26 +2615,9 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         )
     )
     param_constrained_step_val_jvp_p.def_impl(partial(xla.apply_primitive, param_constrained_step_val_jvp_p))
-    _pcstep_val_jvp_fallback = _make_batcher(param_constrained_step_val_jvp_p)
-
-    def _pcstep_val_jvp_batcher(vals, bdims, **params):
-        prim_vals, tang_vals = vals[:14], vals[14:]
-        prim_bdims, tang_bdims = bdims[:14], bdims[14:]
-        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-            p_params = {k: v for k, v in params.items() if k != "group_count"}
-            qn_val, qn_car, vn, lam = param_constrained_step_p.bind(
-                prim_vals[0], prim_vals[1], *prim_vals[1:], *(prim_vals[0],) * 6, **p_params
-            )
-            t_res = jax.vmap(
-                lambda *ts: param_constrained_step_jvp_p.bind(
-                    *prim_vals[:6], vn, *prim_vals[6:], *ts, **params
-                ),
-                in_axes=tang_bdims,
-            )(*tang_vals)
-            return (qn_val, qn_car, vn, lam, *t_res), (None, None, None, None, 0, 0, 0)
-        return _pcstep_val_jvp_fallback(vals, bdims, **params)
-
-    batching.primitive_batchers[param_constrained_step_val_jvp_p] = _pcstep_val_jvp_batcher
+    batching.primitive_batchers[param_constrained_step_val_jvp_p] = _make_val_jvp_group_batcher(
+        param_constrained_step_val_jvp_p, n_primals=14, n_primal_outs=4
+    )
 
     def _pcstep_val_jvp_lower(platform: str):
         def _rule(ctx, *ops, model_ref, contact_ref, param_mask, settings, dt, group_count, threads):
