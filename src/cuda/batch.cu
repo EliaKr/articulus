@@ -1,3 +1,4 @@
+#include <articulus/algorithm/detail/tree_schedule.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 #include "detail/launch.hpp"
@@ -540,6 +541,21 @@ namespace articulus::cuda
             view_.multi_dof_d_factor_size = d_factor_size;
             if (d_factor_size > 0) {
                 view_.multi_dof_d_factor_offset = upload_extra(d_factor_offset);
+            }
+        }
+        {
+            const articulus::detail::TreeSchedule schedule
+                = articulus::detail::build_tree_schedule(model);
+            view_.schedule_num_levels = schedule.num_levels;
+            view_.schedule_max_level_width = schedule.max_level_width;
+            view_.schedule_level_offsets = upload_extra(schedule.level_offsets);
+            if (!schedule.level_nodes.empty()) {
+                view_.schedule_level_nodes = upload_extra(schedule.level_nodes);
+            }
+            view_.schedule_bwd_level_color_offsets = upload_extra(schedule.bwd_level_color_offsets);
+            view_.schedule_bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
+            if (!schedule.bwd_color_nodes.empty()) {
+                view_.schedule_bwd_color_nodes = upload_extra(schedule.bwd_color_nodes);
             }
         }
         if (!model.armature().empty()) {
