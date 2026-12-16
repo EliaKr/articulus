@@ -6,8 +6,8 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 
 ## Snapshot
 
-- Date: 2026-12-03
-- Articulus revision: `2dcae36`
+- Date: 2026-12-15
+- Articulus revision: `491d465`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 14.2.0 (`-O3 -march=native`)
@@ -16,7 +16,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 - CUDA toolkit: 13.3.73
 - CUDA launch policy: automatic batch-aware block-size selection
 - Comparison libraries: Pinocchio 4.1.0, frax 0.2.0 (JAX 0.12.1), Bard 0.4.3 (PyTorch 2.14.1), GRiD 0.7.3 (launch configs autotuned on this RTX 5070 for all 8 benchmarked robot/base variants)
-- Previous hardware snapshot: Intel Core i7-10700K + RTX 3080 (`2026-12-01`) archived in `docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-01.csv` (see [Cross-architecture verification](methodology.md#cross-architecture-verification-rtx-3080-vs-rtx-5070)).
+- Secondary hardware snapshot: Intel Core i7-10700K + RTX 3080 (`2026-12-15`) archived in `docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-15.csv` (see [Cross-architecture verification](methodology.md#cross-architecture-verification-rtx-3080-vs-rtx-5070)).
 
 ## At a glance
 
@@ -115,9 +115,10 @@ The figures are drawn by `scripts/benchmarks/make_figures.py` from the same resu
 - **Matrix-free JVPs and VJPs.** Computing directional derivatives and vector-Jacobian products directly beats forming the dense Jacobian and multiplying by 2.06×–5.67× on one robot (scalar CPU) and by 3.00×–25.04× at 4,096 robots (SIMD 16T), with the largest gains on high-DoF humanoids where dense derivative matrices spill out of cache.
 - **Cross-library algorithms.** Across individual algorithms, Articulus C++ leads `frax` on every CPU cell and on large-batch GPU rows, and leads `Bard` across every measured cell. Comparing JAX-to-JAX (`articulus.jax` under `jax.jit` vs `frax`), XLA FFI dispatches directly into Articulus's C++ SIMD and CUDA kernels—including analytical dense derivatives and matrix-free JVPs/VJPs—avoiding XLA's tracing overhead through per-joint loops and dense Cholesky factorizations. Against GRiD, per-robot generated kernels that parallelize within each robot keep GRiD ahead on small and medium GPU batches, while Articulus's generic one-robot-per-thread kernels lead at 4,096 robots across 58/72 `f32` cells (median 2.25×) and all 72/72 `f64` cells (median 5.51×), and lead on VJPs across almost every batch where GRiD's autograd builds dense Jacobians.
 - **Whole problems (split by surface).** Comparing each ecosystem on its own surface clarifies where framework dispatch ends and kernel performance begins:
-  - **C++ only:** Articulus C++/CUDA leads `Pinocchio C++` across CPU batches and leads `GRiD C++` on large-batch GPU rollouts, `bptt`, `ik`, and `trajopt` (with `GRiD C++` ahead on small-to-medium GPU batches of `sim` and `trajopt`).
-  - **Python only (no PyTorch/JAX):** `articulus.batch` SIMD and scalar loops scale cleanly across threads and beat `Pinocchio` Python across every robot and batch size.
-  - **PyTorch only:** CUDA-graph-captured `articulus.torch` leads `Bard` across every cell and overtakes `GRiD Torch` at large batches and on autodiff problems (`bptt`, `ik`) where GRiD's autograd falls back to eager execution.
-  - **JAX only:** End-to-end `jax.jit` + `jax.lax.scan` over `articulus.jax` XLA FFI compares directly against `frax` on both CPU and GPU without leaving JAX, combining Articulus's native SIMD/CUDA kernels and $O(n_v)$ analytical VJPs with XLA GPU command buffers.
-  - On floating-base contact simulation (`sim_contacts`), Pinocchio is the only other library with contact dynamics; on one robot, Articulus C++ beats Pinocchio C++ on all three robots (1.40× on Go2, 1.04× on G1, 1.09× on Talos; 1.52×–2.60× faster than Pinocchio Python), while batched SIMD, CUDA, and JAX scale through 4,096 robots.
+
+    - **C++ only:** Articulus C++/CUDA leads `Pinocchio C++` across CPU batches and leads `GRiD C++` on large-batch GPU rollouts, `bptt`, `ik`, and `trajopt` (with `GRiD C++` ahead on small-to-medium GPU batches of `sim` and `trajopt`).
+    - **Python only (no PyTorch/JAX):** `articulus.batch` SIMD and scalar loops scale cleanly across threads and beat `Pinocchio` Python across every robot and batch size.
+    - **PyTorch only:** CUDA-graph-captured `articulus.torch` leads `Bard` across every cell and overtakes `GRiD Torch` at large batches and on autodiff problems (`bptt`, `ik`) where GRiD's autograd falls back to eager execution.
+    - **JAX only:** End-to-end `jax.jit` + `jax.lax.scan` over `articulus.jax` XLA FFI compares directly against `frax` on both CPU and GPU without leaving JAX, combining Articulus's native SIMD/CUDA kernels and $O(n_v)$ analytical VJPs with XLA GPU command buffers.
+    - On floating-base contact simulation (`sim_contacts`), Pinocchio is the only other library with contact dynamics; on one robot, Articulus C++ beats Pinocchio C++ on all three robots (1.40× on Go2, 1.04× on G1, 1.09× on Talos; 1.52×–2.60× faster than Pinocchio Python), while batched SIMD, CUDA, and JAX scale through 4,096 robots.
 - **Python, PyTorch, and JAX overhead.** Direct Python bindings add sub-microsecond to low-microsecond overhead on 1-robot CPU/SIMD calls (amortizing to low single-digit percent at 1,024 robots on SIMD and CUDA). For `articulus.torch`, eager CPU execution carries PyTorch's fixed autograd dispatch floor, which amortizes at larger batches; on GPU, CUDA-graph capture (`torch-CUDA`) eliminates eager launch overhead and amortizes further inside multi-step CUDA-graphed GPU rollouts. For `articulus.jax`, JIT-compiled XLA FFI calls (`jax-CPU`, `jax-CUDA`) incur XLA's fixed host-dispatch floor on single-op calls (amortizing at larger batches) and fuse into single XLA executables / GPU command buffers inside `jax.lax.scan` rollouts.

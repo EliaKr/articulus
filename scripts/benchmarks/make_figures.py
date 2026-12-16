@@ -869,7 +869,7 @@ def figure_overhead(run, theme):
                 continue
             value = cells.overhead(model, pose, python, n, row)
             reference = cells.cpp_batch(model, pose, cpp_of[python], n, row)
-            if value is not None and reference is not None and value > reference:
+            if value is not None and reference is not None:
                 relative.append(100 * (value - reference) / reference)
                 absolute.append((value - reference) / 1e3)
         if not relative:
@@ -903,6 +903,10 @@ def figure_overhead(run, theme):
                     continue
                 x = g + (k - (len(OVERHEAD_KINDS) - 1) / 2) * width
                 relative, absolute = line[k]
+                if relative <= 1.0:
+                    ax.annotate("~0%", (x, 1.05), xytext=(0, 1), textcoords="offset points",
+                                ha="center", va="bottom", fontsize=5, color=theme["muted"])
+                    continue
                 ax.bar(x, relative, width * 0.92, color=theme["series"][k], linewidth=0,
                        label=name if g == 0 else None)
                 ax.annotate(f"{absolute:.0f}" if absolute >= 10 else f"{absolute:.1f}",
@@ -914,7 +918,7 @@ def figure_overhead(run, theme):
         ax.set_title(title, fontsize=8.5, pad=4)
     axes[0].yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.4g}%"))
     axes[0].set_ylabel("Excess over C++ (log)", fontsize=8)
-    axes[0].set_ylim(top=axes[0].get_ylim()[1] * 2.5)
+    axes[0].set_ylim(bottom=1.0, top=axes[0].get_ylim()[1] * 2.5)
     handles = [matplotlib.patches.Patch(facecolor=theme["series"][k], label=name)
                for k, (name, _) in enumerate(OVERHEAD_KINDS)]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.54, 0.93),
