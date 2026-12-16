@@ -309,9 +309,9 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 | SIMD | compute | 5 | 3888 | 2.6% | 7.0% | 44.5% |
 | SIMD-16T | compute | 5 | 3888 | 5.7% | 19.1% | 614.6% |
 | SIMD-8T | compute | 5 | 3888 | 3.9% | 11.5% | 197.5% |
-| jax-CPU | compute | 5 | 160 | 2.4% | 6.7% | 53.5% |
-| jax-CUDA-f32 | compute | 5 | 160 | 3.7% | 78.7% | 1106.5% |
-| jax-CUDA-f64 | compute | 5 | 160 | 3.5% | 57.4% | 241.7% |
+| jax-CPU | compute | 5 | 160 | 3.5% | 7.9% | 24.2% |
+| jax-CUDA-f32 | compute | 5 | 160 | 2.2% | 7.0% | 12.7% |
+| jax-CUDA-f64 | compute | 5 | 160 | 2.2% | 6.9% | 13.4% |
 | torch-CPU | compute | 5 | 160 | 5.0% | 10.3% | 56.2% |
 | torch-CUDA-f32 | compute | 5 | 160 | 0.3% | 1.5% | 3.5% |
 | torch-CUDA-f64 | compute | 5 | 160 | 0.1% | 0.4% | 1.5% |
