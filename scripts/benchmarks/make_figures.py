@@ -62,7 +62,7 @@ PICKS = {
                            ("RNEA VJP", "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
                            ("ABA VJP", "ABA-vjp", "ABA-deriv+matvec^T"),
                            ("A_G", "AG", "AG"), ("CMM", "CMM", "CMM")],
-    "speedup_backends": ("CPU-16T", "SIMD-16T", "CUDA-f64", "CUDA-f32"),
+    "speedup_backends": ("CPU-16T", "SIMD-16T"),
     # Figure 3: (label, product, dense route), one panel per backend.
     "products": [("RNEA JVP", "RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
                  ("ABA JVP", "ABA-jvp", "ABA-deriv+matvec"),
@@ -437,10 +437,11 @@ def figure_speedup(run, theme):
     rows = [(row, label, algo, pin_algo) for label, algo, pin_algo in algorithms
             for row in robots if run.get(row, "Pinocchio", pin_algo)]
     height = 0.22 * len(rows) + 1.2
+    width = 3.6 * len(backends) + 1.8
     fig, grid = plt.subplots(1, len(backends), squeeze=False,
-                             figsize=(3.3 * len(backends) + 1.2, height))
+                             figsize=(width, height))
     fig.patch.set_facecolor(theme["surface"])
-    fig.subplots_adjust(left=0.16, right=0.99, top=1 - 0.45 / height, bottom=0.95 / height,
+    fig.subplots_adjust(left=1.75 / width, right=0.99, top=1 - 0.45 / height, bottom=0.95 / height,
                         wspace=0.08)
     for c, backend in enumerate(backends):
         values = []
@@ -453,15 +454,14 @@ def figure_speedup(run, theme):
             values.append(line)
         ax = grid[0][c]
         heatmap(ax, theme, [f"{NAMES[row]} · {label}" for row, label, _, _ in rows], batches,
-                values, f"{LABELS[backend]}, compute")
+                values, f"{LABELS[backend]}")
         if c:
             ax.set_yticklabels([])
     heat_footer(fig, theme, "Pinocchio",
-                "Pinocchio runs the batch on as many threads as the CPU and SIMD columns (one robot "
-                "per call, a pool of workers); the CUDA columns against Pinocchio's fastest thread "
-                "count.\nCPU 16T: Articulus's scalar algorithms over the batch the same way (no "
-                "SIMD). VJP rows: against Pinocchio's derivatives followed by the products with the "
-                "cotangent.")
+                "Pinocchio runs the batch on as many threads as each column (one robot per call, "
+                "a pool of workers), float64.\nCPU 16T: Articulus's scalar algorithms over the "
+                "batch the same way (no SIMD). VJP rows: against Pinocchio's derivatives followed "
+                "by the products with the cotangent.")
     return fig
 
 
@@ -646,6 +646,11 @@ def articulus_backend(backend):
     return backend.split("-")[0] in ("SIMD", "CPU", "CUDA", "JAX")
 
 
+def _is_all_surfaces_problem(b):
+    # All surfaces (C++, Python, PyTorch, JAX): GPU f32 + CPU f64
+    return not b.endswith("-f64")
+
+
 def _is_cpp_problem(b):
     return "-C++" in b and not b.endswith("-f64")
 
@@ -666,6 +671,7 @@ def _is_jax_only_problem(b):
 
 
 PROBLEMS_BEST_REGIMES = [
+    ("Best of all surfaces (GPU f32 + CPU f64)", "All surfaces\n(GPU f32 + CPU f64)", _is_all_surfaces_problem),
     ("C++ only (GPU f32 + CPU f64)", "C++ only\n(GPU f32 + CPU f64)", _is_cpp_problem),
     ("Python only (CPU f64)", "Python only\n(CPU f64)", _is_python_only_problem),
     ("PyTorch only (GPU f32)", "PyTorch only\n(GPU f32)", _is_pytorch_only_problem),
@@ -749,8 +755,8 @@ def figure_problems_best(run, theme):
                ncol=len(handles), frameon=False, fontsize=7.5, labelcolor=theme["text"])
     heat_footer(
         fig, theme, "Other library",
-        "Split by surface: C++ only (GPU f32 + CPU f64), Python only (CPU f64, no PyTorch/JAX), "
-        "PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
+        "Best of all surfaces (GPU f32 + CPU f64), plus per-surface splits: C++ only, Python only "
+        "(CPU f64, no PyTorch/JAX), PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
         "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
         "scheme (solid: C++, dashed: Python/PyTorch, dotted: JAX); small line: fastest other library.")
     return fig
@@ -831,8 +837,8 @@ def figure_problems_best_columns(run, theme, problems):
                ncol=len(handles), frameon=False, fontsize=7.8, labelcolor=theme["text"])
     heat_footer(
         fig, theme, "Other library",
-        "Rows split by surface: C++ only (GPU f32 + CPU f64), Python only (CPU f64, no PyTorch/JAX), "
-        "PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
+        "Rows: Best of all surfaces (GPU f32 + CPU f64), C++ only, Python only (CPU f64, no "
+        "PyTorch/JAX), PyTorch only (GPU f32), and JAX only (GPU f32 + CPU f64).\n"
         "Each side's fastest backend, thread count and timing mode. Border: Articulus's fastest "
         "scheme (solid: C++, dashed: Python/PyTorch, dotted: JAX); small line: fastest other library.")
     return fig
