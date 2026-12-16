@@ -100,17 +100,7 @@ class Loaded:
         fn_rnea = jax.jit(lambda q, v, a: aj.rnea(m, cfg_val(q), v, a, threads=threads))
         fn_aba = jax.jit(lambda q, v, t: aj.aba(m, cfg_val(q), v, t, threads=threads))
         fn_crba = jax.jit(lambda q: aj.crba(m, cfg_val(q), threads=threads))
-
-        eye_nv = jnp.eye(nv, dtype=dtype)
-
-        def _minv(q):
-            def col(e):
-                e_b = jnp.broadcast_to(e, (q.shape[0], nv))
-                return aj.inverse_mass_matvec(m, cfg_val(q), e_b, threads=threads)
-
-            return jax.vmap(col, out_axes=-1)(eye_nv)
-
-        fn_minv = jax.jit(_minv)
+        fn_minv = jax.jit(lambda q: aj.inverse_mass_matrix(m, cfg_val(q), threads=threads))
         fn_mvp = jax.jit(lambda q, x: aj.mass_matvec(m, cfg_val(q), x, threads=threads))
         fn_minvvp = jax.jit(lambda q, x: aj.inverse_mass_matvec(m, cfg_val(q), x, threads=threads))
         fn_ag = jax.jit(lambda q: aj.centroidal_map(m, cfg_val(q), threads=threads))

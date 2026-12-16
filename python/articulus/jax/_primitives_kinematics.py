@@ -1196,42 +1196,44 @@ def register_kinematics_primitives(
 
     rnea_jvp_group_p = jcore.Primitive("articulus_rnea_jvp_group")
     rnea_jvp_group_p.def_abstract_eval(
-        lambda q, v, a, ext, dq, dv, da, dext, *, model_ref, threads, group_count: ShapedArray(
+        lambda q, v, a, ext, kept, dq, dv, da, dext, *, model_ref, threads, group_count: ShapedArray(
             (dq.shape[0], model_ref.nv), q.dtype
         )
     )
     _register_model_ffi(
         rnea_jvp_group_p,
         "articulus.rnea_jvp_group",
-        opt_indices=(3, 7),
+        drop_indices=(4,),
+        opt_indices=(3, 8),
         extra_attr_fn=lambda e: {"group_count": int(e["group_count"])},
         register_batcher=False,
     )
     batching.primitive_batchers[rnea_jvp_group_p] = _make_jvp_group_batcher(
-        rnea_jvp_group_p, rnea_jvp_group_p, num_primals=4, opt_indices=(3, 7), self_grouped=True
+        rnea_jvp_group_p, rnea_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=True
     )
     batching.primitive_batchers[rnea_jvp_p] = _make_jvp_group_batcher(
-        rnea_jvp_p, rnea_jvp_group_p, num_primals=4, opt_indices=(3, 7), self_grouped=False
+        rnea_jvp_p, rnea_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=False
     )
 
     aba_jvp_group_p = jcore.Primitive("articulus_aba_jvp_group")
     aba_jvp_group_p.def_abstract_eval(
-        lambda q, v, tau, ext, dq, dv, dtau, dext, *, model_ref, threads, group_count: ShapedArray(
+        lambda q, v, tau, ext, kept, dq, dv, dtau, dext, *, model_ref, threads, group_count: ShapedArray(
             (dq.shape[0], model_ref.nv), q.dtype
         )
     )
     _register_model_ffi(
         aba_jvp_group_p,
         "articulus.aba_jvp_group",
-        opt_indices=(3, 7),
+        drop_indices=(4,),
+        opt_indices=(3, 8),
         extra_attr_fn=lambda e: {"group_count": int(e["group_count"])},
         register_batcher=False,
     )
     batching.primitive_batchers[aba_jvp_group_p] = _make_jvp_group_batcher(
-        aba_jvp_group_p, aba_jvp_group_p, num_primals=4, opt_indices=(3, 7), self_grouped=True
+        aba_jvp_group_p, aba_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=True
     )
     batching.primitive_batchers[aba_jvp_p] = _make_jvp_group_batcher(
-        aba_jvp_p, aba_jvp_group_p, num_primals=4, opt_indices=(3, 7), self_grouped=False
+        aba_jvp_p, aba_jvp_group_p, num_primals=5, opt_indices=(3, 8), self_grouped=False
     )
 
     step_jvp_group_p = jcore.Primitive("articulus_step_jvp_group")

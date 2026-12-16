@@ -204,3 +204,15 @@ def test_all_phase1_dynamics_parity(backend, dtype, model_name, model):
         arti.batch.kinetic_energy(ws, q_np, v_np),
         rtol=rtol, atol=atol,
     )
+
+    # inverse_mass_matrix
+    Minv_j = np.asarray(jax.jit(lambda q_: aj.inverse_mass_matrix(model, q_))(q))
+    Minv_ref = arti.batch.inverse_mass_matrix(ws, q_np)
+    np.testing.assert_allclose(Minv_j, Minv_ref, rtol=rtol, atol=atol)
+    M_j = np.asarray(jax.jit(lambda q_: aj.crba(model, q_))(q))
+    np.testing.assert_allclose(
+        M_j @ Minv_j,
+        np.broadcast_to(np.eye(model.nv), M_j.shape),
+        rtol=rtol,
+        atol=atol,
+    )

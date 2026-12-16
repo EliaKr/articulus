@@ -215,6 +215,17 @@ def crba(model: Any, q: Any, *, threads: int = 1) -> Any:
     return M_3d.reshape(*batch_shape, ref.nv, ref.nv)
 
 
+def inverse_mass_matrix(model: Any, q: Any, *, threads: int = 1) -> Any:
+    """Dense inverse joint-space mass matrix ``M(q)^{-1}`` of shape ``(*batch, nv, nv)``."""
+    _require_jax()
+    _primitives._ensure_primitives()
+    ref, qv_2d, qc_2d, batch_shape, _ = _resolve_q(model, q)
+    Minv_3d = _primitives.inverse_mass_matrix_p.bind(
+        qv_2d, qc_2d, model_ref=ref, threads=int(threads)
+    )
+    return Minv_3d.reshape(*batch_shape, ref.nv, ref.nv)
+
+
 def aba_derivatives(
     model: Any,
     q: Any,

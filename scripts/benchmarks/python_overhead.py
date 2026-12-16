@@ -350,16 +350,10 @@ def jax_calls(articulus, jax, model, x: Inputs, device: str, floating: bool):
         base = aj.SE3.from_value(q_arr[..., :7]).integrate(dq_arr[..., :6])
         return aj.Configuration.from_blocks(m, base, q_arr[..., 7:] + dq_arr[..., 6:])
 
-    def _minv(q_):
-        def col(e):
-            e_b = jnp.broadcast_to(e, (q_.shape[0], nv))
-            return aj.inverse_mass_matvec(m, cfg_val(q_), e_b, threads=threads)
-        return jax.vmap(col, out_axes=-1)(eye_nv)
-
     fn_rnea = jax.jit(lambda q_, v_, a_: aj.rnea(m, cfg_val(q_), v_, a_, threads=threads))
     fn_aba = jax.jit(lambda q_, v_, t_: aj.aba(m, cfg_val(q_), v_, t_, threads=threads))
     fn_crba = jax.jit(lambda q_: aj.crba(m, cfg_val(q_), threads=threads))
-    fn_minv = jax.jit(_minv)
+    fn_minv = jax.jit(lambda q_: aj.inverse_mass_matrix(m, cfg_val(q_), threads=threads))
     fn_rnea_deriv = jax.jit(lambda q_, v_, a_: aj.rnea_derivatives(
         m, cfg_val(q_), v_, a_, mass_matrix=True, threads=threads))
     fn_aba_deriv = jax.jit(lambda q_, v_, t_: aj.aba_derivatives(

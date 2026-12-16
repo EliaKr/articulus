@@ -77,7 +77,6 @@ namespace articulus_py::jax_ffi
                 if (need_warm) {
                     slot.warmed_ops_hi |= op_bit2;
                 }
-                cudaDeviceSynchronize();
             });
         }
 
@@ -117,7 +116,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T>
-        ffi::Error frame_kinematics_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error frame_kinematics_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t,
@@ -133,7 +132,7 @@ namespace articulus_py::jax_ffi
             const bool has_a = a.element_count() > 0;
             return cuda_init_op2<T>(device_id, model_handle, B, kOp2FrameKinematics, false, false,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
-                    (void)slot.batch.frame_list_device(fvec, nullptr);
+                    (void)slot.batch.frame_list_device(fvec, stream);
                     if (need_warm) {
                         const std::size_t nf = fvec.size();
                         T* p = slot.ensure_scratch(0, static_cast<std::size_t>(B) * nf * 12u);
@@ -143,7 +142,7 @@ namespace articulus_py::jax_ffi
                         T* ao = has_a
                             ? slot.ensure_scratch(2, static_cast<std::size_t>(B) * nf * 6u)
                             : nullptr;
-                        cu::frame_kinematics(dev, slot.batch, fvec, p, vo, ao, ref, nullptr);
+                        cu::frame_kinematics(dev, slot.batch, fvec, p, vo, ao, ref, stream);
                     }
                 });
         }
@@ -174,7 +173,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error frame_kinematics_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error frame_kinematics_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> a,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -193,7 +192,7 @@ namespace articulus_py::jax_ffi
                 = group_count > 1 ? kOp2FrameKinematicsJvpGroup : kOp2FrameKinematicsJvp;
             return cuda_init_op2<T>(device_id, model_handle, B, bit, false, false,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
-                    (void)slot.batch.frame_list_device(fvec, nullptr);
+                    (void)slot.batch.frame_list_device(fvec, stream);
                     if (need_warm) {
                         const std::size_t nf = fvec.size();
                         const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
@@ -210,7 +209,7 @@ namespace articulus_py::jax_ffi
                         tg.da = has_a ? zdq : nullptr;
                         cu::frame_kinematics_jvp(dev, slot.batch, fvec, tg, dp, dvo, dao,
                             static_cast<T*>(nullptr), static_cast<T*>(nullptr),
-                            static_cast<T*>(nullptr), ref, nullptr);
+                            static_cast<T*>(nullptr), ref, stream);
                     }
                 });
         }
@@ -249,7 +248,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error frame_kinematics_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error frame_kinematics_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -264,7 +263,7 @@ namespace articulus_py::jax_ffi
             const auto ref = decode_reference(reference);
             return cuda_init_op2<T>(device_id, model_handle, B, kOp2FrameKinematicsVjp, false,
                 false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
-                    (void)slot.batch.frame_list_device(fvec, nullptr);
+                    (void)slot.batch.frame_list_device(fvec, stream);
                     if (need_warm) {
                         (void)slot.batch.rnea_vjp_q_bar_device();
                         (void)slot.batch.rnea_vjp_v_bar_device();
@@ -272,7 +271,7 @@ namespace articulus_py::jax_ffi
                         T* zbar = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * fvec.size() * 6u);
                         cu::frame_kinematics_vjp(
-                            dev, slot.batch, fvec, zbar, zbar, zbar, ref, nullptr);
+                            dev, slot.batch, fvec, zbar, zbar, zbar, ref, stream);
                     }
                 });
         }
@@ -322,7 +321,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T, bool IsFrame>
-        ffi::Error target_jacobian_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error target_jacobian_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t,
             ffi::Span<const std::int32_t> targets, std::int64_t reference)
         {
@@ -336,9 +335,9 @@ namespace articulus_py::jax_ffi
             return cuda_init_op2<T>(device_id, model_handle, B, bit, false, false,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if constexpr (IsFrame) {
-                        (void)slot.batch.frame_list_device(tvec, nullptr);
+                        (void)slot.batch.frame_list_device(tvec, stream);
                     } else {
-                        (void)slot.batch.body_list_device(tvec, nullptr);
+                        (void)slot.batch.body_list_device(tvec, stream);
                     }
                     if (need_warm) {
                         const std::size_t elems = static_cast<std::size_t>(B) * tvec.size()
@@ -346,10 +345,10 @@ namespace articulus_py::jax_ffi
                         T* J = slot.ensure_scratch(0, elems);
                         if constexpr (IsFrame) {
                             cu::frame_jacobian_jvp(
-                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, nullptr);
+                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, stream);
                         } else {
                             cu::body_jacobian_jvp(
-                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, nullptr);
+                                dev, slot.batch, tvec, J, static_cast<T*>(nullptr), ref, stream);
                         }
                     }
                 });
@@ -382,7 +381,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T, bool IsFrame>
-        ffi::Error target_jacobian_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error target_jacobian_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> targets,
             std::int64_t reference, std::int64_t group_count)
@@ -399,9 +398,9 @@ namespace articulus_py::jax_ffi
             return cuda_init_op2<T>(device_id, model_handle, B, bit, false, false,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if constexpr (IsFrame) {
-                        (void)slot.batch.frame_list_device(tvec, nullptr);
+                        (void)slot.batch.frame_list_device(tvec, stream);
                     } else {
-                        (void)slot.batch.body_list_device(tvec, nullptr);
+                        (void)slot.batch.body_list_device(tvec, stream);
                     }
                     const std::size_t nv = static_cast<std::size_t>(dev.host_model().nv());
                     const std::size_t j_elems = static_cast<std::size_t>(B) * tvec.size() * nv * 6u;
@@ -416,10 +415,10 @@ namespace articulus_py::jax_ffi
                         tg.dq = zdq;
                         if constexpr (IsFrame) {
                             cu::frame_jacobian_jvp(
-                                dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, nullptr);
+                                dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, stream);
                         } else {
                             cu::body_jacobian_jvp(
-                                dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, nullptr);
+                                dev, slot.batch, tvec, tg, J_tmp, dJ_tmp, ref, stream);
                         }
                     }
                 });
@@ -458,7 +457,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T, bool IsFrame>
-        ffi::Error target_jacobian_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error target_jacobian_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t, ffi::Span<const std::int32_t> targets,
             std::int64_t reference)
@@ -473,9 +472,9 @@ namespace articulus_py::jax_ffi
             return cuda_init_op2<T>(device_id, model_handle, B, bit, false, false,
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if constexpr (IsFrame) {
-                        (void)slot.batch.frame_list_device(tvec, nullptr);
+                        (void)slot.batch.frame_list_device(tvec, stream);
                     } else {
-                        (void)slot.batch.body_list_device(tvec, nullptr);
+                        (void)slot.batch.body_list_device(tvec, stream);
                     }
                     if (need_warm) {
                         (void)slot.batch.rnea_vjp_q_bar_device();
@@ -483,9 +482,9 @@ namespace articulus_py::jax_ffi
                             * static_cast<std::size_t>(dev.host_model().nv()) * 6u;
                         T* zbar = slot.ensure_scratch(0, elems);
                         if constexpr (IsFrame) {
-                            cu::frame_jacobian_vjp(dev, slot.batch, tvec, zbar, ref, nullptr);
+                            cu::frame_jacobian_vjp(dev, slot.batch, tvec, zbar, ref, stream);
                         } else {
-                            cu::body_jacobian_vjp(dev, slot.batch, tvec, zbar, ref, nullptr);
+                            cu::body_jacobian_vjp(dev, slot.batch, tvec, zbar, ref, stream);
                         }
                     }
                 });
@@ -528,7 +527,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T>
-        ffi::Error center_of_mass_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error center_of_mass_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t,
@@ -541,7 +540,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.array_data(cu::BatchArray::center_of_mass);
                         (void)slot.batch.array_data(cu::BatchArray::center_of_mass_velocity);
                         (void)slot.batch.array_data(cu::BatchArray::center_of_mass_acceleration);
-                        cu::center_of_mass(dev, slot.batch, 2, nullptr);
+                        cu::center_of_mass(dev, slot.batch, 2, stream);
                     }
                     (void)level;
                 });
@@ -580,7 +579,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error center_of_mass_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error center_of_mass_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -607,7 +606,7 @@ namespace articulus_py::jax_ffi
                         tg.dv = zdq;
                         tg.da = zdq;
                         cu::center_of_mass_jvp(
-                            dev, slot.batch, tg, c_tmp, d_tmp, v_tmp, d_tmp, a_tmp, d_tmp, nullptr);
+                            dev, slot.batch, tg, c_tmp, d_tmp, v_tmp, d_tmp, a_tmp, d_tmp, stream);
                     }
                     (void)level;
                 });
@@ -649,7 +648,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error center_of_mass_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error center_of_mass_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -664,9 +663,9 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_v_bar_device();
                         (void)slot.batch.rnea_vjp_a_bar_device();
                         T* z3 = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 3u);
-                        cu::center_of_mass_vjp(dev, slot.batch, z3, nullptr);
-                        cu::center_of_mass_velocity_vjp(dev, slot.batch, z3, z3, nullptr);
-                        cu::center_of_mass_acceleration_vjp(dev, slot.batch, z3, z3, z3, nullptr);
+                        cu::center_of_mass_vjp(dev, slot.batch, z3, stream);
+                        cu::center_of_mass_velocity_vjp(dev, slot.batch, z3, z3, stream);
+                        cu::center_of_mass_acceleration_vjp(dev, slot.batch, z3, z3, z3, stream);
                     }
                     (void)level;
                 });
@@ -714,7 +713,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error center_of_mass_jacobian_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error center_of_mass_jacobian_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
             const int B = batch_rows(q);
@@ -725,7 +724,7 @@ namespace articulus_py::jax_ffi
                             * static_cast<std::size_t>(dev.host_model().nv()) * 3u;
                         T* J = slot.ensure_scratch(0, elems);
                         cu::center_of_mass_jacobian_jvp(
-                            dev, slot.batch, J, static_cast<T*>(nullptr), nullptr);
+                            dev, slot.batch, J, static_cast<T*>(nullptr), stream);
                     }
                 });
         }
@@ -747,7 +746,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error center_of_mass_jacobian_jvp_init(int32_t device_id,
+        ffi::Error center_of_mass_jacobian_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t,
             std::int64_t group_count)
@@ -769,7 +768,7 @@ namespace articulus_py::jax_ffi
                         tg.count = static_cast<int>(group_count);
                         tg.dq = zdq;
                         cu::center_of_mass_jacobian_jvp(
-                            dev, slot.batch, tg, J_tmp, dJ_tmp, nullptr);
+                            dev, slot.batch, tg, J_tmp, dJ_tmp, stream);
                     }
                 });
         }
@@ -799,7 +798,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error center_of_mass_jacobian_vjp_init(int32_t device_id,
+        ffi::Error center_of_mass_jacobian_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -811,7 +810,7 @@ namespace articulus_py::jax_ffi
                         const std::size_t elems = static_cast<std::size_t>(B)
                             * static_cast<std::size_t>(dev.host_model().nv()) * 3u;
                         T* zbar = slot.ensure_scratch(0, elems);
-                        cu::center_of_mass_jacobian_vjp(dev, slot.batch, zbar, nullptr);
+                        cu::center_of_mass_jacobian_vjp(dev, slot.batch, zbar, stream);
                     }
                 });
         }
@@ -837,7 +836,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T>
-        ffi::Error integrate_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error integrate_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t, double dt)
         {
@@ -848,7 +847,7 @@ namespace articulus_py::jax_ffi
                         T* qn = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nq());
                         cu::integrate(dev, slot.batch, slot.batch.q_data(), slot.batch.v_data(),
-                            static_cast<T>(dt), qn, nullptr);
+                            static_cast<T>(dt), qn, stream);
                     }
                 });
         }
@@ -868,7 +867,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error integrate_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error integrate_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t, double dt)
         {
@@ -882,7 +881,7 @@ namespace articulus_py::jax_ffi
                             1, static_cast<std::size_t>(B) * dev.host_model().nv());
                         cu::integrate_jvp(dev, slot.batch, slot.batch.q_data(), slot.batch.v_data(),
                             static_cast<T>(dt), slot.batch.v_data(), slot.batch.v_data(), qn, dqn,
-                            nullptr);
+                            stream);
                     }
                 });
         }
@@ -906,7 +905,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error integrate_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error integrate_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t, double dt)
@@ -919,7 +918,7 @@ namespace articulus_py::jax_ffi
                         T* qb = slot.ensure_scratch(0, n);
                         T* vb = slot.ensure_scratch(1, n);
                         cu::integrate_vjp(dev, slot.batch, slot.batch.q_data(), slot.batch.v_data(),
-                            static_cast<T>(dt), slot.batch.v_data(), qb, vb, nullptr);
+                            static_cast<T>(dt), slot.batch.v_data(), qb, vb, stream);
                     }
                 });
         }
@@ -941,7 +940,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error difference_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
+        ffi::Error difference_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
         {
@@ -952,7 +951,7 @@ namespace articulus_py::jax_ffi
                         T* v = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nv());
                         cu::difference(
-                            dev, slot.batch, slot.batch.q_data(), slot.batch.q_data(), v, nullptr);
+                            dev, slot.batch, slot.batch.q_data(), slot.batch.q_data(), v, stream);
                     }
                 });
         }
@@ -971,7 +970,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error difference_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
+        ffi::Error difference_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -984,7 +983,7 @@ namespace articulus_py::jax_ffi
                         T* dv = slot.ensure_scratch(1, n);
                         cu::difference_jvp(dev, slot.batch, slot.batch.q_data(),
                             slot.batch.q_data(), slot.batch.v_data(), slot.batch.v_data(), v, dv,
-                            nullptr);
+                            stream);
                     }
                 });
         }
@@ -1006,7 +1005,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error difference_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
+        ffi::Error difference_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q0,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1019,7 +1018,7 @@ namespace articulus_py::jax_ffi
                         T* q0b = slot.ensure_scratch(0, n);
                         T* q1b = slot.ensure_scratch(1, n);
                         cu::difference_vjp(dev, slot.batch, slot.batch.q_data(),
-                            slot.batch.q_data(), slot.batch.v_data(), q0b, q1b, nullptr);
+                            slot.batch.q_data(), slot.batch.v_data(), q0b, q1b, stream);
                     }
                 });
         }
@@ -1043,7 +1042,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T>
-        ffi::Error centroidal_momentum_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_momentum_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
         {
@@ -1052,7 +1051,7 @@ namespace articulus_py::jax_ffi
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if (need_warm) {
                         T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_momentum(dev, slot.batch, h, nullptr);
+                        cu::centroidal_momentum(dev, slot.batch, h, stream);
                     }
                 });
         }
@@ -1073,7 +1072,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_momentum_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_momentum_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1085,7 +1084,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.dq_data();
                         (void)slot.batch.dv_data();
                         T* dh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_momentum_jvp(dev, slot.batch, h, dh, nullptr);
+                        cu::centroidal_momentum_jvp(dev, slot.batch, h, dh, stream);
                     }
                 });
         }
@@ -1111,7 +1110,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_momentum_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_momentum_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1124,7 +1123,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_q_bar_device();
                         (void)slot.batch.rnea_vjp_v_bar_device();
                         T* zbar = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_momentum_vjp(dev, slot.batch, zbar, h, nullptr);
+                        cu::centroidal_momentum_vjp(dev, slot.batch, zbar, h, stream);
                     }
                 });
         }
@@ -1150,7 +1149,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_momentum_time_variation_init(int32_t device_id,
+        ffi::Error centroidal_momentum_time_variation_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1160,7 +1159,7 @@ namespace articulus_py::jax_ffi
                     T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                     if (need_warm) {
                         T* dh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_momentum_time_variation(dev, slot.batch, h, dh, nullptr);
+                        cu::centroidal_momentum_time_variation(dev, slot.batch, h, dh, stream);
                     }
                 });
         }
@@ -1185,7 +1184,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_momentum_time_variation_jvp_init(int32_t device_id,
+        ffi::Error centroidal_momentum_time_variation_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
@@ -1200,7 +1199,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.da_data();
                         T* ddh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_momentum_time_variation_jvp(
-                            dev, slot.batch, dh, ddh, nullptr);
+                            dev, slot.batch, dh, ddh, stream);
                     }
                 });
         }
@@ -1229,7 +1228,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_momentum_time_variation_vjp_init(int32_t device_id,
+        ffi::Error centroidal_momentum_time_variation_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -1245,7 +1244,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_a_bar_device();
                         T* zbar = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_momentum_time_variation_vjp(
-                            dev, slot.batch, zbar, dh, nullptr);
+                            dev, slot.batch, zbar, dh, stream);
                     }
                 });
         }
@@ -1275,7 +1274,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
             const int B = batch_rows(q);
@@ -1285,7 +1284,7 @@ namespace articulus_py::jax_ffi
                         T* A = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nv() * 6u);
                         cu::centroidal_map_columns(dev, slot.batch, A, static_cast<T*>(nullptr),
-                            static_cast<T*>(nullptr), nullptr);
+                            static_cast<T*>(nullptr), stream);
                     }
                 });
         }
@@ -1306,7 +1305,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
         {
@@ -1320,7 +1319,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.dq_data();
                         T* dA_tmp = slot.ensure_scratch(1, a_elems);
                         cu::centroidal_map_jvp(dev, slot.batch, A_tmp, dA_tmp,
-                            static_cast<T*>(nullptr), static_cast<T*>(nullptr), nullptr);
+                            static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
                     }
                 });
         }
@@ -1344,7 +1343,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1356,7 +1355,7 @@ namespace articulus_py::jax_ffi
                         T* zmap = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nv() * 6u);
                         T* zI = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 36u);
-                        cu::centroidal_map_vjp(dev, slot.batch, zmap, zI, nullptr);
+                        cu::centroidal_map_vjp(dev, slot.batch, zmap, zI, stream);
                     }
                 });
         }
@@ -1380,7 +1379,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_state_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_state_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1394,8 +1393,8 @@ namespace articulus_py::jax_ffi
                         T* I = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 36u);
                         T* h = slot.ensure_scratch(2, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_columns(
-                            dev, slot.batch, A, static_cast<T*>(nullptr), I, nullptr);
-                        cu::centroidal_momentum(dev, slot.batch, h, nullptr);
+                            dev, slot.batch, A, static_cast<T*>(nullptr), I, stream);
+                        cu::centroidal_momentum(dev, slot.batch, h, stream);
                     }
                 });
         }
@@ -1419,7 +1418,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_state_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_state_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
@@ -1438,8 +1437,8 @@ namespace articulus_py::jax_ffi
                         T* dA = slot.ensure_scratch(3, a_elems);
                         T* dI = slot.ensure_scratch(4, static_cast<std::size_t>(B) * 36u);
                         T* dh = slot.ensure_scratch(5, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_jvp(dev, slot.batch, A_tmp, dA, I_tmp, dI, nullptr);
-                        cu::centroidal_momentum_jvp(dev, slot.batch, h_tmp, dh, nullptr);
+                        cu::centroidal_map_jvp(dev, slot.batch, A_tmp, dA, I_tmp, dI, stream);
+                        cu::centroidal_momentum_jvp(dev, slot.batch, h_tmp, dh, stream);
                     }
                 });
         }
@@ -1472,7 +1471,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_matvec_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_matvec_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
         {
@@ -1481,7 +1480,7 @@ namespace articulus_py::jax_ffi
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if (need_warm) {
                         T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_matvec(dev, slot.batch, h, nullptr);
+                        cu::centroidal_map_matvec(dev, slot.batch, h, stream);
                     }
                 });
         }
@@ -1502,7 +1501,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_matvec_jvp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_matvec_jvp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1514,7 +1513,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.dq_data();
                         (void)slot.batch.da_data();
                         T* dh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_matvec_jvp(dev, slot.batch, h, dh, nullptr);
+                        cu::centroidal_map_matvec_jvp(dev, slot.batch, h, dh, stream);
                     }
                 });
         }
@@ -1540,7 +1539,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_matvec_vjp_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error centroidal_map_matvec_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1553,7 +1552,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_q_bar_device();
                         (void)slot.batch.rnea_vjp_a_bar_device();
                         T* zbar = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_matvec_vjp(dev, slot.batch, zbar, h, nullptr);
+                        cu::centroidal_map_matvec_vjp(dev, slot.batch, zbar, h, stream);
                     }
                 });
         }
@@ -1580,7 +1579,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_transpose_matvec_init(int32_t device_id,
+        ffi::Error centroidal_map_transpose_matvec_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1589,7 +1588,7 @@ namespace articulus_py::jax_ffi
                 [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if (need_warm) {
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_transpose_matvec(dev, slot.batch, zf, nullptr);
+                        cu::centroidal_map_transpose_matvec(dev, slot.batch, zf, stream);
                     }
                 });
         }
@@ -1611,7 +1610,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_transpose_matvec_jvp_init(int32_t device_id,
+        ffi::Error centroidal_map_transpose_matvec_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1623,7 +1622,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.dq_data();
                         (void)slot.batch.rnea_jvp_dtau_device();
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_transpose_matvec_jvp(dev, slot.batch, zf, zf, nullptr);
+                        cu::centroidal_map_transpose_matvec_jvp(dev, slot.batch, zf, zf, stream);
                     }
                 });
         }
@@ -1648,7 +1647,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_transpose_matvec_vjp_init(int32_t device_id,
+        ffi::Error centroidal_map_transpose_matvec_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1661,7 +1660,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_q_bar_device();
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                         T* zfb = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_transpose_matvec_vjp(dev, slot.batch, zf, zfb, nullptr);
+                        cu::centroidal_map_transpose_matvec_vjp(dev, slot.batch, zf, zfb, stream);
                     }
                 });
         }
@@ -1686,7 +1685,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1697,7 +1696,7 @@ namespace articulus_py::jax_ffi
                         T* dA = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nv() * 6u);
                         cu::centroidal_map_columns(dev, slot.batch, static_cast<T*>(nullptr), dA,
-                            static_cast<T*>(nullptr), nullptr);
+                            static_cast<T*>(nullptr), stream);
                     }
                 });
         }
@@ -1719,7 +1718,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_jvp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1735,7 +1734,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.dv_data();
                         T* ddA_tmp = slot.ensure_scratch(1, a_elems);
                         cu::centroidal_map_time_variation_jvp(
-                            dev, slot.batch, dA_tmp, ddA_tmp, nullptr);
+                            dev, slot.batch, dA_tmp, ddA_tmp, stream);
                     }
                 });
         }
@@ -1762,7 +1761,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_vjp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             std::int64_t model_handle, std::int64_t)
@@ -1775,7 +1774,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_v_bar_device();
                         T* zbar = slot.ensure_scratch(
                             0, static_cast<std::size_t>(B) * dev.host_model().nv() * 6u);
-                        cu::centroidal_map_time_variation_vjp(dev, slot.batch, zbar, nullptr);
+                        cu::centroidal_map_time_variation_vjp(dev, slot.batch, zbar, stream);
                     }
                 });
         }
@@ -1801,7 +1800,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_matvec_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_matvec_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1810,7 +1809,7 @@ namespace articulus_py::jax_ffi
                 false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
                     if (need_warm) {
                         T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
-                        cu::centroidal_map_time_variation_matvec(dev, slot.batch, h, nullptr);
+                        cu::centroidal_map_time_variation_matvec(dev, slot.batch, h, stream);
                     }
                 });
         }
@@ -1834,7 +1833,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_matvec_jvp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_matvec_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
@@ -1849,7 +1848,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.da_data();
                         T* dh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_time_variation_matvec_jvp(
-                            dev, slot.batch, h, dh, nullptr);
+                            dev, slot.batch, h, dh, stream);
                     }
                 });
         }
@@ -1878,7 +1877,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_matvec_vjp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_matvec_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -1894,7 +1893,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_vjp_a_bar_device();
                         T* zbar = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_time_variation_matvec_vjp(
-                            dev, slot.batch, zbar, h, nullptr);
+                            dev, slot.batch, zbar, h, stream);
                     }
                 });
         }
@@ -1924,7 +1923,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_transpose_matvec_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_transpose_matvec_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
         {
@@ -1934,7 +1933,7 @@ namespace articulus_py::jax_ffi
                     if (need_warm) {
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_time_variation_transpose_matvec(
-                            dev, slot.batch, zf, nullptr);
+                            dev, slot.batch, zf, stream);
                     }
                 });
         }
@@ -1959,7 +1958,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_transpose_matvec_jvp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_transpose_matvec_jvp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
@@ -1973,7 +1972,7 @@ namespace articulus_py::jax_ffi
                         (void)slot.batch.rnea_jvp_dtau_device();
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_time_variation_transpose_matvec_jvp(
-                            dev, slot.batch, zf, zf, nullptr);
+                            dev, slot.batch, zf, zf, stream);
                     }
                 });
         }
@@ -2001,7 +2000,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error centroidal_map_time_variation_transpose_matvec_vjp_init(int32_t device_id,
+        ffi::Error centroidal_map_time_variation_transpose_matvec_vjp_init(cudaStream_t stream, int32_t device_id,
             ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -2017,7 +2016,7 @@ namespace articulus_py::jax_ffi
                         T* zf = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                         T* zfb = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
                         cu::centroidal_map_time_variation_transpose_matvec_vjp(
-                            dev, slot.batch, zf, zfb, nullptr);
+                            dev, slot.batch, zf, zfb, stream);
                     }
                 });
         }
@@ -2049,7 +2048,7 @@ namespace articulus_py::jax_ffi
         // ========================================================================================
 
         template <class T>
-        ffi::Error rnea_jvp_group_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error rnea_jvp_group_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
@@ -2070,7 +2069,7 @@ namespace articulus_py::jax_ffi
                                       .with_dq(z)
                                       .with_dv(z)
                                       .with_da(z);
-                        cu::rnea_jvp(dev, slot.batch, tg, out, nullptr);
+                        cu::rnea_jvp(dev, slot.batch, tg, out, stream);
                     }
                 });
         }
@@ -2102,7 +2101,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error aba_jvp_group_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error aba_jvp_group_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
@@ -2123,7 +2122,7 @@ namespace articulus_py::jax_ffi
                                       .with_dq(z)
                                       .with_dv(z)
                                       .with_dtau(z);
-                        cu::aba_jvp(dev, slot.batch, tg, out, nullptr);
+                        cu::aba_jvp(dev, slot.batch, tg, out, stream);
                     }
                 });
         }
@@ -2155,7 +2154,7 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error step_jvp_group_init(int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
+        ffi::Error step_jvp_group_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
@@ -2182,7 +2181,7 @@ namespace articulus_py::jax_ffi
                                       .with_dv(z)
                                       .with_dtau(z);
                         cu::step_jvp(
-                            dev, slot.batch, static_cast<T>(dt), tg, qn, vn, dqn, dvn, nullptr);
+                            dev, slot.batch, static_cast<T>(dt), tg, qn, vn, dqn, dvn, stream);
                     }
                 });
         }
@@ -2233,6 +2232,7 @@ namespace articulus_py::jax_ffi
 #define REG_CU_MODEL(NAME, N_IN, N_OUT, INIT_FN, EXEC_FN)                                          \
     add(#NAME,                                                                                     \
         ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()                                                \
+                .template Ctx<ffi::PlatformStream<cudaStream_t>>()                                 \
                 .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(N_IN, T)                   \
                     ARTICULUS_FFI_TRETS(N_OUT, T)                                                  \
                 .template Attr<std::int64_t>("model_handle")                                       \
@@ -2249,6 +2249,7 @@ namespace articulus_py::jax_ffi
             // Frame kinematics
             add("frame_kinematics",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2267,6 +2268,7 @@ namespace articulus_py::jax_ffi
                         .To(frame_kinematics_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2287,6 +2289,7 @@ namespace articulus_py::jax_ffi
                         .To(frame_kinematics_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2307,6 +2310,7 @@ namespace articulus_py::jax_ffi
             // Frame & body Jacobians
             add("frame_jacobian",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2325,6 +2329,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_exec<T, true>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2346,6 +2351,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2365,6 +2371,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2384,6 +2391,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2405,6 +2413,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2426,6 +2435,7 @@ namespace articulus_py::jax_ffi
             // Center of mass & COM Jacobian
             add("center_of_mass",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2442,6 +2452,7 @@ namespace articulus_py::jax_ffi
                         .To(center_of_mass_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2460,6 +2471,7 @@ namespace articulus_py::jax_ffi
                         .To(center_of_mass_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2478,6 +2490,7 @@ namespace articulus_py::jax_ffi
                 center_of_mass_jacobian_exec);
             add("center_of_mass_jacobian_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2499,6 +2512,7 @@ namespace articulus_py::jax_ffi
             // Configuration: integrate & difference
             add("integrate",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2515,6 +2529,7 @@ namespace articulus_py::jax_ffi
                         .To(integrate_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_jvp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2531,6 +2546,7 @@ namespace articulus_py::jax_ffi
                         .To(integrate_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(2, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2621,6 +2637,7 @@ namespace articulus_py::jax_ffi
             // Multi-tangent dynamics JVP groups
             add("rnea_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2637,6 +2654,7 @@ namespace articulus_py::jax_ffi
                         .To(rnea_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("aba_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(1, T)
                         .template Attr<std::int64_t>("model_handle")
@@ -2653,6 +2671,7 @@ namespace articulus_py::jax_ffi
                         .To(aba_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("step_jvp_group",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(2, T)
                         .template Attr<std::int64_t>("model_handle")

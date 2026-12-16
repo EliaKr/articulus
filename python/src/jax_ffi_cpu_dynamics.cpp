@@ -7,6 +7,7 @@
 #include <articulus/algorithm/coriolis.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/energy.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/nonlinear_effects.hpp>
@@ -22,11 +23,15 @@
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/detail/aba_factors.hpp>
+#include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/mass_matvec_jvp.hpp>
+#include <articulus/algorithm/simd/detail/rnea_state.hpp>
 #include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/energy.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/kinematics.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>
@@ -320,6 +325,34 @@ namespace articulus_py::jax_ffi
                 } else {
                     BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
                     articulus::simd::crba(lease.model(), *lease, q.typed_data(), M->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- inverse_mass_matrix -------------------------------------------------------------
+        template <class T>
+        ffi::Error inverse_mass_matrix_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> Minv, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::inverse_mass_matrix(
+                        lease.model(), lease->workspace, q.typed_data(), Minv->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::inverse_mass_matrix(
+                        lease.model(), *lease, q.typed_data(), Minv->typed_data());
                 }
                 return ffi::Error::Success();
             });
@@ -1237,6 +1270,357 @@ namespace articulus_py::jax_ffi
             });
         }
 
+        // ---- rnea_keep & rnea_vjp_kept -------------------------------------------------------
+        template <class T>
+        ffi::Error rnea_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::rnea(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        a.typed_data(), ext_sf, tau->typed_data());
+                    return ffi::Error::Success();
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t state_packs
+                    = articulus::simd::detail::RneaState<T, Width>::packs(lease.model(), *lease);
+                const std::size_t state_scalars = state_packs * static_cast<std::size_t>(Width);
+                const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
+                if (state_scalars > kept_elems) {
+                    articulus::simd::rnea(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), ext_ptr, tau->typed_data());
+                    return ffi::Error::Success();
+                }
+                T* kept_ptr = kept->typed_data();
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::RneaState<T, Width> state(
+                        lease.model(), *lease, reinterpret_cast<PackT*>(kept_ptr));
+                    articulus::simd::detail::rnea_keep_state(lease.model(), *lease, state,
+                        q.typed_data(), v.typed_data(), a.typed_data(), ext_ptr, tau->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(state_packs);
+                    articulus::simd::detail::RneaState<T, Width> state(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::rnea_keep_state(lease.model(), *lease, state,
+                        q.typed_data(), v.typed_data(), a.typed_data(), ext_ptr, tau->typed_data());
+                    std::memcpy(kept_ptr, static_cast<const void*>(aligned_buf.data()),
+                        state_scalars * sizeof(T));
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error rnea_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>> tau_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t state_packs
+                    = articulus::simd::detail::RneaState<T, Width>::packs(lease.model(), *lease);
+                const std::size_t state_scalars = state_packs * static_cast<std::size_t>(Width);
+                const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
+                if ((batch == 1 && t <= 1) || state_scalars > kept_elems) {
+                    articulus::simd::rnea_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), tau_bar.typed_data(), ext_ptr, lease.bundle().tmp_nv.data(),
+                        q_bar->typed_data(), v_bar->typed_data(), a_bar->typed_data());
+                    return ffi::Error::Success();
+                }
+                const T* kept_ptr = kept.typed_data();
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::RneaState<T, Width> state(lease.model(), *lease,
+                        const_cast<PackT*>(reinterpret_cast<const PackT*>(kept_ptr)));
+                    articulus::simd::detail::rnea_vjp_from_state(lease.model(), *lease, state,
+                        v.typed_data(), a.typed_data(), tau_bar.typed_data(), ext_ptr,
+                        q_bar->typed_data(), v_bar->typed_data(), a_bar->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(state_packs);
+                    std::memcpy(static_cast<void*>(aligned_buf.data()), kept_ptr,
+                        state_scalars * sizeof(T));
+                    articulus::simd::detail::RneaState<T, Width> state(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::rnea_vjp_from_state(lease.model(), *lease, state,
+                        v.typed_data(), a.typed_data(), tau_bar.typed_data(), ext_ptr,
+                        q_bar->typed_data(), v_bar->typed_data(), a_bar->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- aba_keep & aba_vjp_kept ---------------------------------------------------------
+        template <class T>
+        ffi::Error aba_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    articulus::aba(lease.model(), lease->workspace, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), ext_sf, a->typed_data());
+                    return ffi::Error::Success();
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t a_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
+                if (factor_scalars + a_scalars > kept_elems) {
+                    articulus::simd::aba(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), ext_ptr, a->typed_data());
+                    return ffi::Error::Success();
+                }
+                T* kept_ptr = kept->typed_data();
+                T* a_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, reinterpret_cast<PackT*>(kept_ptr));
+                    articulus::simd::detail::aba_keep_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), ext_ptr, a->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::aba_keep_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), ext_ptr, a->typed_data());
+                    std::memcpy(kept_ptr, static_cast<const void*>(aligned_buf.data()),
+                        factor_scalars * sizeof(T));
+                }
+                std::memcpy(a_ptr, a->typed_data(), a_scalars * sizeof(T));
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error aba_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>> a_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const int t = eff_threads(threads);
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t a_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
+                if ((batch == 1 && t <= 1) || factor_scalars + a_scalars > kept_elems) {
+                    articulus::simd::aba_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), a_bar.typed_data(), ext_ptr, lease.bundle().tmp_nv.data(),
+                        tau_bar->typed_data(), q_bar->typed_data(), v_bar->typed_data());
+                    return ffi::Error::Success();
+                }
+                const T* kept_ptr = kept.typed_data();
+                const T* a_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(lease.model(), *lease,
+                        const_cast<PackT*>(reinterpret_cast<const PackT*>(kept_ptr)));
+                    articulus::simd::detail::aba_vjp_from_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), a_ptr, a_bar.typed_data(),
+                        ext_ptr, tau_bar->typed_data(), q_bar->typed_data(), v_bar->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    std::memcpy(static_cast<void*>(aligned_buf.data()), kept_ptr,
+                        factor_scalars * sizeof(T));
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::aba_vjp_from_factors(lease.model(), *lease, factors,
+                        q.typed_data(), v.typed_data(), tau.typed_data(), a_ptr, a_bar.typed_data(),
+                        ext_ptr, tau_bar->typed_data(), q_bar->typed_data(), v_bar->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        // ---- inverse_mass_matvec_keep & inverse_mass_matvec_vjp_kept -------------------------
+        template <class T>
+        ffi::Error inverse_mass_matvec_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::ResultBuffer<ffi_dtype_v<T>> z,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    articulus::inverse_mass_matvec(lease.model(), lease->workspace, lease->jvp,
+                        q.typed_data(), x.typed_data(), z->typed_data());
+                    return ffi::Error::Success();
+                }
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t z_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
+                if (factor_scalars + z_scalars > kept_elems) {
+                    articulus::simd::inverse_mass_matvec(
+                        lease.model(), *lease, q.typed_data(), x.typed_data(), z->typed_data());
+                    return ffi::Error::Success();
+                }
+                T* kept_ptr = kept->typed_data();
+                T* z_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, reinterpret_cast<PackT*>(kept_ptr));
+                    articulus::simd::detail::inverse_mass_matvec_keep_factors(lease.model(), *lease,
+                        factors, q.typed_data(), x.typed_data(), z->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::inverse_mass_matvec_keep_factors(lease.model(), *lease,
+                        factors, q.typed_data(), x.typed_data(), z->typed_data());
+                    std::memcpy(kept_ptr, static_cast<const void*>(aligned_buf.data()),
+                        factor_scalars * sizeof(T));
+                }
+                std::memcpy(z_ptr, z->typed_data(), z_scalars * sizeof(T));
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error inverse_mass_matvec_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>> z_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> x_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const int t = eff_threads(threads);
+                BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                constexpr int Width = articulus::simd::native_width_v<T>;
+                using PackT = articulus::simd::Pack<T, Width>;
+                const std::size_t factor_packs
+                    = articulus::simd::detail::AbaFactors<T, Width>::packs(lease.model(), *lease);
+                const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
+                const std::size_t z_scalars = static_cast<std::size_t>(batch)
+                    * static_cast<std::size_t>(lease.model().nv());
+                const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
+                if ((batch == 1 && t <= 1) || factor_scalars + z_scalars > kept_elems) {
+                    std::vector<T> z_tmp(z_scalars);
+                    articulus::simd::inverse_mass_matvec_vjp(lease.model(), *lease, q.typed_data(),
+                        x.typed_data(), z_bar.typed_data(), z_tmp.data(), q_bar->typed_data(),
+                        x_bar->typed_data());
+                    return ffi::Error::Success();
+                }
+                const T* kept_ptr = kept.typed_data();
+                const T* z_ptr = kept_ptr + factor_scalars;
+                const bool aligned
+                    = (reinterpret_cast<std::uintptr_t>(kept_ptr) % alignof(PackT)) == 0;
+                if (aligned) {
+                    articulus::simd::detail::AbaFactors<T, Width> factors(lease.model(), *lease,
+                        const_cast<PackT*>(reinterpret_cast<const PackT*>(kept_ptr)));
+                    articulus::simd::detail::inverse_mass_matvec_vjp_from_factors(lease.model(),
+                        *lease, factors, q.typed_data(), z_ptr, z_bar.typed_data(),
+                        q_bar->typed_data(), x_bar->typed_data());
+                } else {
+                    std::vector<PackT> aligned_buf(factor_packs);
+                    std::memcpy(static_cast<void*>(aligned_buf.data()), kept_ptr,
+                        factor_scalars * sizeof(T));
+                    articulus::simd::detail::AbaFactors<T, Width> factors(
+                        lease.model(), *lease, aligned_buf.data());
+                    articulus::simd::detail::inverse_mass_matvec_vjp_from_factors(lease.model(),
+                        *lease, factors, q.typed_data(), z_ptr, z_bar.typed_data(),
+                        q_bar->typed_data(), x_bar->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
         // ---- FFI symbol definitions ----------------------------------------------------------
 #define ARTICULUS_CPU_DYN_ATTRS_false                                                              \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
@@ -1252,15 +1636,20 @@ namespace articulus_py::jax_ffi
             ARTICULUS_CPU_DYN_ATTRS_##HAS_DT)
 
         ARTICULUS_DEF_CPU_DYN(rnea_cpu_h, rnea_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_keep_cpu_h, rnea_keep_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(rnea_jvp_cpu_h, rnea_jvp_cpu, 8, 1, false);
         ARTICULUS_DEF_CPU_DYN(rnea_vjp_cpu_h, rnea_vjp_cpu, 5, 3, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_vjp_kept_cpu_h, rnea_vjp_kept_cpu, 6, 3, false);
 
         ARTICULUS_DEF_CPU_DYN(aba_cpu_h, aba_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(aba_keep_cpu_h, aba_keep_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(aba_jvp_cpu_h, aba_jvp_cpu, 8, 1, false);
         ARTICULUS_DEF_CPU_DYN(aba_vjp_cpu_h, aba_vjp_cpu, 5, 3, false);
+        ARTICULUS_DEF_CPU_DYN(aba_vjp_kept_cpu_h, aba_vjp_kept_cpu, 6, 3, false);
 
         ARTICULUS_DEF_CPU_DYN(forward_velocities_cpu_h, forward_velocities_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(crba_cpu_h, crba_cpu, 1, 1, false);
+        ARTICULUS_DEF_CPU_DYN(inverse_mass_matrix_cpu_h, inverse_mass_matrix_cpu, 1, 1, false);
 
         ARTICULUS_DEF_CPU_DYN(mass_matvec_cpu_h, mass_matvec_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(mass_matvec_jvp_cpu_h, mass_matvec_jvp_cpu, 4, 1, false);
@@ -1268,9 +1657,13 @@ namespace articulus_py::jax_ffi
 
         ARTICULUS_DEF_CPU_DYN(inverse_mass_matvec_cpu_h, inverse_mass_matvec_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(
+            inverse_mass_matvec_keep_cpu_h, inverse_mass_matvec_keep_cpu, 2, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
             inverse_mass_matvec_jvp_cpu_h, inverse_mass_matvec_jvp_cpu, 4, 1, false);
         ARTICULUS_DEF_CPU_DYN(
             inverse_mass_matvec_vjp_cpu_h, inverse_mass_matvec_vjp_cpu, 3, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
+            inverse_mass_matvec_vjp_kept_cpu_h, inverse_mass_matvec_vjp_kept_cpu, 4, 2, false);
 
         ARTICULUS_DEF_CPU_DYN(step_cpu_h, step_cpu, 4, 2, true);
         ARTICULUS_DEF_CPU_DYN(step_keep_cpu_h, step_keep_cpu, 4, 3, true);
@@ -1322,19 +1715,26 @@ namespace articulus_py::jax_ffi
     targets["articulus." NAME ".f64"] = make_ffi_capsule(SYM##_f64)
 
         REG("rnea", rnea_cpu_h);
+        REG("rnea_keep", rnea_keep_cpu_h);
         REG("rnea_jvp", rnea_jvp_cpu_h);
         REG("rnea_vjp", rnea_vjp_cpu_h);
+        REG("rnea_vjp_kept", rnea_vjp_kept_cpu_h);
         REG("aba", aba_cpu_h);
+        REG("aba_keep", aba_keep_cpu_h);
         REG("aba_jvp", aba_jvp_cpu_h);
         REG("aba_vjp", aba_vjp_cpu_h);
+        REG("aba_vjp_kept", aba_vjp_kept_cpu_h);
         REG("forward_velocities", forward_velocities_cpu_h);
         REG("crba", crba_cpu_h);
+        REG("inverse_mass_matrix", inverse_mass_matrix_cpu_h);
         REG("mass_matvec", mass_matvec_cpu_h);
         REG("mass_matvec_jvp", mass_matvec_jvp_cpu_h);
         REG("mass_matvec_vjp", mass_matvec_vjp_cpu_h);
         REG("inverse_mass_matvec", inverse_mass_matvec_cpu_h);
+        REG("inverse_mass_matvec_keep", inverse_mass_matvec_keep_cpu_h);
         REG("inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_cpu_h);
         REG("inverse_mass_matvec_vjp", inverse_mass_matvec_vjp_cpu_h);
+        REG("inverse_mass_matvec_vjp_kept", inverse_mass_matvec_vjp_kept_cpu_h);
         REG("step", step_cpu_h);
         REG("step_keep", step_keep_cpu_h);
         REG("step_jvp", step_jvp_cpu_h);
