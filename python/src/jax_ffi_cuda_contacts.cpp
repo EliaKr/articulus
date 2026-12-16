@@ -1503,6 +1503,709 @@ namespace articulus_py::jax_ffi
             });
         }
 
+        // ---- Fused val+JVP & kept-factor VJP for remaining CUDA contact ops ----------------
+        template <class T>
+        ffi::Error cuda_contact_acc_val_jvp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, false, false);
+                const std::uint64_t bit
+                    = group_count > 1 ? kOp3ContactAccJvpGroup : kOp3ContactAccJvp;
+                if (!(slot->warmed_ops_3 & bit)) {
+                    const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
+                    const std::size_t nv
+                        = static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    T* r_tmp = slot->ensure_scratch(0, static_cast<std::size_t>(B) * m);
+                    T* dr_tmp = slot->ensure_scratch(
+                        1, static_cast<std::size_t>(B) * static_cast<std::size_t>(group_count) * m);
+                    if (group_count <= 1) {
+                        cu::contact_acceleration_jvp(
+                            pdm->device_model, slot->batch, r_tmp, dr_tmp, stream);
+                    } else {
+                        T* ztan = slot->ensure_scratch(2,
+                            static_cast<std::size_t>(B) * static_cast<std::size_t>(group_count)
+                                * nv);
+                        auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                      .with_dq(ztan)
+                                      .with_dv(ztan)
+                                      .with_da(ztan);
+                        cu::contact_acceleration_jvp(
+                            pdm->device_model, slot->batch, tg, r_tmp, dr_tmp, stream);
+                    }
+                    slot->warmed_ops_3 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_contact_acc_val_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T> v, InBuf<T> a, InBuf<T> dq, InBuf<T> dv, InBuf<T> da, OutBuf<T> r,
+            OutBuf<T> dr, std::int64_t model_h, std::int64_t contacts_h, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                binder.bind_input(cu::BatchArray::a, a.typed_data());
+                if (group_count <= 1) {
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::da, da.typed_data());
+                    cu::contact_acceleration_jvp(
+                        pdm->device_model, slot->batch, r->typed_data(), dr->typed_data(), stream);
+                } else {
+                    auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                  .with_dq(dq.typed_data())
+                                  .with_dv(dv.typed_data())
+                                  .with_da(da.typed_data());
+                    cu::contact_acceleration_jvp(pdm->device_model, slot->batch, tg,
+                        r->typed_data(), dr->typed_data(), stream);
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_contact_jt_mv_val_jvp_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, std::int64_t model_h,
+            std::int64_t contacts_h, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, false, false);
+                const std::uint64_t bit
+                    = group_count > 1 ? kOp3ContactJtMvJvpGroup : kOp3ContactJtMvJvp;
+                if (!(slot->warmed_ops_3 & bit)) {
+                    const std::size_t nv
+                        = static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
+                    T* y_tmp = slot->ensure_scratch(0, static_cast<std::size_t>(B) * nv);
+                    T* dy_tmp = slot->ensure_scratch(1,
+                        static_cast<std::size_t>(B) * static_cast<std::size_t>(group_count) * nv);
+                    if (group_count <= 1) {
+                        cu::contact_jacobian_transpose_matvec_jvp(
+                            pdm->device_model, slot->batch, y_tmp, dy_tmp, stream);
+                    } else {
+                        T* zdq = slot->ensure_scratch(2,
+                            static_cast<std::size_t>(B) * static_cast<std::size_t>(group_count)
+                                * nv);
+                        T* zdf = slot->ensure_scratch(3,
+                            static_cast<std::size_t>(B) * static_cast<std::size_t>(group_count)
+                                * m);
+                        auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                      .with_dq(zdq);
+                        cu::contact_jacobian_transpose_matvec_jvp(
+                            pdm->device_model, slot->batch, tg, zdf, y_tmp, dy_tmp, stream);
+                    }
+                    slot->warmed_ops_3 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_contact_jt_mv_val_jvp_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> forces, InBuf<T> dq, InBuf<T> df, OutBuf<T> y, OutBuf<T> dy,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::contact_forces, forces.typed_data());
+                if (group_count <= 1) {
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::contact_force_tangents, df.typed_data());
+                    cu::contact_jacobian_transpose_matvec_jvp(
+                        pdm->device_model, slot->batch, y->typed_data(), dy->typed_data(), stream);
+                } else {
+                    auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                  .with_dq(dq.typed_data());
+                    cu::contact_jacobian_transpose_matvec_jvp(pdm->device_model, slot->batch, tg,
+                        df.typed_data(), y->typed_data(), dy->typed_data(), stream);
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_val_jvp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double restitution,
+            std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, false, false);
+                const std::uint64_t bit = group_count > 1
+                    ? (solver == 1 ? kOp3ImpulseJvpGroupDir : kOp3ImpulseJvpGroupRec)
+                    : (solver == 1 ? kOp3ImpulseJvpDir : kOp3ImpulseJvpRec);
+                if (!(slot->warmed_ops_3 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t nv
+                        = static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
+                    const std::size_t bnv = static_cast<std::size_t>(B) * nv;
+                    const std::size_t bm = static_cast<std::size_t>(B) * m;
+                    T* vp_tmp = slot->ensure_scratch(0, bnv);
+                    T* imp_tmp = slot->ensure_scratch(1, bm);
+                    T* dvp_tmp
+                        = slot->ensure_scratch(2, bnv * static_cast<std::size_t>(group_count));
+                    T* dimp_tmp
+                        = slot->ensure_scratch(3, bm * static_cast<std::size_t>(group_count));
+                    if (group_count <= 1) {
+                        cu::impulse_dynamics_jvp(pdm->device_model, slot->batch,
+                            static_cast<T>(restitution), s, vp_tmp, imp_tmp, dvp_tmp, dimp_tmp,
+                            stream);
+                    } else {
+                        T* ztan
+                            = slot->ensure_scratch(4, bnv * static_cast<std::size_t>(group_count));
+                        auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                      .with_dq(ztan)
+                                      .with_dv(ztan);
+                        cu::impulse_dynamics_jvp(pdm->device_model, slot->batch,
+                            static_cast<T>(restitution), s, tg, vp_tmp, imp_tmp, dvp_tmp, dimp_tmp,
+                            stream);
+                    }
+                    slot->warmed_ops_3 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_val_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T> v, InBuf<T> guess, InBuf<T> dq, InBuf<T> dv, OutBuf<T> vp, OutBuf<T> imp,
+            OutBuf<T> dvp, OutBuf<T> dimp, std::int64_t model_h, std::int64_t contacts_h,
+            std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
+            double restitution, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
+                copy_guess_cuda<T>(guess, imp->typed_data(), bm, s, stream);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                if (group_count <= 1) {
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    cu::impulse_dynamics_jvp(pdm->device_model, slot->batch,
+                        static_cast<T>(restitution), s, vp->typed_data(), imp->typed_data(),
+                        dvp->typed_data(), dimp->typed_data(), stream);
+                } else {
+                    auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                  .with_dq(dq.typed_data())
+                                  .with_dv(dv.typed_data());
+                    cu::impulse_dynamics_jvp(pdm->device_model, slot->batch,
+                        static_cast<T>(restitution), s, tg, vp->typed_data(), imp->typed_data(),
+                        dvp->typed_data(), dimp->typed_data(), stream);
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_keep_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T> kept, std::int64_t model_h,
+            std::int64_t contacts_h, std::int64_t solver, std::int64_t max_iter,
+            ffi::Span<const double> settings_f64, double restitution)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, false, false);
+                const std::uint64_t bit
+                    = solver == 1 ? kOp4ImpulseKeepDir : kOp4ImpulseKeepRec;
+                if (!(slot->warmed_ops_4 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t bm = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(contacts->force_dimension());
+                    T* vp_tmp = slot->ensure_scratch(0, bnv);
+                    T* imp_tmp = slot->ensure_scratch(1, bm);
+                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept->element_count()));
+                    cu::detail::impulse_dynamics_keep_factors(pdm->device_model, slot->batch,
+                        static_cast<T>(restitution), s, vp_tmp, imp_tmp, ktmp, stream);
+                    slot->warmed_ops_4 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_keep_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T> v, InBuf<T> guess, OutBuf<T> vp, OutBuf<T> imp, OutBuf<T> kept,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double restitution)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
+                copy_guess_cuda<T>(guess, imp->typed_data(), bm, s, stream);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                cu::detail::impulse_dynamics_keep_factors(pdm->device_model, slot->batch,
+                    static_cast<T>(restitution), s, vp->typed_data(), imp->typed_data(),
+                    kept->typed_data(), stream);
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_vjp_kept_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T> kept, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double restitution)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, false, false);
+                const std::uint64_t bit
+                    = solver == 1 ? kOp4ImpulseVjpKeptDir : kOp4ImpulseVjpKeptRec;
+                if (!(slot->warmed_ops_4 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t bm = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(contacts->force_dimension());
+                    T* vp_tmp = slot->ensure_scratch(0, bnv);
+                    T* imp_tmp = slot->ensure_scratch(1, bm);
+                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept.element_count()));
+                    T* vpbar = slot->ensure_scratch(3, bnv);
+                    T* ibar = slot->ensure_scratch(4, bm);
+                    T* qb = slot->ensure_scratch(5, bnv);
+                    T* vb = slot->ensure_scratch(6, bnv);
+                    cu::detail::impulse_dynamics_keep_factors(pdm->device_model, slot->batch,
+                        static_cast<T>(restitution), s, vp_tmp, imp_tmp, ktmp, stream);
+                    cu::detail::impulse_dynamics_vjp_from_factors(pdm->device_model, slot->batch,
+                        static_cast<T>(restitution), s, vpbar, ibar, imp_tmp, qb, vb, ktmp, stream);
+                    slot->warmed_ops_4 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_impulse_vjp_kept_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
+            InBuf<T> v, InBuf<T>, InBuf<T> imp, InBuf<T> kept, InBuf<T> vp_bar, InBuf<T> imp_bar,
+            OutBuf<T> q_bar, OutBuf<T> v_bar, std::int64_t model_h, std::int64_t contacts_h,
+            std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
+            double restitution)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                cu::detail::impulse_dynamics_vjp_from_factors(pdm->device_model, slot->batch,
+                    static_cast<T>(restitution), s, vp_bar.typed_data(), opt_cuda_ptr<T>(imp_bar),
+                    imp.typed_data(), q_bar->typed_data(), v_bar->typed_data(), kept.typed_data(),
+                    stream);
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_val_jvp_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T>, InBuf<T> dext, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double dt,
+            std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(
+                    *slot, *contacts, ext.element_count() > 0, dext.element_count() > 0);
+                const std::uint64_t bit = group_count > 1
+                    ? (solver == 1 ? kOp3ConstrainedStepJvpGroupDir
+                                   : kOp3ConstrainedStepJvpGroupRec)
+                    : (solver == 1 ? kOp3ConstrainedStepJvpDir : kOp3ConstrainedStepJvpRec);
+                if (!(slot->warmed_ops_3 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t bnq = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nq());
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t bm = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(contacts->force_dimension());
+                    T* qn_tmp = slot->ensure_scratch(0, bnq);
+                    T* vn_tmp = slot->ensure_scratch(1, bnv);
+                    T* lam_tmp = slot->ensure_scratch(2, bm);
+                    T* dqn_tmp
+                        = slot->ensure_scratch(3, bnv * static_cast<std::size_t>(group_count));
+                    T* dvn_tmp
+                        = slot->ensure_scratch(4, bnv * static_cast<std::size_t>(group_count));
+                    T* dlam_tmp
+                        = slot->ensure_scratch(5, bm * static_cast<std::size_t>(group_count));
+                    if (group_count <= 1) {
+                        cu::constrained_step_jvp(pdm->device_model, slot->batch, s,
+                            static_cast<T>(dt), qn_tmp, vn_tmp, lam_tmp, dqn_tmp, dvn_tmp, dlam_tmp,
+                            static_cast<const T*>(nullptr), stream);
+                    } else {
+                        T* ztan
+                            = slot->ensure_scratch(6, bnv * static_cast<std::size_t>(group_count));
+                        T* da_tmp
+                            = slot->ensure_scratch(7, bnv * static_cast<std::size_t>(group_count));
+                        auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                      .with_dq(ztan)
+                                      .with_dv(ztan)
+                                      .with_dtau(ztan);
+                        cu::constrained_step_jvp(pdm->device_model, slot->batch, s,
+                            static_cast<T>(dt), tg, qn_tmp, vn_tmp, lam_tmp, da_tmp, dqn_tmp,
+                            dvn_tmp, dlam_tmp, static_cast<const T*>(nullptr), stream);
+                    }
+                    slot->warmed_ops_3 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_val_jvp_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
+            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, OutBuf<T> qn, OutBuf<T> vn,
+            OutBuf<T> lam, OutBuf<T> dqn, OutBuf<T> dvn, OutBuf<T> dlam, std::int64_t model_h,
+            std::int64_t contacts_h, std::int64_t solver, std::int64_t max_iter,
+            ffi::Span<const double> settings_f64, double dt, std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
+                copy_guess_cuda<T>(guess, lam->typed_data(), bm, s, stream);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                if (ext.element_count() > 0) {
+                    binder.bind_input(cu::BatchArray::external_forces, ext.typed_data());
+                } else {
+                    slot->batch.clear_external_forces();
+                }
+                if (group_count <= 1) {
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::dtau, dtau.typed_data());
+                    if (dext.element_count() > 0) {
+                        binder.bind_input(
+                            cu::BatchArray::external_force_tangents, dext.typed_data());
+                    } else {
+                        slot->batch.clear_external_force_tangent();
+                    }
+                    cu::constrained_step_jvp(pdm->device_model, slot->batch, s, static_cast<T>(dt),
+                        qn->typed_data(), vn->typed_data(), lam->typed_data(), dqn->typed_data(),
+                        dvn->typed_data(), dlam->typed_data(), opt_cuda_ptr<T>(refs), stream);
+                } else {
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    T* da_tmp
+                        = slot->ensure_scratch(0, bnv * static_cast<std::size_t>(group_count));
+                    auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                  .with_dq(dq.typed_data())
+                                  .with_dv(dv.typed_data())
+                                  .with_dtau(dtau.typed_data())
+                                  .with_external_forces(opt_cuda_ptr<T>(dext));
+                    cu::constrained_step_jvp(pdm->device_model, slot->batch, s, static_cast<T>(dt),
+                        tg, qn->typed_data(), vn->typed_data(), lam->typed_data(), da_tmp,
+                        dqn->typed_data(), dvn->typed_data(), dlam->typed_data(),
+                        opt_cuda_ptr<T>(refs), stream);
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_keep_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>,
+            OutBuf<T>, OutBuf<T> kept, std::int64_t model_h, std::int64_t contacts_h,
+            std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
+            double dt)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
+                const std::uint64_t bit
+                    = solver == 1 ? kOp4ConstrainedStepKeepDir : kOp4ConstrainedStepKeepRec;
+                if (!(slot->warmed_ops_4 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t bnq = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nq());
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t bm = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(contacts->force_dimension());
+                    T* qn_tmp = slot->ensure_scratch(0, bnq);
+                    T* vn_tmp = slot->ensure_scratch(1, bnv);
+                    T* lam_tmp = slot->ensure_scratch(2, bm);
+                    T* ktmp = slot->ensure_scratch(3, static_cast<std::size_t>(kept->element_count()));
+                    cu::detail::constrained_step_keep_factors(pdm->device_model, slot->batch, s,
+                        static_cast<T>(dt), qn_tmp, vn_tmp, lam_tmp, static_cast<const T*>(nullptr),
+                        ktmp, stream);
+                    slot->warmed_ops_4 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_keep_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
+            OutBuf<T> qn, OutBuf<T> vn, OutBuf<T> lam, OutBuf<T> kept, std::int64_t model_h,
+            std::int64_t contacts_h, std::int64_t solver, std::int64_t max_iter,
+            ffi::Span<const double> settings_f64, double dt)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                const std::size_t bm = static_cast<std::size_t>(B)
+                    * static_cast<std::size_t>(contacts->force_dimension());
+                copy_guess_cuda<T>(guess, lam->typed_data(), bm, s, stream);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                if (ext.element_count() > 0) {
+                    binder.bind_input(cu::BatchArray::external_forces, ext.typed_data());
+                } else {
+                    slot->batch.clear_external_forces();
+                }
+                cu::detail::constrained_step_keep_factors(pdm->device_model, slot->batch, s,
+                    static_cast<T>(dt), qn->typed_data(), vn->typed_data(), lam->typed_data(),
+                    opt_cuda_ptr<T>(refs), kept->typed_data(), stream);
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_vjp_kept_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>,
+            InBuf<T> kept, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double dt)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
+                const DeviceGuard guard(dev);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
+                const std::uint64_t bit
+                    = solver == 1 ? kOp4ConstrainedStepVjpKeptDir : kOp4ConstrainedStepVjpKeptRec;
+                if (!(slot->warmed_ops_4 & bit)) {
+                    auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                    const std::size_t bnq = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nq());
+                    const std::size_t bnv = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(pdm->device_model.host_model().nv());
+                    const std::size_t bm = static_cast<std::size_t>(B)
+                        * static_cast<std::size_t>(contacts->force_dimension());
+                    T* qn_tmp = slot->ensure_scratch(0, bnq);
+                    T* vn_tmp = slot->ensure_scratch(1, bnv);
+                    T* lam_tmp = slot->ensure_scratch(2, bm);
+                    T* ktmp = slot->ensure_scratch(3, static_cast<std::size_t>(kept.element_count()));
+                    T* qnbar = slot->ensure_scratch(4, bnv);
+                    T* vnbar = slot->ensure_scratch(5, bnv);
+                    T* lbar = slot->ensure_scratch(6, bm);
+                    T* qb = slot->ensure_scratch(7, bnv);
+                    T* vb = slot->ensure_scratch(8, bnv);
+                    T* tb = slot->ensure_scratch(9, bnv);
+                    cu::detail::constrained_step_keep_factors(pdm->device_model, slot->batch, s,
+                        static_cast<T>(dt), qn_tmp, vn_tmp, lam_tmp, static_cast<const T*>(nullptr),
+                        ktmp, stream);
+                    cu::detail::constrained_step_vjp_from_factors(pdm->device_model, slot->batch, s,
+                        static_cast<T>(dt), vn_tmp, qnbar, vnbar, lbar, lam_tmp, qb, vb, tb,
+                        static_cast<const T*>(nullptr), ktmp, stream);
+                    slot->warmed_ops_4 |= bit;
+                }
+            });
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_step_vjp_kept_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T>,
+            InBuf<T> vn, InBuf<T> lam, InBuf<T> kept, InBuf<T> qn_bar, InBuf<T> vn_bar,
+            InBuf<T> lam_bar, OutBuf<T> q_bar, OutBuf<T> v_bar, OutBuf<T> tau_bar,
+            std::int64_t model_h, std::int64_t contacts_h, std::int64_t solver,
+            std::int64_t max_iter, ffi::Span<const double> settings_f64, double dt)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                if (ext.element_count() > 0) {
+                    binder.bind_input(cu::BatchArray::external_forces, ext.typed_data());
+                } else {
+                    slot->batch.clear_external_forces();
+                }
+                cu::detail::constrained_step_vjp_from_factors(pdm->device_model, slot->batch, s,
+                    static_cast<T>(dt), vn.typed_data(), opt_cuda_ptr<T>(qn_bar),
+                    opt_cuda_ptr<T>(vn_bar), opt_cuda_ptr<T>(lam_bar), lam.typed_data(),
+                    q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data(),
+                    opt_cuda_ptr<T>(refs), kept.typed_data(), stream);
+            });
+        }
+
         template <class T> void register_cuda_contacts_typed(nb::dict& targets)
         {
             const std::string sfx = std::string(".") + dtype_suffix_v<T>;
@@ -1543,6 +2246,25 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("contacts_handle")
                         .template Attr<std::int64_t>("group_count")
                         .To(cuda_contact_acc_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.contact_acceleration_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_contact_acc_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_contact_acc_val_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.contact_acceleration_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
@@ -1593,6 +2315,25 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("contacts_handle")
                         .template Attr<std::int64_t>("group_count")
                         .To(cuda_contact_jt_mv_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.contact_jt_mv_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_contact_jt_mv_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_contact_jt_mv_val_jvp_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.contact_jt_mv_vjp",
@@ -1803,6 +2544,81 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(cuda_impulse_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
+            put("articulus.impulse_dynamics_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_impulse_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_impulse_val_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.impulse_dynamics_keep",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .To(cuda_impulse_keep_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .To(cuda_impulse_keep_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.impulse_dynamics_vjp_kept",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .To(cuda_impulse_vjp_kept_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T)
+                            ARTICULUS_FFI_TRETS(2, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("restitution")
+                        .To(cuda_impulse_vjp_kept_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
             put("articulus.impulse_dynamics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
@@ -1876,6 +2692,83 @@ namespace articulus_py::jax_ffi
                         .template Attr<double>("dt")
                         .template Attr<std::int64_t>("group_count")
                         .To(cuda_constrained_step_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.constrained_step_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(10, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_constrained_step_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(10, T)
+                            ARTICULUS_FFI_TRETS(6, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_constrained_step_val_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.constrained_step_keep",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .To(cuda_constrained_step_keep_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .To(cuda_constrained_step_keep_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.constrained_step_vjp_kept",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .To(cuda_constrained_step_vjp_kept_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T)
+                            ARTICULUS_FFI_TRETS(3, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<double>("dt")
+                        .To(cuda_constrained_step_vjp_kept_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.constrained_step_vjp",

@@ -212,6 +212,19 @@ namespace articulus_py::jax_ffi
         kOp3ConstrainedAbaVjpKeptDir = 1ULL << 60,
     };
 
+    // Extended op bitmask for kept-factor contact ops (warmed_ops_4).
+    enum CudaOpBit4 : std::uint64_t
+    {
+        kOp4ImpulseKeepRec = 1ULL << 0,
+        kOp4ImpulseKeepDir = 1ULL << 1,
+        kOp4ImpulseVjpKeptRec = 1ULL << 2,
+        kOp4ImpulseVjpKeptDir = 1ULL << 3,
+        kOp4ConstrainedStepKeepRec = 1ULL << 4,
+        kOp4ConstrainedStepKeepDir = 1ULL << 5,
+        kOp4ConstrainedStepVjpKeptRec = 1ULL << 6,
+        kOp4ConstrainedStepVjpKeptDir = 1ULL << 7,
+    };
+
     struct CudaSlotKey
     {
         int batch_size { 0 };
@@ -260,6 +273,7 @@ namespace articulus_py::jax_ffi
         std::uint64_t warmed_ops { 0 };
         std::uint64_t warmed_ops_hi { 0 };
         std::uint64_t warmed_ops_3 { 0 };
+        std::uint64_t warmed_ops_4 { 0 };
         std::uint32_t param_overrides_warmed { 0 };
         bool contacts_attached { false };
         bool ext_forces_allocated { false };

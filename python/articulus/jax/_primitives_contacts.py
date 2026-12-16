@@ -11,10 +11,12 @@ from ._ffi import ContactRef, ModelRef, _require_jax, ffi_lower
 # ---- Lean contact primitives ---------------------------------------------------------------
 contact_acceleration_p: Any = None
 contact_acceleration_jvp_p: Any = None
+contact_acceleration_val_jvp_p: Any = None
 contact_acceleration_vjp_p: Any = None
 
 contact_jt_mv_p: Any = None
 contact_jt_mv_jvp_p: Any = None
+contact_jt_mv_val_jvp_p: Any = None
 contact_jt_mv_vjp_p: Any = None
 
 constrained_aba_p: Any = None
@@ -23,11 +25,17 @@ constrained_aba_vjp_p: Any = None
 
 impulse_dynamics_p: Any = None
 impulse_dynamics_jvp_p: Any = None
+impulse_dynamics_val_jvp_p: Any = None
 impulse_dynamics_vjp_p: Any = None
+impulse_dynamics_keep_p: Any = None
+impulse_dynamics_vjp_kept_p: Any = None
 
 constrained_step_p: Any = None
 constrained_step_jvp_p: Any = None
+constrained_step_val_jvp_p: Any = None
 constrained_step_vjp_p: Any = None
+constrained_step_keep_p: Any = None
+constrained_step_vjp_kept_p: Any = None
 
 # ---- Regressor primitives ------------------------------------------------------------------
 joint_torque_regressor_p: Any = None
@@ -67,11 +75,11 @@ param_constrained_step_vjp_p: Any = None
 
 def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier_fn: Any) -> None:
     """Register all Phase 3 JAX primitives."""
-    global contact_acceleration_p, contact_acceleration_jvp_p, contact_acceleration_vjp_p
-    global contact_jt_mv_p, contact_jt_mv_jvp_p, contact_jt_mv_vjp_p
+    global contact_acceleration_p, contact_acceleration_jvp_p, contact_acceleration_val_jvp_p, contact_acceleration_vjp_p
+    global contact_jt_mv_p, contact_jt_mv_jvp_p, contact_jt_mv_val_jvp_p, contact_jt_mv_vjp_p
     global constrained_aba_p, constrained_aba_jvp_p, constrained_aba_vjp_p
-    global impulse_dynamics_p, impulse_dynamics_jvp_p, impulse_dynamics_vjp_p
-    global constrained_step_p, constrained_step_jvp_p, constrained_step_vjp_p
+    global impulse_dynamics_p, impulse_dynamics_jvp_p, impulse_dynamics_val_jvp_p, impulse_dynamics_vjp_p, impulse_dynamics_keep_p, impulse_dynamics_vjp_kept_p
+    global constrained_step_p, constrained_step_jvp_p, constrained_step_val_jvp_p, constrained_step_vjp_p, constrained_step_keep_p, constrained_step_vjp_kept_p
     global joint_torque_regressor_p, rnea_gravity_jacobian_p, rnea_joint_dynamics_jacobian_p
     global pack_model_params_p
     global param_contact_jt_mv_p, param_contact_jt_mv_jvp_p, param_contact_jt_mv_vjp_p
@@ -403,6 +411,21 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         mlir.register_lowering(prim, _lower("cpu"), platform="cpu")
         mlir.register_lowering(prim, _lower("cuda"), platform="cuda")
 
+    import jax
+    from jax._src.core import Var as _CoreVar
+    from jax._src.interpreters import partial_eval as _src_pe
+
+    def _can_fuse_jvp(tangents) -> bool:
+        for t in tangents:
+            if _is_zero(t):
+                continue
+            cur = t
+            while cur is not None:
+                if isinstance(cur, pe.JaxprTracer):
+                    return False
+                cur = getattr(cur, "val", None)
+        return True
+
     # ========================================================================================
     # 1. LEAN CONTACT PRIMITIVES
     # ========================================================================================
@@ -432,6 +455,63 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         jvp_n_primals=3,
     )
 
+    contact_acceleration_val_jvp_p = jcore.Primitive("articulus_contact_acceleration_val_jvp")
+    contact_acceleration_val_jvp_p.multiple_results = True
+    contact_acceleration_val_jvp_p.def_abstract_eval(
+        lambda q, v, a, dq, dv, da, *, model_ref, contact_ref, group_count, threads: (
+            ShapedArray((q.shape[0], contact_ref.force_dimension), q.dtype),
+            ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
+        )
+    )
+    _register_ffi(
+        contact_acceleration_val_jvp_p,
+        "articulus.contact_acceleration_val_jvp",
+        has_contacts=True,
+        attr_keys=("group_count",),
+    )
+
+    _cacc_val_jvp_fallback = _make_batcher(contact_acceleration_val_jvp_p)
+
+    def _cacc_val_jvp_batcher(vals, bdims, **params):
+        prim_vals, tang_vals = vals[:3], vals[3:]
+        prim_bdims, tang_bdims = bdims[:3], bdims[3:]
+        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+            p_params = {k: v for k, v in params.items() if k != "group_count"}
+            r = contact_acceleration_p.bind(prim_vals[0], prim_vals[1], prim_vals[1], prim_vals[2], **p_params)
+            dr = jax.vmap(
+                lambda *ts: contact_acceleration_jvp_p.bind(*prim_vals, *ts, **params),
+                in_axes=tang_bdims,
+            )(*tang_vals)
+            return (r, dr), (None, 0)
+        return _cacc_val_jvp_fallback(vals, bdims, **params)
+
+    batching.primitive_batchers[contact_acceleration_val_jvp_p] = _cacc_val_jvp_batcher
+
+    def _cacc_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+        if not any(unks_in):
+            return eqn, None, [False, False], [False, False], []
+        if any(unks_in[:3]):
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+            return None, eqn, [True, True], [True, True], res
+        prim_ins, tang_ins = list(eqn.invars[:3]), list(eqn.invars[3:])
+        r_out, dr_out = eqn.outvars
+        p_params = {k: v for k, v in eqn.params.items() if k != "group_count"}
+        eqn1 = eqn.replace(
+            primitive=contact_acceleration_p,
+            invars=[prim_ins[0], prim_ins[1], prim_ins[1], prim_ins[2]],
+            outvars=[r_out],
+            params=p_params,
+        )
+        eqn2 = eqn.replace(
+            primitive=contact_acceleration_jvp_p,
+            invars=[*prim_ins, *tang_ins],
+            outvars=[dr_out],
+        )
+        res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+        return eqn1, eqn2, [False, True], [False, True], res
+
+    _src_pe.partial_eval_jaxpr_custom_rules[contact_acceleration_val_jvp_p] = _cacc_val_jvp_pe_rule
+
     contact_acceleration_vjp_p = jcore.Primitive("articulus_contact_acceleration_vjp")
     contact_acceleration_vjp_p.multiple_results = True
     contact_acceleration_vjp_p.def_abstract_eval(
@@ -446,11 +526,19 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _cacc_jvp(primals, tangents, *, model_ref, contact_ref, threads):
         qv, qc, v, a = primals
         _dqv, dqc, dv, da = tangents
+        if _is_zero(dqc) and _is_zero(dv) and _is_zero(da):
+            r = contact_acceleration_p.bind(
+                qv, qc, v, a, model_ref=model_ref, contact_ref=contact_ref, threads=threads
+            )
+            return r, _zero_like(r)
+        if _can_fuse_jvp((dqc, dv, da)):
+            return contact_acceleration_val_jvp_p.bind(
+                qv, v, a, _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(da, a),
+                model_ref=model_ref, contact_ref=contact_ref, group_count=1, threads=threads,
+            )
         r = contact_acceleration_p.bind(
             qv, qc, v, a, model_ref=model_ref, contact_ref=contact_ref, threads=threads
         )
-        if _is_zero(dqc) and _is_zero(dv) and _is_zero(da):
-            return r, _zero_like(r)
         dr = contact_acceleration_jvp_p.bind(
             qv, v, a, _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(da, a),
             model_ref=model_ref, contact_ref=contact_ref, group_count=1, threads=threads,
@@ -502,6 +590,63 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         jvp_n_primals=2,
     )
 
+    contact_jt_mv_val_jvp_p = jcore.Primitive("articulus_contact_jt_mv_val_jvp")
+    contact_jt_mv_val_jvp_p.multiple_results = True
+    contact_jt_mv_val_jvp_p.def_abstract_eval(
+        lambda q, f, dq, df, *, model_ref, contact_ref, group_count, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
+        )
+    )
+    _register_ffi(
+        contact_jt_mv_val_jvp_p,
+        "articulus.contact_jt_mv_val_jvp",
+        has_contacts=True,
+        attr_keys=("group_count",),
+    )
+
+    _cjt_val_jvp_fallback = _make_batcher(contact_jt_mv_val_jvp_p)
+
+    def _cjt_val_jvp_batcher(vals, bdims, **params):
+        prim_vals, tang_vals = vals[:2], vals[2:]
+        prim_bdims, tang_bdims = bdims[:2], bdims[2:]
+        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+            p_params = {k: v for k, v in params.items() if k != "group_count"}
+            y = contact_jt_mv_p.bind(prim_vals[0], prim_vals[0], prim_vals[1], **p_params)
+            dy = jax.vmap(
+                lambda *ts: contact_jt_mv_jvp_p.bind(*prim_vals, *ts, **params),
+                in_axes=tang_bdims,
+            )(*tang_vals)
+            return (y, dy), (None, 0)
+        return _cjt_val_jvp_fallback(vals, bdims, **params)
+
+    batching.primitive_batchers[contact_jt_mv_val_jvp_p] = _cjt_val_jvp_batcher
+
+    def _cjt_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+        if not any(unks_in):
+            return eqn, None, [False, False], [False, False], []
+        if any(unks_in[:2]):
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+            return None, eqn, [True, True], [True, True], res
+        prim_ins, tang_ins = list(eqn.invars[:2]), list(eqn.invars[2:])
+        y_out, dy_out = eqn.outvars
+        p_params = {k: v for k, v in eqn.params.items() if k != "group_count"}
+        eqn1 = eqn.replace(
+            primitive=contact_jt_mv_p,
+            invars=[prim_ins[0], prim_ins[0], prim_ins[1]],
+            outvars=[y_out],
+            params=p_params,
+        )
+        eqn2 = eqn.replace(
+            primitive=contact_jt_mv_jvp_p,
+            invars=[*prim_ins, *tang_ins],
+            outvars=[dy_out],
+        )
+        res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+        return eqn1, eqn2, [False, True], [False, True], res
+
+    _src_pe.partial_eval_jaxpr_custom_rules[contact_jt_mv_val_jvp_p] = _cjt_val_jvp_pe_rule
+
     contact_jt_mv_vjp_p = jcore.Primitive("articulus_contact_jt_mv_vjp")
     contact_jt_mv_vjp_p.multiple_results = True
     contact_jt_mv_vjp_p.def_abstract_eval(
@@ -515,11 +660,19 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     def _cjt_jvp(primals, tangents, *, model_ref, contact_ref, threads):
         qv, qc, f = primals
         _dqv, dqc, df = tangents
+        if _is_zero(dqc) and _is_zero(df):
+            y = contact_jt_mv_p.bind(
+                qv, qc, f, model_ref=model_ref, contact_ref=contact_ref, threads=threads
+            )
+            return y, _zero_like(y)
+        if _can_fuse_jvp((dqc, df)):
+            return contact_jt_mv_val_jvp_p.bind(
+                qv, f, _mat_tan(dqc, qc), _mat_tan(df, f),
+                model_ref=model_ref, contact_ref=contact_ref, group_count=1, threads=threads,
+            )
         y = contact_jt_mv_p.bind(
             qv, qc, f, model_ref=model_ref, contact_ref=contact_ref, threads=threads
         )
-        if _is_zero(dqc) and _is_zero(df):
-            return y, _zero_like(y)
         dy = contact_jt_mv_jvp_p.bind(
             qv, f, _mat_tan(dqc, qc), _mat_tan(df, f),
             model_ref=model_ref, contact_ref=contact_ref, group_count=1, threads=threads,
@@ -816,10 +969,31 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("restitution",),
     )
 
+    def _imp_kept_stride(model_ref: ModelRef, contact_ref: ContactRef, settings: Any) -> int:
+        return _caba_kept_stride(model_ref, contact_ref, settings) + model_ref.nv
+
+    impulse_dynamics_keep_p = jcore.Primitive("articulus_impulse_dynamics_keep")
+    impulse_dynamics_keep_p.multiple_results = True
+    impulse_dynamics_keep_p.def_abstract_eval(
+        lambda qv, qc, v, guess, *, model_ref, contact_ref, settings, restitution, threads: (
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], contact_ref.force_dimension), qv.dtype),
+            ShapedArray((qv.shape[0], _imp_kept_stride(model_ref, contact_ref, settings)), qv.dtype),
+        )
+    )
+    _register_ffi(
+        impulse_dynamics_keep_p,
+        "articulus.impulse_dynamics_keep",
+        drop_indices=(1,),
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("restitution",),
+    )
+
     impulse_dynamics_jvp_p = jcore.Primitive("articulus_impulse_dynamics_jvp")
     impulse_dynamics_jvp_p.multiple_results = True
     impulse_dynamics_jvp_p.def_abstract_eval(
-        lambda q, v, guess, dq, dv, *, model_ref, contact_ref, settings, restitution, group_count, threads: (
+        lambda q, v, guess, imp, kept, dq, dv, *, model_ref, contact_ref, settings, restitution, group_count, threads: (
             ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
             ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
         )
@@ -827,10 +1001,11 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_ffi(
         impulse_dynamics_jvp_p,
         "articulus.impulse_dynamics_jvp",
+        drop_indices=(3, 4),
         has_contacts=True,
         has_settings=True,
         attr_keys=("restitution", "group_count"),
-        jvp_n_primals=3,
+        jvp_n_primals=5,
     )
 
     impulse_dynamics_vjp_p = jcore.Primitive("articulus_impulse_dynamics_vjp")
@@ -849,43 +1024,150 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("restitution",),
     )
 
+    impulse_dynamics_vjp_kept_p = jcore.Primitive("articulus_impulse_dynamics_vjp_kept")
+    impulse_dynamics_vjp_kept_p.multiple_results = True
+    impulse_dynamics_vjp_kept_p.def_abstract_eval(
+        lambda q, v, guess, imp, kept, vpb, impb, *, model_ref, contact_ref, settings, restitution, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_ffi(
+        impulse_dynamics_vjp_kept_p,
+        "articulus.impulse_dynamics_vjp_kept",
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("restitution",),
+    )
+    _imp_vjp_kept_default_batcher = _make_batcher(impulse_dynamics_vjp_kept_p)
+    _imp_vjp_default_batcher = _make_batcher(impulse_dynamics_vjp_p)
+
+    def _imp_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[4] is None:
+            return _imp_vjp_default_batcher(vals[:3] + vals[5:], bdims[:3] + bdims[5:], **params)
+        return _imp_vjp_kept_default_batcher(vals, bdims, **params)
+
+    batching.primitive_batchers[impulse_dynamics_vjp_kept_p] = _imp_vjp_kept_batcher
+
+    impulse_dynamics_val_jvp_p = jcore.Primitive("articulus_impulse_dynamics_val_jvp")
+    impulse_dynamics_val_jvp_p.multiple_results = True
+    impulse_dynamics_val_jvp_p.def_abstract_eval(
+        lambda q, v, guess, dq, dv, *, model_ref, contact_ref, settings, restitution, group_count, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], contact_ref.force_dimension), q.dtype),
+            ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
+        )
+    )
+    _register_ffi(
+        impulse_dynamics_val_jvp_p,
+        "articulus.impulse_dynamics_val_jvp",
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("restitution", "group_count"),
+    )
+
+    _imp_val_jvp_fallback = _make_batcher(impulse_dynamics_val_jvp_p)
+
+    def _imp_val_jvp_batcher(vals, bdims, **params):
+        prim_vals, tang_vals = vals[:3], vals[3:]
+        prim_bdims, tang_bdims = bdims[:3], bdims[3:]
+        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+            keep_params = {k: v for k, v in params.items() if k != "group_count"}
+            vp, imp, kept = impulse_dynamics_keep_p.bind(
+                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
+            )
+            t_res = jax.vmap(
+                lambda *ts: impulse_dynamics_jvp_p.bind(*prim_vals, imp, kept, *ts, **params),
+                in_axes=tang_bdims,
+            )(*tang_vals)
+            return (vp, imp, *t_res), (None, None, 0, 0)
+        return _imp_val_jvp_fallback(vals, bdims, **params)
+
+    batching.primitive_batchers[impulse_dynamics_val_jvp_p] = _imp_val_jvp_batcher
+
+    def _imp_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+        if not any(unks_in):
+            return eqn, None, [False, False, False, False], [False, False, False, False], []
+        if any(unks_in[:3]):
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+            return None, eqn, [True, True, True, True], [True, True, True, True], res
+        prim_ins, tang_ins = list(eqn.invars[:3]), list(eqn.invars[3:])
+        vp_out, imp_out, dvp_out, dimp_out = eqn.outvars
+        p = eqn.params
+        kept_var = _CoreVar(
+            ShapedArray(
+                (prim_ins[0].aval.shape[0], _imp_kept_stride(p["model_ref"], p["contact_ref"], p["settings"])),
+                prim_ins[0].aval.dtype,
+            )
+        )
+        keep_params = {k: v for k, v in p.items() if k != "group_count"}
+        eqn1 = eqn.replace(
+            primitive=impulse_dynamics_keep_p,
+            invars=[prim_ins[0], prim_ins[1], *prim_ins[1:]],
+            outvars=[vp_out, imp_out, kept_var],
+            params=keep_params,
+        )
+        eqn2 = eqn.replace(
+            primitive=impulse_dynamics_jvp_p,
+            invars=[*prim_ins, imp_out, kept_var, *tang_ins],
+            outvars=[dvp_out, dimp_out],
+        )
+        res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+        res.extend([imp_out, kept_var])
+        return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
+
+    _src_pe.partial_eval_jaxpr_custom_rules[impulse_dynamics_val_jvp_p] = _imp_val_jvp_pe_rule
+
     def _imp_jvp(primals, tangents, *, model_ref, contact_ref, settings, restitution, threads):
         qv, qc, v, guess = primals
         _dqv, dqc, dv, _dg = tangents
-        vp, imp = impulse_dynamics_p.bind(
+        if _is_zero(dqc) and _is_zero(dv):
+            vp, imp = impulse_dynamics_p.bind(
+                qv, qc, v, guess,
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings,
+                restitution=restitution, threads=threads,
+            )
+            return (vp, imp), (_zero_like(vp), _zero_like(imp))
+        if _can_fuse_jvp((dqc, dv)):
+            vp, imp, dvp, dimp = impulse_dynamics_val_jvp_p.bind(
+                qv, v, guess, _mat_tan(dqc, qc), _mat_tan(dv, v),
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings,
+                restitution=restitution, group_count=1, threads=threads,
+            )
+            return (vp, imp), (dvp, dimp)
+        vp, imp, kept = impulse_dynamics_keep_p.bind(
             qv, qc, v, guess,
             model_ref=model_ref, contact_ref=contact_ref, settings=settings,
             restitution=restitution, threads=threads,
         )
-        if _is_zero(dqc) and _is_zero(dv):
-            return (vp, imp), (_zero_like(vp), _zero_like(imp))
         dvp, dimp = impulse_dynamics_jvp_p.bind(
-            qv, v, guess, _mat_tan(dqc, qc), _mat_tan(dv, v),
+            qv, v, guess, imp, kept, _mat_tan(dqc, qc), _mat_tan(dv, v),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings,
             restitution=restitution, group_count=1, threads=threads,
         )
         return (vp, imp), (dvp, dimp)
 
     def _imp_transpose(
-        cts, q, v, guess, dq, dv, *,
+        cts, q, v, guess, imp, kept, dq, dv, *,
         model_ref, contact_ref, settings, restitution, group_count, threads,
     ):
         assert group_count == 1
         vpb, impb = cts
         if _is_zero(vpb) and _is_zero(impb):
             return (
-                None, None, None,
+                None, None, None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
             )
         nv_aval = ShapedArray((q.shape[0], model_ref.nv), q.dtype)
-        qb, vb = impulse_dynamics_vjp_p.bind(
-            q, v, guess, _mat_ct(vpb, nv_aval), _mat_opt_ct(impb, q.dtype),
+        qb, vb = impulse_dynamics_vjp_kept_p.bind(
+            q, v, guess, imp, kept, _mat_ct(vpb, nv_aval), _mat_opt_ct(impb, q.dtype),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings,
             restitution=restitution, threads=threads,
         )
         return (
-            None, None, None,
+            None, None, None, None, None,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
         )
@@ -914,11 +1196,32 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         extra_outputs_after_vn=1,
     )
 
+    constrained_step_keep_p = jcore.Primitive("articulus_constrained_step_keep")
+    constrained_step_keep_p.multiple_results = True
+    constrained_step_keep_p.def_abstract_eval(
+        lambda qv, qc, v, tau, ext, refs, guess, *, model_ref, contact_ref, settings, dt, threads: (
+            ShapedArray((qv.shape[0], model_ref.nq), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], contact_ref.force_dimension), qv.dtype),
+            ShapedArray((qv.shape[0], _imp_kept_stride(model_ref, contact_ref, settings)), qv.dtype),
+        )
+    )
+    _register_step_ffi(
+        constrained_step_keep_p,
+        "articulus.constrained_step_keep",
+        drop_indices=(1,),
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("dt",),
+        extra_outputs_after_vn=2,
+    )
+
     constrained_step_jvp_p = jcore.Primitive("articulus_constrained_step_jvp")
     constrained_step_jvp_p.multiple_results = True
-    # Note: extra residual `vn` at index 6 (before tangents) for transpose/VJP!
+    # Note: extra residuals `vn, lam, kept` at indices 6, 7, 8 (before tangents) for transpose/VJP!
     constrained_step_jvp_p.def_abstract_eval(
-        lambda q, v, tau, ext, refs, guess, vn, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, dt, group_count, threads: (
+        lambda q, v, tau, ext, refs, guess, vn, lam, kept, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, dt, group_count, threads: (
             ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
             ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
             ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
@@ -927,11 +1230,11 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_ffi(
         constrained_step_jvp_p,
         "articulus.constrained_step_jvp",
-        drop_indices=(6,),  # drop `vn` (only needed by transpose)
+        drop_indices=(6, 7, 8),  # drop `vn, lam, kept` (only needed by transpose)
         has_contacts=True,
         has_settings=True,
         attr_keys=("dt", "group_count"),
-        jvp_n_primals=7,
+        jvp_n_primals=9,
     )
 
     constrained_step_vjp_p = jcore.Primitive("articulus_constrained_step_vjp")
@@ -951,20 +1254,133 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         attr_keys=("dt",),
     )
 
+    constrained_step_vjp_kept_p = jcore.Primitive("articulus_constrained_step_vjp_kept")
+    constrained_step_vjp_kept_p.multiple_results = True
+    constrained_step_vjp_kept_p.def_abstract_eval(
+        lambda q, v, tau, ext, refs, guess, vn, lam, kept, qnb, vnb, lb, *, model_ref, contact_ref, settings, dt, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_ffi(
+        constrained_step_vjp_kept_p,
+        "articulus.constrained_step_vjp_kept",
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("dt",),
+    )
+    _cstep_vjp_kept_default_batcher = _make_batcher(constrained_step_vjp_kept_p)
+    _cstep_vjp_default_batcher = _make_batcher(constrained_step_vjp_p)
+
+    def _cstep_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[8] is None:
+            return _cstep_vjp_default_batcher(vals[:7] + vals[9:], bdims[:7] + bdims[9:], **params)
+        return _cstep_vjp_kept_default_batcher(vals, bdims, **params)
+
+    batching.primitive_batchers[constrained_step_vjp_kept_p] = _cstep_vjp_kept_batcher
+
+    constrained_step_val_jvp_p = jcore.Primitive("articulus_constrained_step_val_jvp")
+    constrained_step_val_jvp_p.multiple_results = True
+    constrained_step_val_jvp_p.def_abstract_eval(
+        lambda q, v, tau, ext, refs, guess, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, dt, group_count, threads: (
+            ShapedArray((q.shape[0], model_ref.nq), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], contact_ref.force_dimension), q.dtype),
+            ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
+        )
+    )
+    _register_step_ffi(
+        constrained_step_val_jvp_p,
+        "articulus.constrained_step_val_jvp",
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("dt", "group_count"),
+        extra_outputs_after_vn=4,
+    )
+
+    _cstep_val_jvp_fallback = _make_batcher(constrained_step_val_jvp_p)
+
+    def _cstep_val_jvp_batcher(vals, bdims, **params):
+        prim_vals, tang_vals = vals[:6], vals[6:]
+        prim_bdims, tang_bdims = bdims[:6], bdims[6:]
+        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+            keep_params = {k: v for k, v in params.items() if k != "group_count"}
+            qn_val, qn_car, vn, lam, kept = constrained_step_keep_p.bind(
+                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
+            )
+            t_res = jax.vmap(
+                lambda *ts: constrained_step_jvp_p.bind(*prim_vals, vn, lam, kept, *ts, **params),
+                in_axes=tang_bdims,
+            )(*tang_vals)
+            return (qn_val, qn_car, vn, lam, *t_res), (None, None, None, None, 0, 0, 0)
+        return _cstep_val_jvp_fallback(vals, bdims, **params)
+
+    batching.primitive_batchers[constrained_step_val_jvp_p] = _cstep_val_jvp_batcher
+
+    def _cstep_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+        if not any(unks_in):
+            return eqn, None, [False] * 7, [False] * 7, []
+        if any(unks_in[:6]):
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+            return None, eqn, [True] * 7, [True] * 7, res
+        prim_ins, tang_ins = list(eqn.invars[:6]), list(eqn.invars[6:])
+        qn_val_out, qn_car_out, vn_out, lam_out, dqn_out, dvn_out, dlam_out = eqn.outvars
+        p = eqn.params
+        kept_var = _CoreVar(
+            ShapedArray(
+                (prim_ins[0].aval.shape[0], _imp_kept_stride(p["model_ref"], p["contact_ref"], p["settings"])),
+                prim_ins[0].aval.dtype,
+            )
+        )
+        keep_params = {k: v for k, v in p.items() if k != "group_count"}
+        eqn1 = eqn.replace(
+            primitive=constrained_step_keep_p,
+            invars=[prim_ins[0], prim_ins[1], *prim_ins[1:]],
+            outvars=[qn_val_out, qn_car_out, vn_out, lam_out, kept_var],
+            params=keep_params,
+        )
+        eqn2 = eqn.replace(
+            primitive=constrained_step_jvp_p,
+            invars=[*prim_ins, vn_out, lam_out, kept_var, *tang_ins],
+            outvars=[dqn_out, dvn_out, dlam_out],
+        )
+        res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
+        res.extend([vn_out, lam_out, kept_var])
+        return eqn1, eqn2, [False, False, False, False, True, True, True], [False, False, False, False, True, True, True], res
+
+    _src_pe.partial_eval_jaxpr_custom_rules[constrained_step_val_jvp_p] = _cstep_val_jvp_pe_rule
+
     def _cstep_jvp(primals, tangents, *, model_ref, contact_ref, settings, dt, threads):
         qv, qc, v, tau, ext, refs, guess = primals
         _dqv, dqc, dv, dtau, dext, _drefs, _dguess = tangents
-        qn_val, qn_car, vn, lam = constrained_step_p.bind(
-            qv, qc, v, tau, ext, refs, guess,
-            model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, threads=threads,
-        )
         has_ext = not _is_empty(ext)
         if _is_zero(dqc) and _is_zero(dv) and _is_zero(dtau) and (not has_ext or _is_zero(dext)):
+            qn_val, qn_car, vn, lam = constrained_step_p.bind(
+                qv, qc, v, tau, ext, refs, guess,
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, threads=threads,
+            )
             return (qn_val, qn_car, vn, lam), (
                 _zero_like(qn_val), _zero_like(qn_car), _zero_like(vn), _zero_like(lam)
             )
+        if _can_fuse_jvp((dqc, dv, dtau, dext)):
+            qn_val, qn_car, vn, lam, dqn, dvn, dlam = constrained_step_val_jvp_p.bind(
+                qv, v, tau, ext, refs, guess,
+                _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
+                _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, group_count=1,
+                threads=threads,
+            )
+            return (qn_val, qn_car, vn, lam), (_zero_like(qn_val), dqn, dvn, dlam)
+        qn_val, qn_car, vn, lam, kept = constrained_step_keep_p.bind(
+            qv, qc, v, tau, ext, refs, guess,
+            model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, threads=threads,
+        )
         dqn, dvn, dlam = constrained_step_jvp_p.bind(
-            qv, v, tau, ext, refs, guess, vn,
+            qv, v, tau, ext, refs, guess, vn, lam, kept,
             _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
             _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, group_count=1,
@@ -973,21 +1389,21 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         return (qn_val, qn_car, vn, lam), (_zero_like(qn_val), dqn, dvn, dlam)
 
     def _cstep_transpose(
-        cts, q, v, tau, ext, refs, guess, vn, dq, dv, dtau, dext, *,
+        cts, q, v, tau, ext, refs, guess, vn, lam, kept, dq, dv, dtau, dext, *,
         model_ref, contact_ref, settings, dt, group_count, threads,
     ):
         assert group_count == 1
         qnb, vnb, lb = cts
         if _is_zero(qnb) and _is_zero(vnb) and _is_zero(lb):
             return (
-                None, None, None, None, None, None, None,
+                None, None, None, None, None, None, None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
                 ad.Zero(dext.aval) if ad.is_undefined_primal(dext) else None,
             )
-        qb, vb, tb = constrained_step_vjp_p.bind(
-            q, v, tau, ext, refs, guess, vn,
+        qb, vb, tb = constrained_step_vjp_kept_p.bind(
+            q, v, tau, ext, refs, guess, vn, lam, kept,
             _mat_opt_ct(qnb, q.dtype), _mat_opt_ct(vnb, q.dtype), _mat_opt_ct(lb, q.dtype),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, dt=dt, threads=threads,
         )
@@ -995,7 +1411,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         if ad.is_undefined_primal(dext):
             ext_bar = forward_velocities_p.bind(q, tb, model_ref=model_ref, threads=threads)
         return (
-            None, None, None, None, None, None, None,
+            None, None, None, None, None, None, None, None, None,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             tb if ad.is_undefined_primal(dtau) else None,
