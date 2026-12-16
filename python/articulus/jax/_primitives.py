@@ -159,14 +159,15 @@ def _ensure_primitives() -> None:
         *,
         n_primals: int,
         n_primal_outs: int,
-        kept_aval_fn,
+        kept_aval_fn=None,
         opt_indices: tuple[int, ...] = (),
         extra_primal_out_indices: tuple[int, ...] = (),
         jvp_extra_params: dict[str, Any] | None = None,
     ):
-        """Register vmap batcher (splitting jacfwd into keep + TangentGroup jvp) and
+        """Register vmap batcher (splitting jacfwd into primal/keep + jvp) and
         partial_eval_jaxpr_custom rule (splitting jax.checkpoint linearization into
-        known keep + staged jvp) for a fused `*_val_jvp` primitive."""
+        known primal/keep + staged jvp) for a fused `*_val_jvp` primitive.
+        When `kept_aval_fn is None`, `keep_prim` is the plain primal primitive (no `kept` output)."""
         import jax
         from jax._src.core import Var
         from jax._src.interpreters import partial_eval as _pe
@@ -179,15 +180,19 @@ def _ensure_primitives() -> None:
             tang_vals = vals[n_primals:]
             tang_bdims = bdims[n_primals:]
             if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
-                k_res = keep_prim.bind(prim_vals[0], prim_vals[1], *prim_vals[1:], **params)
-                p_outs = k_res[:n_primal_outs]
-                kept = k_res[n_primal_outs]
+                k_res = keep_prim.bind(prim_vals[0], prim_vals[0], *prim_vals[1:], **params)
+                if kept_aval_fn is not None:
+                    p_outs = k_res[:n_primal_outs]
+                    kept_mid = (k_res[n_primal_outs],)
+                else:
+                    p_outs = k_res if keep_prim.multiple_results else (k_res,)
+                    kept_mid = ()
                 extra_mid = tuple(p_outs[i] for i in extra_primal_out_indices)
                 jvp_params = dict(params)
                 if jvp_extra_params:
                     jvp_params.update(jvp_extra_params)
                 t_res = jax.vmap(
-                    lambda *ts: jvp_prim.bind(*prim_vals, *extra_mid, kept, *ts, **jvp_params),
+                    lambda *ts: jvp_prim.bind(*prim_vals, *extra_mid, *kept_mid, *ts, **jvp_params),
                     in_axes=tang_bdims,
                 )(*tang_vals)
                 if not jvp_prim.multiple_results:
@@ -215,11 +220,15 @@ def _ensure_primitives() -> None:
             primal_outs = list(eqn.outvars[:n_primal_outs])
             tangent_outs = list(eqn.outvars[n_primal_outs:])
 
-            kept_var = Var(kept_aval_fn(prim_ins[0].aval, eqn.params))
+            if kept_aval_fn is not None:
+                kept_var = Var(kept_aval_fn(prim_ins[0].aval, eqn.params))
+                kept_out = [kept_var]
+            else:
+                kept_out = []
             eqn1 = eqn.replace(
                 primitive=keep_prim,
-                invars=[prim_ins[0], prim_ins[1], *prim_ins[1:]],
-                outvars=[*primal_outs, kept_var],
+                invars=[prim_ins[0], prim_ins[0], *prim_ins[1:]],
+                outvars=[*primal_outs, *kept_out],
             )
             extra_mid = [primal_outs[i] for i in extra_primal_out_indices]
             jvp_params = dict(eqn.params)
@@ -227,7 +236,7 @@ def _ensure_primitives() -> None:
                 jvp_params.update(jvp_extra_params)
             eqn2 = eqn.replace(
                 primitive=jvp_prim,
-                invars=[*prim_ins, *extra_mid, kept_var, *tang_ins],
+                invars=[*prim_ins, *extra_mid, *kept_out, *tang_ins],
                 outvars=tangent_outs,
                 params=jvp_params,
             )
@@ -236,7 +245,7 @@ def _ensure_primitives() -> None:
                 if not inst and isinstance(v, Var)
             ]
             res.extend(extra_mid)
-            res.append(kept_var)
+            res.extend(kept_out)
             unks_out = [False] * n_primal_outs + [True] * len(tangent_outs)
             inst_out = [False] * n_primal_outs + [True] * len(tangent_outs)
             return eqn1, eqn2, unks_out, inst_out, res
@@ -957,12 +966,35 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(mass_matvec_vjp_p, "articulus.mass_matvec_vjp")
 
+    mass_matvec_val_jvp_p = jcore.Primitive("articulus_mass_matvec_val_jvp")
+    mass_matvec_val_jvp_p.multiple_results = True
+    mass_matvec_val_jvp_p.def_abstract_eval(
+        lambda q, x, dq, dx, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(mass_matvec_val_jvp_p, "articulus.mass_matvec_val_jvp")
+    _register_val_jvp_rules(
+        mass_matvec_val_jvp_p,
+        mass_matvec_p,
+        mass_matvec_jvp_p,
+        n_primals=2,
+        n_primal_outs=1,
+    )
+
     def _mmv_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, x = primals
         _dqv, dqc, dx = tangents
-        y = mass_matvec_p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
         if _is_zero(dqc) and _is_zero(dx):
+            y = mass_matvec_p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
             return y, _zero_like(y)
+        if _can_fuse_jvp((qv, x), (dqc, dx)):
+            return mass_matvec_val_jvp_p.bind(
+                qv, x, _materialize_tangent(dqc, qc), _materialize_tangent(dx, x),
+                model_ref=model_ref, threads=threads,
+            )
+        y = mass_matvec_p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
         dy = mass_matvec_jvp_p.bind(
             qv, x, _materialize_tangent(dqc, qc), _materialize_tangent(dx, x),
             model_ref=model_ref, threads=threads,
@@ -998,17 +1030,25 @@ def _ensure_primitives() -> None:
     def _crba_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc = primals
         _dqv, dqc = tangents
-        M = crba_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         if _is_zero(dqc):
+            M = crba_p.bind(qv, qc, model_ref=model_ref, threads=threads)
             return M, _zero_like(M)
         B = qv.shape[0]
         nv = model_ref.nv
         dtype = qv.dtype
-        # Column j of dM is d(M(q) e_j) = mass_matvec_jvp(q, e_j, dq, 0)
+        # Column j of (M, dM) is (M(q) e_j, d(M(q) e_j)) = mass_matvec_val_jvp(q, e_j, dq, 0)
         q_rep = jnp.broadcast_to(qv[None, :, :], (nv, B, model_ref.nq)).reshape(nv * B, model_ref.nq)
         eye = jnp.broadcast_to(jnp.eye(nv, dtype=dtype)[:, None, :], (nv, B, nv)).reshape(nv * B, nv)
         dq_rep = jnp.broadcast_to(dqc[None, :, :], (nv, B, nv)).reshape(nv * B, nv)
         dx_zero = jnp.zeros((nv * B, nv), dtype=dtype)
+        if _can_fuse_jvp((qv,), (dqc,)):
+            m_cols, dm_cols = mass_matvec_val_jvp_p.bind(
+                q_rep, eye, dq_rep, dx_zero, model_ref=model_ref, threads=threads
+            )
+            M = m_cols.reshape(nv, B, nv).transpose(1, 2, 0)
+            dM = dm_cols.reshape(nv, B, nv).transpose(1, 2, 0)
+            return M, dM
+        M = crba_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         cols = mass_matvec_jvp_p.bind(
             q_rep, eye, dq_rep, dx_zero, model_ref=model_ref, threads=threads
         )
@@ -1029,8 +1069,8 @@ def _ensure_primitives() -> None:
     def _minv_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc = primals
         _dqv, dqc = tangents
-        Minv = inverse_mass_matrix_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         if _is_zero(dqc):
+            Minv = inverse_mass_matrix_p.bind(qv, qc, model_ref=model_ref, threads=threads)
             return Minv, _zero_like(Minv)
         B = qv.shape[0]
         nv = model_ref.nv
@@ -1039,6 +1079,14 @@ def _ensure_primitives() -> None:
         eye = jnp.broadcast_to(jnp.eye(nv, dtype=dtype)[:, None, :], (nv, B, nv)).reshape(nv * B, nv)
         dq_rep = jnp.broadcast_to(dqc[None, :, :], (nv, B, nv)).reshape(nv * B, nv)
         dx_zero = jnp.zeros((nv * B, nv), dtype=dtype)
+        if _can_fuse_jvp((qv,), (dqc,)):
+            z_cols, dz_cols = inverse_mass_matvec_val_jvp_p.bind(
+                q_rep, eye, dq_rep, dx_zero, model_ref=model_ref, threads=threads
+            )
+            Minv = z_cols.reshape(nv, B, nv).transpose(1, 2, 0)
+            dMinv = dz_cols.reshape(nv, B, nv).transpose(1, 2, 0)
+            return Minv, dMinv
+        Minv = inverse_mass_matrix_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         cols = inverse_mass_matvec_jvp_p.bind(
             q_rep, eye, jnp.empty((0,), dtype=dtype), dq_rep, dx_zero,
             model_ref=model_ref, threads=threads,
@@ -1107,12 +1155,35 @@ def _ensure_primitives() -> None:
 
     batching.primitive_batchers[inverse_mass_matvec_vjp_kept_p] = _immv_vjp_kept_batcher
 
+    inverse_mass_matvec_val_jvp_p = jcore.Primitive("articulus_inverse_mass_matvec_val_jvp")
+    inverse_mass_matvec_val_jvp_p.multiple_results = True
+    inverse_mass_matvec_val_jvp_p.def_abstract_eval(
+        lambda q, x, dq, dx, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(inverse_mass_matvec_val_jvp_p, "articulus.inverse_mass_matvec_val_jvp")
+    _register_val_jvp_rules(
+        inverse_mass_matvec_val_jvp_p,
+        inverse_mass_matvec_keep_p,
+        inverse_mass_matvec_jvp_p,
+        n_primals=2,
+        n_primal_outs=1,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], p["model_ref"].aba_kept_stride), q_av.dtype),
+    )
+
     def _immv_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, x = primals
         _dqv, dqc, dx = tangents
         if _is_zero(dqc) and _is_zero(dx):
             z = inverse_mass_matvec_p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
             return z, _zero_like(z)
+        if _can_fuse_jvp((qv, x), (dqc, dx)):
+            return inverse_mass_matvec_val_jvp_p.bind(
+                qv, x, _materialize_tangent(dqc, qc), _materialize_tangent(dx, x),
+                model_ref=model_ref, threads=threads,
+            )
         z, kept = inverse_mass_matvec_keep_p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
         dz = inverse_mass_matvec_jvp_p.bind(
             qv, x, kept, _materialize_tangent(dqc, qc), _materialize_tangent(dx, x),
@@ -1436,11 +1507,26 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(nonlinear_effects_p, "articulus.nonlinear_effects", drop_indices=(1,))
 
+    nonlinear_effects_keep_p = jcore.Primitive("articulus_nonlinear_effects_keep")
+    nonlinear_effects_keep_p.multiple_results = True
+    nonlinear_effects_keep_p.def_abstract_eval(
+        lambda qv, qc, v, *, model_ref, threads: (
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], 30 * model_ref.num_bodies), qv.dtype),
+        )
+    )
+    _register_model_ffi(nonlinear_effects_keep_p, "articulus.nonlinear_effects_keep", drop_indices=(1,))
+
     nonlinear_effects_jvp_p = jcore.Primitive("articulus_nonlinear_effects_jvp")
     nonlinear_effects_jvp_p.def_abstract_eval(
-        lambda q, v, dq, dv, *, model_ref, threads: ShapedArray((q.shape[0], model_ref.nv), q.dtype)
+        lambda q, v, kept, dq, dv, *, model_ref, threads: ShapedArray((q.shape[0], model_ref.nv), q.dtype)
     )
-    _register_model_ffi(nonlinear_effects_jvp_p, "articulus.nonlinear_effects_jvp")
+    _register_model_ffi(
+        nonlinear_effects_jvp_p,
+        "articulus.nonlinear_effects_jvp",
+        drop_indices=(2,),
+        opt_indices=(2,),
+    )
 
     nonlinear_effects_vjp_p = jcore.Primitive("articulus_nonlinear_effects_vjp")
     nonlinear_effects_vjp_p.multiple_results = True
@@ -1452,28 +1538,76 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(nonlinear_effects_vjp_p, "articulus.nonlinear_effects_vjp")
 
+    nonlinear_effects_vjp_kept_p = jcore.Primitive("articulus_nonlinear_effects_vjp_kept")
+    nonlinear_effects_vjp_kept_p.multiple_results = True
+    nonlinear_effects_vjp_kept_p.def_abstract_eval(
+        lambda q, v, kept, hb, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(nonlinear_effects_vjp_kept_p, "articulus.nonlinear_effects_vjp_kept")
+    _nl_vjp_kept_default = _make_batcher(nonlinear_effects_vjp_kept_p)
+    _nl_vjp_default = _make_batcher(nonlinear_effects_vjp_p)
+
+    def _nl_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[2] is None:
+            return _nl_vjp_default(vals[:2] + vals[3:], bdims[:2] + bdims[3:], **params)
+        return _nl_vjp_kept_default(vals, bdims, **params)
+
+    batching.primitive_batchers[nonlinear_effects_vjp_kept_p] = _nl_vjp_kept_batcher
+
+    nonlinear_effects_val_jvp_p = jcore.Primitive("articulus_nonlinear_effects_val_jvp")
+    nonlinear_effects_val_jvp_p.multiple_results = True
+    nonlinear_effects_val_jvp_p.def_abstract_eval(
+        lambda q, v, dq, dv, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(nonlinear_effects_val_jvp_p, "articulus.nonlinear_effects_val_jvp")
+    _register_val_jvp_rules(
+        nonlinear_effects_val_jvp_p,
+        nonlinear_effects_keep_p,
+        nonlinear_effects_jvp_p,
+        n_primals=2,
+        n_primal_outs=1,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], 30 * p["model_ref"].num_bodies), q_av.dtype),
+    )
+
     def _nl_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, v = primals
         _dqv, dqc, dv = tangents
-        h = nonlinear_effects_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         if _is_zero(dqc) and _is_zero(dv):
+            h = nonlinear_effects_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
             return h, _zero_like(h)
+        if _can_fuse_jvp((qv, v), (dqc, dv)):
+            return nonlinear_effects_val_jvp_p.bind(
+                qv, v, _materialize_tangent(dqc, qc), _materialize_tangent(dv, v),
+                model_ref=model_ref, threads=threads,
+            )
+        h, kept = nonlinear_effects_keep_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         dh = nonlinear_effects_jvp_p.bind(
-            qv, v, _materialize_tangent(dqc, qc), _materialize_tangent(dv, v),
+            qv, v, kept, _materialize_tangent(dqc, qc), _materialize_tangent(dv, v),
             model_ref=model_ref, threads=threads,
         )
         return h, dh
 
-    def _nl_jvp_transpose(ct, q, v, dq, dv, *, model_ref: ModelRef, threads: int):
+    def _nl_jvp_transpose(ct, q, v, kept, dq, dv, *, model_ref: ModelRef, threads: int):
         if _is_zero(ct):
             return (
-                None, None,
+                None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
             )
-        q_bar, v_bar = nonlinear_effects_vjp_p.bind(q, v, ct, model_ref=model_ref, threads=threads)
+        if kept.shape == (0,):
+            q_bar, v_bar = nonlinear_effects_vjp_p.bind(q, v, ct, model_ref=model_ref, threads=threads)
+        else:
+            q_bar, v_bar = nonlinear_effects_vjp_kept_p.bind(
+                q, v, kept, ct, model_ref=model_ref, threads=threads
+            )
         return (
-            None, None,
+            None, None, None,
             q_bar if ad.is_undefined_primal(dq) else None,
             v_bar if ad.is_undefined_primal(dv) else None,
         )
@@ -1488,11 +1622,28 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(generalized_gravity_p, "articulus.generalized_gravity", drop_indices=(1,))
 
+    generalized_gravity_keep_p = jcore.Primitive("articulus_generalized_gravity_keep")
+    generalized_gravity_keep_p.multiple_results = True
+    generalized_gravity_keep_p.def_abstract_eval(
+        lambda qv, qc, *, model_ref, threads: (
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], 30 * model_ref.num_bodies), qv.dtype),
+        )
+    )
+    _register_model_ffi(
+        generalized_gravity_keep_p, "articulus.generalized_gravity_keep", drop_indices=(1,)
+    )
+
     generalized_gravity_jvp_p = jcore.Primitive("articulus_generalized_gravity_jvp")
     generalized_gravity_jvp_p.def_abstract_eval(
-        lambda q, dq, *, model_ref, threads: ShapedArray((q.shape[0], model_ref.nv), q.dtype)
+        lambda q, kept, dq, *, model_ref, threads: ShapedArray((q.shape[0], model_ref.nv), q.dtype)
     )
-    _register_model_ffi(generalized_gravity_jvp_p, "articulus.generalized_gravity_jvp")
+    _register_model_ffi(
+        generalized_gravity_jvp_p,
+        "articulus.generalized_gravity_jvp",
+        drop_indices=(1,),
+        opt_indices=(1,),
+    )
 
     generalized_gravity_vjp_p = jcore.Primitive("articulus_generalized_gravity_vjp")
     generalized_gravity_vjp_p.def_abstract_eval(
@@ -1500,21 +1651,63 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(generalized_gravity_vjp_p, "articulus.generalized_gravity_vjp")
 
+    generalized_gravity_vjp_kept_p = jcore.Primitive("articulus_generalized_gravity_vjp_kept")
+    generalized_gravity_vjp_kept_p.def_abstract_eval(
+        lambda q, kept, gb, *, model_ref, threads: ShapedArray((q.shape[0], model_ref.nv), q.dtype)
+    )
+    _register_model_ffi(generalized_gravity_vjp_kept_p, "articulus.generalized_gravity_vjp_kept")
+    _gg_vjp_kept_default = _make_batcher(generalized_gravity_vjp_kept_p)
+    _gg_vjp_default = _make_batcher(generalized_gravity_vjp_p)
+
+    def _gg_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[1] is None:
+            return _gg_vjp_default((vals[0], vals[2]), (bdims[0], bdims[2]), **params)
+        return _gg_vjp_kept_default(vals, bdims, **params)
+
+    batching.primitive_batchers[generalized_gravity_vjp_kept_p] = _gg_vjp_kept_batcher
+
+    generalized_gravity_val_jvp_p = jcore.Primitive("articulus_generalized_gravity_val_jvp")
+    generalized_gravity_val_jvp_p.multiple_results = True
+    generalized_gravity_val_jvp_p.def_abstract_eval(
+        lambda q, dq, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(generalized_gravity_val_jvp_p, "articulus.generalized_gravity_val_jvp")
+    _register_val_jvp_rules(
+        generalized_gravity_val_jvp_p,
+        generalized_gravity_keep_p,
+        generalized_gravity_jvp_p,
+        n_primals=1,
+        n_primal_outs=1,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], 30 * p["model_ref"].num_bodies), q_av.dtype),
+    )
+
     def _gg_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc = primals
         _dqv, dqc = tangents
-        g = generalized_gravity_p.bind(qv, qc, model_ref=model_ref, threads=threads)
         if _is_zero(dqc):
+            g = generalized_gravity_p.bind(qv, qc, model_ref=model_ref, threads=threads)
             return g, _zero_like(g)
-        dg = generalized_gravity_jvp_p.bind(qv, dqc, model_ref=model_ref, threads=threads)
+        if _can_fuse_jvp((qv,), (dqc,)):
+            return generalized_gravity_val_jvp_p.bind(qv, dqc, model_ref=model_ref, threads=threads)
+        g, kept = generalized_gravity_keep_p.bind(qv, qc, model_ref=model_ref, threads=threads)
+        dg = generalized_gravity_jvp_p.bind(qv, kept, dqc, model_ref=model_ref, threads=threads)
         return g, dg
 
-    def _gg_jvp_transpose(ct, q, dq, *, model_ref: ModelRef, threads: int):
+    def _gg_jvp_transpose(ct, q, kept, dq, *, model_ref: ModelRef, threads: int):
         if not ad.is_undefined_primal(dq):
-            return (None, None)
+            return (None, None, None)
         if _is_zero(ct):
-            return (None, ad.Zero(dq.aval))
-        return (None, generalized_gravity_vjp_p.bind(q, ct, model_ref=model_ref, threads=threads))
+            return (None, None, ad.Zero(dq.aval))
+        if kept.shape == (0,):
+            qb = generalized_gravity_vjp_p.bind(q, ct, model_ref=model_ref, threads=threads)
+        else:
+            qb = generalized_gravity_vjp_kept_p.bind(
+                q, kept, ct, model_ref=model_ref, threads=threads
+            )
+        return (None, None, qb)
 
     ad.primitive_jvps[generalized_gravity_p] = _gg_jvp
     ad.primitive_transposes[generalized_gravity_jvp_p] = _gg_jvp_transpose
@@ -1546,12 +1739,35 @@ def _ensure_primitives() -> None:
     )
     _register_model_ffi(coriolis_matrix_vjp_p, "articulus.coriolis_matrix_vjp")
 
+    coriolis_matrix_val_jvp_p = jcore.Primitive("articulus_coriolis_matrix_val_jvp")
+    coriolis_matrix_val_jvp_p.multiple_results = True
+    coriolis_matrix_val_jvp_p.def_abstract_eval(
+        lambda q, v, dq, dv, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv, model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv, model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(coriolis_matrix_val_jvp_p, "articulus.coriolis_matrix_val_jvp")
+    _register_val_jvp_rules(
+        coriolis_matrix_val_jvp_p,
+        coriolis_matrix_p,
+        coriolis_matrix_jvp_p,
+        n_primals=2,
+        n_primal_outs=1,
+    )
+
     def _cmat_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, v = primals
         _dqv, dqc, dv = tangents
-        C = coriolis_matrix_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         if _is_zero(dqc) and _is_zero(dv):
+            C = coriolis_matrix_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
             return C, _zero_like(C)
+        if _can_fuse_jvp((qv, v), (dqc, dv)):
+            return coriolis_matrix_val_jvp_p.bind(
+                qv, v, _materialize_tangent(dqc, qc), _materialize_tangent(dv, v),
+                model_ref=model_ref, threads=threads,
+            )
+        C = coriolis_matrix_p.bind(qv, qc, v, model_ref=model_ref, threads=threads)
         dC = coriolis_matrix_jvp_p.bind(
             qv, v, _materialize_tangent(dqc, qc), _materialize_tangent(dv, v),
             model_ref=model_ref, threads=threads,
@@ -1602,12 +1818,39 @@ def _ensure_primitives() -> None:
         )
         _register_model_ffi(p_vjp, f"articulus.{target}_vjp")
 
+        p_val_jvp = jcore.Primitive(f"articulus_{name}_val_jvp")
+        p_val_jvp.multiple_results = True
+        p_val_jvp.def_abstract_eval(
+            lambda q, v, x, dq, dv, dx, *, model_ref, threads: (
+                ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+                ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            )
+        )
+        _register_model_ffi(p_val_jvp, f"articulus.{target}_val_jvp")
+        _register_val_jvp_rules(
+            p_val_jvp,
+            p,
+            p_jvp,
+            n_primals=3,
+            n_primal_outs=1,
+        )
+
         def _jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
             qv, qc, v, x = primals
             _dqv, dqc, dv, dx = tangents
-            y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
             if _is_zero(dqc) and _is_zero(dv) and _is_zero(dx):
+                y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
                 return y, _zero_like(y)
+            if _can_fuse_jvp((qv, v, x), (dqc, dv, dx)):
+                return p_val_jvp.bind(
+                    qv, v, x,
+                    _materialize_tangent(dqc, qc),
+                    _materialize_tangent(dv, v),
+                    _materialize_tangent(dx, x),
+                    model_ref=model_ref,
+                    threads=threads,
+                )
+            y = p.bind(qv, qc, v, x, model_ref=model_ref, threads=threads)
             dy = p_jvp.bind(
                 qv,
                 v,

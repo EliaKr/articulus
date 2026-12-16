@@ -74,6 +74,10 @@ namespace articulus_py::jax_ffi
         kOpAbaVjpKept = 1ULL << 45,
         kOpInvMassMatvecKeep = 1ULL << 46,
         kOpInvMassMatvecVjpKept = 1ULL << 47,
+        kOpNonlinearEffectsKeep = 1ULL << 48,
+        kOpNonlinearEffectsVjpKept = 1ULL << 49,
+        kOpGenGravityKeep = 1ULL << 50,
+        kOpGenGravityVjpKept = 1ULL << 51,
     };
 
     // Extended op bitmask for Phase 2+ ops (warmed_ops_hi).

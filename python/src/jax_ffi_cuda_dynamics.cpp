@@ -2021,6 +2021,397 @@ namespace articulus_py::jax_ffi
         }
 
         // ---- FFI symbol definitions ----------------------------------------------------------
+        // ---- Fused val+JVP & saved-state VJP for secondary dynamics ops ----------------------
+        template <class T>
+        ffi::Error mass_matvec_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpMassMatvecJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::da, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::detail::mass_matvec_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error mass_matvec_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y, ffi::ResultBuffer<ffi_dtype_v<T>> dy,
+            std::int64_t mh, std::int64_t)
+        {
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpMassMatvecJvp, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::da, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::detail::mass_matvec_jvp(dm, b, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::a, x.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::da, dx.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, y->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dy->typed_data());
+                    cu::detail::mass_matvec_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error inv_mass_matvec_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpInvMassMatvecJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::dtau, cu::BatchArray::aba_jvp_da },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::detail::inverse_mass_matvec_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error inv_mass_matvec_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> z, ffi::ResultBuffer<ffi_dtype_v<T>> dz,
+            std::int64_t mh, std::int64_t)
+        {
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpInvMassMatvecJvp, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dtau, cu::BatchArray::aba_jvp_da },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::detail::inverse_mass_matvec_jvp(dm, b, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, x.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dtau, dx.typed_data());
+                    binder.bind_output(cu::BatchArray::a, z->typed_data());
+                    binder.bind_output(cu::BatchArray::aba_jvp_da, dz->typed_data());
+                    cu::detail::inverse_mass_matvec_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_keep_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffectsKeep,
+                false, false, { cu::BatchArray::tau },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::nonlinear_effects_keep_state(dm, b, ktmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_keep_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> h,
+            ffi::ResultBuffer<ffi_dtype_v<T>> kept, std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpNonlinearEffectsKeep, false, false,
+                { cu::BatchArray::tau },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::nonlinear_effects_keep_state(dm, b, ktmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, h->typed_data());
+                    cu::detail::nonlinear_effects_keep_state(dm, b, kept->typed_data(), st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_vjp_kept_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
+            std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffectsVjpKept,
+                false, false,
+                { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
+                    cu::BatchArray::rnea_vjp_v_bar },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::nonlinear_effects_keep_state(dm, b, ktmp, st);
+                    cu::detail::nonlinear_effects_vjp_from_state(dm, b, ktmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_vjp_kept_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> kept, ffi::Buffer<ffi_dtype_v<T>> h_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpNonlinearEffectsVjpKept, false, false,
+                { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar,
+                    cu::BatchArray::rnea_vjp_v_bar },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::nonlinear_effects_keep_state(dm, b, ktmp, st);
+                    cu::detail::nonlinear_effects_vjp_from_state(dm, b, ktmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau_bar, h_bar.typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_v_bar, v_bar->typed_data());
+                    cu::detail::nonlinear_effects_vjp_from_state(dm, b, kept.typed_data(), st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_val_jvp_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
+            std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpNonlinearEffectsJvp,
+                false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::nonlinear_effects_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error nl_val_jvp_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> h,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh, std::int64_t mh, std::int64_t)
+        {
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpNonlinearEffectsJvp, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::nonlinear_effects_jvp(dm, b, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, h->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dh->typed_data());
+                    cu::nonlinear_effects_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_keep_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravityKeep, false,
+                false, { cu::BatchArray::tau },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::generalized_gravity_keep_state(dm, b, ktmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_keep_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> g, ffi::ResultBuffer<ffi_dtype_v<T>> kept,
+            std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept->element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpGenGravityKeep, false, false,
+                { cu::BatchArray::tau },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::generalized_gravity_keep_state(dm, b, ktmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, g->typed_data());
+                    cu::detail::generalized_gravity_keep_state(dm, b, kept->typed_data(), st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_vjp_kept_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
+            std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravityVjpKept, false,
+                false, { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::generalized_gravity_keep_state(dm, b, ktmp, st);
+                    cu::detail::generalized_gravity_vjp_from_state(dm, b, ktmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_vjp_kept_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> kept,
+            ffi::Buffer<ffi_dtype_v<T>> g_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            std::int64_t mh, std::int64_t)
+        {
+            const std::size_t kept_n = static_cast<std::size_t>(kept.element_count());
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpGenGravityVjpKept, false, false,
+                { cu::BatchArray::tau_bar, cu::BatchArray::rnea_vjp_q_bar },
+                [kept_n](const auto& dm, auto& b, cudaStream_t st) {
+                    T* ktmp = b.scratch_device(0, kept_n);
+                    cu::detail::generalized_gravity_keep_state(dm, b, ktmp, st);
+                    cu::detail::generalized_gravity_vjp_from_state(dm, b, ktmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::tau_bar, g_bar.typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
+                    cu::detail::generalized_gravity_vjp_from_state(dm, b, kept.typed_data(), st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_val_jvp_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpGenGravityJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::generalized_gravity_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error gg_val_jvp_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> g,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dg, std::int64_t mh, std::int64_t)
+        {
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpGenGravityJvp, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    cu::generalized_gravity_jvp(dm, b, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, g->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dg->typed_data());
+                    cu::generalized_gravity_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error cmat_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpCoriolisMatrixJvp, false,
+                false, { cu::BatchArray::dq, cu::BatchArray::dv },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* tmp
+                        = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
+                    cu::coriolis_matrix_jvp(dm, b, static_cast<T*>(nullptr), tmp, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error cmat_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> C, ffi::ResultBuffer<ffi_dtype_v<T>> dC,
+            std::int64_t mh, std::int64_t)
+        {
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpCoriolisMatrixJvp, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dv },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* tmp
+                        = b.scratch_device(0, static_cast<std::size_t>(b.batch_size()) * nv * nv);
+                    cu::coriolis_matrix_jvp(dm, b, static_cast<T*>(nullptr), tmp, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    cu::coriolis_matrix_jvp(dm, b, C->typed_data(), dC->typed_data(), st);
+                });
+        }
+
+        template <class T, bool Transpose>
+        ffi::Error cmv_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh,
+            std::int64_t)
+        {
+            constexpr auto bit = Transpose ? kOpCoriolisTMatvecJvp : kOpCoriolisMatvecJvp;
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da,
+                    cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) {
+                    if constexpr (Transpose) {
+                        cu::coriolis_transpose_matvec_jvp(dm, b, st);
+                    } else {
+                        cu::coriolis_matvec_jvp(dm, b, st);
+                    }
+                });
+        }
+
+        template <class T, bool Transpose>
+        ffi::Error cmv_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> dx,
+            ffi::ResultBuffer<ffi_dtype_v<T>> y, ffi::ResultBuffer<ffi_dtype_v<T>> dy,
+            std::int64_t mh, std::int64_t)
+        {
+            constexpr auto bit = Transpose ? kOpCoriolisTMatvecJvp : kOpCoriolisMatvecJvp;
+            auto run = [](const auto& dm, auto& b, cudaStream_t st) {
+                if constexpr (Transpose) {
+                    cu::coriolis_transpose_matvec_jvp(dm, b, st);
+                } else {
+                    cu::coriolis_matvec_jvp(dm, b, st);
+                }
+            };
+            return cuda_execute_op<T>(s, dev, leading_batch(q), mh, bit, false, false,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da,
+                    cu::BatchArray::rnea_jvp_dtau },
+                run, [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, x.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::da, dx.typed_data());
+                    binder.bind_output(cu::BatchArray::tau, y->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dy->typed_data());
+                    run(dm, b, st);
+                });
+        }
+
 #define ARTICULUS_CUDA_DYN_ATTRS_false                                                             \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
 #define ARTICULUS_CUDA_DYN_ATTRS_true                                                              \
@@ -2071,6 +2462,8 @@ namespace articulus_py::jax_ffi
 
         ARTICULUS_DEF_CUDA_DYN(mmv_cu, mass_matvec_init, mass_matvec_exec, 2, 1, false);
         ARTICULUS_DEF_CUDA_DYN(mmv_jvp_cu, mass_matvec_jvp_init, mass_matvec_jvp_exec, 4, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(
+            mmv_val_jvp_cu, mass_matvec_val_jvp_init, mass_matvec_val_jvp_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(mmv_vjp_cu, mass_matvec_vjp_init, mass_matvec_vjp_exec, 3, 2, false);
 
         ARTICULUS_DEF_CUDA_DYN(immv_cu, inv_mass_matvec_init, inv_mass_matvec_exec, 2, 1, false);
@@ -2078,6 +2471,8 @@ namespace articulus_py::jax_ffi
             immv_keep_cu, inv_mass_matvec_keep_init, inv_mass_matvec_keep_exec, 2, 2, false);
         ARTICULUS_DEF_CUDA_DYN(
             immv_jvp_cu, inv_mass_matvec_jvp_init, inv_mass_matvec_jvp_exec, 4, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(immv_val_jvp_cu, inv_mass_matvec_val_jvp_init,
+            inv_mass_matvec_val_jvp_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(
             immv_vjp_cu, inv_mass_matvec_vjp_init, inv_mass_matvec_vjp_exec, 3, 2, false);
         ARTICULUS_DEF_CUDA_DYN(immv_vjp_kept_cu, inv_mass_matvec_vjp_kept_init,
@@ -2092,21 +2487,31 @@ namespace articulus_py::jax_ffi
             step_vjp_kept_cu, step_vjp_kept_init, step_vjp_kept_exec, 8, 3, true);
 
         ARTICULUS_DEF_CUDA_DYN(nl_cu, nl_init, nl_exec, 2, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(nl_keep_cu, nl_keep_init, nl_keep_exec, 2, 2, false);
         ARTICULUS_DEF_CUDA_DYN(nl_jvp_cu, nl_jvp_init, nl_jvp_exec, 4, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(nl_val_jvp_cu, nl_val_jvp_init, nl_val_jvp_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(nl_vjp_cu, nl_vjp_init, nl_vjp_exec, 3, 2, false);
+        ARTICULUS_DEF_CUDA_DYN(nl_vjp_kept_cu, nl_vjp_kept_init, nl_vjp_kept_exec, 4, 2, false);
 
         ARTICULUS_DEF_CUDA_DYN(gg_cu, gg_init, gg_exec, 1, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(gg_keep_cu, gg_keep_init, gg_keep_exec, 1, 2, false);
         ARTICULUS_DEF_CUDA_DYN(gg_jvp_cu, gg_jvp_init, gg_jvp_exec, 2, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(gg_val_jvp_cu, gg_val_jvp_init, gg_val_jvp_exec, 2, 2, false);
         ARTICULUS_DEF_CUDA_DYN(gg_vjp_cu, gg_vjp_init, gg_vjp_exec, 2, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(gg_vjp_kept_cu, gg_vjp_kept_init, gg_vjp_kept_exec, 3, 1, false);
 
         ARTICULUS_DEF_CUDA_DYN(cmat_cu, cmat_init, cmat_exec, 2, 1, false);
         ARTICULUS_DEF_CUDA_DYN(cmat_jvp_cu, cmat_jvp_init, cmat_jvp_exec, 4, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(
+            cmat_val_jvp_cu, cmat_val_jvp_init, cmat_val_jvp_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(cmat_vjp_cu, cmat_vjp_init, cmat_vjp_exec, 3, 2, false);
 
         template <class T> auto cmv0_init = cmv_init<T, false>;
         template <class T> auto cmv0_exec = cmv_exec<T, false>;
         template <class T> auto cmv0_jvp_init = cmv_jvp_init<T, false>;
         template <class T> auto cmv0_jvp_exec = cmv_jvp_exec<T, false>;
+        template <class T> auto cmv0_val_jvp_init = cmv_val_jvp_init<T, false>;
+        template <class T> auto cmv0_val_jvp_exec = cmv_val_jvp_exec<T, false>;
         template <class T> auto cmv0_vjp_init = cmv_vjp_init<T, false>;
         template <class T> auto cmv0_vjp_exec = cmv_vjp_exec<T, false>;
 
@@ -2114,15 +2519,20 @@ namespace articulus_py::jax_ffi
         template <class T> auto cmv1_exec = cmv_exec<T, true>;
         template <class T> auto cmv1_jvp_init = cmv_jvp_init<T, true>;
         template <class T> auto cmv1_jvp_exec = cmv_jvp_exec<T, true>;
+        template <class T> auto cmv1_val_jvp_init = cmv_val_jvp_init<T, true>;
+        template <class T> auto cmv1_val_jvp_exec = cmv_val_jvp_exec<T, true>;
         template <class T> auto cmv1_vjp_init = cmv_vjp_init<T, true>;
         template <class T> auto cmv1_vjp_exec = cmv_vjp_exec<T, true>;
 
         ARTICULUS_DEF_CUDA_DYN(cmv_cu, cmv0_init, cmv0_exec, 3, 1, false);
         ARTICULUS_DEF_CUDA_DYN(cmv_jvp_cu, cmv0_jvp_init, cmv0_jvp_exec, 6, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(cmv_val_jvp_cu, cmv0_val_jvp_init, cmv0_val_jvp_exec, 6, 2, false);
         ARTICULUS_DEF_CUDA_DYN(cmv_vjp_cu, cmv0_vjp_init, cmv0_vjp_exec, 4, 3, false);
 
         ARTICULUS_DEF_CUDA_DYN(ctmv_cu, cmv1_init, cmv1_exec, 3, 1, false);
         ARTICULUS_DEF_CUDA_DYN(ctmv_jvp_cu, cmv1_jvp_init, cmv1_jvp_exec, 6, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(
+            ctmv_val_jvp_cu, cmv1_val_jvp_init, cmv1_val_jvp_exec, 6, 2, false);
         ARTICULUS_DEF_CUDA_DYN(ctmv_vjp_cu, cmv1_vjp_init, cmv1_vjp_exec, 4, 3, false);
 
         ARTICULUS_DEF_CUDA_DYN(pe_cu, pe_init, pe_exec, 1, 1, false);
@@ -2160,10 +2570,12 @@ namespace articulus_py::jax_ffi
         REG("inverse_mass_matrix", minv_cu);
         REG("mass_matvec", mmv_cu);
         REG("mass_matvec_jvp", mmv_jvp_cu);
+        REG("mass_matvec_val_jvp", mmv_val_jvp_cu);
         REG("mass_matvec_vjp", mmv_vjp_cu);
         REG("inverse_mass_matvec", immv_cu);
         REG("inverse_mass_matvec_keep", immv_keep_cu);
         REG("inverse_mass_matvec_jvp", immv_jvp_cu);
+        REG("inverse_mass_matvec_val_jvp", immv_val_jvp_cu);
         REG("inverse_mass_matvec_vjp", immv_vjp_cu);
         REG("inverse_mass_matvec_vjp_kept", immv_vjp_kept_cu);
         REG("step", step_cu);
@@ -2173,19 +2585,28 @@ namespace articulus_py::jax_ffi
         REG("step_vjp", step_vjp_cu);
         REG("step_vjp_kept", step_vjp_kept_cu);
         REG("nonlinear_effects", nl_cu);
+        REG("nonlinear_effects_keep", nl_keep_cu);
         REG("nonlinear_effects_jvp", nl_jvp_cu);
+        REG("nonlinear_effects_val_jvp", nl_val_jvp_cu);
         REG("nonlinear_effects_vjp", nl_vjp_cu);
+        REG("nonlinear_effects_vjp_kept", nl_vjp_kept_cu);
         REG("generalized_gravity", gg_cu);
+        REG("generalized_gravity_keep", gg_keep_cu);
         REG("generalized_gravity_jvp", gg_jvp_cu);
+        REG("generalized_gravity_val_jvp", gg_val_jvp_cu);
         REG("generalized_gravity_vjp", gg_vjp_cu);
+        REG("generalized_gravity_vjp_kept", gg_vjp_kept_cu);
         REG("coriolis_matrix", cmat_cu);
         REG("coriolis_matrix_jvp", cmat_jvp_cu);
+        REG("coriolis_matrix_val_jvp", cmat_val_jvp_cu);
         REG("coriolis_matrix_vjp", cmat_vjp_cu);
         REG("coriolis_matvec", cmv_cu);
         REG("coriolis_matvec_jvp", cmv_jvp_cu);
+        REG("coriolis_matvec_val_jvp", cmv_val_jvp_cu);
         REG("coriolis_matvec_vjp", cmv_vjp_cu);
         REG("coriolis_transpose_matvec", ctmv_cu);
         REG("coriolis_transpose_matvec_jvp", ctmv_jvp_cu);
+        REG("coriolis_transpose_matvec_val_jvp", ctmv_val_jvp_cu);
         REG("coriolis_transpose_matvec_vjp", ctmv_vjp_cu);
         REG("potential_energy", pe_cu);
         REG("potential_energy_grad", pe_grad_cu);

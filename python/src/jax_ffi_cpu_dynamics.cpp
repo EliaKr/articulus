@@ -1731,6 +1731,210 @@ namespace articulus_py::jax_ffi
         }
 
         // ---- FFI symbol definitions ----------------------------------------------------------
+        template <class T>
+        ffi::Error mass_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> y,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dy, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::detail::mass_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    x.typed_data(), dq.typed_data(), dx.typed_data(), y->typed_data(),
+                    dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error inverse_mass_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> x, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> z,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dz, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::detail::inverse_mass_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), x.typed_data(), dq.typed_data(), dx.typed_data(),
+                    z->typed_data(), dz->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error nonlinear_effects_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> h,
+            ffi::ResultBuffer<ffi_dtype_v<T>> /*kept*/, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return nonlinear_effects_cpu<T>(q, v, h, model_handle, threads);
+        }
+
+        template <class T>
+        ffi::Error nonlinear_effects_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> /*kept*/,
+            ffi::Buffer<ffi_dtype_v<T>> h_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return nonlinear_effects_vjp_cpu<T>(q, v, h_bar, q_bar, v_bar, model_handle, threads);
+        }
+
+        template <class T>
+        ffi::Error nonlinear_effects_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> h,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::nonlinear_effects_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), dq.typed_data(), dv.typed_data(), h->typed_data(),
+                    dh->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error generalized_gravity_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::ResultBuffer<ffi_dtype_v<T>> g, ffi::ResultBuffer<ffi_dtype_v<T>> /*kept*/,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return generalized_gravity_cpu<T>(q, g, model_handle, threads);
+        }
+
+        template <class T>
+        ffi::Error generalized_gravity_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> /*kept*/, ffi::Buffer<ffi_dtype_v<T>> g_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return generalized_gravity_vjp_cpu<T>(q, g_bar, q_bar, model_handle, threads);
+        }
+
+        template <class T>
+        ffi::Error generalized_gravity_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::ResultBuffer<ffi_dtype_v<T>> g,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dg, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::generalized_gravity_jvp(lease.model(), *lease, q.typed_data(),
+                    dq.typed_data(), g->typed_data(), dg->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matrix_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> C,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dC, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matrix_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), dq.typed_data(), dv.typed_data(), C->typed_data(),
+                    dC->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> y,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dy, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_matvec_jvp(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), x.typed_data(), dq.typed_data(), dv.typed_data(),
+                    dx.typed_data(), y->typed_data(), dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error coriolis_transpose_matvec_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> x,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dx, ffi::ResultBuffer<ffi_dtype_v<T>> y,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dy, std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::coriolis_transpose_matvec_jvp(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), x.typed_data(), dq.typed_data(),
+                    dv.typed_data(), dx.typed_data(), y->typed_data(), dy->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
 #define ARTICULUS_CPU_DYN_ATTRS_false                                                              \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
 #define ARTICULUS_CPU_DYN_ATTRS_true                                                               \
@@ -1764,6 +1968,7 @@ namespace articulus_py::jax_ffi
 
         ARTICULUS_DEF_CPU_DYN(mass_matvec_cpu_h, mass_matvec_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(mass_matvec_jvp_cpu_h, mass_matvec_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(mass_matvec_val_jvp_cpu_h, mass_matvec_val_jvp_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(mass_matvec_vjp_cpu_h, mass_matvec_vjp_cpu, 3, 2, false);
 
         ARTICULUS_DEF_CPU_DYN(inverse_mass_matvec_cpu_h, inverse_mass_matvec_cpu, 2, 1, false);
@@ -1771,6 +1976,8 @@ namespace articulus_py::jax_ffi
             inverse_mass_matvec_keep_cpu_h, inverse_mass_matvec_keep_cpu, 2, 2, false);
         ARTICULUS_DEF_CPU_DYN(
             inverse_mass_matvec_jvp_cpu_h, inverse_mass_matvec_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            inverse_mass_matvec_val_jvp_cpu_h, inverse_mass_matvec_val_jvp_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(
             inverse_mass_matvec_vjp_cpu_h, inverse_mass_matvec_vjp_cpu, 3, 2, false);
         ARTICULUS_DEF_CPU_DYN(
@@ -1784,27 +1991,44 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CPU_DYN(step_vjp_kept_cpu_h, step_vjp_kept_cpu, 8, 3, true);
 
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_cpu_h, nonlinear_effects_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(nonlinear_effects_keep_cpu_h, nonlinear_effects_keep_cpu, 2, 2, false);
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_jvp_cpu_h, nonlinear_effects_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            nonlinear_effects_val_jvp_cpu_h, nonlinear_effects_val_jvp_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_vjp_cpu_h, nonlinear_effects_vjp_cpu, 3, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
+            nonlinear_effects_vjp_kept_cpu_h, nonlinear_effects_vjp_kept_cpu, 4, 2, false);
 
         ARTICULUS_DEF_CPU_DYN(generalized_gravity_cpu_h, generalized_gravity_cpu, 1, 1, false);
         ARTICULUS_DEF_CPU_DYN(
+            generalized_gravity_keep_cpu_h, generalized_gravity_keep_cpu, 1, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
             generalized_gravity_jvp_cpu_h, generalized_gravity_jvp_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(
+            generalized_gravity_val_jvp_cpu_h, generalized_gravity_val_jvp_cpu, 2, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
             generalized_gravity_vjp_cpu_h, generalized_gravity_vjp_cpu, 2, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            generalized_gravity_vjp_kept_cpu_h, generalized_gravity_vjp_kept_cpu, 3, 1, false);
 
         ARTICULUS_DEF_CPU_DYN(coriolis_matrix_cpu_h, coriolis_matrix_cpu, 2, 1, false);
         ARTICULUS_DEF_CPU_DYN(coriolis_matrix_jvp_cpu_h, coriolis_matrix_jvp_cpu, 4, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            coriolis_matrix_val_jvp_cpu_h, coriolis_matrix_val_jvp_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(coriolis_matrix_vjp_cpu_h, coriolis_matrix_vjp_cpu, 3, 2, false);
 
         ARTICULUS_DEF_CPU_DYN(coriolis_matvec_cpu_h, coriolis_matvec_cpu, 3, 1, false);
         ARTICULUS_DEF_CPU_DYN(coriolis_matvec_jvp_cpu_h, coriolis_matvec_jvp_cpu, 6, 1, false);
+        ARTICULUS_DEF_CPU_DYN(
+            coriolis_matvec_val_jvp_cpu_h, coriolis_matvec_val_jvp_cpu, 6, 2, false);
         ARTICULUS_DEF_CPU_DYN(coriolis_matvec_vjp_cpu_h, coriolis_matvec_vjp_cpu, 4, 3, false);
 
         ARTICULUS_DEF_CPU_DYN(
             coriolis_transpose_matvec_cpu_h, coriolis_transpose_matvec_cpu, 3, 1, false);
         ARTICULUS_DEF_CPU_DYN(
             coriolis_transpose_matvec_jvp_cpu_h, coriolis_transpose_matvec_jvp_cpu, 6, 1, false);
+        ARTICULUS_DEF_CPU_DYN(coriolis_transpose_matvec_val_jvp_cpu_h,
+            coriolis_transpose_matvec_val_jvp_cpu, 6, 2, false);
         ARTICULUS_DEF_CPU_DYN(
             coriolis_transpose_matvec_vjp_cpu_h, coriolis_transpose_matvec_vjp_cpu, 4, 3, false);
 
@@ -1843,10 +2067,12 @@ namespace articulus_py::jax_ffi
         REG("inverse_mass_matrix", inverse_mass_matrix_cpu_h);
         REG("mass_matvec", mass_matvec_cpu_h);
         REG("mass_matvec_jvp", mass_matvec_jvp_cpu_h);
+        REG("mass_matvec_val_jvp", mass_matvec_val_jvp_cpu_h);
         REG("mass_matvec_vjp", mass_matvec_vjp_cpu_h);
         REG("inverse_mass_matvec", inverse_mass_matvec_cpu_h);
         REG("inverse_mass_matvec_keep", inverse_mass_matvec_keep_cpu_h);
         REG("inverse_mass_matvec_jvp", inverse_mass_matvec_jvp_cpu_h);
+        REG("inverse_mass_matvec_val_jvp", inverse_mass_matvec_val_jvp_cpu_h);
         REG("inverse_mass_matvec_vjp", inverse_mass_matvec_vjp_cpu_h);
         REG("inverse_mass_matvec_vjp_kept", inverse_mass_matvec_vjp_kept_cpu_h);
         REG("step", step_cpu_h);
@@ -1856,19 +2082,28 @@ namespace articulus_py::jax_ffi
         REG("step_vjp", step_vjp_cpu_h);
         REG("step_vjp_kept", step_vjp_kept_cpu_h);
         REG("nonlinear_effects", nonlinear_effects_cpu_h);
+        REG("nonlinear_effects_keep", nonlinear_effects_keep_cpu_h);
         REG("nonlinear_effects_jvp", nonlinear_effects_jvp_cpu_h);
+        REG("nonlinear_effects_val_jvp", nonlinear_effects_val_jvp_cpu_h);
         REG("nonlinear_effects_vjp", nonlinear_effects_vjp_cpu_h);
+        REG("nonlinear_effects_vjp_kept", nonlinear_effects_vjp_kept_cpu_h);
         REG("generalized_gravity", generalized_gravity_cpu_h);
+        REG("generalized_gravity_keep", generalized_gravity_keep_cpu_h);
         REG("generalized_gravity_jvp", generalized_gravity_jvp_cpu_h);
+        REG("generalized_gravity_val_jvp", generalized_gravity_val_jvp_cpu_h);
         REG("generalized_gravity_vjp", generalized_gravity_vjp_cpu_h);
+        REG("generalized_gravity_vjp_kept", generalized_gravity_vjp_kept_cpu_h);
         REG("coriolis_matrix", coriolis_matrix_cpu_h);
         REG("coriolis_matrix_jvp", coriolis_matrix_jvp_cpu_h);
+        REG("coriolis_matrix_val_jvp", coriolis_matrix_val_jvp_cpu_h);
         REG("coriolis_matrix_vjp", coriolis_matrix_vjp_cpu_h);
         REG("coriolis_matvec", coriolis_matvec_cpu_h);
         REG("coriolis_matvec_jvp", coriolis_matvec_jvp_cpu_h);
+        REG("coriolis_matvec_val_jvp", coriolis_matvec_val_jvp_cpu_h);
         REG("coriolis_matvec_vjp", coriolis_matvec_vjp_cpu_h);
         REG("coriolis_transpose_matvec", coriolis_transpose_matvec_cpu_h);
         REG("coriolis_transpose_matvec_jvp", coriolis_transpose_matvec_jvp_cpu_h);
+        REG("coriolis_transpose_matvec_val_jvp", coriolis_transpose_matvec_val_jvp_cpu_h);
         REG("coriolis_transpose_matvec_vjp", coriolis_transpose_matvec_vjp_cpu_h);
         REG("potential_energy", potential_energy_cpu_h);
         REG("potential_energy_grad", potential_energy_grad_cpu_h);
