@@ -48,9 +48,9 @@ Key takeaways:
 
 - **12.4×–62.0× less VRAM than `frax` (JAX AD)** for `articulus.torch` VJP across every cell, while also running
   **2.2×–3.3× faster** at $B \ge 1024$. In JAX itself, `articulus.jax` VJP uses **6.7×–48.0× less VRAM** than
-  `frax` (up to **12.7×** less on Talos at $B = 4096$: **752 MB** vs **9,586 MB**) and runs **2.3×–3.6× faster**
-  at $B \ge 1024$ — even outpacing `articulus.torch` VJP at $B = 4096$ on both G1 (**29.59 ms** vs **31.78 ms**)
-  and Talos (**76.05 ms** vs **83.12 ms**).
+  `frax` (up to **12.7×** less on Talos at $B = 4096$: **752 MB** vs **9,586 MB**) and runs **2.2×–3.6× faster**
+  at $B \ge 1024$ — even outpacing `articulus.torch` VJP at $B = 4096$ on both G1 (**29.33 ms** vs **31.78 ms**)
+  and Talos (**76.28 ms** vs **83.31 ms**).
 - **3.3×–16.1× less VRAM than dense Jacobians** — scaling linearly with $n_v$ as expected from $O(n_v)$ vs
   $O(n_v^2)$ storage. On Talos at $B = 4096$, dense Jacobians require **9,115 MB** and `frax` requires **9,586 MB**
   (both exceeding 10 GB GPUs), whereas Articulus VJP stays at **583 MB** (PyTorch) and **752 MB** (JAX).
@@ -94,13 +94,13 @@ Key takeaways:
 - **Constant VRAM across horizon length:** `articulus.torch` JVP peak memory stays flat at **1.3 MB** ($k=1$),
   **4.1 MB** ($k=3$), and **10.4 MB** ($k=8$) from $T=20$ to $T=200$, while `Torch VJP` grows linearly from
   **29.6 MB** to **289.1 MB** (**229.8×** larger than $k=1$ JVP at $T=200$). `articulus.jax` JVP likewise stays
-  constant across $T=20\dots 200$: **2.4 MB** at $k=1$ (**126.4×** smaller than `JAX VJP`'s **307.2 MB** at
-  $T=200$), and **161.3 / 163.4 MB** at $k=3, 8$ (XLA's fixed `vmap(jvp)` scratch allocation, still **1.9×**
-  smaller than `JAX VJP` at $T=200$).
+  constant across $T=20\dots 200$: **1.3 MB** at $k=1$ (**227.8×** smaller than `JAX VJP`'s **307.2 MB** at
+  $T=200$, matching `Torch JVP` in both memory and speed: **50.89 ms** vs **50.33 ms**), and **161.3 / 163.4 MB**
+  at $k=3, 8$ (XLA's fixed `vmap(jvp)` scratch allocation, still **1.9×** smaller than `JAX VJP` at $T=200$).
 - **Sublinear multi-tangent scaling:** `at.tangent_group(k)` shares one primal factorization across all $k$
-  tangents per robot, so propagating 8× more tangents ($k = 1 \to 8$) takes only **2.54×** more time
-  (`50.25 -> 127.50 ms` at $T = 200$); `jax.vmap(jax.jvp)` shows similar sublinear scaling at **2.13×**
-  (`67.81 -> 144.34 ms` at $T = 200$).
+  tangents per robot, so propagating 8× more tangents ($k = 1 \to 8$) takes only **2.53×** more time
+  (`50.33 -> 127.38 ms` at $T = 200$); `jax.vmap(jax.jvp)` shows similar sublinear scaling at **2.83×**
+  (`50.89 -> 144.14 ms` at $T = 200$).
 
 Reproduce and update this table in place (including `articulus.jax` via `--jax-python`):
 
