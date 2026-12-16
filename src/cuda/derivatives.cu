@@ -202,18 +202,19 @@ namespace articulus::cuda
 
         template <class T>
         __host__ __device__ std::size_t minv_shared_bytes_per_robot(
-            int n, int nv, int d_size, int subtree_total, int carry_slots)
+            int n, int nv, int d_size, int subtree_total, int fcrb_slots)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             const std::size_t nvs = static_cast<std::size_t>(nv);
             const std::size_t ds = static_cast<std::size_t>(d_size);
             const std::size_t st = static_cast<std::size_t>(subtree_total);
-            const std::size_t cs = static_cast<std::size_t>(carry_slots);
+            const std::size_t cs = static_cast<std::size_t>(fcrb_slots);
             const std::size_t base = 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
                 + detail::align16(nvs * sizeof(SpatialMotion<T>))
                 + 3 * detail::align16(nvs * sizeof(SpatialForce<T>)) // U, minv_u, minv_udinv
                 + detail::align16(nb * sizeof(T)) // D_inverse_scalar
-                + (ds > 0 ? detail::align16(ds * sizeof(T)) : 0);
+                + (ds > 0 ? detail::align16(ds * sizeof(T)) : 0)
+                + detail::align16(nvs * nvs * sizeof(T)); // s_Minv
             // Disjoint-lifetime overlay: articulated_inertia_sym (Phase A: backward_aba) vs
             // subtree_force + minv_fcrb (Phase B: fill_inverse_mass_matrix).
             const std::size_t phase_a = detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>));
@@ -225,7 +226,7 @@ namespace articulus::cuda
         template <class T>
         __device__ detail::ScratchArrays<T> carve_minv_shared(
             const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
-            int d_size, int subtree_total, int carry_slots)
+            int d_size, int subtree_total, int fcrb_slots, T*& s_Minv)
         {
             detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
             s.stride = 1;
@@ -252,13 +253,15 @@ namespace articulus::cuda
                 s.articulated_D_factor = reinterpret_cast<T*>(cursor);
                 cursor += detail::align16(ds * sizeof(T));
             }
+            s_Minv = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nvs * nvs * sizeof(T));
             // Disjoint-lifetime overlay (Phase A vs Phase B).
             unsigned char* overlay = cursor;
             s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(overlay);
             s.subtree_force = reinterpret_cast<SpatialForce<T>*>(overlay);
             s.minv_fcrb = reinterpret_cast<SpatialForce<T>*>(
                 overlay + detail::align16(st * sizeof(SpatialForce<T>)));
-            (void)carry_slots;
+            (void)fcrb_slots;
             return s;
         }
 
@@ -274,26 +277,32 @@ namespace articulus::cuda
             }
             const int n = model.njoints;
             const int nv = model.nv;
+            const int fcrb_slots = 2 * model.schedule_max_level_width;
             const std::size_t robot_bytes = minv_shared_bytes_per_robot<T>(
-                n, nv, model.multi_dof_d_factor_size, subtree_total, model.minv_carry_slots);
+                n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots);
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            T* s_Minv = nullptr;
             const detail::ScratchArrays<T> shared_scratch = carve_minv_shared<T>(workspace,
-                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total,
-                model.minv_carry_slots);
+                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots,
+                s_Minv);
 
             detail::KinematicsContext<T, false> kin { model, workspace, q, env };
             kin.scratch = shared_scratch;
             articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof> ctx { model,
-                workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof, true> ctx {
+                model, workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr
+            };
             ctx.scratch = shared_scratch;
-            if (!articulus::detail::algorithm_core::inverse_mass_matrix(ctx, Minv, exec)) {
+            T* robot_minv = Minv + static_cast<std::size_t>(env) * nv * nv;
+            if (!articulus::detail::algorithm_core::inverse_mass_matrix(ctx, s_Minv, exec)) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
-                T* robot_minv = Minv + static_cast<std::size_t>(env) * nv * nv;
                 exec.par_for(nv * nv, [&](int idx) { robot_minv[idx] = nan; });
+                return;
             }
+            exec.sync();
+            exec.par_for(nv * nv, [&](int idx) { robot_minv[idx] = s_Minv[idx]; });
         }
 
         template <class T>
@@ -410,13 +419,13 @@ namespace articulus::cuda
             const int n = model.njoints;
             const int nv = model.nv;
             const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
+            const int fcrb_slots = 2 * model.schedule_max_level_width;
             const std::size_t robot_bytes = aba_deriv_shared_bytes_per_robot<T>(
-                n, nv, model.multi_dof_d_factor_size, subtree_total, model.minv_carry_slots);
+                n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots);
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
             const detail::ScratchArrays<T> shared_scratch = carve_aba_deriv_shared<T>(workspace,
-                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total,
-                model.minv_carry_slots);
+                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots);
 
             T* robot_dtau_dq = dtau_dq + static_cast<std::size_t>(env) * nv2;
             T* robot_dtau_dv = dtau_dv + static_cast<std::size_t>(env) * nv2;
@@ -1097,8 +1106,9 @@ namespace articulus::cuda
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         const ModelView<T> mv = batch.model_view();
         const int subtree_total = model.subtree_column_total();
+        const int fcrb_slots = 2 * mv.schedule_max_level_width;
         const std::size_t smem_per_robot = minv_shared_bytes_per_robot<T>(
-            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, mv.minv_carry_slots);
+            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots);
         const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 12) : 128;
         const detail::LaunchRegime regime = mimic
             ? detail::LaunchRegime::ThreadPerItem
@@ -1178,8 +1188,9 @@ namespace articulus::cuda
         const ModelView<T> mv = batch.model_view();
         const BatchWorkspaceView<T> ws = batch.workspace_view();
         const int subtree_total = model.subtree_column_total();
+        const int fcrb_slots = 2 * mv.schedule_max_level_width;
         const std::size_t smem_per_robot = aba_deriv_shared_bytes_per_robot<T>(
-            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, mv.minv_carry_slots);
+            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots);
         const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 10 : 24) : 128;
         const detail::LaunchRegime regime = ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem

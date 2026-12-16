@@ -33,7 +33,7 @@ namespace articulus::cuda::detail
     // models, dropping the 36-element local stack arrays from the ABA / Minv / JVP / VJP kernels.
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
         bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false,
-        bool CompactBlockScratch = false, bool HasMultiDof = true>
+        bool CompactBlockScratch = false, bool HasMultiDof = true, bool LocalMatrixOutput = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -428,6 +428,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (CoordinateMajorMatrices) {
                 return element(base, index);
+            } else if constexpr (LocalMatrixOutput) {
+                return base[index];
             } else {
                 return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
             }
@@ -464,21 +466,23 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& minv_world_transform(int body)
         {
-            if constexpr (WorkspaceScratch) {
-                return element(workspace.world_transform, body);
-            } else {
-                return scratch.world_transform[scratch.index(static_cast<std::size_t>(body))];
+            if constexpr (!WorkspaceScratch) {
+                if (scratch.world_transform != nullptr) {
+                    return scratch.world_transform[scratch.index(static_cast<std::size_t>(body))];
+                }
             }
+            return element(workspace.world_transform, body);
         }
 
         __device__ SpatialMotion<T>& world_subspace(int velocity_index)
         {
-            if constexpr (WorkspaceScratch) {
-                return element(workspace.world_subspace, velocity_index);
-            } else {
-                return scratch
-                    .world_subspace[scratch.index(static_cast<std::size_t>(velocity_index))];
+            if constexpr (!WorkspaceScratch) {
+                if (scratch.world_subspace != nullptr) {
+                    return scratch
+                        .world_subspace[scratch.index(static_cast<std::size_t>(velocity_index))];
+                }
             }
+            return element(workspace.world_subspace, velocity_index);
         }
 
         __device__ SpatialForce<T>& crba_subtree_force(int body, int local_column)
@@ -537,6 +541,17 @@ namespace articulus::cuda::detail
         {
             const std::size_t idx
                 = static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_fcrb, idx);
+            } else {
+                return scratch.minv_fcrb[scratch.index(idx)];
+            }
+        }
+
+        __device__ SpatialForce<T>& minv_fcrb_level(int body, int column)
+        {
+            const std::size_t idx
+                = static_cast<std::size_t>(model.schedule_level_slot[body]) * model.nv + column;
             if constexpr (WorkspaceScratch) {
                 return element(workspace.minv_fcrb, idx);
             } else {

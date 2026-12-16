@@ -28,6 +28,8 @@ namespace articulus::cuda
             detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
             s.stride = 1;
             s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
             const std::size_t nb = static_cast<std::size_t>(n);
             unsigned char* cursor = robot_base;
             s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);

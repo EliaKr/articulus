@@ -91,6 +91,8 @@ namespace articulus::cuda::detail
             ScratchArrays<T> scratch = ScratchArrays<T>::of(workspace, 0);
             scratch.stride = robots;
             scratch.lane = lane;
+            scratch.world_transform = nullptr;
+            scratch.world_subspace = nullptr;
             const std::size_t r = static_cast<std::size_t>(robots);
             const std::size_t n = static_cast<std::size_t>(model.njoints);
             const std::size_t nv = static_cast<std::size_t>(model.nv);

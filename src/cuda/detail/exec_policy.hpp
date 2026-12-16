@@ -243,6 +243,27 @@ namespace articulus::cuda::detail
         }
 
         template <class Context, class Fn>
+        __device__ __forceinline__ void for_each_level_fwd(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            const int levels = model.schedule_num_levels;
+            for (int level = 0; level < levels; ++level) {
+                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
+                    model.schedule_level_nodes);
+            }
+        }
+
+        template <class Context, class Fn>
+        __device__ __forceinline__ void for_each_level_bwd(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
+                    model.schedule_level_nodes);
+            }
+        }
+
+        template <class Context, class Fn>
         __device__ __forceinline__ void dag_bwd_levels(const Context& ctx, Fn&& fn) const
         {
             const auto& model = ctx.model;
@@ -371,6 +392,27 @@ namespace articulus::cuda::detail
                     fn(model.schedule_level_nodes[idx]);
                 }
                 __syncthreads();
+            }
+        }
+
+        template <class Context, class Fn>
+        __device__ __forceinline__ void for_each_level_fwd(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            const int levels = model.schedule_num_levels;
+            for (int level = 0; level < levels; ++level) {
+                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
+                    model.schedule_level_nodes);
+            }
+        }
+
+        template <class Context, class Fn>
+        __device__ __forceinline__ void for_each_level_bwd(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
+                    model.schedule_level_nodes);
             }
         }
 

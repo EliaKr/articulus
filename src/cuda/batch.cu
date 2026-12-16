@@ -552,6 +552,9 @@ namespace articulus::cuda
             if (!schedule.level_nodes.empty()) {
                 view_.schedule_level_nodes = upload_extra(schedule.level_nodes);
             }
+            if (!schedule.level_slot.empty()) {
+                view_.schedule_level_slot = upload_extra(schedule.level_slot);
+            }
             view_.schedule_bwd_level_color_offsets = upload_extra(schedule.bwd_level_color_offsets);
             view_.schedule_bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
             if (!schedule.bwd_color_nodes.empty()) {

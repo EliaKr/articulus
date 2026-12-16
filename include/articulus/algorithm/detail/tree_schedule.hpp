@@ -25,6 +25,10 @@ namespace articulus::detail
         int max_level_width { 0 };
         std::vector<std::int32_t> level_offsets;
         std::vector<std::int32_t> level_nodes;
+        // Ping-pong level slot per body for lock-free level-parallel forward sweeps
+        // (e.g. minv_pass3): slot = (depth[body] & 1) * max_level_width + pos_in_level[body],
+        // in [0, 2 * max_level_width). Level L reads level L-1's slots and writes its own.
+        std::vector<std::int32_t> level_slot;
         std::vector<std::int32_t> bwd_level_color_offsets;
         std::vector<std::int32_t> bwd_color_offsets;
         std::vector<std::int32_t> bwd_color_nodes;
@@ -69,6 +73,16 @@ namespace articulus::detail
                 = std::max(result.max_level_width, static_cast<int>(nodes.size()));
             result.level_nodes.insert(result.level_nodes.end(), nodes.begin(), nodes.end());
             result.level_offsets.push_back(static_cast<std::int32_t>(result.level_nodes.size()));
+        }
+
+        result.level_slot.assign(static_cast<std::size_t>(body_count), 0);
+        for (int level = 0; level < result.num_levels; ++level) {
+            const auto& nodes = levels[static_cast<std::size_t>(level)];
+            const int base_slot = (level & 1) * result.max_level_width;
+            for (int pos = 0; pos < static_cast<int>(nodes.size()); ++pos) {
+                result.level_slot[static_cast<std::size_t>(nodes[static_cast<std::size_t>(pos)])]
+                    = static_cast<std::int32_t>(base_slot + pos);
+            }
         }
 
         // Partition each level into conflict-free backward scatter colors:

@@ -21,12 +21,14 @@ namespace articulus::cuda
             const std::size_t nvs = static_cast<std::size_t>(nv);
             return 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
                 + detail::align16(nvs * sizeof(SpatialMotion<T>))
-                + detail::align16(nb * sizeof(SpatialInertia<T>));
+                + detail::align16(nb * sizeof(SpatialInertia<T>))
+                + detail::align16(nvs * nvs * sizeof(T)); // s_M
         }
 
         template <class T>
         __device__ detail::ScratchArrays<T> carve_crba_shared(
-            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv)
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            T*& s_M)
         {
             detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
             s.stride = 1;
@@ -40,6 +42,8 @@ namespace articulus::cuda
             s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
             cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
             s.crba_composite_inertia = reinterpret_cast<SpatialInertia<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialInertia<T>));
+            s_M = reinterpret_cast<T*>(cursor);
             return s;
         }
 
@@ -57,17 +61,23 @@ namespace articulus::cuda
             const std::size_t robot_bytes = crba_shared_bytes_per_robot<T>(model.njoints, model.nv);
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            T* s_M = nullptr;
             const detail::ScratchArrays<T> shared_scratch
-                = carve_crba_shared<T>(workspace, robot_smem, model.njoints, model.nv);
+                = carve_crba_shared<T>(workspace, robot_smem, model.njoints, model.nv, s_M);
 
             detail::KinematicsContext<T, false> kin { model, workspace, q, env };
             kin.scratch = shared_scratch;
             articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::DynamicsContext<T, false, false, false, false> ctx { model, workspace, nullptr,
-                nullptr, env, nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false, false, false, false, false, true, true> ctx { model,
+                workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
             ctx.scratch = shared_scratch;
-            articulus::detail::algorithm_core::crba_world(ctx, M, exec);
+            articulus::detail::algorithm_core::crba_world(ctx, s_M, exec);
+            exec.sync();
+
+            const int nv = model.nv;
+            T* robot_M = M + static_cast<std::size_t>(env) * nv * nv;
+            exec.par_for(nv * nv, [&](int idx) { robot_M[idx] = s_M[idx]; });
         }
 
         // Staged: M in coordinate-major staging (detail/staged_matrices.hpp),

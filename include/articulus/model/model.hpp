@@ -278,6 +278,7 @@ namespace articulus
         int schedule_max_level_width { };
         const std::int32_t* schedule_level_offsets { };
         const std::int32_t* schedule_level_nodes { };
+        const std::int32_t* schedule_level_slot { };
         const std::int32_t* schedule_bwd_level_color_offsets { };
         const std::int32_t* schedule_bwd_color_offsets { };
         const std::int32_t* schedule_bwd_color_nodes { };
