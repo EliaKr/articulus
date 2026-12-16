@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/exec.hpp>
 #include <articulus/config.hpp>
 #include <articulus/spatial/transform.hpp>
 
@@ -12,11 +13,12 @@ namespace articulus::detail::algorithm_core
     // transform/pose storage.  The tree traversal itself is shared by every
     // primal backend and remains suitable for later analytical derivative
     // passes.
-    template <class Context> ARTICULUS_HD void compute_transforms(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void compute_transforms(Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.xup(body) = context.compose_joint_transform(body);
-        }
+        exec.par_for(context.body_count(),
+            [&](int body) { context.xup(body) = context.compose_joint_transform(body); });
+        exec.sync();
     }
 
     template <class Context> ARTICULUS_HD void forward_kinematics(Context& context)

@@ -173,6 +173,7 @@ namespace articulus::cuda::detail
 
     struct WarpExec
     {
+        static constexpr bool is_serial = false;
         static constexpr int team_size = 32;
         int lane;
 
@@ -207,9 +208,10 @@ namespace articulus::cuda::detail
             }
         }
 
-        template <class Model, class Fn>
-        __device__ __forceinline__ void dag_fwd(const Model& model, Fn&& fn) const
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_fwd(const Context& ctx, Fn&& fn) const
         {
+            const auto& model = ctx.model;
             const int levels = model.schedule_num_levels;
             for (int level = 0; level < levels; ++level) {
                 const int begin = model.schedule_level_offsets[level];
@@ -221,10 +223,26 @@ namespace articulus::cuda::detail
             }
         }
 
-        template <class Model, class LevelFn, class ScatterFn>
-        __device__ __forceinline__ void dag_bwd_colored(
-            const Model& model, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_fwd_from_level1(const Context& ctx, Fn&& fn) const
         {
+            const auto& model = ctx.model;
+            const int levels = model.schedule_num_levels;
+            for (int level = 1; level < levels; ++level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                for (int idx = begin + lane; idx < end; idx += 32) {
+                    fn(model.schedule_level_nodes[idx]);
+                }
+                __syncwarp();
+            }
+        }
+
+        template <class Context, class LevelFn, class ScatterFn>
+        __device__ __forceinline__ void dag_bwd_colored(
+            const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        {
+            const auto& model = ctx.model;
             for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
                 const int begin = model.schedule_level_offsets[level];
                 const int end = model.schedule_level_offsets[level + 1];
@@ -247,6 +265,7 @@ namespace articulus::cuda::detail
 
     struct BlockExec
     {
+        static constexpr bool is_serial = false;
         int lane;
         int team_stride;
 
@@ -271,9 +290,10 @@ namespace articulus::cuda::detail
             }
         }
 
-        template <class Model, class Fn>
-        __device__ __forceinline__ void dag_fwd(const Model& model, Fn&& fn) const
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_fwd(const Context& ctx, Fn&& fn) const
         {
+            const auto& model = ctx.model;
             const int levels = model.schedule_num_levels;
             for (int level = 0; level < levels; ++level) {
                 const int begin = model.schedule_level_offsets[level];
@@ -285,10 +305,26 @@ namespace articulus::cuda::detail
             }
         }
 
-        template <class Model, class LevelFn, class ScatterFn>
-        __device__ __forceinline__ void dag_bwd_colored(
-            const Model& model, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_fwd_from_level1(const Context& ctx, Fn&& fn) const
         {
+            const auto& model = ctx.model;
+            const int levels = model.schedule_num_levels;
+            for (int level = 1; level < levels; ++level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                for (int idx = begin + lane; idx < end; idx += team_stride) {
+                    fn(model.schedule_level_nodes[idx]);
+                }
+                __syncthreads();
+            }
+        }
+
+        template <class Context, class LevelFn, class ScatterFn>
+        __device__ __forceinline__ void dag_bwd_colored(
+            const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        {
+            const auto& model = ctx.model;
             for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
                 const int begin = model.schedule_level_offsets[level];
                 const int end = model.schedule_level_offsets[level + 1];

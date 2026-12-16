@@ -104,6 +104,45 @@ namespace articulus::cuda
             return total;
         }
 
+        template <class T, bool AtRest>
+        __device__ detail::ScratchArrays<T> carve_rnea_deriv_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            s.world_v = s.v; // overwritten in-place during world-frame forward pass
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            s.world_a = s.a; // overwritten in-place during world-frame forward pass
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.inertia6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.coord_c0 = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            if constexpr (!AtRest) {
+                s.coriolis6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+                cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+                s.coord_dv = reinterpret_cast<SpatialMotion<T>*>(cursor);
+                cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+                s.coord_e = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            }
+            return s;
+        }
+
         template <class T, bool AtRest, bool WithMass, class Exec>
         __global__ void rnea_derivatives_multi_regime_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v_in, const T* a_in,
@@ -118,42 +157,14 @@ namespace articulus::cuda
 
             const int n = model.njoints;
             const int nv = model.nv;
-            const std::size_t nb = static_cast<std::size_t>(n);
-            const std::size_t nvs = static_cast<std::size_t>(nv);
-            const std::size_t nv2 = nvs * nvs;
+            const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
             const std::size_t robot_bytes = rnea_deriv_shared_bytes_per_robot<T, AtRest>(n, nv);
-            unsigned char* cursor
+            unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_rnea_deriv_shared<T, AtRest>(workspace, robot_smem, n, nv);
 
-            auto* xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
-            auto* world = reinterpret_cast<SpatialTransform<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
-            auto* v_arr = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
-            auto* a_arr = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
-            auto* c_arr = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
-            auto* f_arr = reinterpret_cast<SpatialForce<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
-            auto* inertia6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
-            auto* world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
-            auto* coord_c0 = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
-            SpatialMatrix6<T>* coriolis6 = nullptr;
-            SpatialMotion<T>* coord_dv = nullptr;
-            SpatialMotion<T>* coord_e = nullptr;
-            if constexpr (!AtRest) {
-                coriolis6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
-                cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
-                coord_dv = reinterpret_cast<SpatialMotion<T>*>(cursor);
-                cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
-                coord_e = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            }
-
+            // Zero robot-major outputs in parallel (direct write, no staging transpose).
             T* robot_dq = dtau_dq + static_cast<std::size_t>(env) * nv2;
             T* robot_dv = (!AtRest && dtau_dv != nullptr)
                 ? (dtau_dv + static_cast<std::size_t>(env) * nv2)
@@ -161,8 +172,6 @@ namespace articulus::cuda
             T* robot_m = (WithMass && mass_matrix != nullptr)
                 ? (mass_matrix + static_cast<std::size_t>(env) * nv2)
                 : nullptr;
-
-            // Stage 0: zero robot-major outputs in parallel + compute joint transforms.
             exec.par_for(nv * nv, [&](int idx) {
                 robot_dq[idx] = T(0);
                 if constexpr (!AtRest) {
@@ -172,299 +181,23 @@ namespace articulus::cuda
                     robot_m[idx] = T(0);
                 }
             });
-            exec.par_for(n, [&](int body) {
-                xup[body] = detail::joint_transform<false>(model, q, env, body);
-            });
-            exec.sync();
 
-            if (n == 0) {
-                return;
-            }
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::ScratchArrays<T> shared_scratch = detail::ScratchArrays<T>::of(workspace, 0);
-            shared_scratch.stride = 1;
-            shared_scratch.lane = 0;
-            shared_scratch.Xup = xup;
-            shared_scratch.v = v_arr;
-            shared_scratch.a = a_arr;
-            shared_scratch.c = c_arr;
-            shared_scratch.f = f_arr;
-
-            detail::DynamicsContext<T, false> ctx { model, workspace, v_in, a_in, env,
-                external_forces, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false, false, false, false> ctx { model, workspace, v_in,
+                a_in, env, external_forces, nullptr, nullptr, nullptr };
             ctx.scratch = shared_scratch;
+            detail::attach_contacts(ctx);
+            ctx.dtau_dq_output = dtau_dq;
+            ctx.dtau_dv_output = dtau_dv;
+            ctx.mass_matrix_output = mass_matrix;
+
             const SpatialMotion<T> root_acc
                 = AtRest ? SpatialMotion<T> { } : detail::root_acceleration(model, env);
-
-            // Stage 1: fused forward velocities + accelerations along tree levels.
-            exec.dag_fwd(model, [&](int body) {
-                articulus::detail::algorithm_core::forward_velocity_of_body(ctx, body);
-                articulus::detail::algorithm_core::forward_acceleration_of_body(
-                    ctx, body, root_acc);
-            });
-
-            // Stage 2: local body forces in parallel + compute shifted world origin.
-            const bool has_external = external_forces != nullptr || ctx.contact_set != nullptr;
-            exec.par_for(n, [&](int body) {
-                const auto& vel = v_arr[body];
-                const auto& inertia = ctx.inertia(body);
-                const auto momentum = inertia.momentum(vel);
-                f_arr[body] = inertia.mul(a_arr[body]) + cross_force(vel, momentum);
-                if (has_external) {
-                    const auto external = ctx.external_force(body);
-                    f_arr[body].torque -= external.torque;
-                    f_arr[body].force -= external.force;
-                }
-            });
-            if (exec.is_leader()) {
-                Vec3<T> origin { };
-                if (n > 1) {
-                    if (model.joint_nv[1] > 0) {
-                        origin = xup[1].r;
-                    } else {
-                        world[0] = xup[0];
-                        for (int body = 1; body < n; ++body) {
-                            world[body]
-                                = SpatialTransform<T>::compose(xup[body], world[model.parent[body]]);
-                            if (model.joint_nv[body] > 0) {
-                                origin = world[body].r;
-                                break;
-                            }
-                        }
-                    }
-                }
-                const auto& root = xup[0];
-                world[0] = { root.E, root.r - origin };
-            }
-            exec.sync();
-
-            // Stage 3: world transforms along tree levels.
-            const int levels = model.schedule_num_levels;
-            for (int level = 1; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
-                for (int idx = begin + exec.lane; idx < end; idx += exec.stride()) {
-                    const int body = model.schedule_level_nodes[idx];
-                    world[body] = SpatialTransform<T>::compose(xup[body], world[model.parent[body]]);
-                }
-                exec.sync();
-            }
-
-            // Stage 4a: transform v, a, f, subspaces, and inertia6 into world frame in parallel.
-            exec.par_for(n, [&](int body) {
-                const auto& w = world[body];
-                const int dim = model.joint_nv[body];
-                const int vi = model.v_index[body];
-                for (int col = 0; col < dim; ++col) {
-                    world_subspace[vi + col]
-                        = w.apply_motion_to_parent(model.joint_subspaces[body * 6 + col]);
-                }
-                a_arr[body] = w.apply_motion_to_parent(a_arr[body]);
-                f_arr[body] = w.apply_force_to_parent(f_arr[body]);
-                if constexpr (!AtRest) {
-                    v_arr[body] = w.apply_motion_to_parent(v_arr[body]);
-                }
-                if (model.ancestor_column_offset[body] != model.ancestor_column_offset[body + 1]) {
-                    inertia6[body] = ctx.inertia_matrix(body).transform_symmetric_to_parent(w);
-                }
-            });
-            exec.sync();
-
-            // Stage 4b: build coriolis6 (n * 6 columns in parallel!) and per-coordinate vectors.
-            if constexpr (!AtRest) {
-                exec.par_for(n * 6, [&](int idx) {
-                    const int body = idx / 6;
-                    const int j = idx % 6;
-                    if (model.ancestor_column_offset[body]
-                        == model.ancestor_column_offset[body + 1]) {
-                        return;
-                    }
-                    const SpatialMatrix6<T>& I = inertia6[body];
-                    const SpatialMotion<T>& v = v_arr[body];
-                    const SpatialForce<T> momentum = I.mul(v);
-                    SpatialMotion<T> basis { };
-                    if (j < 3) {
-                        basis.angular[j] = T(1);
-                    } else {
-                        basis.linear[j - 3] = T(1);
-                    }
-                    const SpatialForce<T> inertia_col {
-                        { I(0, j), I(1, j), I(2, j) }, { I(3, j), I(4, j), I(5, j) }
-                    };
-                    const SpatialForce<T> b_col
-                        = cross_force(basis, momentum) + cross_force(v, inertia_col);
-                    const SpatialForce<T> i_col = I.transpose_mul(cross_motion(v, basis));
-                    SpatialMatrix6<T>& C = coriolis6[body];
-                    for (int row = 0; row < 3; ++row) {
-                        C(j, row) = b_col.torque[row] - i_col.torque[row];
-                        C(j, row + 3) = b_col.force[row] - i_col.force[row];
-                    }
-                });
-            }
-            exec.par_for(n, [&](int body) {
-                const int dim = model.joint_nv[body];
-                if (dim == 0) {
-                    return;
-                }
-                const int parent = model.parent[body];
-                const int vi = model.v_index[body];
-                const SpatialMotion<T> parent_a
-                    = parent >= 0 ? a_arr[parent] : SpatialMotion<T> { };
-                if constexpr (AtRest) {
-                    for (int col = 0; col < dim; ++col) {
-                        const int k = vi + col;
-                        coord_c0[k] = -cross_motion(world_subspace[k], parent_a);
-                    }
-                } else {
-                    const SpatialMotion<T> parent_v
-                        = parent >= 0 ? v_arr[parent] : SpatialMotion<T> { };
-                    const SpatialMotion<T>& v = v_arr[body];
-                    for (int col = 0; col < dim; ++col) {
-                        const int k = vi + col;
-                        const SpatialMotion<T>& s = world_subspace[k];
-                        const SpatialMotion<T> dv = -cross_motion(s, parent_v);
-                        coord_dv[k] = dv;
-                        coord_c0[k] = -cross_motion(s, parent_a) - cross_motion(dv, parent_v);
-                        coord_e[k] = cross_motion(s, parent_v + v);
-                    }
-                }
-            });
-            exec.sync();
-
-            // Stage 5: conflict-free leaves-to-root accumulation of inertia6, coriolis6, and force.
-            exec.dag_bwd_colored(
-                model, [](int) { },
-                [&](int body) {
-                    const int parent = model.parent[body];
-                    if (parent < 0) {
-                        return;
-                    }
-                    if (model.ancestor_column_offset[parent]
-                        != model.ancestor_column_offset[parent + 1]) {
-                        inertia6[parent] += inertia6[body];
-                        if constexpr (!AtRest) {
-                            coriolis6[parent] += coriolis6[body];
-                        }
-                    }
-                    f_arr[parent] += f_arr[body];
-                });
-
-            // Stage 6: fill all structurally nonzero dtau_dq, dtau_dv, and M in parallel!
-            exec.par_for(n, [&](int body) {
-                const int begin = model.ancestor_column_offset[body];
-                const int end = model.ancestor_column_offset[body + 1];
-                if (begin == end) {
-                    return;
-                }
-                const int dim = model.joint_nv[body];
-                const int vi = model.v_index[body];
-                const int parent = model.parent[body];
-                const SpatialMatrix6<T>& I = inertia6[body];
-
-                if constexpr (AtRest) {
-                    for (int col = 0; col < dim; ++col) {
-                        const int row = vi + col;
-                        const SpatialForce<T> f_j = I.transpose_mul(world_subspace[row]);
-                        for (int idx = begin; idx < end; ++idx) {
-                            const int k = model.ancestor_columns[idx];
-                            robot_dq[static_cast<std::size_t>(row) * nvs + k]
-                                = articulus::detail::algorithm_core::motion_force_dot(
-                                    coord_c0[k], f_j);
-                        }
-                    }
-                    if (parent >= 0 && dim > 0) {
-                        const int p_begin = model.ancestor_column_offset[parent];
-                        const int p_end = model.ancestor_column_offset[parent + 1];
-                        for (int col = 0; p_begin != p_end && col < dim; ++col) {
-                            const int k = vi + col;
-                            const SpatialForce<T> h_q = I.transpose_mul(coord_c0[k])
-                                + cross_force(world_subspace[k], f_arr[body]);
-                            for (int idx = p_begin; idx < p_end; ++idx) {
-                                const int j = model.ancestor_columns[idx];
-                                robot_dq[static_cast<std::size_t>(j) * nvs + k]
-                                    = articulus::detail::algorithm_core::motion_force_dot(
-                                        world_subspace[j], h_q);
-                            }
-                        }
-                    }
-                } else {
-                    const SpatialMatrix6<T>& C = coriolis6[body];
-                    for (int col = 0; col < dim; ++col) {
-                        const int row = vi + col;
-                        const SpatialMotion<T>& s_j = world_subspace[row];
-                        const SpatialForce<T> f_j = I.transpose_mul(s_j);
-                        const SpatialForce<T> g_j = C.mul(s_j);
-                        for (int idx = begin; idx < end; ++idx) {
-                            const int k = model.ancestor_columns[idx];
-                            const SpatialMotion<T>& c0 = coord_c0[k];
-                            const SpatialMotion<T>& dv = coord_dv[k];
-                            const SpatialMotion<T>& s_k = world_subspace[k];
-                            const SpatialMotion<T>& e = coord_e[k];
-                            robot_dq[static_cast<std::size_t>(row) * nvs + k]
-                                = articulus::detail::algorithm_core::motion_force_dot(c0, f_j)
-                                + articulus::detail::algorithm_core::motion_force_dot(dv, g_j);
-                            robot_dv[static_cast<std::size_t>(row) * nvs + k]
-                                = articulus::detail::algorithm_core::motion_force_dot(s_k, g_j)
-                                - articulus::detail::algorithm_core::motion_force_dot(e, f_j);
-                            if constexpr (WithMass) {
-                                if (k <= row) {
-                                    const T mval
-                                        = articulus::detail::algorithm_core::motion_force_dot(
-                                            s_k, f_j);
-                                    robot_m[static_cast<std::size_t>(row) * nvs + k] = mval;
-                                    if (k != row) {
-                                        robot_m[static_cast<std::size_t>(k) * nvs + row] = mval;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (parent >= 0 && dim > 0) {
-                        const int p_begin = model.ancestor_column_offset[parent];
-                        const int p_end = model.ancestor_column_offset[parent + 1];
-                        for (int col = 0; p_begin != p_end && col < dim; ++col) {
-                            const int k = vi + col;
-                            const SpatialMotion<T>& s_k = world_subspace[k];
-                            const SpatialForce<T> h_q = I.transpose_mul(coord_c0[k])
-                                + C.transpose_mul(coord_dv[k]) + cross_force(s_k, f_arr[body]);
-                            const SpatialForce<T> c_s = C.transpose_mul(s_k);
-                            const SpatialForce<T> i_e = I.transpose_mul(coord_e[k]);
-                            const SpatialForce<T> h_v {
-                                c_s.torque - i_e.torque, c_s.force - i_e.force
-                            };
-                            for (int idx = p_begin; idx < p_end; ++idx) {
-                                const int j = model.ancestor_columns[idx];
-                                const SpatialMotion<T>& s_j = world_subspace[j];
-                                robot_dq[static_cast<std::size_t>(j) * nvs + k]
-                                    = articulus::detail::algorithm_core::motion_force_dot(s_j, h_q);
-                                robot_dv[static_cast<std::size_t>(j) * nvs + k]
-                                    = articulus::detail::algorithm_core::motion_force_dot(s_j, h_v);
-                            }
-                        }
-                    }
-                }
-            });
-
-            // Stage 7: diagonal passive slope / armature contributions.
-            if constexpr (!AtRest) {
-                if (model.has_joint_dynamics()) {
-                    exec.sync();
-                    exec.par_for(nv, [&](int k) {
-                        const T vk = v_in[static_cast<std::size_t>(env) * nvs + k];
-                        robot_dv[static_cast<std::size_t>(k) * nvs + k]
-                            += model.joint_passive_slope(k, env, vk);
-                    });
-                }
-            }
-            if constexpr (WithMass) {
-                if (model.armature != nullptr) {
-                    exec.sync();
-                    exec.par_for(nv, [&](int k) {
-                        robot_m[static_cast<std::size_t>(k) * nvs + k]
-                            += model.joint_armature(k, env);
-                    });
-                }
-            }
+            articulus::detail::algorithm_core::rnea_derivatives<AtRest, WithMass>(
+                ctx, root_acc, exec);
         }
 
         // With AtRest, v must be zero, gravity is left out and dtau_dv is not written.

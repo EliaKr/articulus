@@ -56,85 +56,20 @@ namespace articulus::cuda
 
             const int n = model.njoints;
             const std::size_t robot_bytes = rnea_shared_bytes_per_robot<T>(n);
-            unsigned char* robot_smem = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
             const detail::ScratchArrays<T> shared_scratch
                 = carve_rnea_shared<T>(workspace, robot_smem, n);
 
             detail::KinematicsContext<T, HasMimic> kin { model, workspace, q, env };
             kin.scratch = shared_scratch;
-            exec.par_for(n, [&](int body) { kin.xup(body) = kin.compose_joint_transform(body); });
-            exec.sync();
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::DynamicsContext<T, HasMimic> ctx { model, workspace, v, a, env,
-                external_forces, tau };
+            detail::DynamicsContext<T, HasMimic> ctx { model, workspace, v, a, env, external_forces,
+                tau };
             ctx.scratch = shared_scratch;
             detail::attach_contacts(ctx);
-            const SpatialMotion<T> root_acc = detail::root_acceleration(model, env);
-
-            // Stage 2: fused forward velocities + accelerations along tree levels.
-            exec.dag_fwd(model, [&](int body) {
-                articulus::detail::algorithm_core::forward_velocity_of_body(ctx, body);
-                articulus::detail::algorithm_core::forward_acceleration_of_body(
-                    ctx, body, root_acc);
-            });
-
-            // Stage 3: contact wrenches (if any) + body bias forces in parallel.
-            if (ctx.contact_set != nullptr) {
-                if (exec.is_leader()) {
-                    articulus::detail::algorithm_core::contact_wrenches_hook(ctx);
-                }
-                exec.sync();
-            }
-            const bool has_external = external_forces != nullptr || ctx.contact_set != nullptr;
-            exec.par_for(n, [&](int body) {
-                const auto& velocity = ctx.velocity(body);
-                const auto& inertia = ctx.inertia(body);
-                const auto momentum = inertia.momentum(velocity);
-                ctx.force(body)
-                    = inertia.mul(ctx.acceleration(body)) + cross_force(velocity, momentum);
-                if (has_external) {
-                    const auto external = ctx.external_force(body);
-                    ctx.force(body).torque -= external.torque;
-                    ctx.force(body).force -= external.force;
-                }
-            });
-            exec.sync();
-
-            // Stage 4: backward torque projection + conflict-free colored parent scatter.
-            exec.dag_bwd_colored(
-                model,
-                [&](int body) {
-                    const int dimension = ctx.joint_dimension(body);
-                    for (int column = 0; column < dimension; ++column) {
-                        const auto value = articulus::detail::algorithm_core::
-                            motion_force_dot_typed(ctx.subspace_kind(body, column),
-                                ctx.joint_subspace(body, column), ctx.force(body));
-                        ctx.store_torque(body, column, value);
-                    }
-                },
-                [&](int body) {
-                    const int parent = ctx.parent(body);
-                    if (parent >= 0) {
-                        ctx.force(parent)
-                            += ctx.xup(body).apply_force_to_parent(ctx.force(body));
-                    }
-                });
-
-            // Stage 5: mimic projection (if any) + passive/armature joint dynamics.
-            if constexpr (HasMimic) {
-                if (exec.is_leader()) {
-                    articulus::detail::algorithm_core::project_mimic_torques(ctx);
-                }
-                exec.sync();
-            }
-            if (ctx.has_joint_dynamics()) {
-                exec.par_for(n, [&](int body) {
-                    const int dimension = ctx.joint_dimension(body);
-                    for (int column = 0; column < dimension; ++column) {
-                        ctx.add_torque(body, column, ctx.joint_dynamics_torque(body, column));
-                    }
-                });
-            }
+            articulus::detail::algorithm_core::rnea(ctx, detail::root_acceleration(model, env), exec);
         }
 
         template <class T>

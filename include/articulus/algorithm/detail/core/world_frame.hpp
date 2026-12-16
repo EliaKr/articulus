@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/exec.hpp>
 
 namespace articulus::detail::algorithm_core
 {
@@ -18,34 +19,39 @@ namespace articulus::detail::algorithm_core
     // inertias do not lose float precision when the robot is far from (0, 0, 0).
     // After this call, the subtracted origin is recoverable as
     // `context.xup(0).r - context.minv_world_transform(0).r`.
-    template <class Context> ARTICULUS_HD void compute_world_frame(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void compute_world_frame(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
         const int count = context.body_count();
         if (count == 0) {
             return;
         }
-        Vec3<T> origin { };
-        if (count > 1) {
-            if (context.joint_dimension(1) > 0) {
-                origin = context.xup(1).r;
-            } else {
-                // Rare path: fixed root link(s) before the first actuated joint. Reuse
-                // minv_world_transform() to find the first actuated body's world position.
-                context.minv_world_transform(0) = context.xup(0);
-                for (int body = 1; body < count; ++body) {
-                    context.minv_world_transform(body) = SpatialTransform<T>::compose(
-                        context.xup(body), context.minv_world_transform(context.parent(body)));
-                    if (context.joint_dimension(body) > 0) {
-                        origin = context.minv_world_transform(body).r;
-                        break;
+        if (exec.is_leader()) {
+            Vec3<T> origin { };
+            if (count > 1) {
+                if (context.joint_dimension(1) > 0) {
+                    origin = context.xup(1).r;
+                } else {
+                    // Rare path: fixed root link(s) before the first actuated joint. Reuse
+                    // minv_world_transform() to find the first actuated body's world position.
+                    context.minv_world_transform(0) = context.xup(0);
+                    for (int body = 1; body < count; ++body) {
+                        context.minv_world_transform(body) = SpatialTransform<T>::compose(
+                            context.xup(body), context.minv_world_transform(context.parent(body)));
+                        if (context.joint_dimension(body) > 0) {
+                            origin = context.minv_world_transform(body).r;
+                            break;
+                        }
                     }
                 }
             }
+            const auto& root = context.xup(0);
+            context.minv_world_transform(0) = { root.E, root.r - origin };
         }
-        const auto& root = context.xup(0);
-        context.minv_world_transform(0) = { root.E, root.r - origin };
-        for (int body = 1; body < count; ++body) {
+        exec.sync();
+
+        exec.dag_fwd_from_level1(context, [&](int body) {
             const int parent = context.parent(body);
             context.minv_world_transform(body) = SpatialTransform<T>::compose(
                 context.xup(body), context.minv_world_transform(parent));
@@ -57,7 +63,7 @@ namespace articulus::detail::algorithm_core
                 context.world_subspace(vi + column)
                     = world.apply_motion_to_parent(context.joint_subspace(body, column));
             }
-        }
+        });
     }
 
     // Per-evaluation reference origin for centroidal passes that compute their own

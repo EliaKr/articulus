@@ -24,6 +24,25 @@ namespace articulus::cuda
                 + detail::align16(nb * sizeof(SpatialInertia<T>));
         }
 
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_crba_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.crba_composite_inertia = reinterpret_cast<SpatialInertia<T>*>(cursor);
+            return s;
+        }
+
         template <class T, class Exec>
         __global__ void crba_multi_regime_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, T* M, const int* only_if)
@@ -35,137 +54,20 @@ namespace articulus::cuda
                 return;
             }
 
-            const int n = model.njoints;
-            const int nv = model.nv;
-            const std::size_t nb = static_cast<std::size_t>(n);
-            const std::size_t nvs = static_cast<std::size_t>(nv);
-            const std::size_t robot_bytes = crba_shared_bytes_per_robot<T>(n, nv);
-            unsigned char* cursor
+            const std::size_t robot_bytes = crba_shared_bytes_per_robot<T>(model.njoints, model.nv);
+            unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_crba_shared<T>(workspace, robot_smem, model.njoints, model.nv);
 
-            auto* xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
-            auto* world = reinterpret_cast<SpatialTransform<T>*>(cursor);
-            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
-            auto* world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
-            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
-            auto* composite = reinterpret_cast<SpatialInertia<T>*>(cursor);
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            // Stage 1: zero robot-major M[env] and compute joint transforms in parallel.
-            T* robot_M = M + static_cast<std::size_t>(env) * nvs * nvs;
-            exec.par_for(nv * nv, [&](int idx) { robot_M[idx] = T(0); });
-            exec.par_for(n, [&](int body) {
-                xup[body] = detail::joint_transform<false>(model, q, env, body);
-            });
-            exec.sync();
-
-            // Stage 2: shifted world-frame transforms along tree levels.
-            if (n == 0) {
-                return;
-            }
-            if (exec.is_leader()) {
-                Vec3<T> origin { };
-                if (n > 1) {
-                    if (model.joint_nv[1] > 0) {
-                        origin = xup[1].r;
-                    } else {
-                        world[0] = xup[0];
-                        for (int body = 1; body < n; ++body) {
-                            world[body]
-                                = SpatialTransform<T>::compose(xup[body], world[model.parent[body]]);
-                            if (model.joint_nv[body] > 0) {
-                                origin = world[body].r;
-                                break;
-                            }
-                        }
-                    }
-                }
-                const auto& root = xup[0];
-                world[0] = { root.E, root.r - origin };
-            }
-            exec.sync();
-
-            const int levels = model.schedule_num_levels;
-            for (int level = 1; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
-                for (int idx = begin + exec.lane; idx < end; idx += exec.stride()) {
-                    const int body = model.schedule_level_nodes[idx];
-                    const int parent = model.parent[body];
-                    world[body] = SpatialTransform<T>::compose(xup[body], world[parent]);
-                }
-                exec.sync();
-            }
-
-            // Stage 3: world-frame subspaces + origin-referenced world inertias in parallel.
-            detail::DynamicsContext<T, false> ctx { model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr, nullptr, nullptr };
-            exec.par_for(n, [&](int body) {
-                const auto& w = world[body];
-                const int dim = model.joint_nv[body];
-                const int vi = model.v_index[body];
-                for (int col = 0; col < dim; ++col) {
-                    world_subspace[vi + col]
-                        = w.apply_motion_to_parent(model.joint_subspaces[body * 6 + col]);
-                }
-                const SpatialInertia<T> in_world = ctx.inertia(body).transform_to_parent(w);
-                composite[body] = SpatialInertia<T> { in_world.mass,
-                    in_world.center * in_world.mass, in_world.inertia_origin() };
-            });
-            exec.sync();
-
-            // Stage 4: conflict-free leaves-to-root composite inertia sum (13 adds/body).
-            exec.dag_bwd_colored(
-                model, [](int) { },
-                [&](int body) {
-                    const int parent = model.parent[body];
-                    if (parent >= 0) {
-                        auto& target = composite[parent];
-                        const auto& source = composite[body];
-                        target.mass += source.mass;
-                        target.center += source.center;
-                        for (int i = 0; i < 9; ++i) {
-                            target.inertia_com.v[i] += source.inertia_com.v[i];
-                        }
-                    }
-                });
-
-            // Stage 5: fill all structurally nonzero M[i, j] entries in parallel across bodies.
-            exec.par_for(n, [&](int body) {
-                const int dim = model.joint_nv[body];
-                if (dim == 0) {
-                    return;
-                }
-                const int vi = model.v_index[body];
-                const auto& c = composite[body];
-                const int col_begin = model.ancestor_column_offset[body];
-                const int col_end = model.ancestor_column_offset[body + 1];
-                for (int row = 0; row < dim; ++row) {
-                    const int rc = vi + row;
-                    const SpatialMotion<T>& s = world_subspace[rc];
-                    const Vec3<T> force = s.linear * c.mass - c.center.cross(s.angular);
-                    const Vec3<T> torque = c.inertia_com * s.angular + c.center.cross(s.linear);
-                    const int row_end = col_end - dim + row + 1;
-                    for (int index = col_begin; index < row_end; ++index) {
-                        const int gc = model.ancestor_columns[index];
-                        const SpatialMotion<T>& t = world_subspace[gc];
-                        const T value = t.angular.dot(torque) + t.linear.dot(force);
-                        robot_M[static_cast<std::size_t>(rc) * nvs + gc] = value;
-                        if (gc != rc) {
-                            robot_M[static_cast<std::size_t>(gc) * nvs + rc] = value;
-                        }
-                    }
-                }
-            });
-
-            // Stage 6: armature on diagonal (if present).
-            if (model.armature != nullptr) {
-                exec.sync();
-                exec.par_for(nv, [&](int k) {
-                    robot_M[static_cast<std::size_t>(k) * nvs + k]
-                        += model.joint_armature(k, env);
-                });
-            }
+            detail::DynamicsContext<T, false, false, false, false> ctx { model, workspace, nullptr,
+                nullptr, env, nullptr, nullptr, nullptr, nullptr };
+            ctx.scratch = shared_scratch;
+            articulus::detail::algorithm_core::crba_world(ctx, M, exec);
         }
 
         // Staged: M in coordinate-major staging (detail/staged_matrices.hpp),

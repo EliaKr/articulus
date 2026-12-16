@@ -259,11 +259,20 @@ namespace articulus::cuda::detail
             }
         }
 
+        __device__ bool has_external_forces() const
+        {
+            return external_forces != nullptr || contact_set != nullptr;
+        }
+
         __device__ SpatialInertia<T>& crba_composite_inertia(int body)
         {
-            return workspace
-                .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
+                        + environment];
+            } else {
+                return scratch.crba_composite_inertia[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ void set_crba_composite_inertia(int body, const SpatialInertia<T>& value)
@@ -455,12 +464,21 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& minv_world_transform(int body)
         {
-            return element(workspace.world_transform, body);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_transform, body);
+            } else {
+                return scratch.world_transform[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMotion<T>& world_subspace(int velocity_index)
         {
-            return element(workspace.world_subspace, velocity_index);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_subspace, velocity_index);
+            } else {
+                return scratch
+                    .world_subspace[scratch.index(static_cast<std::size_t>(velocity_index))];
+            }
         }
 
         __device__ SpatialForce<T>& crba_subtree_force(int body, int local_column)
@@ -503,17 +521,39 @@ namespace articulus::cuda::detail
 
         __device__ void minv_finish(T*) const { }
 
-        __device__ SpatialMotion<T>& world_v(int body) { return element(workspace.world_v, body); }
-        __device__ SpatialMotion<T>& world_a(int body) { return element(workspace.world_a, body); }
+        __device__ SpatialMotion<T>& world_v(int body)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_v, body);
+            } else {
+                return scratch.world_v[scratch.index(static_cast<std::size_t>(body))];
+            }
+        }
+        __device__ SpatialMotion<T>& world_a(int body)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_a, body);
+            } else {
+                return scratch.world_a[scratch.index(static_cast<std::size_t>(body))];
+            }
+        }
 
         __device__ SpatialMatrix6<T>& inertia6(int body)
         {
-            return element(workspace.inertia6, body);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.inertia6, body);
+            } else {
+                return scratch.inertia6[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMatrix6<T>& coriolis6(int body)
         {
-            return element(workspace.coriolis6, body);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coriolis6, body);
+            } else {
+                return scratch.coriolis6[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMatrix6<T>& tangent_inertia6(int body)
@@ -526,9 +566,30 @@ namespace articulus::cuda::detail
             return element(workspace.tangent_coriolis6, body);
         }
 
-        __device__ SpatialMotion<T>& coord_c0(int k) { return element(workspace.coord_c0, k); }
-        __device__ SpatialMotion<T>& coord_dv(int k) { return element(workspace.coord_dv, k); }
-        __device__ SpatialMotion<T>& coord_e(int k) { return element(workspace.coord_e, k); }
+        __device__ SpatialMotion<T>& coord_c0(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_c0, k);
+            } else {
+                return scratch.coord_c0[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
+        __device__ SpatialMotion<T>& coord_dv(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_dv, k);
+            } else {
+                return scratch.coord_dv[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
+        __device__ SpatialMotion<T>& coord_e(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_e, k);
+            } else {
+                return scratch.coord_e[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
 
         __device__ void store_dtau_dq_entry(int row, int k, T value)
         {

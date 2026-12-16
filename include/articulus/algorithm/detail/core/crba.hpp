@@ -233,22 +233,72 @@ namespace articulus::detail::algorithm_core
     // (crba_composite_inertia storage is reused: mass, center := h, and
     // inertia_com := origin inertia.)
     template <class Context>
-    ARTICULUS_HD void crba_world(Context& context, typename Context::scalar_type* M)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void crba_world_fill_body(
+        Context& context, typename Context::scalar_type* M, int body)
     {
         using value_type = typename Context::value_type;
-        context.clear_mass_matrix(M);
+        const int dimension = context.joint_dimension(body);
+        if (dimension == 0) {
+            return;
+        }
+        const int velocity_index = context.velocity_index(body);
+        const auto& composite = context.crba_composite_inertia(body);
+        const int column_begin = context.ancestor_column_begin(body);
+        const int column_end = context.ancestor_column_end(body);
 
-        compute_world_frame(context);
+        for (int row = 0; row < dimension; ++row) {
+            // F_j = Ic_w(j) * S_w(j): force = m lin - h x w,
+            // torque = I_o w + h x lin. M[i, j] = <S_w(i), F_j> for every
+            // ancestor-or-self column i <= j (own columns are last in ancestor_column).
+            const int row_column = velocity_index + row;
+            const SpatialMotion<value_type>& s = context.world_subspace(row_column);
+            const Vec3<value_type> force
+                = s.linear * composite.mass - composite.center.cross(s.angular);
+            const Vec3<value_type> torque
+                = composite.inertia_com * s.angular + composite.center.cross(s.linear);
+            const int row_end = column_end - dimension + row + 1;
+            for (int index = column_begin; index < row_end; ++index) {
+                const int global_column = context.ancestor_column(index);
+                const SpatialMotion<value_type>& t = context.world_subspace(global_column);
+                const value_type value = t.angular.dot(torque) + t.linear.dot(force);
+                if constexpr (context_maps_pairs<Context>::value) {
+                    context.store_mass_matrix_pair(M, row_column, global_column, value);
+                } else {
+                    context.store_mass_matrix_entry(M, row_column, global_column, value);
+                    if (global_column != row_column) {
+                        context.store_mass_matrix_entry(M, global_column, row_column, value);
+                    }
+                }
+            }
+        }
+    }
 
-        for (int body = 0; body < context.body_count(); ++body) {
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void crba_world(
+        Context& context, typename Context::scalar_type* M, const Exec& exec = { })
+    {
+        using value_type = typename Context::value_type;
+        if constexpr (Exec::is_serial) {
+            context.clear_mass_matrix(M);
+        } else {
+            const int nv = context.velocity_dimension();
+            exec.par_for(nv * nv, [&](int idx) {
+                context.store_mass_matrix_entry(M, idx / nv, idx % nv, value_type(0));
+            });
+        }
+
+        compute_world_frame(context, exec);
+
+        exec.par_for(context.body_count(), [&](int body) {
             const auto& world = context.minv_world_transform(body);
             const SpatialInertia<value_type> in_world
                 = context.inertia(body).transform_to_parent(world);
             context.crba_composite_inertia(body) = SpatialInertia<value_type> { in_world.mass,
                 in_world.center * in_world.mass, in_world.inertia_origin() };
-        }
+        });
+        exec.sync();
 
-        for (int body = context.body_count() - 1; body >= 0; --body) {
+        auto accumulate_parent = [&](int body) {
             const int parent = context.parent(body);
             if (parent >= 0) {
                 auto& target = context.crba_composite_inertia(parent);
@@ -259,43 +309,20 @@ namespace articulus::detail::algorithm_core
                     target.inertia_com.v[index] += source.inertia_com.v[index];
                 }
             }
+        };
 
-            const int dimension = context.joint_dimension(body);
-            if (dimension == 0) {
-                continue;
+        if constexpr (Exec::is_serial) {
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                accumulate_parent(body);
+                crba_world_fill_body(context, M, body);
             }
-            const int velocity_index = context.velocity_index(body);
-            const auto& composite = context.crba_composite_inertia(body);
-            const int column_begin = context.ancestor_column_begin(body);
-            const int column_end = context.ancestor_column_end(body);
-
-            for (int row = 0; row < dimension; ++row) {
-                // F_j = Ic_w(j) * S_w(j): force = m lin - h x w,
-                // torque = I_o w + h x lin. M[i, j] = <S_w(i), F_j> for every
-                // ancestor-or-self column i <= j (own columns are last in ancestor_column).
-                const int row_column = velocity_index + row;
-                const SpatialMotion<value_type>& s = context.world_subspace(row_column);
-                const Vec3<value_type> force
-                    = s.linear * composite.mass - composite.center.cross(s.angular);
-                const Vec3<value_type> torque
-                    = composite.inertia_com * s.angular + composite.center.cross(s.linear);
-                const int row_end = column_end - dimension + row + 1;
-                for (int index = column_begin; index < row_end; ++index) {
-                    const int global_column = context.ancestor_column(index);
-                    const SpatialMotion<value_type>& t = context.world_subspace(global_column);
-                    const value_type value = t.angular.dot(torque) + t.linear.dot(force);
-                    if constexpr (context_maps_pairs<Context>::value) {
-                        context.store_mass_matrix_pair(M, row_column, global_column, value);
-                    } else {
-                        context.store_mass_matrix_entry(M, row_column, global_column, value);
-                        if (global_column != row_column) {
-                            context.store_mass_matrix_entry(M, global_column, row_column, value);
-                        }
-                    }
-                }
-            }
+        } else {
+            exec.dag_bwd_colored(context, [](int) { }, accumulate_parent);
+            exec.par_for(
+                context.body_count(), [&](int body) { crba_world_fill_body(context, M, body); });
+            exec.sync();
         }
-        add_armature_to_mass_matrix(context, M);
+        add_armature_to_mass_matrix(context, M, exec);
     }
 
     template <class Context>
