@@ -138,8 +138,7 @@ $$
   `upload_contacts(contacts, reallocate=True)` frees them and sizes them for this set.
 - **In PyTorch,** contact calls on CUDA copy the state and the forces into a cached batch per set
   ([PyTorch](pytorch.md#copies)).
-- **In JAX,** `ContactSet` is captured statically at trace time and contact forces flow directly through
-  XLA FFI on both CPU SIMD and CUDA ([JAX — Contacts and constrained dynamics](jax.md#contacts)).
+- **In JAX,** `ContactSet` is captured statically at trace time and contact forces flow directly through XLA FFI on both CPU SIMD and CUDA ([JAX — Contacts](jax.md#contacts), [Constrained dynamics](jax.md#constrained-dynamics)).
 
 The math is in [articulus_math.pdf](../articulus_math.pdf), Section "Contacts".
 **C++ API reference:** [`articulus`](../reference/cpp/articulus/contacts.md), [`articulus::simd`](../reference/cpp/simd/contacts.md), [`articulus::cuda`](../reference/cpp/cuda/contacts.md).
