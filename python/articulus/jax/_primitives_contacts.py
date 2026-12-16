@@ -563,10 +563,35 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         has_settings=True,
     )
 
+    def _caba_kept_stride(model_ref: ModelRef, contact_ref: ContactRef, settings: Any) -> int:
+        if settings[0] == 1:  # Direct
+            nv = model_ref.nv
+            m = contact_ref.force_dimension
+            cnt = contact_ref.size
+            return 1 + nv * (nv + 1) // 2 + nv * m + 12 * cnt + m * (m + 1) // 2 + nv
+        return model_ref.aba_kept_stride + 1
+
+    constrained_aba_keep_p = jcore.Primitive("articulus_constrained_aba_keep")
+    constrained_aba_keep_p.multiple_results = True
+    constrained_aba_keep_p.def_abstract_eval(
+        lambda qv, qc, v, tau, ext, refs, guess, *, model_ref, contact_ref, settings, threads: (
+            ShapedArray((qv.shape[0], model_ref.nv), qv.dtype),
+            ShapedArray((qv.shape[0], contact_ref.force_dimension), qv.dtype),
+            ShapedArray((qv.shape[0], _caba_kept_stride(model_ref, contact_ref, settings)), qv.dtype),
+        )
+    )
+    _register_ffi(
+        constrained_aba_keep_p,
+        "articulus.constrained_aba_keep",
+        drop_indices=(1,),
+        has_contacts=True,
+        has_settings=True,
+    )
+
     constrained_aba_jvp_p = jcore.Primitive("articulus_constrained_aba_jvp")
     constrained_aba_jvp_p.multiple_results = True
     constrained_aba_jvp_p.def_abstract_eval(
-        lambda q, v, tau, ext, refs, guess, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, group_count, threads: (
+        lambda q, v, tau, ext, refs, guess, a, lam, kept, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, group_count, threads: (
             ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
             ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
         )
@@ -574,10 +599,11 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     _register_ffi(
         constrained_aba_jvp_p,
         "articulus.constrained_aba_jvp",
+        drop_indices=(6, 7, 8),
         has_contacts=True,
         has_settings=True,
         attr_keys=("group_count",),
-        jvp_n_primals=6,
+        jvp_n_primals=9,
     )
 
     constrained_aba_vjp_p = jcore.Primitive("articulus_constrained_aba_vjp")
@@ -596,18 +622,47 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         has_settings=True,
     )
 
+    constrained_aba_vjp_kept_p = jcore.Primitive("articulus_constrained_aba_vjp_kept")
+    constrained_aba_vjp_kept_p.multiple_results = True
+    constrained_aba_vjp_kept_p.def_abstract_eval(
+        lambda q, v, tau, ext, refs, guess, a, lam, kept, ab, lb, *, model_ref, contact_ref, settings, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_ffi(
+        constrained_aba_vjp_kept_p,
+        "articulus.constrained_aba_vjp_kept",
+        has_contacts=True,
+        has_settings=True,
+    )
+    _caba_vjp_kept_default_batcher = _make_batcher(constrained_aba_vjp_kept_p)
+    _caba_vjp_default_batcher = _make_batcher(constrained_aba_vjp_p)
+
+    def _caba_vjp_kept_batcher(vals, bdims, **params):
+        if bdims[8] is None:
+            return _caba_vjp_default_batcher(vals[:6] + vals[9:], bdims[:6] + bdims[9:], **params)
+        return _caba_vjp_kept_default_batcher(vals, bdims, **params)
+
+    batching.primitive_batchers[constrained_aba_vjp_kept_p] = _caba_vjp_kept_batcher
+
     def _caba_jvp(primals, tangents, *, model_ref, contact_ref, settings, threads):
         qv, qc, v, tau, ext, refs, guess = primals
         _dqv, dqc, dv, dtau, dext, _drefs, _dguess = tangents
-        a, lam = constrained_aba_p.bind(
+        has_ext = not _is_empty(ext)
+        if _is_zero(dqc) and _is_zero(dv) and _is_zero(dtau) and (not has_ext or _is_zero(dext)):
+            a, lam = constrained_aba_p.bind(
+                qv, qc, v, tau, ext, refs, guess,
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings, threads=threads,
+            )
+            return (a, lam), (_zero_like(a), _zero_like(lam))
+        a, lam, kept = constrained_aba_keep_p.bind(
             qv, qc, v, tau, ext, refs, guess,
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, threads=threads,
         )
-        has_ext = not _is_empty(ext)
-        if _is_zero(dqc) and _is_zero(dv) and _is_zero(dtau) and (not has_ext or _is_zero(dext)):
-            return (a, lam), (_zero_like(a), _zero_like(lam))
         da, dlam = constrained_aba_jvp_p.bind(
-            qv, v, tau, ext, refs, guess,
+            qv, v, tau, ext, refs, guess, a, lam, kept,
             _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
             _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, group_count=1,
@@ -616,29 +671,30 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         return (a, lam), (da, dlam)
 
     def _caba_transpose(
-        cts, q, v, tau, ext, refs, guess, dq, dv, dtau, dext, *,
+        cts, q, v, tau, ext, refs, guess, a, lam, kept, dq, dv, dtau, dext, *,
         model_ref, contact_ref, settings, group_count, threads,
     ):
         assert group_count == 1
         ab, lb = cts
         if _is_zero(ab) and _is_zero(lb):
             return (
-                None, None, None, None, None, None,
+                None, None, None, None, None, None, None, None, None,
                 ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
                 ad.Zero(dv.aval) if ad.is_undefined_primal(dv) else None,
                 ad.Zero(dtau.aval) if ad.is_undefined_primal(dtau) else None,
                 ad.Zero(dext.aval) if ad.is_undefined_primal(dext) else None,
             )
         nv_aval = ShapedArray((q.shape[0], model_ref.nv), q.dtype)
-        qb, vb, tb = constrained_aba_vjp_p.bind(
-            q, v, tau, ext, refs, guess, _mat_ct(ab, nv_aval), _mat_opt_ct(lb, q.dtype),
+        qb, vb, tb = constrained_aba_vjp_kept_p.bind(
+            q, v, tau, ext, refs, guess, a, lam, kept,
+            _mat_ct(ab, nv_aval), _mat_opt_ct(lb, q.dtype),
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, threads=threads,
         )
         ext_bar = None
         if ad.is_undefined_primal(dext):
             ext_bar = forward_velocities_p.bind(q, tb, model_ref=model_ref, threads=threads)
         return (
-            None, None, None, None, None, None,
+            None, None, None, None, None, None, None, None, None,
             qb if ad.is_undefined_primal(dq) else None,
             vb if ad.is_undefined_primal(dv) else None,
             tb if ad.is_undefined_primal(dtau) else None,

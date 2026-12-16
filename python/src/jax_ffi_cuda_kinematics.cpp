@@ -18,6 +18,7 @@
 #include <articulus/algorithm/cuda/centroidal.hpp>
 #include <articulus/algorithm/cuda/centroidal_jvp.hpp>
 #include <articulus/algorithm/cuda/centroidal_vjp.hpp>
+#include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/configuration_jvp.hpp>
 #include <articulus/algorithm/cuda/configuration_vjp.hpp>
@@ -1144,6 +1145,82 @@ namespace articulus_py::jax_ffi
                     binder.bind_output(cu::BatchArray::rnea_vjp_v_bar, v_bar->typed_data());
                     T* h_tmp = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
                     cu::centroidal_momentum_vjp(dev, slot.batch, h_bar.typed_data(), h_tmp, stream);
+                    binder.flush_deferred_outputs();
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_keep_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomKeep, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* c = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::detail::centroidal_momentum_keep_center(dev, slot.batch, h, c, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_keep_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::ResultBuffer<ffi_dtype_v<T>> h_out, ffi::ResultBuffer<ffi_dtype_v<T>> center_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    cu::detail::centroidal_momentum_keep_center(
+                        dev, slot.batch, h_out->typed_data(), center_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_vjp_kept_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomVjpKept, false,
+                false, [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.rnea_vjp_q_bar_device();
+                        (void)slot.batch.rnea_vjp_v_bar_device();
+                        T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* c = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::detail::centroidal_momentum_keep_center(dev, slot.batch, h, c, stream);
+                        cu::detail::centroidal_momentum_vjp_from_center(
+                            dev, slot.batch, c, h, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_vjp_kept_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> center, ffi::Buffer<ffi_dtype_v<T>> h_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_q_bar, q_bar->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_vjp_v_bar, v_bar->typed_data());
+                    cu::detail::centroidal_momentum_vjp_from_center(
+                        dev, slot.batch, center.typed_data(), h_bar.typed_data(), stream);
                     binder.flush_deferred_outputs();
                 });
         }
@@ -2568,10 +2645,14 @@ namespace articulus_py::jax_ffi
             // Centroidal dynamics
             REG_CU_MODEL(
                 centroidal_momentum, 2, 1, centroidal_momentum_init, centroidal_momentum_exec);
+            REG_CU_MODEL(centroidal_momentum_keep, 2, 2, centroidal_momentum_keep_init,
+                centroidal_momentum_keep_exec);
             REG_CU_MODEL(centroidal_momentum_jvp, 4, 1, centroidal_momentum_jvp_init,
                 centroidal_momentum_jvp_exec);
             REG_CU_MODEL(centroidal_momentum_vjp, 3, 2, centroidal_momentum_vjp_init,
                 centroidal_momentum_vjp_exec);
+            REG_CU_MODEL(centroidal_momentum_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_init,
+                centroidal_momentum_vjp_kept_exec);
 
             REG_CU_MODEL(centroidal_momentum_time_variation, 3, 1,
                 centroidal_momentum_time_variation_init, centroidal_momentum_time_variation_exec);

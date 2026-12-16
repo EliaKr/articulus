@@ -921,7 +921,7 @@ def register_kinematics_primitives(
     # 5. CENTROIDAL DYNAMICS
     # ==========================================================================================
 
-    def _make_q_arg_family(name: str, out_shape_fn, arg_dim_fn):
+    def _make_q_arg_family(name: str, out_shape_fn, arg_dim_fn, *, kept_shape_fn=None):
         """Generic 2-input (q, x) -> y primitive family with JVP and VJP."""
         p = jcore.Primitive(f"articulus_{name}")
         p.def_abstract_eval(
@@ -930,14 +930,6 @@ def register_kinematics_primitives(
             )
         )
         _register_model_ffi(p, f"articulus.{name}", drop_indices=(1,))
-
-        p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
-        p_jvp.def_abstract_eval(
-            lambda q, x, dq, dx, *, model_ref, threads: ShapedArray(
-                (q.shape[0], *out_shape_fn(model_ref)), q.dtype
-            )
-        )
-        _register_model_ffi(p_jvp, f"articulus.{name}_jvp")
 
         p_vjp = jcore.Primitive(f"articulus_{name}_vjp")
         p_vjp.multiple_results = True
@@ -949,30 +941,103 @@ def register_kinematics_primitives(
         )
         _register_model_ffi(p_vjp, f"articulus.{name}_vjp")
 
-        def _jvp(primals, tangents, *, model_ref, threads):
-            qv, qc, x = primals
-            _dqv, dqc, dx = tangents
-            y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
-            if _is_zero(dqc) and _is_zero(dx):
-                return y, _zero_like(y)
-            dy = p_jvp.bind(
-                qv, x, _mat_t(dqc, qc), _mat_t(dx, x), model_ref=model_ref, threads=threads
+        if kept_shape_fn is not None:
+            p_keep = jcore.Primitive(f"articulus_{name}_keep")
+            p_keep.multiple_results = True
+            p_keep.def_abstract_eval(
+                lambda qv, qc, x, *, model_ref, threads: (
+                    ShapedArray((qv.shape[0], *out_shape_fn(model_ref)), qv.dtype),
+                    ShapedArray((qv.shape[0], *kept_shape_fn(model_ref)), qv.dtype),
+                )
             )
-            return y, dy
+            _register_model_ffi(p_keep, f"articulus.{name}_keep", drop_indices=(1,))
 
-        def _transpose(ct, q, x, dq, dx, *, model_ref, threads):
-            if _is_zero(ct):
+            p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
+            p_jvp.def_abstract_eval(
+                lambda q, x, kept, dq, dx, *, model_ref, threads: ShapedArray(
+                    (q.shape[0], *out_shape_fn(model_ref)), q.dtype
+                )
+            )
+            _register_model_ffi(p_jvp, f"articulus.{name}_jvp", drop_indices=(2,))
+
+            p_vjp_kept = jcore.Primitive(f"articulus_{name}_vjp_kept")
+            p_vjp_kept.multiple_results = True
+            p_vjp_kept.def_abstract_eval(
+                lambda q, x, kept, bar, *, model_ref, threads: (
+                    ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+                    ShapedArray((q.shape[0], arg_dim_fn(model_ref)), q.dtype),
+                )
+            )
+            _register_model_ffi(p_vjp_kept, f"articulus.{name}_vjp_kept")
+            _vjp_kept_default = _make_batcher(p_vjp_kept)
+            _vjp_default = _make_batcher(p_vjp)
+
+            def _vjp_kept_batcher(vals, bdims, **params):
+                if bdims[2] is None:
+                    return _vjp_default(vals[:2] + vals[3:], bdims[:2] + bdims[3:], **params)
+                return _vjp_kept_default(vals, bdims, **params)
+
+            batching.primitive_batchers[p_vjp_kept] = _vjp_kept_batcher
+
+            def _jvp(primals, tangents, *, model_ref, threads):
+                qv, qc, x = primals
+                _dqv, dqc, dx = tangents
+                if _is_zero(dqc) and _is_zero(dx):
+                    y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
+                    return y, _zero_like(y)
+                y, kept = p_keep.bind(qv, qc, x, model_ref=model_ref, threads=threads)
+                dy = p_jvp.bind(
+                    qv, x, kept, _mat_t(dqc, qc), _mat_t(dx, x),
+                    model_ref=model_ref, threads=threads,
+                )
+                return y, dy
+
+            def _transpose(ct, q, x, kept, dq, dx, *, model_ref, threads):
+                if _is_zero(ct):
+                    return (
+                        None, None, None,
+                        ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
+                        ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    )
+                qb, xb = p_vjp_kept.bind(q, x, kept, ct, model_ref=model_ref, threads=threads)
+                return (
+                    None, None, None,
+                    qb if ad.is_undefined_primal(dq) else None,
+                    xb if ad.is_undefined_primal(dx) else None,
+                )
+        else:
+            p_jvp = jcore.Primitive(f"articulus_{name}_jvp")
+            p_jvp.def_abstract_eval(
+                lambda q, x, dq, dx, *, model_ref, threads: ShapedArray(
+                    (q.shape[0], *out_shape_fn(model_ref)), q.dtype
+                )
+            )
+            _register_model_ffi(p_jvp, f"articulus.{name}_jvp")
+
+            def _jvp(primals, tangents, *, model_ref, threads):
+                qv, qc, x = primals
+                _dqv, dqc, dx = tangents
+                y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
+                if _is_zero(dqc) and _is_zero(dx):
+                    return y, _zero_like(y)
+                dy = p_jvp.bind(
+                    qv, x, _mat_t(dqc, qc), _mat_t(dx, x), model_ref=model_ref, threads=threads
+                )
+                return y, dy
+
+            def _transpose(ct, q, x, dq, dx, *, model_ref, threads):
+                if _is_zero(ct):
+                    return (
+                        None, None,
+                        ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
+                        ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    )
+                qb, xb = p_vjp.bind(q, x, ct, model_ref=model_ref, threads=threads)
                 return (
                     None, None,
-                    ad.Zero(dq.aval) if ad.is_undefined_primal(dq) else None,
-                    ad.Zero(dx.aval) if ad.is_undefined_primal(dx) else None,
+                    qb if ad.is_undefined_primal(dq) else None,
+                    xb if ad.is_undefined_primal(dx) else None,
                 )
-            qb, xb = p_vjp.bind(q, x, ct, model_ref=model_ref, threads=threads)
-            return (
-                None, None,
-                qb if ad.is_undefined_primal(dq) else None,
-                xb if ad.is_undefined_primal(dx) else None,
-            )
 
         ad.primitive_jvps[p] = _jvp
         ad.primitive_transposes[p_jvp] = _transpose
@@ -1040,7 +1105,9 @@ def register_kinematics_primitives(
         return p, p_jvp, p_vjp
 
     centroidal_momentum_p, centroidal_momentum_jvp_p, centroidal_momentum_vjp_p = (
-        _make_q_arg_family("centroidal_momentum", lambda _m: (6,), lambda m: m.nv)
+        _make_q_arg_family(
+            "centroidal_momentum", lambda _m: (6,), lambda m: m.nv, kept_shape_fn=lambda _m: (6,)
+        )
     )
     centroidal_map_matvec_p, centroidal_map_matvec_jvp_p, centroidal_map_matvec_vjp_p = (
         _make_q_arg_family("centroidal_map_matvec", lambda _m: (6,), lambda m: m.nv)

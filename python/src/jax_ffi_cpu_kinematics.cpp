@@ -15,6 +15,7 @@
 #include <articulus/algorithm/simd/centroidal.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/configuration_jvp.hpp>
 #include <articulus/algorithm/simd/configuration_vjp.hpp>
@@ -551,6 +552,44 @@ namespace articulus_py::jax_ffi
                     lease.bundle().scratch_a, static_cast<std::size_t>(batch_size) * 6u);
                 simd::centroidal_momentum_vjp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                     h_bar.typed_data(), q_bar->typed_data(), v_bar->typed_data(), h_tmp);
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_keep_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::ResultBuffer<ffi_dtype_v<T>> h_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> center_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_momentum_keep_center(lease.model(), *lease, q.typed_data(),
+                    v.typed_data(), h_out->typed_data(), center_out->typed_data());
+            });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_vjp_kept_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> center,
+            ffi::Buffer<ffi_dtype_v<T>> h_bar, ffi::ResultBuffer<ffi_dtype_v<T>> q_bar,
+            ffi::ResultBuffer<ffi_dtype_v<T>> v_bar, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::detail::centroidal_momentum_vjp_from_center(lease.model(), *lease,
+                    q.typed_data(), v.typed_data(), center.typed_data(), h_bar.typed_data(),
+                    q_bar->typed_data(), v_bar->typed_data());
             });
         }
 
@@ -1257,8 +1296,10 @@ namespace articulus_py::jax_ffi
 
             // Centroidal dynamics
             REG_MODEL(centroidal_momentum, 2, 1, centroidal_momentum_cpu);
+            REG_MODEL(centroidal_momentum_keep, 2, 2, centroidal_momentum_keep_cpu);
             REG_MODEL(centroidal_momentum_jvp, 4, 1, centroidal_momentum_jvp_cpu);
             REG_MODEL(centroidal_momentum_vjp, 3, 2, centroidal_momentum_vjp_cpu);
+            REG_MODEL(centroidal_momentum_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_cpu);
 
             REG_MODEL(
                 centroidal_momentum_time_variation, 3, 1, centroidal_momentum_time_variation_cpu);

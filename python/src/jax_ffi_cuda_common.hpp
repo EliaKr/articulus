@@ -134,6 +134,8 @@ namespace articulus_py::jax_ffi
         kOp2RneaJvpGroup = 1ULL << 52,
         kOp2AbaJvpGroup = 1ULL << 53,
         kOp2StepJvpGroup = 1ULL << 54,
+        kOp2CentroidalMomKeep = 1ULL << 55,
+        kOp2CentroidalMomVjpKept = 1ULL << 56,
     };
 
     // Extended op bitmask for Phase 3 ops (warmed_ops_3).
@@ -196,6 +198,10 @@ namespace articulus_py::jax_ffi
         kOp3ParamConstrainedStepVjpRec = 1ULL << 54,
         kOp3ParamConstrainedStepVjpDir = 1ULL << 55,
         kOp3PackModelParams = 1ULL << 56,
+        kOp3ConstrainedAbaKeepRec = 1ULL << 57,
+        kOp3ConstrainedAbaKeepDir = 1ULL << 58,
+        kOp3ConstrainedAbaVjpKeptRec = 1ULL << 59,
+        kOp3ConstrainedAbaVjpKeptDir = 1ULL << 60,
     };
 
     struct CudaSlotKey
