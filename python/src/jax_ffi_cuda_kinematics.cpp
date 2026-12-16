@@ -1111,6 +1111,45 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
+        ffi::Error centroidal_momentum_val_jvp_init(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_init_op2<T>(device_id, model_handle, B, kOp2CentroidalMomJvp, false, false,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot, bool need_warm) {
+                    if (need_warm) {
+                        (void)slot.batch.dq_data();
+                        (void)slot.batch.dv_data();
+                        T* h = slot.ensure_scratch(0, static_cast<std::size_t>(B) * 6u);
+                        T* dh = slot.ensure_scratch(1, static_cast<std::size_t>(B) * 6u);
+                        cu::centroidal_momentum_jvp(dev, slot.batch, h, dh, stream);
+                    }
+                });
+        }
+
+        template <class T>
+        ffi::Error centroidal_momentum_val_jvp_exec(cudaStream_t stream, int32_t device_id,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::ResultBuffer<ffi_dtype_v<T>> h_out, ffi::ResultBuffer<ffi_dtype_v<T>> dh_out,
+            std::int64_t model_handle, std::int64_t)
+        {
+            const int B = batch_rows(q);
+            return cuda_exec_slot2<T>(stream, device_id, model_handle, B,
+                [&](const cu::DeviceModel<T>& dev, CudaBatchSlot<T>& slot) {
+                    FfiBatchBinder<T> binder(slot.batch, stream);
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    cu::centroidal_momentum_jvp(
+                        dev, slot.batch, h_out->typed_data(), dh_out->typed_data(), stream);
+                });
+        }
+
+        template <class T>
         ffi::Error centroidal_momentum_vjp_init(cudaStream_t stream, int32_t device_id, ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
             ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
@@ -2649,6 +2688,8 @@ namespace articulus_py::jax_ffi
                 centroidal_momentum_keep_exec);
             REG_CU_MODEL(centroidal_momentum_jvp, 4, 1, centroidal_momentum_jvp_init,
                 centroidal_momentum_jvp_exec);
+            REG_CU_MODEL(centroidal_momentum_val_jvp, 4, 2, centroidal_momentum_val_jvp_init,
+                centroidal_momentum_val_jvp_exec);
             REG_CU_MODEL(centroidal_momentum_vjp, 3, 2, centroidal_momentum_vjp_init,
                 centroidal_momentum_vjp_exec);
             REG_CU_MODEL(centroidal_momentum_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_init,

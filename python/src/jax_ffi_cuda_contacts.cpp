@@ -652,6 +652,79 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
+        ffi::Error cuda_constrained_aba_val_jvp_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
+            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, OutBuf<T>, OutBuf<T>,
+            OutBuf<T> da, OutBuf<T> dlam, std::int64_t model_h, std::int64_t contacts_h,
+            std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
+            std::int64_t group_count)
+        {
+            return cuda_constrained_aba_jvp_init<T>(stream, dev, q, v, tau, ext, refs, guess, dq,
+                dv, dtau, dext, da, dlam, model_h, contacts_h, solver, max_iter, settings_f64,
+                group_count);
+        }
+
+        template <class T>
+        ffi::Error cuda_constrained_aba_val_jvp_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> tau, InBuf<T> ext, InBuf<T> refs, InBuf<T> guess,
+            InBuf<T> dq, InBuf<T> dv, InBuf<T> dtau, InBuf<T> dext, OutBuf<T> a, OutBuf<T> lam,
+            OutBuf<T> da, OutBuf<T> dlam, std::int64_t model_h, std::int64_t contacts_h,
+            std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
+            std::int64_t group_count)
+        {
+            return catch_to_ffi_error([&] {
+                const int B = batch_rows(q);
+                if (B == 0) {
+                    return;
+                }
+                std::shared_ptr<PerDeviceModel<T>> pdm;
+                CudaBatchSlot<T>* slot = nullptr;
+                std::shared_ptr<const articulus::ContactSet<T>> contacts;
+                get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
+                std::lock_guard<std::mutex> lock(slot->mutex);
+                if (!slot->contacts_attached) {
+                    slot->ensure_contacts_attached(*contacts);
+                }
+                auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
+                const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
+                copy_guess_cuda<T>(guess, lam->typed_data(), static_cast<std::size_t>(B) * m, s,
+                    stream);
+                FfiBatchBinder<T> binder(slot->batch, stream);
+                binder.bind_input(cu::BatchArray::q, q.typed_data());
+                binder.bind_input(cu::BatchArray::v, v.typed_data());
+                binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                if (ext.element_count() > 0) {
+                    binder.bind_input(cu::BatchArray::external_forces, ext.typed_data());
+                } else {
+                    slot->batch.clear_external_forces();
+                }
+                if (group_count <= 1) {
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::dtau, dtau.typed_data());
+                    if (dext.element_count() > 0) {
+                        binder.bind_input(
+                            cu::BatchArray::external_force_tangents, dext.typed_data());
+                    } else {
+                        slot->batch.clear_external_force_tangent();
+                    }
+                    cu::constrained_aba_jvp(pdm->device_model, slot->batch, s, a->typed_data(),
+                        lam->typed_data(), da->typed_data(), dlam->typed_data(),
+                        opt_cuda_ptr<T>(refs), stream);
+                } else {
+                    auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
+                                  .with_dq(dq.typed_data())
+                                  .with_dv(dv.typed_data())
+                                  .with_dtau(dtau.typed_data())
+                                  .with_external_forces(opt_cuda_ptr<T>(dext));
+                    cu::constrained_aba_jvp(pdm->device_model, slot->batch, s, tg, a->typed_data(),
+                        lam->typed_data(), da->typed_data(), dlam->typed_data(),
+                        opt_cuda_ptr<T>(refs), stream);
+                }
+            });
+        }
+
+        template <class T>
         ffi::Error cuda_constrained_aba_vjp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
             InBuf<T>, InBuf<T>, InBuf<T> ext, InBuf<T>, InBuf<T>, InBuf<T>, InBuf<T>, OutBuf<T>,
             OutBuf<T>, OutBuf<T>, std::int64_t model_h, std::int64_t contacts_h,
@@ -1584,6 +1657,31 @@ namespace articulus_py::jax_ffi
                         .template Attr<ffi::Span<const double>>("settings_f64")
                         .template Attr<std::int64_t>("group_count")
                         .To(cuda_constrained_aba_jvp_exec<T>,
+                            { ffi::Traits::kCmdBufferCompatible })));
+
+            put("articulus.constrained_aba_val_jvp",
+                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(10, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_constrained_aba_val_jvp_init<T>)),
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind()
+                        .Ctx<ffi::PlatformStream<cudaStream_t>>()
+                        .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(10, T)
+                            ARTICULUS_FFI_TRETS(4, T)
+                        .template Attr<std::int64_t>("model_handle")
+                        .template Attr<std::int64_t>("contacts_handle")
+                        .template Attr<std::int64_t>("solver")
+                        .template Attr<std::int64_t>("max_iterations")
+                        .template Attr<ffi::Span<const double>>("settings_f64")
+                        .template Attr<std::int64_t>("group_count")
+                        .To(cuda_constrained_aba_val_jvp_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.constrained_aba_vjp",

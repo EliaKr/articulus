@@ -1621,6 +1621,115 @@ namespace articulus_py::jax_ffi
             });
         }
 
+        // ---- fused val+jvp (single-pass forward-mode JVP returning primal + tangent) ---------
+        template <class T>
+        ffi::Error rnea_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau, ffi::ResultBuffer<ffi_dtype_v<T>> dtau,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T* dext_ptr = opt_ptr<T>(dext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    const auto* dext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(dext_ptr);
+                    articulus::rnea_jvp(lease.model(), lease->workspace, lease->jvp, q.typed_data(),
+                        v.typed_data(), a.typed_data(), dq.typed_data(), dv.typed_data(),
+                        da.typed_data(), ext_sf, dext_sf, tau->typed_data(), dtau->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::rnea_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        a.typed_data(), dq.typed_data(), dv.typed_data(), da.typed_data(), ext_ptr,
+                        dext_ptr, tau->typed_data(), dtau->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error aba_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dtau, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> a, ffi::ResultBuffer<ffi_dtype_v<T>> da,
+            std::int64_t model_handle, std::int64_t threads)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                const T* ext_ptr = opt_ptr<T>(ext);
+                const T* dext_ptr = opt_ptr<T>(dext);
+                const int t = eff_threads(threads);
+                if (batch == 1 && t <= 1) {
+                    ScalarLease<T> lease(std::move(entry));
+                    const auto* ext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(ext_ptr);
+                    const auto* dext_sf
+                        = reinterpret_cast<const articulus::SpatialForce<T>*>(dext_ptr);
+                    articulus::aba_jvp(lease.model(), lease->workspace, lease->jvp, q.typed_data(),
+                        v.typed_data(), tau.typed_data(), dq.typed_data(), dv.typed_data(),
+                        dtau.typed_data(), ext_sf, dext_sf, a->typed_data(), da->typed_data());
+                } else {
+                    BatchLease<T> lease(std::move(entry), static_cast<int>(batch), t);
+                    articulus::simd::aba_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                        tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
+                        ext_ptr, dext_ptr, a->typed_data(), da->typed_data());
+                }
+                return ffi::Error::Success();
+            });
+        }
+
+        template <class T>
+        ffi::Error step_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dtau, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> v_next,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dq_next, ffi::ResultBuffer<ffi_dtype_v<T>> dv_next,
+            std::int64_t model_handle, std::int64_t threads, double dt)
+        {
+            return run_ffi([&]() -> ffi::Error {
+                const std::int64_t batch = leading_batch(q);
+                if (batch == 0) {
+                    return ffi::Error::Success();
+                }
+                auto entry = cpu_model_registry<T>().get(model_handle);
+                if (!entry) {
+                    return invalid_handle_error("CPU model", model_handle);
+                }
+                BatchLease<T> lease(
+                    std::move(entry), static_cast<int>(batch), eff_threads(threads));
+                articulus::simd::step_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
+                    static_cast<T>(dt), opt_ptr<T>(ext), opt_ptr<T>(dext),
+                    static_cast<const articulus::ContactForces<T>*>(nullptr),
+                    q_next->typed_data(), v_next->typed_data(), dq_next->typed_data(),
+                    dv_next->typed_data());
+                return ffi::Error::Success();
+            });
+        }
+
         // ---- FFI symbol definitions ----------------------------------------------------------
 #define ARTICULUS_CPU_DYN_ATTRS_false                                                              \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
@@ -1638,12 +1747,14 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CPU_DYN(rnea_cpu_h, rnea_cpu, 4, 1, false);
         ARTICULUS_DEF_CPU_DYN(rnea_keep_cpu_h, rnea_keep_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(rnea_jvp_cpu_h, rnea_jvp_cpu, 8, 1, false);
+        ARTICULUS_DEF_CPU_DYN(rnea_val_jvp_cpu_h, rnea_val_jvp_cpu, 8, 2, false);
         ARTICULUS_DEF_CPU_DYN(rnea_vjp_cpu_h, rnea_vjp_cpu, 5, 3, false);
         ARTICULUS_DEF_CPU_DYN(rnea_vjp_kept_cpu_h, rnea_vjp_kept_cpu, 6, 3, false);
 
         ARTICULUS_DEF_CPU_DYN(aba_cpu_h, aba_cpu, 4, 1, false);
         ARTICULUS_DEF_CPU_DYN(aba_keep_cpu_h, aba_keep_cpu, 4, 2, false);
         ARTICULUS_DEF_CPU_DYN(aba_jvp_cpu_h, aba_jvp_cpu, 8, 1, false);
+        ARTICULUS_DEF_CPU_DYN(aba_val_jvp_cpu_h, aba_val_jvp_cpu, 8, 2, false);
         ARTICULUS_DEF_CPU_DYN(aba_vjp_cpu_h, aba_vjp_cpu, 5, 3, false);
         ARTICULUS_DEF_CPU_DYN(aba_vjp_kept_cpu_h, aba_vjp_kept_cpu, 6, 3, false);
 
@@ -1668,6 +1779,7 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CPU_DYN(step_cpu_h, step_cpu, 4, 2, true);
         ARTICULUS_DEF_CPU_DYN(step_keep_cpu_h, step_keep_cpu, 4, 3, true);
         ARTICULUS_DEF_CPU_DYN(step_jvp_cpu_h, step_jvp_cpu, 8, 2, true);
+        ARTICULUS_DEF_CPU_DYN(step_val_jvp_cpu_h, step_val_jvp_cpu, 8, 4, true);
         ARTICULUS_DEF_CPU_DYN(step_vjp_cpu_h, step_vjp_cpu, 7, 3, true);
         ARTICULUS_DEF_CPU_DYN(step_vjp_kept_cpu_h, step_vjp_kept_cpu, 8, 3, true);
 
@@ -1717,11 +1829,13 @@ namespace articulus_py::jax_ffi
         REG("rnea", rnea_cpu_h);
         REG("rnea_keep", rnea_keep_cpu_h);
         REG("rnea_jvp", rnea_jvp_cpu_h);
+        REG("rnea_val_jvp", rnea_val_jvp_cpu_h);
         REG("rnea_vjp", rnea_vjp_cpu_h);
         REG("rnea_vjp_kept", rnea_vjp_kept_cpu_h);
         REG("aba", aba_cpu_h);
         REG("aba_keep", aba_keep_cpu_h);
         REG("aba_jvp", aba_jvp_cpu_h);
+        REG("aba_val_jvp", aba_val_jvp_cpu_h);
         REG("aba_vjp", aba_vjp_cpu_h);
         REG("aba_vjp_kept", aba_vjp_kept_cpu_h);
         REG("forward_velocities", forward_velocities_cpu_h);
@@ -1738,6 +1852,7 @@ namespace articulus_py::jax_ffi
         REG("step", step_cpu_h);
         REG("step_keep", step_keep_cpu_h);
         REG("step_jvp", step_jvp_cpu_h);
+        REG("step_val_jvp", step_val_jvp_cpu_h);
         REG("step_vjp", step_vjp_cpu_h);
         REG("step_vjp_kept", step_vjp_kept_cpu_h);
         REG("nonlinear_effects", nonlinear_effects_cpu_h);

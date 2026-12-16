@@ -120,7 +120,7 @@ def register_kinematics_primitives(
     import jax.core as jax_core
     import jax.numpy as jnp
     from jax.extend import core as jcore
-    from jax.interpreters import ad, batching, mlir, xla
+    from jax.interpreters import ad, batching, mlir, partial_eval as pe, xla
 
     ShapedArray = jax_core.ShapedArray
 
@@ -979,12 +979,75 @@ def register_kinematics_primitives(
 
             batching.primitive_batchers[p_vjp_kept] = _vjp_kept_batcher
 
+            p_val_jvp = jcore.Primitive(f"articulus_{name}_val_jvp")
+            p_val_jvp.multiple_results = True
+            p_val_jvp.def_abstract_eval(
+                lambda q, x, dq, dx, *, model_ref, threads: (
+                    ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
+                    ShapedArray((q.shape[0], *out_shape_fn(model_ref)), q.dtype),
+                )
+            )
+            _register_model_ffi(p_val_jvp, f"articulus.{name}_val_jvp")
+
+            import jax
+            from jax._src.core import Var as _Var
+            from jax._src.interpreters import partial_eval as _pe
+
+            _val_jvp_fallback = _make_batcher(p_val_jvp)
+
+            def _val_jvp_batcher(vals, bdims, **params):
+                prim_vals, tang_vals = vals[:2], vals[2:]
+                prim_bdims, tang_bdims = bdims[:2], bdims[2:]
+                if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+                    y, kept = p_keep.bind(prim_vals[0], prim_vals[1], prim_vals[1], **params)
+                    dy = jax.vmap(
+                        lambda *ts: p_jvp.bind(*prim_vals, kept, *ts, **params),
+                        in_axes=tang_bdims,
+                    )(*tang_vals)
+                    return (y, dy), (None, 0)
+                return _val_jvp_fallback(vals, bdims, **params)
+
+            batching.primitive_batchers[p_val_jvp] = _val_jvp_batcher
+
+            def _val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+                if not any(unks_in):
+                    return eqn, None, [False, False], [False, False], []
+                if any(unks_in[:2]):
+                    res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _Var)]
+                    return None, eqn, [True, True], [True, True], res
+                prim_ins, tang_ins = list(eqn.invars[:2]), list(eqn.invars[2:])
+                y_out, dy_out = eqn.outvars[0], eqn.outvars[1]
+                kept_var = _Var(ShapedArray((prim_ins[0].aval.shape[0], *kept_shape_fn(eqn.params["model_ref"])), prim_ins[0].aval.dtype))
+                eqn1 = eqn.replace(primitive=p_keep, invars=[prim_ins[0], prim_ins[1], prim_ins[1]], outvars=[y_out, kept_var])
+                eqn2 = eqn.replace(primitive=p_jvp, invars=[*prim_ins, kept_var, *tang_ins], outvars=[dy_out])
+                res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _Var)]
+                res.append(kept_var)
+                return eqn1, eqn2, [False, True], [False, True], res
+
+            _pe.partial_eval_jaxpr_custom_rules[p_val_jvp] = _val_jvp_pe_rule
+
+            def _can_fuse(prims, tans) -> bool:
+                for t in tans:
+                    if _is_zero(t):
+                        continue
+                    cur = t
+                    while cur is not None:
+                        if isinstance(cur, pe.JaxprTracer):
+                            return False
+                        cur = getattr(cur, "val", None)
+                return True
+
             def _jvp(primals, tangents, *, model_ref, threads):
                 qv, qc, x = primals
                 _dqv, dqc, dx = tangents
                 if _is_zero(dqc) and _is_zero(dx):
                     y = p.bind(qv, qc, x, model_ref=model_ref, threads=threads)
                     return y, _zero_like(y)
+                if _can_fuse((qv, x), (dqc, dx)):
+                    return p_val_jvp.bind(
+                        qv, x, _mat_t(dqc, qc), _mat_t(dx, x),
+                        model_ref=model_ref, threads=threads,
+                    )
                 y, kept = p_keep.bind(qv, qc, x, model_ref=model_ref, threads=threads)
                 dy = p_jvp.bind(
                     qv, x, kept, _mat_t(dqc, qc), _mat_t(dx, x),

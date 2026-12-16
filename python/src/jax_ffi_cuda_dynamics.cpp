@@ -1867,6 +1867,159 @@ namespace articulus_py::jax_ffi
                 });
         }
 
+        // ---- fused val+jvp (single-pass forward-mode JVP returning primal + tangent) ---------
+        template <class T>
+        ffi::Error rnea_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpRneaJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da, cu::BatchArray::tau,
+                    cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_jvp(dm, b, st); });
+        }
+
+        template <class T>
+        ffi::Error rnea_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> a, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> da, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> tau, ffi::ResultBuffer<ffi_dtype_v<T>> dtau,
+            std::int64_t mh, std::int64_t)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const T* dext_p = opt_cuda_ptr<T>(dext);
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpRneaJvp, ext_p != nullptr, dext_p != nullptr,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::da, cu::BatchArray::tau,
+                    cu::BatchArray::rnea_jvp_dtau },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::rnea_jvp(dm, b, st); },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::a, a.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::da, da.typed_data());
+                    binder.bind_input(cu::BatchArray::external_force_tangents, dext_p);
+                    binder.bind_output(cu::BatchArray::tau, tau->typed_data());
+                    binder.bind_output(cu::BatchArray::rnea_jvp_dtau, dtau->typed_data());
+                    cu::rnea_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error aba_val_jvp_init(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpAbaJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau, cu::BatchArray::a,
+                    cu::BatchArray::aba_jvp_da },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_jvp(dm, b, st); });
+        }
+
+        template <class T>
+        ffi::Error aba_val_jvp_exec(cudaStream_t s, std::int32_t dev, ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> tau,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::Buffer<ffi_dtype_v<T>> dtau,
+            ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>> a,
+            ffi::ResultBuffer<ffi_dtype_v<T>> da, std::int64_t mh, std::int64_t)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const T* dext_p = opt_cuda_ptr<T>(dext);
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpAbaJvp, ext_p != nullptr, dext_p != nullptr,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau, cu::BatchArray::a,
+                    cu::BatchArray::aba_jvp_da },
+                [](const auto& dm, auto& b, cudaStream_t st) { cu::aba_jvp(dm, b, st); },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::dtau, dtau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_force_tangents, dext_p);
+                    binder.bind_output(cu::BatchArray::a, a->typed_data());
+                    binder.bind_output(cu::BatchArray::aba_jvp_da, da->typed_data());
+                    cu::aba_jvp(dm, b, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error step_val_jvp_init(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> ext, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>>, ffi::Buffer<ffi_dtype_v<T>>,
+            ffi::Buffer<ffi_dtype_v<T>> dext, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, ffi::ResultBuffer<ffi_dtype_v<T>>,
+            ffi::ResultBuffer<ffi_dtype_v<T>>, std::int64_t mh, std::int64_t, double dt)
+        {
+            return cuda_initialize_op<T>(s, dev, leading_batch(q), mh, kOpStepJvp,
+                ext.element_count() > 0, dext.element_count() > 0,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau },
+                [dt](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * nv);
+                    T* dqn = b.scratch_device(2, n * nv);
+                    T* dvn = b.scratch_device(3, n * nv);
+                    cu::step_jvp(dm, b, static_cast<T>(dt), qn, vn, dqn, dvn, st);
+                });
+        }
+
+        template <class T>
+        ffi::Error step_val_jvp_exec(cudaStream_t s, std::int32_t dev,
+            ffi::Buffer<ffi_dtype_v<T>> q, ffi::Buffer<ffi_dtype_v<T>> v,
+            ffi::Buffer<ffi_dtype_v<T>> tau, ffi::Buffer<ffi_dtype_v<T>> ext,
+            ffi::Buffer<ffi_dtype_v<T>> dq, ffi::Buffer<ffi_dtype_v<T>> dv,
+            ffi::Buffer<ffi_dtype_v<T>> dtau, ffi::Buffer<ffi_dtype_v<T>> dext,
+            ffi::ResultBuffer<ffi_dtype_v<T>> q_next, ffi::ResultBuffer<ffi_dtype_v<T>> v_next,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dq_next, ffi::ResultBuffer<ffi_dtype_v<T>> dv_next,
+            std::int64_t mh, std::int64_t, double dt)
+        {
+            const T* ext_p = opt_cuda_ptr<T>(ext);
+            const T* dext_p = opt_cuda_ptr<T>(dext);
+            return cuda_execute_op<T>(
+                s, dev, leading_batch(q), mh, kOpStepJvp, ext_p != nullptr, dext_p != nullptr,
+                { cu::BatchArray::dq, cu::BatchArray::dv, cu::BatchArray::dtau },
+                [dt](const auto& dm, auto& b, cudaStream_t st) {
+                    const std::size_t n = static_cast<std::size_t>(b.batch_size());
+                    const std::size_t nv = static_cast<std::size_t>(dm.host_model().nv());
+                    T* qn = b.scratch_device(0, n * dm.host_model().nq());
+                    T* vn = b.scratch_device(1, n * nv);
+                    T* dqn = b.scratch_device(2, n * nv);
+                    T* dvn = b.scratch_device(3, n * nv);
+                    cu::step_jvp(dm, b, static_cast<T>(dt), qn, vn, dqn, dvn, st);
+                },
+                [&](const auto& dm, auto& b, auto& binder, cudaStream_t st) {
+                    binder.bind_input(cu::BatchArray::q, q.typed_data());
+                    binder.bind_input(cu::BatchArray::v, v.typed_data());
+                    binder.bind_input(cu::BatchArray::tau, tau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_forces, ext_p);
+                    binder.bind_input(cu::BatchArray::dq, dq.typed_data());
+                    binder.bind_input(cu::BatchArray::dv, dv.typed_data());
+                    binder.bind_input(cu::BatchArray::dtau, dtau.typed_data());
+                    binder.bind_input(cu::BatchArray::external_force_tangents, dext_p);
+                    cu::step_jvp(dm, b, static_cast<T>(dt), q_next->typed_data(),
+                        v_next->typed_data(), dq_next->typed_data(), dv_next->typed_data(), st);
+                });
+        }
+
         // ---- FFI symbol definitions ----------------------------------------------------------
 #define ARTICULUS_CUDA_DYN_ATTRS_false                                                             \
     .Attr<std::int64_t>("model_handle").Attr<std::int64_t>("threads")
@@ -1898,6 +2051,8 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CUDA_DYN(rnea_cu, rnea_init, rnea_exec, 4, 1, false);
         ARTICULUS_DEF_CUDA_DYN(rnea_keep_cu, rnea_keep_init, rnea_keep_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(rnea_jvp_cu, rnea_jvp_init, rnea_jvp_exec, 8, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(
+            rnea_val_jvp_cu, rnea_val_jvp_init, rnea_val_jvp_exec, 8, 2, false);
         ARTICULUS_DEF_CUDA_DYN(rnea_vjp_cu, rnea_vjp_init, rnea_vjp_exec, 5, 3, false);
         ARTICULUS_DEF_CUDA_DYN(
             rnea_vjp_kept_cu, rnea_vjp_kept_init, rnea_vjp_kept_exec, 6, 3, false);
@@ -1905,6 +2060,7 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CUDA_DYN(aba_cu, aba_init, aba_exec, 4, 1, false);
         ARTICULUS_DEF_CUDA_DYN(aba_keep_cu, aba_keep_init, aba_keep_exec, 4, 2, false);
         ARTICULUS_DEF_CUDA_DYN(aba_jvp_cu, aba_jvp_init, aba_jvp_exec, 8, 1, false);
+        ARTICULUS_DEF_CUDA_DYN(aba_val_jvp_cu, aba_val_jvp_init, aba_val_jvp_exec, 8, 2, false);
         ARTICULUS_DEF_CUDA_DYN(aba_vjp_cu, aba_vjp_init, aba_vjp_exec, 5, 3, false);
         ARTICULUS_DEF_CUDA_DYN(aba_vjp_kept_cu, aba_vjp_kept_init, aba_vjp_kept_exec, 6, 3, false);
 
@@ -1930,6 +2086,7 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CUDA_DYN(step_cu, step_init, step_exec, 4, 2, true);
         ARTICULUS_DEF_CUDA_DYN(step_keep_cu, step_keep_init, step_keep_exec, 4, 3, true);
         ARTICULUS_DEF_CUDA_DYN(step_jvp_cu, step_jvp_init, step_jvp_exec, 8, 2, true);
+        ARTICULUS_DEF_CUDA_DYN(step_val_jvp_cu, step_val_jvp_init, step_val_jvp_exec, 8, 4, true);
         ARTICULUS_DEF_CUDA_DYN(step_vjp_cu, step_vjp_init, step_vjp_exec, 7, 3, true);
         ARTICULUS_DEF_CUDA_DYN(
             step_vjp_kept_cu, step_vjp_kept_init, step_vjp_kept_exec, 8, 3, true);
@@ -1989,11 +2146,13 @@ namespace articulus_py::jax_ffi
         REG("rnea", rnea_cu);
         REG("rnea_keep", rnea_keep_cu);
         REG("rnea_jvp", rnea_jvp_cu);
+        REG("rnea_val_jvp", rnea_val_jvp_cu);
         REG("rnea_vjp", rnea_vjp_cu);
         REG("rnea_vjp_kept", rnea_vjp_kept_cu);
         REG("aba", aba_cu);
         REG("aba_keep", aba_keep_cu);
         REG("aba_jvp", aba_jvp_cu);
+        REG("aba_val_jvp", aba_val_jvp_cu);
         REG("aba_vjp", aba_vjp_cu);
         REG("aba_vjp_kept", aba_vjp_kept_cu);
         REG("forward_velocities", fwd_vel_cu);
@@ -2010,6 +2169,7 @@ namespace articulus_py::jax_ffi
         REG("step", step_cu);
         REG("step_keep", step_keep_cu);
         REG("step_jvp", step_jvp_cu);
+        REG("step_val_jvp", step_val_jvp_cu);
         REG("step_vjp", step_vjp_cu);
         REG("step_vjp_kept", step_vjp_kept_cu);
         REG("nonlinear_effects", nl_cu);

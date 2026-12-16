@@ -86,7 +86,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
     import jax.core as jax_core
     import jax.numpy as jnp
     from jax.extend import core as jcore
-    from jax.interpreters import ad, batching, mlir, xla
+    from jax.interpreters import ad, batching, mlir, partial_eval as pe, xla
 
     ShapedArray = jax_core.ShapedArray
 
@@ -647,6 +647,91 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
 
     batching.primitive_batchers[constrained_aba_vjp_kept_p] = _caba_vjp_kept_batcher
 
+    constrained_aba_val_jvp_p = jcore.Primitive("articulus_constrained_aba_val_jvp")
+    constrained_aba_val_jvp_p.multiple_results = True
+    constrained_aba_val_jvp_p.def_abstract_eval(
+        lambda q, v, tau, ext, refs, guess, dq, dv, dtau, dext, *, model_ref, contact_ref, settings, group_count, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], contact_ref.force_dimension), q.dtype),
+            ShapedArray((q.shape[0] * group_count, model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0] * group_count, contact_ref.force_dimension), q.dtype),
+        )
+    )
+    _register_ffi(
+        constrained_aba_val_jvp_p,
+        "articulus.constrained_aba_val_jvp",
+        has_contacts=True,
+        has_settings=True,
+        attr_keys=("group_count",),
+    )
+
+    import jax
+    from jax._src.core import Var as _CabaVar
+    from jax._src.interpreters import partial_eval as _caba_pe
+
+    _caba_val_jvp_fallback = _make_batcher(constrained_aba_val_jvp_p)
+
+    def _caba_val_jvp_batcher(vals, bdims, **params):
+        prim_vals, tang_vals = vals[:6], vals[6:]
+        prim_bdims, tang_bdims = bdims[:6], bdims[6:]
+        if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+            keep_params = {k: v for k, v in params.items() if k != "group_count"}
+            a, lam, kept = constrained_aba_keep_p.bind(
+                prim_vals[0], prim_vals[1], *prim_vals[1:], **keep_params
+            )
+            t_res = jax.vmap(
+                lambda *ts: constrained_aba_jvp_p.bind(*prim_vals, a, lam, kept, *ts, **params),
+                in_axes=tang_bdims,
+            )(*tang_vals)
+            return (a, lam, *t_res), (None, None, 0, 0)
+        return _caba_val_jvp_fallback(vals, bdims, **params)
+
+    batching.primitive_batchers[constrained_aba_val_jvp_p] = _caba_val_jvp_batcher
+
+    def _caba_val_jvp_pe_rule(saveable, unks_in, inst_in, eqn):
+        if not any(unks_in):
+            return eqn, None, [False, False, False, False], [False, False, False, False], []
+        if any(unks_in[:6]):
+            res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CabaVar)]
+            return None, eqn, [True, True, True, True], [True, True, True, True], res
+        prim_ins, tang_ins = list(eqn.invars[:6]), list(eqn.invars[6:])
+        a_out, lam_out, da_out, dlam_out = eqn.outvars
+        p = eqn.params
+        kept_var = _CabaVar(
+            ShapedArray(
+                (prim_ins[0].aval.shape[0], _caba_kept_stride(p["model_ref"], p["contact_ref"], p["settings"])),
+                prim_ins[0].aval.dtype,
+            )
+        )
+        keep_params = {k: v for k, v in p.items() if k != "group_count"}
+        eqn1 = eqn.replace(
+            primitive=constrained_aba_keep_p,
+            invars=[prim_ins[0], prim_ins[1], *prim_ins[1:]],
+            outvars=[a_out, lam_out, kept_var],
+            params=keep_params,
+        )
+        eqn2 = eqn.replace(
+            primitive=constrained_aba_jvp_p,
+            invars=[*prim_ins, a_out, lam_out, kept_var, *tang_ins],
+            outvars=[da_out, dlam_out],
+        )
+        res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CabaVar)]
+        res.extend([a_out, lam_out, kept_var])
+        return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
+
+    _caba_pe.partial_eval_jaxpr_custom_rules[constrained_aba_val_jvp_p] = _caba_val_jvp_pe_rule
+
+    def _can_fuse_caba_jvp(primals, tangents) -> bool:
+        for t in tangents:
+            if _is_zero(t):
+                continue
+            cur = t
+            while cur is not None:
+                if isinstance(cur, pe.JaxprTracer):
+                    return False
+                cur = getattr(cur, "val", None)
+        return True
+
     def _caba_jvp(primals, tangents, *, model_ref, contact_ref, settings, threads):
         qv, qc, v, tau, ext, refs, guess = primals
         _dqv, dqc, dv, dtau, dext, _drefs, _dguess = tangents
@@ -657,6 +742,15 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
                 model_ref=model_ref, contact_ref=contact_ref, settings=settings, threads=threads,
             )
             return (a, lam), (_zero_like(a), _zero_like(lam))
+        if _can_fuse_caba_jvp((qv, v, tau, ext), (dqc, dv, dtau, dext)):
+            a, lam, da, dlam = constrained_aba_val_jvp_p.bind(
+                qv, v, tau, ext, refs, guess,
+                _mat_tan(dqc, qc), _mat_tan(dv, v), _mat_tan(dtau, tau),
+                _mat_tan(dext, ext) if has_ext else _empty(qv.dtype),
+                model_ref=model_ref, contact_ref=contact_ref, settings=settings, group_count=1,
+                threads=threads,
+            )
+            return (a, lam), (da, dlam)
         a, lam, kept = constrained_aba_keep_p.bind(
             qv, qc, v, tau, ext, refs, guess,
             model_ref=model_ref, contact_ref=contact_ref, settings=settings, threads=threads,

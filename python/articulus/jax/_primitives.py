@@ -120,7 +120,7 @@ def _ensure_primitives() -> None:
     import jax.core as jax_core
     import jax.numpy as jnp
     from jax.extend import core as jcore
-    from jax.interpreters import ad, batching, mlir, xla
+    from jax.interpreters import ad, batching, mlir, partial_eval as pe, xla
 
     ShapedArray = jax_core.ShapedArray
 
@@ -140,6 +140,108 @@ def _ensure_primitives() -> None:
         if _is_zero(ct):
             return jnp.zeros(aval.shape, dtype=aval.dtype)
         return ct
+
+    def _can_fuse_jvp(primals, tangents) -> bool:
+        for t in tangents:
+            if _is_zero(t):
+                continue
+            cur = t
+            while cur is not None:
+                if isinstance(cur, pe.JaxprTracer):
+                    return False
+                cur = getattr(cur, "val", None)
+        return True
+
+    def _register_val_jvp_rules(
+        val_jvp_prim,
+        keep_prim,
+        jvp_prim,
+        *,
+        n_primals: int,
+        n_primal_outs: int,
+        kept_aval_fn,
+        opt_indices: tuple[int, ...] = (),
+        extra_primal_out_indices: tuple[int, ...] = (),
+        jvp_extra_params: dict[str, Any] | None = None,
+    ):
+        """Register vmap batcher (splitting jacfwd into keep + TangentGroup jvp) and
+        partial_eval_jaxpr_custom rule (splitting jax.checkpoint linearization into
+        known keep + staged jvp) for a fused `*_val_jvp` primitive."""
+        import jax
+        from jax._src.core import Var
+        from jax._src.interpreters import partial_eval as _pe
+
+        fallback = _make_batcher(val_jvp_prim, opt_indices=opt_indices)
+
+        def _batcher(vals, bdims, **params):
+            prim_vals = vals[:n_primals]
+            prim_bdims = bdims[:n_primals]
+            tang_vals = vals[n_primals:]
+            tang_bdims = bdims[n_primals:]
+            if all(bd is None for bd in prim_bdims) and any(bd is not None for bd in tang_bdims):
+                k_res = keep_prim.bind(prim_vals[0], prim_vals[1], *prim_vals[1:], **params)
+                p_outs = k_res[:n_primal_outs]
+                kept = k_res[n_primal_outs]
+                extra_mid = tuple(p_outs[i] for i in extra_primal_out_indices)
+                jvp_params = dict(params)
+                if jvp_extra_params:
+                    jvp_params.update(jvp_extra_params)
+                t_res = jax.vmap(
+                    lambda *ts: jvp_prim.bind(*prim_vals, *extra_mid, kept, *ts, **jvp_params),
+                    in_axes=tang_bdims,
+                )(*tang_vals)
+                if not jvp_prim.multiple_results:
+                    t_res = (t_res,)
+                return (*p_outs, *t_res), (*((None,) * n_primal_outs), *((0,) * len(t_res)))
+            return fallback(vals, bdims, **params)
+
+        batching.primitive_batchers[val_jvp_prim] = _batcher
+
+        def _pe_custom_rule(saveable, unks_in, inst_in, eqn):
+            prim_unks = unks_in[:n_primals]
+            if not any(unks_in):
+                n_out = len(eqn.outvars)
+                return eqn, None, [False] * n_out, [False] * n_out, []
+            if any(prim_unks):
+                res = [
+                    v for v, inst in zip(eqn.invars, inst_in)
+                    if not inst and isinstance(v, Var)
+                ]
+                n_out = len(eqn.outvars)
+                return None, eqn, [True] * n_out, [True] * n_out, res
+
+            prim_ins = list(eqn.invars[:n_primals])
+            tang_ins = list(eqn.invars[n_primals:])
+            primal_outs = list(eqn.outvars[:n_primal_outs])
+            tangent_outs = list(eqn.outvars[n_primal_outs:])
+
+            kept_var = Var(kept_aval_fn(prim_ins[0].aval, eqn.params))
+            eqn1 = eqn.replace(
+                primitive=keep_prim,
+                invars=[prim_ins[0], prim_ins[1], *prim_ins[1:]],
+                outvars=[*primal_outs, kept_var],
+            )
+            extra_mid = [primal_outs[i] for i in extra_primal_out_indices]
+            jvp_params = dict(eqn.params)
+            if jvp_extra_params:
+                jvp_params.update(jvp_extra_params)
+            eqn2 = eqn.replace(
+                primitive=jvp_prim,
+                invars=[*prim_ins, *extra_mid, kept_var, *tang_ins],
+                outvars=tangent_outs,
+                params=jvp_params,
+            )
+            res = [
+                v for v, inst in zip(eqn.invars, inst_in)
+                if not inst and isinstance(v, Var)
+            ]
+            res.extend(extra_mid)
+            res.append(kept_var)
+            unks_out = [False] * n_primal_outs + [True] * len(tangent_outs)
+            inst_out = [False] * n_primal_outs + [True] * len(tangent_outs)
+            return eqn1, eqn2, unks_out, inst_out, res
+
+        _pe.partial_eval_jaxpr_custom_rules[val_jvp_prim] = _pe_custom_rule
 
     def _make_batcher(prim, opt_indices: tuple[int, ...] = ()):
         """Generic vmap batcher: flattens `(V, B, *trailing)` -> `(V*B, *trailing)` into one FFI call."""
@@ -618,6 +720,25 @@ def _ensure_primitives() -> None:
 
     batching.primitive_batchers[rnea_vjp_kept_p] = _rnea_vjp_kept_batcher
 
+    rnea_val_jvp_p = jcore.Primitive("articulus_rnea_val_jvp")
+    rnea_val_jvp_p.multiple_results = True
+    rnea_val_jvp_p.def_abstract_eval(
+        lambda q, v, a, ext, dq, dv, da, dext, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(rnea_val_jvp_p, "articulus.rnea_val_jvp", opt_indices=(3, 7))
+    _register_val_jvp_rules(
+        rnea_val_jvp_p,
+        rnea_keep_p,
+        rnea_jvp_p,
+        n_primals=4,
+        n_primal_outs=1,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], 30 * p["model_ref"].num_bodies), q_av.dtype),
+        opt_indices=(3, 7),
+    )
+
     def _rnea_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, v, a, ext = primals
         _dqv, dqc, dv, da, dext = tangents
@@ -625,8 +746,18 @@ def _ensure_primitives() -> None:
         if _is_zero(dqc) and _is_zero(dv) and _is_zero(da) and (not has_ext or _is_zero(dext)):
             tau = rnea_p.bind(qv, qc, v, a, ext, model_ref=model_ref, threads=threads)
             return tau, _zero_like(tau)
-        tau, kept = rnea_keep_p.bind(qv, qc, v, a, ext, model_ref=model_ref, threads=threads)
         dext_in = _materialize_tangent(dext, ext) if has_ext else ext
+        if _can_fuse_jvp((qv, v, a, ext), (dqc, dv, da, dext)):
+            return rnea_val_jvp_p.bind(
+                qv, v, a, ext,
+                _materialize_tangent(dqc, qc),
+                _materialize_tangent(dv, v),
+                _materialize_tangent(da, a),
+                dext_in,
+                model_ref=model_ref,
+                threads=threads,
+            )
+        tau, kept = rnea_keep_p.bind(qv, qc, v, a, ext, model_ref=model_ref, threads=threads)
         dtau = rnea_jvp_p.bind(
             qv,
             v,
@@ -724,6 +855,25 @@ def _ensure_primitives() -> None:
 
     batching.primitive_batchers[aba_vjp_kept_p] = _aba_vjp_kept_batcher
 
+    aba_val_jvp_p = jcore.Primitive("articulus_aba_val_jvp")
+    aba_val_jvp_p.multiple_results = True
+    aba_val_jvp_p.def_abstract_eval(
+        lambda q, v, tau, ext, dq, dv, dtau, dext, *, model_ref, threads: (
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+    _register_model_ffi(aba_val_jvp_p, "articulus.aba_val_jvp", opt_indices=(3, 7))
+    _register_val_jvp_rules(
+        aba_val_jvp_p,
+        aba_keep_p,
+        aba_jvp_p,
+        n_primals=4,
+        n_primal_outs=1,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], p["model_ref"].aba_kept_stride), q_av.dtype),
+        opt_indices=(3, 7),
+    )
+
     def _aba_jvp(primals, tangents, *, model_ref: ModelRef, threads: int):
         qv, qc, v, tau, ext = primals
         _dqv, dqc, dv, dtau, dext = tangents
@@ -731,8 +881,18 @@ def _ensure_primitives() -> None:
         if _is_zero(dqc) and _is_zero(dv) and _is_zero(dtau) and (not has_ext or _is_zero(dext)):
             a = aba_p.bind(qv, qc, v, tau, ext, model_ref=model_ref, threads=threads)
             return a, _zero_like(a)
-        a, kept = aba_keep_p.bind(qv, qc, v, tau, ext, model_ref=model_ref, threads=threads)
         dext_in = _materialize_tangent(dext, ext) if has_ext else ext
+        if _can_fuse_jvp((qv, v, tau, ext), (dqc, dv, dtau, dext)):
+            return aba_val_jvp_p.bind(
+                qv, v, tau, ext,
+                _materialize_tangent(dqc, qc),
+                _materialize_tangent(dv, v),
+                _materialize_tangent(dtau, tau),
+                dext_in,
+                model_ref=model_ref,
+                threads=threads,
+            )
+        a, kept = aba_keep_p.bind(qv, qc, v, tau, ext, model_ref=model_ref, threads=threads)
         da = aba_jvp_p.bind(
             qv,
             v,
@@ -1134,6 +1294,55 @@ def _ensure_primitives() -> None:
 
     batching.primitive_batchers[step_vjp_kept_p] = _step_vjp_kept_batcher
 
+    step_val_jvp_p = jcore.Primitive("articulus_step_val_jvp")
+    step_val_jvp_p.multiple_results = True
+    step_val_jvp_p.def_abstract_eval(
+        lambda q, v, tau, ext, dq, dv, dtau, dext, *, model_ref, threads, dt: (
+            ShapedArray((q.shape[0], model_ref.nq), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+            ShapedArray((q.shape[0], model_ref.nv), q.dtype),
+        )
+    )
+
+    def _make_step_val_jvp_lowering(platform: str):
+        def _rule(ctx, q, v, tau, ext, dq, dv, dtau, dext, *, model_ref: ModelRef, threads: int, dt: float):
+            av_out = (ctx.avals_out[0], ctx.avals_out[2], ctx.avals_out[3], ctx.avals_out[4])
+            qn_val, vn, dqn, dvn = ffi_lower(
+                "articulus.step_val_jvp",
+                ctx,
+                (q, v, tau, ext, dq, dv, dtau, dext),
+                platform=platform,
+                model_ref=model_ref,
+                avals_out=av_out,
+                extra_attrs={"threads": threads, "dt": float(dt)},
+            )
+            if not model_ref.layout.requires_configuration:
+                qn_car = qn_val
+            else:
+                car_ctx = ctx.replace(avals_in=[ctx.avals_out[0]], avals_out=[ctx.avals_out[1]])
+                (qn_car,) = mlir.lower_fun(
+                    _make_step_carrier_fn(model_ref), multiple_results=False
+                )(car_ctx, qn_val)
+            return (qn_val, qn_car, vn, dqn, dvn)
+
+        return _rule
+
+    step_val_jvp_p.def_impl(partial(xla.apply_primitive, step_val_jvp_p))
+    mlir.register_lowering(step_val_jvp_p, _make_step_val_jvp_lowering("cpu"), platform="cpu")
+    mlir.register_lowering(step_val_jvp_p, _make_step_val_jvp_lowering("cuda"), platform="cuda")
+    _register_val_jvp_rules(
+        step_val_jvp_p,
+        step_keep_p,
+        step_jvp_p,
+        n_primals=4,
+        n_primal_outs=3,
+        kept_aval_fn=lambda q_av, p: ShapedArray((q_av.shape[0], p["model_ref"].aba_kept_stride), q_av.dtype),
+        opt_indices=(3, 7),
+        extra_primal_out_indices=(2,),
+    )
+
     def _step_jvp(primals, tangents, *, model_ref: ModelRef, threads: int, dt: float):
         qv, qc, v, tau, ext = primals
         _dqv, dqc, dv, dtau, dext = tangents
@@ -1147,10 +1356,22 @@ def _ensure_primitives() -> None:
                 _zero_like(qn_car),
                 _zero_like(vn),
             )
+        dext_in = _materialize_tangent(dext, ext) if has_ext else ext
+        if _can_fuse_jvp((qv, v, tau, ext), (dqc, dv, dtau, dext)):
+            qn_val, qn_car, vn, dqn, dvn = step_val_jvp_p.bind(
+                qv, v, tau, ext,
+                _materialize_tangent(dqc, qc),
+                _materialize_tangent(dv, v),
+                _materialize_tangent(dtau, tau),
+                dext_in,
+                model_ref=model_ref,
+                threads=threads,
+                dt=dt,
+            )
+            return (qn_val, qn_car, vn), (_zero_like(qn_val), dqn, dvn)
         qn_val, qn_car, vn, kept = step_keep_p.bind(
             qv, qc, v, tau, ext, model_ref=model_ref, threads=threads, dt=dt
         )
-        dext_in = _materialize_tangent(dext, ext) if has_ext else ext
         dqn, dvn = step_jvp_p.bind(
             qv,
             v,

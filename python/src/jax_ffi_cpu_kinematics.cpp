@@ -536,6 +536,25 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
+        ffi::Error centroidal_momentum_val_jvp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
+            ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> dq,
+            ffi::Buffer<ffi_dtype_v<T>> dv, ffi::ResultBuffer<ffi_dtype_v<T>> h_out,
+            ffi::ResultBuffer<ffi_dtype_v<T>> dh_out, std::int64_t model_handle,
+            std::int64_t threads)
+        {
+            return catch_to_ffi_error([&] {
+                auto entry = require_handle(cpu_model_registry<T>(), model_handle, "model");
+                const int batch_size = batch_rows(q);
+                if (batch_size == 0) {
+                    return;
+                }
+                BatchLease<T> lease(std::move(entry), batch_size, static_cast<int>(threads));
+                simd::centroidal_momentum_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
+                    dq.typed_data(), dv.typed_data(), h_out->typed_data(), dh_out->typed_data());
+            });
+        }
+
+        template <class T>
         ffi::Error centroidal_momentum_vjp_cpu(ffi::Buffer<ffi_dtype_v<T>> q,
             ffi::Buffer<ffi_dtype_v<T>> v, ffi::Buffer<ffi_dtype_v<T>> h_bar,
             ffi::ResultBuffer<ffi_dtype_v<T>> q_bar, ffi::ResultBuffer<ffi_dtype_v<T>> v_bar,
@@ -1298,6 +1317,7 @@ namespace articulus_py::jax_ffi
             REG_MODEL(centroidal_momentum, 2, 1, centroidal_momentum_cpu);
             REG_MODEL(centroidal_momentum_keep, 2, 2, centroidal_momentum_keep_cpu);
             REG_MODEL(centroidal_momentum_jvp, 4, 1, centroidal_momentum_jvp_cpu);
+            REG_MODEL(centroidal_momentum_val_jvp, 4, 2, centroidal_momentum_val_jvp_cpu);
             REG_MODEL(centroidal_momentum_vjp, 3, 2, centroidal_momentum_vjp_cpu);
             REG_MODEL(centroidal_momentum_vjp_kept, 4, 2, centroidal_momentum_vjp_kept_cpu);
 
