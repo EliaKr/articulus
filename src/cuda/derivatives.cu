@@ -200,6 +200,274 @@ namespace articulus::cuda
                 ctx, root_acc, exec);
         }
 
+        template <class T>
+        __host__ __device__ std::size_t minv_shared_bytes_per_robot(
+            int n, int nv, int d_size, int subtree_total, int carry_slots)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t ds = static_cast<std::size_t>(d_size);
+            const std::size_t st = static_cast<std::size_t>(subtree_total);
+            const std::size_t cs = static_cast<std::size_t>(carry_slots);
+            const std::size_t base = 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
+                + detail::align16(nvs * sizeof(SpatialMotion<T>))
+                + 3 * detail::align16(nvs * sizeof(SpatialForce<T>)) // U, minv_u, minv_udinv
+                + detail::align16(nb * sizeof(T)) // D_inverse_scalar
+                + (ds > 0 ? detail::align16(ds * sizeof(T)) : 0);
+            // Disjoint-lifetime overlay: articulated_inertia_sym (Phase A: backward_aba) vs
+            // subtree_force + minv_fcrb (Phase B: fill_inverse_mass_matrix).
+            const std::size_t phase_a = detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>));
+            const std::size_t phase_b = detail::align16(st * sizeof(SpatialForce<T>))
+                + detail::align16(cs * nvs * sizeof(SpatialForce<T>));
+            return base + (phase_a >= phase_b ? phase_a : phase_b);
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_minv_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            int d_size, int subtree_total, int carry_slots)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t ds = static_cast<std::size_t>(d_size);
+            const std::size_t st = static_cast<std::size_t>(subtree_total);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.articulated_U = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.minv_u = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.minv_udinv = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.articulated_D_inverse_scalar = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nb * sizeof(T));
+            if (ds > 0) {
+                s.articulated_D_factor = reinterpret_cast<T*>(cursor);
+                cursor += detail::align16(ds * sizeof(T));
+            }
+            // Disjoint-lifetime overlay (Phase A vs Phase B).
+            unsigned char* overlay = cursor;
+            s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(overlay);
+            s.subtree_force = reinterpret_cast<SpatialForce<T>*>(overlay);
+            s.minv_fcrb = reinterpret_cast<SpatialForce<T>*>(
+                overlay + detail::align16(st * sizeof(SpatialForce<T>)));
+            (void)carry_slots;
+            return s;
+        }
+
+        template <class T, bool HasMultiDof, class Exec>
+        __global__ void inverse_mass_matrix_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, T* Minv, int subtree_total)
+        {
+            extern __shared__ __align__(16) unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const int n = model.njoints;
+            const int nv = model.nv;
+            const std::size_t robot_bytes = minv_shared_bytes_per_robot<T>(
+                n, nv, model.multi_dof_d_factor_size, subtree_total, model.minv_carry_slots);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch = carve_minv_shared<T>(workspace,
+                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total,
+                model.minv_carry_slots);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof> ctx { model,
+                workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
+            ctx.scratch = shared_scratch;
+            if (!articulus::detail::algorithm_core::inverse_mass_matrix(ctx, Minv, exec)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                T* robot_minv = Minv + static_cast<std::size_t>(env) * nv * nv;
+                exec.par_for(nv * nv, [&](int idx) { robot_minv[idx] = nan; });
+            }
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t aba_deriv_shared_bytes_per_robot(
+            int n, int nv, int d_size, int subtree_total, int carry_slots)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t ds = static_cast<std::size_t>(d_size);
+            const std::size_t st = static_cast<std::size_t>(subtree_total);
+            const std::size_t cs = static_cast<std::size_t>(carry_slots);
+            const std::size_t base = 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
+                + 3 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v/world_v, a/world_a, c
+                + detail::align16(nb * sizeof(SpatialForce<T>)) // f
+                + detail::align16(nvs * sizeof(SpatialMotion<T>)) // world_subspace
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // articulated_U
+                + detail::align16(nvs * sizeof(T)) // articulated_u
+                + detail::align16(nb * sizeof(T)) // articulated_D_inverse_scalar
+                + (ds > 0 ? detail::align16(ds * sizeof(T)) : 0);
+            // 3-phase disjoint-lifetime overlay:
+            //   Phase A (ABA backward): articulated_inertia_sym + articulated_bias
+            //   Phase B (RNEA deriv):   inertia6 + coriolis6 + coord_c0/dv/e
+            //   Phase C (Minv fill):    subtree_force + minv_fcrb + minv_u + minv_udinv
+            const std::size_t phase_a = detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>))
+                + detail::align16(nb * sizeof(SpatialForce<T>));
+            const std::size_t phase_b = 2 * detail::align16(nb * sizeof(SpatialMatrix6<T>))
+                + 3 * detail::align16(nvs * sizeof(SpatialMotion<T>));
+            const std::size_t phase_c = detail::align16(st * sizeof(SpatialForce<T>))
+                + detail::align16(cs * nvs * sizeof(SpatialForce<T>))
+                + 2 * detail::align16(nvs * sizeof(SpatialForce<T>));
+            const std::size_t overlay_ab = phase_a >= phase_b ? phase_a : phase_b;
+            return base + (overlay_ab >= phase_c ? overlay_ab : phase_c);
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_aba_deriv_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            int d_size, int subtree_total, int carry_slots)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t ds = static_cast<std::size_t>(d_size);
+            const std::size_t st = static_cast<std::size_t>(subtree_total);
+            const std::size_t cs = static_cast<std::size_t>(carry_slots);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            s.world_v = s.v;
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            s.world_a = s.a;
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.articulated_U = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.articulated_u = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nvs * sizeof(T));
+            s.articulated_D_inverse_scalar = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nb * sizeof(T));
+            if (ds > 0) {
+                s.articulated_D_factor = reinterpret_cast<T*>(cursor);
+                cursor += detail::align16(ds * sizeof(T));
+            }
+            unsigned char* overlay = cursor;
+            // Phase A
+            s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(overlay);
+            s.articulated_bias = reinterpret_cast<SpatialForce<T>*>(
+                overlay + detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>)));
+            // Phase B
+            unsigned char* pb = overlay;
+            s.inertia6 = reinterpret_cast<SpatialMatrix6<T>*>(pb);
+            pb += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+            s.coriolis6 = reinterpret_cast<SpatialMatrix6<T>*>(pb);
+            pb += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+            s.coord_c0 = reinterpret_cast<SpatialMotion<T>*>(pb);
+            pb += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.coord_dv = reinterpret_cast<SpatialMotion<T>*>(pb);
+            pb += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.coord_e = reinterpret_cast<SpatialMotion<T>*>(pb);
+            // Phase C
+            unsigned char* pc = overlay;
+            s.subtree_force = reinterpret_cast<SpatialForce<T>*>(pc);
+            pc += detail::align16(st * sizeof(SpatialForce<T>));
+            s.minv_fcrb = reinterpret_cast<SpatialForce<T>*>(pc);
+            pc += detail::align16(cs * nvs * sizeof(SpatialForce<T>));
+            s.minv_u = reinterpret_cast<SpatialForce<T>*>(pc);
+            pc += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.minv_udinv = reinterpret_cast<SpatialForce<T>*>(pc);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void aba_derivatives_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* tau,
+            const T* external_forces, T* a, T* dtau_dq, T* dtau_dv, T* ddq_dq, T* ddq_dv,
+            T* ddq_dtau, int subtree_total)
+        {
+            extern __shared__ __align__(16) unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const int n = model.njoints;
+            const int nv = model.nv;
+            const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
+            const std::size_t robot_bytes = aba_deriv_shared_bytes_per_robot<T>(
+                n, nv, model.multi_dof_d_factor_size, subtree_total, model.minv_carry_slots);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch = carve_aba_deriv_shared<T>(workspace,
+                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total,
+                model.minv_carry_slots);
+
+            T* robot_dtau_dq = dtau_dq + static_cast<std::size_t>(env) * nv2;
+            T* robot_dtau_dv = dtau_dv + static_cast<std::size_t>(env) * nv2;
+            T* robot_ddq_dq = ddq_dq + static_cast<std::size_t>(env) * nv2;
+            T* robot_ddq_dv = ddq_dv + static_cast<std::size_t>(env) * nv2;
+            T* robot_minv = ddq_dtau + static_cast<std::size_t>(env) * nv2;
+
+            exec.par_for(nv * nv, [&](int idx) {
+                robot_dtau_dq[idx] = T(0);
+                robot_dtau_dv[idx] = T(0);
+            });
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, true, true> ctx { model,
+                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            ctx.scratch = shared_scratch;
+            detail::attach_contacts(ctx);
+            ctx.dtau_dq_output = dtau_dq;
+            ctx.dtau_dv_output = dtau_dv;
+
+            if (!articulus::detail::algorithm_core::aba_derivatives(
+                    ctx, detail::root_acceleration(model, env), ddq_dtau, exec)) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                exec.par_for(nv * nv, [&](int idx) {
+                    robot_ddq_dq[idx] = nan;
+                    robot_ddq_dv[idx] = nan;
+                    robot_minv[idx] = nan;
+                });
+                return;
+            }
+
+            // Chain rule in parallel across all nv * nv entries: ddq/dx = -Minv * dtau/dx.
+            exec.par_for(nv * nv, [&](int idx) {
+                const int row = idx / nv;
+                const int col = idx % nv;
+                const int row_base = row * nv;
+                T sum_q = T(0);
+                T sum_v = T(0);
+                for (int p = 0; p < nv; ++p) {
+                    const T m = robot_minv[row_base + p];
+                    sum_q += m * robot_dtau_dq[p * nv + col];
+                    sum_v += m * robot_dtau_dv[p * nv + col];
+                }
+                robot_ddq_dq[idx] = -sum_q;
+                robot_ddq_dv[idx] = -sum_v;
+            });
+        }
+
         // With AtRest, v must be zero, gravity is left out and dtau_dv is not written.
         // With WithMass, M = dtau/da is written symmetrically from the same composite
         // inertia.
@@ -827,15 +1095,39 @@ namespace articulus::cuda
             articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
-        if (detail::stage_matrices(batch)) {
+        const ModelView<T> mv = batch.model_view();
+        const int subtree_total = model.subtree_column_total();
+        const std::size_t smem_per_robot = minv_shared_bytes_per_robot<T>(
+            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, mv.minv_carry_slots);
+        const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 12) : 128;
+        const detail::LaunchRegime regime = mimic
+            ? detail::LaunchRegime::ThreadPerItem
+            : detail::select_regime(
+                  batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+
+        if (regime == detail::LaunchRegime::WarpPerItem) {
+            const auto kernel = multi_dof
+                ? inverse_mass_matrix_multi_regime_kernel<T, true, detail::WarpExec>
+                : inverse_mass_matrix_multi_regime_kernel<T, false, detail::WarpExec>;
+            detail::launch_warp_per_item(batch.batch_size(), smem_per_robot, kernel, stream,
+                "Minv warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
+        } else if (regime == detail::LaunchRegime::BlockPerItem) {
+            const auto kernel = multi_dof
+                ? inverse_mass_matrix_multi_regime_kernel<T, true, detail::BlockExec>
+                : inverse_mass_matrix_multi_regime_kernel<T, false, detail::BlockExec>;
+            const int threads = mv.njoints > 32 ? 128 : 64;
+            detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
+                stream, "Minv block kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
+        } else if (detail::stage_matrices(batch)) {
             T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, true>
                                       : (multi_dof ? inverse_mass_matrix_kernel<T, true, true>
                                                    : inverse_mass_matrix_kernel<T, true, false>);
             detail::launch_kernel(batch, kernel,
                 articulus::cuda::detail::BatchAccess::automatic_inverse_mass_matrix_threads_(batch),
-                stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), stage);
+                stream, "Minv kernel launch", mv, batch.workspace_view(), batch.q_data(), stage);
             detail::stage_to_robot_major(
                 batch, articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage, stream);
         } else {
@@ -844,8 +1136,8 @@ namespace articulus::cuda
                                                    : inverse_mass_matrix_kernel<T, false, false>);
             detail::launch_kernel(batch, kernel,
                 articulus::cuda::detail::BatchAccess::automatic_inverse_mass_matrix_threads_(batch),
-                stream, "Minv kernel launch", batch.model_view(), batch.workspace_view(),
-                batch.q_data(), articulus::cuda::detail::BatchAccess::minv_(batch).get());
+                stream, "Minv kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get());
         }
         const bool keep_rnea = articulus::cuda::detail::BatchAccess::rnea_derivatives_valid_(batch);
         const bool keep_aba = articulus::cuda::detail::BatchAccess::aba_derivatives_valid_(batch);
@@ -883,28 +1175,64 @@ namespace articulus::cuda
             articulus::cuda::detail::BatchAccess::mark_inverse_mass_matrix(batch);
             return;
         }
-        // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result): they
-        // stay staged in their own buffers. The outputs are staged one buffer along
-        // (da/dq in ddq_dv_, da/dv in minv_, da/dtau in the stage), each then
-        // transposed into the buffer its predecessor freed.
-        T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
-        detail::launch_kernel(batch, aba_derivatives_kernel<T>,
-            articulus::cuda::detail::BatchAccess::automatic_aba_derivatives_threads_(batch), stream,
-            "ABA derivatives kernel launch", batch.model_view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), batch.tau_data(),
-            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
-            articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
-            articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
-            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
-            articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage);
-        detail::stage_to_robot_major(batch,
-            articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
-            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(), stream);
-        detail::stage_to_robot_major(batch,
-            articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
-            articulus::cuda::detail::BatchAccess::minv_(batch).get(), stream);
-        detail::stage_to_robot_major(
-            batch, articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage, stream);
+        const ModelView<T> mv = batch.model_view();
+        const BatchWorkspaceView<T> ws = batch.workspace_view();
+        const int subtree_total = model.subtree_column_total();
+        const std::size_t smem_per_robot = aba_deriv_shared_bytes_per_robot<T>(
+            mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, mv.minv_carry_slots);
+        const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 10 : 24) : 128;
+        const detail::LaunchRegime regime = ws.has_contacts
+            ? detail::LaunchRegime::ThreadPerItem
+            : detail::select_regime(
+                  batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+
+        if (regime == detail::LaunchRegime::WarpPerItem) {
+            detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                aba_derivatives_multi_regime_kernel<T, detail::WarpExec>, stream,
+                "ABA derivatives warp kernel launch", mv, ws, batch.q_data(), batch.v_data(),
+                batch.tau_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
+                articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
+        } else if (regime == detail::LaunchRegime::BlockPerItem) {
+            const int threads = mv.njoints > 32 ? 128 : 64;
+            detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
+                aba_derivatives_multi_regime_kernel<T, detail::BlockExec>, stream,
+                "ABA derivatives block kernel launch", mv, ws, batch.q_data(), batch.v_data(),
+                batch.tau_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
+                articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
+        } else {
+            // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result): they
+            // stay staged in their own buffers. The outputs are staged one buffer along
+            // (da/dq in ddq_dv_, da/dv in minv_, da/dtau in the stage), each then
+            // transposed into the buffer its predecessor freed.
+            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
+            detail::launch_kernel(batch, aba_derivatives_kernel<T>,
+                articulus::cuda::detail::BatchAccess::automatic_aba_derivatives_threads_(batch),
+                stream, "ABA derivatives kernel launch", mv, ws, batch.q_data(), batch.v_data(),
+                batch.tau_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
+                articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage);
+            detail::stage_to_robot_major(batch,
+                articulus::cuda::detail::BatchAccess::ddq_dq_(batch).get(),
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(), stream);
+            detail::stage_to_robot_major(batch,
+                articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
+                articulus::cuda::detail::BatchAccess::minv_(batch).get(), stream);
+            detail::stage_to_robot_major(
+                batch, articulus::cuda::detail::BatchAccess::minv_(batch).get(), stage, stream);
+        }
         articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
         articulus::cuda::detail::BatchAccess::mark_aba_derivatives(batch);

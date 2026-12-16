@@ -33,13 +33,17 @@ namespace articulus::detail::algorithm_core
     {
     };
 
-    template <class Context> ARTICULUS_HD void initialize_aba(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void initialize_aba(Context& context, const Exec& exec = { })
     {
-        contact_wrenches_hook(context);
+        if (exec.is_leader()) {
+            contact_wrenches_hook(context);
+        }
+        exec.sync();
         if constexpr (context_compact_articulated_scratch<Context>::value) {
             // Consume v for every body before writing articulated_inertia so plain-ABA shared
             // scratch can overlay articulated_inertia onto v once v is dead.
-            for (int body = 0; body < context.body_count(); ++body) {
+            exec.par_for(context.body_count(), [&](int body) {
                 const auto velocity = context.velocity(body);
                 auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
                 const auto external = context.external_force(body);
@@ -47,12 +51,14 @@ namespace articulus::detail::algorithm_core
                 bias.force -= external.force;
                 context.set_articulated_bias(body, bias);
                 context.reset_aba_joint(body);
-            }
-            for (int body = 0; body < context.body_count(); ++body) {
+            });
+            exec.sync();
+            exec.par_for(context.body_count(), [&](int body) {
                 context.set_articulated_inertia(body, context.inertia_matrix(body));
-            }
+            });
+            exec.sync();
         } else {
-            for (int body = 0; body < context.body_count(); ++body) {
+            exec.par_for(context.body_count(), [&](int body) {
                 const auto velocity = context.velocity(body);
                 auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
                 const auto external = context.external_force(body);
@@ -61,7 +67,8 @@ namespace articulus::detail::algorithm_core
                 context.set_articulated_inertia(body, context.inertia_matrix(body));
                 context.set_articulated_bias(body, bias);
                 context.reset_aba_joint(body);
-            }
+            });
+            exec.sync();
         }
     }
 
@@ -173,79 +180,123 @@ namespace articulus::detail::algorithm_core
         return true;
     }
 
-    template <class Context> ARTICULUS_HD bool backward_aba(Context& context)
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool backward_aba_reduce_body(Context& context, int body,
+        SpatialMatrix6<typename Context::value_type>& reduced_inertia,
+        SpatialForce<typename Context::value_type>& reduced_bias, bool propagate)
+    {
+        using value_type = typename Context::value_type;
+        const int dimension = context.joint_dimension(body);
+        if (dimension == 1) {
+            const auto subspace = context.joint_subspace(body, 0);
+            const SubspaceKind kind = context.subspace_kind(body, 0);
+            const auto U = [&]() {
+                if constexpr (context_compact_articulated_scratch<Context>::value) {
+                    return inertia_mul_typed(kind, reduced_inertia, subspace);
+                } else {
+                    return inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
+                }
+            }();
+            context.set_articulated_U(body, 0, U);
+            const value_type joint_inertia_scalar
+                = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
+            if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
+                context.handle_aba_failure(body);
+                return false;
+            }
+            const value_type inverse = value_type(1) / joint_inertia_scalar;
+            context.set_articulated_D_inverse_scalar(body, inverse);
+            const value_type bias = context.aba_torque(body, 0)
+                - motion_force_dot_typed(kind, subspace, context.articulated_bias(body));
+            context.set_articulated_u(body, 0, bias);
+            if (propagate) {
+                reduced_inertia.subtract_rank_one(U, inverse);
+                reduced_bias
+                    = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
+                add_scaled_force(reduced_bias, U, inverse * bias);
+            }
+        } else if (dimension > 1) {
+            if constexpr (detail::context_has_multi_dof<Context>::value) {
+                const bool reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
+                    return backward_aba_joint<decltype(fixed)::value>(
+                        context, body, reduced_inertia, reduced_bias, propagate);
+                });
+                if (!reduced) {
+                    return false;
+                }
+            }
+        } else if (propagate) {
+            reduced_bias = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
+        }
+        return true;
+    }
+
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD bool backward_aba(Context& context, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
 
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            const int parent = context.parent(body);
-            // Only the parent reads a body's reduced inertia and bias, and nothing reads the
-            // universe's (body 0): a body attached to the universe skips reduction and transform.
-            const bool propagate = parent > 0;
-            auto reduced_inertia = context.articulated_inertia(body);
-            SpatialForce<value_type> reduced_bias;
-
-            if (dimension == 1) {
-                const auto subspace = context.joint_subspace(body, 0);
-                const SubspaceKind kind = context.subspace_kind(body, 0);
-                const auto U = [&]() {
-                    if constexpr (context_compact_articulated_scratch<Context>::value) {
-                        return inertia_mul_typed(kind, reduced_inertia, subspace);
-                    } else {
-                        return inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
-                    }
-                }();
-                context.set_articulated_U(body, 0, U);
-                const value_type joint_inertia_scalar
-                    = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
-                if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
-                    context.handle_aba_failure(body);
+        if constexpr (Exec::is_serial) {
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                const int parent = context.parent(body);
+                const bool propagate = parent > 0;
+                auto reduced_inertia = context.articulated_inertia(body);
+                SpatialForce<value_type> reduced_bias;
+                if (!backward_aba_reduce_body(
+                        context, body, reduced_inertia, reduced_bias, propagate)) {
                     return false;
                 }
-                const value_type inverse = value_type(1) / joint_inertia_scalar;
-                context.set_articulated_D_inverse_scalar(body, inverse);
-                const value_type bias = context.aba_torque(body, 0)
-                    - motion_force_dot_typed(kind, subspace, context.articulated_bias(body));
-                context.set_articulated_u(body, 0, bias);
                 if (propagate) {
-                    reduced_inertia.subtract_rank_one(U, inverse);
-                    reduced_bias
-                        = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
-                    add_scaled_force(reduced_bias, U, inverse * bias);
+                    if constexpr (context_compact_articulated_scratch<Context>::value) {
+                        context.add_articulated_inertia(parent,
+                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                    } else {
+                        context.set_articulated_inertia(body, reduced_inertia);
+                        context.set_articulated_bias(body, reduced_bias);
+                        context.articulated_inertia(parent)
+                            += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
+                    }
+                    context.articulated_bias(parent)
+                        += context.xup(body).apply_force_to_parent(reduced_bias);
                 }
-            } else if (dimension > 1) {
-                if constexpr (detail::context_has_multi_dof<Context>::value) {
-                    const bool reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
-                        return backward_aba_joint<decltype(fixed)::value>(
-                            context, body, reduced_inertia, reduced_bias, propagate);
-                    });
-                    if (!reduced) {
+            }
+            return true;
+        } else {
+            return exec.dag_bwd_checked(
+                context,
+                [&](int body) -> bool {
+                    const int parent = context.parent(body);
+                    const bool propagate = parent > 0;
+                    auto reduced_inertia = context.articulated_inertia(body);
+                    SpatialForce<value_type> reduced_bias;
+                    if (!backward_aba_reduce_body(
+                            context, body, reduced_inertia, reduced_bias, propagate)) {
                         return false;
                     }
-                }
-            } else if (propagate) {
-                reduced_bias
-                    = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
-            }
-
-            if (propagate) {
-                if constexpr (context_compact_articulated_scratch<Context>::value) {
-                    // Compact shared-memory scratch is ephemeral to ABA and overlaid right after
-                    // backward_aba, so only the parent accumulation is live.
-                    context.add_articulated_inertia(
-                        parent, reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
-                } else {
-                    context.set_articulated_inertia(body, reduced_inertia);
-                    context.set_articulated_bias(body, reduced_bias);
-                    context.articulated_inertia(parent)
-                        += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
-                }
-                context.articulated_bias(parent)
-                    += context.xup(body).apply_force_to_parent(reduced_bias);
-            }
+                    if (propagate) {
+                        // Transform into parent frame in parallel across the level and stage in
+                        // body's now-dead slot so the colored scatter pass only adds.
+                        context.set_articulated_inertia(body,
+                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                        context.set_articulated_bias(
+                            body, context.xup(body).apply_force_to_parent(reduced_bias));
+                    }
+                    return true;
+                },
+                [&](int body) {
+                    const int parent = context.parent(body);
+                    if (parent > 0) {
+                        if constexpr (context_compact_articulated_scratch<Context>::value) {
+                            context.add_articulated_inertia(
+                                parent, context.articulated_inertia(body));
+                        } else {
+                            context.articulated_inertia(parent)
+                                += context.articulated_inertia(body);
+                        }
+                        context.articulated_bias(parent) += context.articulated_bias(body);
+                    }
+                });
         }
-        return true;
     }
 
     // A multi-DOF joint's solve in forward_aba, D^-1 (u - U^T a), with N as in
@@ -270,13 +321,14 @@ namespace articulus::detail::algorithm_core
         detail::cholesky_solve(factor, dimension, rhs, solved);
     }
 
-    template <class Context>
-    ARTICULUS_HD void forward_aba(
-        Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void forward_aba(Context& context,
+        const SpatialMotion<typename Context::value_type>& root_acceleration,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
 
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.dag_fwd(context, [&](int body) {
             const int parent = context.parent(body);
             const auto parent_acceleration
                 = parent >= 0 ? context.acceleration(parent) : root_acceleration;
@@ -285,7 +337,7 @@ namespace articulus::detail::algorithm_core
 
             const int dimension = context.joint_dimension(body);
             if (dimension == 0) {
-                continue;
+                return;
             }
             if constexpr (!detail::context_has_multi_dof<Context>::value) {
                 const value_type rhs = context.articulated_u(body, 0)
@@ -311,7 +363,7 @@ namespace articulus::detail::algorithm_core
                         += context.joint_subspace(body, column) * solved[column];
                 }
             }
-        }
+        });
     }
 
     // Failure contract, shared by every backend: a robot whose joint-space
@@ -325,15 +377,18 @@ namespace articulus::detail::algorithm_core
     // that runs several robots in lock-step (SIMD lanes) instead records the
     // failure per lane, returns true so the healthy lanes finish, and poisons
     // the failed lanes in finish_aba().
-    template <class Context>
-    ARTICULUS_HD void aba(
-        Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void aba(Context& context,
+        const SpatialMotion<typename Context::value_type>& root_acceleration,
+        const Exec& exec = { })
     {
-        initialize_aba(context);
-        if (backward_aba(context)) {
-            forward_aba(context, root_acceleration);
+        initialize_aba(context, exec);
+        if (backward_aba(context, exec)) {
+            forward_aba(context, root_acceleration, exec);
         }
-        context.finish_aba();
+        if (exec.is_leader()) {
+            context.finish_aba();
+        }
     }
 
 } // namespace articulus::detail::algorithm_core

@@ -21,11 +21,65 @@ namespace articulus::detail::algorithm_core
     // every bias/u/tau touch point. Primal aba() and
     // aba_derivatives() keep using the full, unmodified versions - they
     // still need the bias machinery.
-    template <class Context> ARTICULUS_HD void initialize_aba_position_only(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void initialize_aba_position_only(Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.set_articulated_inertia(body, context.inertia_matrix(body));
+        exec.par_for(context.body_count(),
+            [&](int body) { context.set_articulated_inertia(body, context.inertia_matrix(body)); });
+        exec.sync();
+    }
+
+    template <bool FixedDimensions = true, class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool backward_aba_position_only_body(Context& context,
+        int body, SpatialMatrix6<typename Context::value_type>& reduced_inertia, bool reduce)
+    {
+        using value_type = typename Context::value_type;
+        const int dimension = context.joint_dimension(body);
+        if (dimension == 1) {
+            const auto subspace = context.joint_subspace(body, 0);
+            const SubspaceKind kind = context.subspace_kind(body, 0);
+            const auto U = [&]() {
+                if constexpr (context_compact_articulated_scratch<Context>::value) {
+                    return inertia_mul_typed(kind, reduced_inertia, subspace);
+                } else {
+                    return inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
+                }
+            }();
+            context.set_articulated_U(body, 0, U);
+            const value_type joint_inertia_scalar
+                = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
+            if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
+                context.handle_aba_failure(body);
+                return false;
+            }
+            const value_type inverse = value_type(1) / joint_inertia_scalar;
+            context.set_articulated_D_inverse_scalar(body, inverse);
+            if (reduce) {
+                reduced_inertia.subtract_rank_one(U, inverse);
+            }
+        } else if (dimension > 1) {
+            if constexpr (detail::context_has_multi_dof<Context>::value) {
+                bool reduced;
+#if defined(__CUDA_ARCH__)
+                if constexpr (FixedDimensions) {
+                    reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
+                        value_type factor[36] { };
+                        return reduce_joint_inertia<decltype(fixed)::value>(
+                            context, body, reduced_inertia, factor, reduce);
+                    });
+                } else
+#endif
+                {
+                    value_type factor[36] { };
+                    reduced = reduce_joint_inertia<0>(
+                        context, body, reduced_inertia, factor, reduce);
+                }
+                if (!reduced) {
+                    return false;
+                }
+            }
         }
+        return true;
     }
 
     // FixedDimensions: on CUDA, unroll a floating base's block at compile time
@@ -33,76 +87,70 @@ namespace articulus::detail::algorithm_core
     // run time: there the extra inlined copies made the compiler vectorize
     // the 1-DoF path worse (scalar float Minv-matvec about 20% slower, even
     // without any multi-DoF joint).
-    template <bool FixedDimensions = true, class Context>
-    ARTICULUS_HD bool backward_aba_position_only(Context& context)
+    template <bool FixedDimensions = true, class Context, class Exec = SerialExec>
+    ARTICULUS_HD bool backward_aba_position_only(Context& context, const Exec& exec = { })
     {
-        using value_type = typename Context::value_type;
-
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            // Reduced in place on the host; on CUDA in registers, then stored.
+        if constexpr (Exec::is_serial) {
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                // Reduced in place on the host; on CUDA in registers, then stored.
 #if defined(__CUDA_ARCH__)
-            auto reduced_inertia = context.articulated_inertia(body);
+                auto reduced_inertia = context.articulated_inertia(body);
 #else
-            auto& reduced_inertia = context.articulated_inertia(body);
+                auto& reduced_inertia = context.articulated_inertia(body);
 #endif
-            // Only the parent reads a body's reduced inertia, and nothing the universe's (body
-            // 0): a body on it (a floating base's root, a fixed base's first joint) skips the
-            // reduction and the transform.
-            const int parent = context.parent(body);
-            const bool reduce = parent > 0;
-
-            if (dimension == 1) {
-                const auto subspace = context.joint_subspace(body, 0);
-                const SubspaceKind kind = context.subspace_kind(body, 0);
-                const auto U = inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
-                context.set_articulated_U(body, 0, U);
-                const value_type joint_inertia_scalar
-                    = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
-                if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
-                    context.handle_aba_failure(body);
+                const int parent = context.parent(body);
+                const bool reduce = parent > 0;
+                if (!backward_aba_position_only_body<FixedDimensions>(
+                        context, body, reduced_inertia, reduce)) {
                     return false;
                 }
-                const value_type inverse = value_type(1) / joint_inertia_scalar;
-                context.set_articulated_D_inverse_scalar(body, inverse);
                 if (reduce) {
-                    reduced_inertia.subtract_rank_one(U, inverse);
-                }
-            } else if (dimension > 1) {
-                if constexpr (detail::context_has_multi_dof<Context>::value) {
-                    bool reduced;
 #if defined(__CUDA_ARCH__)
-                    if constexpr (FixedDimensions) {
-                        reduced = detail::with_joint_dimension(dimension, [&](auto fixed) {
-                            value_type factor[36] { };
-                            return reduce_joint_inertia<decltype(fixed)::value>(
-                                context, body, reduced_inertia, factor, reduce);
-                        });
-                    } else
-#endif
-                    {
-                        value_type factor[36] { };
-                        reduced = reduce_joint_inertia<0>(
-                            context, body, reduced_inertia, factor, reduce);
+                    if constexpr (context_compact_articulated_scratch<Context>::value) {
+                        context.add_articulated_inertia(parent,
+                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                    } else {
+                        context.set_articulated_inertia(body, reduced_inertia);
+                        context.articulated_inertia(parent)
+                            += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
                     }
-                    if (!reduced) {
+#else
+                    context.articulated_inertia(parent)
+                        += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
+#endif
+                }
+            }
+            return true;
+        } else {
+            return exec.dag_bwd_checked(
+                context,
+                [&](int body) -> bool {
+                    auto reduced_inertia = context.articulated_inertia(body);
+                    const int parent = context.parent(body);
+                    const bool reduce = parent > 0;
+                    if (!backward_aba_position_only_body<FixedDimensions>(
+                            context, body, reduced_inertia, reduce)) {
                         return false;
                     }
-                }
-            }
-            // dimension == 0: reduced_inertia is already the body's own raw
-            // rigid inertia (set by initialize_aba_position_only above);
-            // there is no joint to eliminate, so nothing to reduce.
-
-            if (reduce) {
-#if defined(__CUDA_ARCH__)
-                context.set_articulated_inertia(body, reduced_inertia);
-#endif
-                context.articulated_inertia(parent)
-                    += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
-            }
+                    if (reduce) {
+                        context.set_articulated_inertia(body,
+                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                    }
+                    return true;
+                },
+                [&](int body) {
+                    const int parent = context.parent(body);
+                    if (parent > 0) {
+                        if constexpr (context_compact_articulated_scratch<Context>::value) {
+                            context.add_articulated_inertia(
+                                parent, context.articulated_inertia(body));
+                        } else {
+                            context.articulated_inertia(parent)
+                                += context.articulated_inertia(body);
+                        }
+                    }
+                });
         }
-        return true;
     }
 
     // D^-1 (dim x dim), explicit. The 1-DoF case already has it as a scalar;
@@ -166,14 +214,15 @@ namespace articulus::detail::algorithm_core
     // With everything in the world frame neither pass needs a per-(body,
     // column) frame transform - only dot products and adds.
     // Also writes each body's D^-1 as its diagonal block of Minv, which pass 2 reads back.
-    template <class Context>
-    ARTICULUS_HD void minv_prepare_world(Context& context, typename Context::scalar_type* Minv)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void minv_prepare_world(
+        Context& context, typename Context::scalar_type* Minv, const Exec& exec = { })
     {
         using T = typename Context::value_type;
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) {
             const int joint_dimension = context.joint_dimension(body);
             if (joint_dimension == 0) {
-                continue;
+                return;
             }
             detail::with_joint_dimension_for<detail::context_has_multi_dof<Context>::value>(
                 joint_dimension, [&](auto fixed) {
@@ -206,18 +255,21 @@ namespace articulus::detail::algorithm_core
                         context.minv_world_udinv(vi + row) = udinv;
                     }
                 });
-        }
+        });
+        exec.sync();
     }
 
-    template <class Context>
-    ARTICULUS_HD void minv_pass2(Context& context, typename Context::scalar_type* Minv)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void minv_pass2(
+        Context& context, typename Context::scalar_type* Minv, const Exec& exec = { })
     {
         using T = typename Context::value_type;
 
         // Pass 2 (leaf -> root): each body's own diagonal block, and the
         // off-diagonal blocks it shares with its own descendants. Per-column
-        // forces F are world-frame, so children simply add into parents.
-        for (int body = context.body_count() - 1; body >= 0; --body) {
+        // forces F are world-frame, and siblings write disjoint ranges inside
+        // their parent's subtree_force, so each level runs lock-free in parallel.
+        exec.dag_bwd_levels(context, [&](int body) {
             const int joint_dimension = context.joint_dimension(body);
             const int vi = context.velocity_index(body);
 
@@ -289,7 +341,7 @@ namespace articulus::detail::algorithm_core
                         += context.crba_subtree_force(body, local);
                 }
             }
-        }
+        });
     }
 
     // Pass 3 (root -> leaf): pass 2 alone only accounts for each body's own
@@ -304,8 +356,9 @@ namespace articulus::detail::algorithm_core
     // correction for body i's rows is <F_parent(col), U_w Dinv>. Body 0 is the
     // fixed "universe" (see Model::add_root): `parent > 0` means "has a real
     // ancestor joint".
-    template <class Context>
-    ARTICULUS_HD void minv_pass3(Context& context, typename Context::scalar_type* Minv)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void minv_pass3(
+        Context& context, typename Context::scalar_type* Minv, const Exec& exec = { })
     {
         using T = typename Context::value_type;
         const int nv = context.velocity_dimension();
@@ -329,10 +382,11 @@ namespace articulus::detail::algorithm_core
                 // exactly the state its parent carries (world frame), zero
                 // without a joint ancestor. A row may have served another body
                 // before, so it is always written.
-                for (int column = 0; column < nv; ++column) {
+                exec.par_for(nv, [&](int column) {
                     context.minv_fcrb(body, column)
                         = has_ancestor ? context.minv_fcrb(parent, column) : SpatialForce<T> { };
-                }
+                });
+                exec.sync();
                 continue;
             }
 
@@ -348,7 +402,8 @@ namespace articulus::detail::algorithm_core
                 dimension, [&](auto fixed) {
                     constexpr int N = decltype(fixed)::value;
                     const int rows = N > 0 ? N : dimension;
-                    for (int global_column = vi; global_column < nv; ++global_column) {
+                    exec.par_for(nv - vi, [&](int offset) {
+                        const int global_column = vi + offset;
                         SpatialForce<T> carried { };
                         if (has_ancestor) {
                             carried = context.minv_fcrb(parent, global_column);
@@ -368,40 +423,65 @@ namespace articulus::detail::algorithm_core
                             context.minv_fcrb(body, global_column)
                                 = SpatialForce<T> { value.angular, value.linear };
                         }
-                    }
+                    });
                 });
+            exec.sync();
         }
     }
 
-    template <class Context>
-    ARTICULUS_HD void fill_inverse_mass_matrix(
-        Context& context, typename Context::scalar_type* Minv, bool world_frame_ready = false)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void fill_inverse_mass_matrix(Context& context,
+        typename Context::scalar_type* Minv, bool world_frame_ready = false,
+        const Exec& exec = { })
     {
-        context.minv_clear(Minv);
-        context.clear_crba_subtree_forces();
-        if (!world_frame_ready) {
-            compute_world_frame(context);
-        }
-        minv_prepare_world(context, Minv);
-        minv_pass2(context, Minv);
-        minv_pass3(context, Minv);
+        using T = typename Context::value_type;
         const int nv = context.velocity_dimension();
-        for (int row = 0; row < nv; ++row) {
-            for (int column = row + 1; column < nv; ++column) {
-                context.minv_entry(Minv, column, row) = context.minv_entry(Minv, row, column);
-            }
+        if constexpr (Exec::is_serial) {
+            context.minv_clear(Minv);
+            context.clear_crba_subtree_forces();
+        } else {
+            exec.par_for(nv * nv,
+                [&](int idx) { context.minv_entry(Minv, idx / nv, idx % nv) = T(0); });
+            exec.par_for(context.crba_subtree_total(),
+                [&](int idx) { context.clear_crba_subtree_force_at(idx); });
+            exec.sync();
         }
-        context.minv_finish(Minv);
+        if (!world_frame_ready) {
+            compute_world_frame(context, exec);
+        }
+        minv_prepare_world(context, Minv, exec);
+        minv_pass2(context, Minv, exec);
+        minv_pass3(context, Minv, exec);
+        if constexpr (Exec::is_serial) {
+            for (int row = 0; row < nv; ++row) {
+                for (int column = row + 1; column < nv; ++column) {
+                    context.minv_entry(Minv, column, row) = context.minv_entry(Minv, row, column);
+                }
+            }
+        } else {
+            exec.par_for(nv * nv, [&](int idx) {
+                const int row = idx / nv;
+                const int column = idx % nv;
+                if (column > row) {
+                    context.minv_entry(Minv, column, row) = context.minv_entry(Minv, row, column);
+                }
+            });
+            exec.sync();
+        }
+        if (exec.is_leader()) {
+            context.minv_finish(Minv);
+        }
     }
 
-    template <class Context>
-    ARTICULUS_HD bool inverse_mass_matrix(Context& context, typename Context::scalar_type* Minv)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD bool inverse_mass_matrix(
+        Context& context, typename Context::scalar_type* Minv, const Exec& exec = { })
     {
-        initialize_aba_position_only(context);
-        if (!backward_aba_position_only(context)) {
+        initialize_aba_position_only(context, exec);
+        if (!backward_aba_position_only(context, exec)) {
             return false;
         }
-        fill_inverse_mass_matrix(context, Minv);
+        fill_inverse_mass_matrix(context, Minv, false, exec);
         return true;
     }
 

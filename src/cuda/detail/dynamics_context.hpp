@@ -483,32 +483,65 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T>& crba_subtree_force(int body, int local_column)
         {
-            return element(workspace.subtree_force,
-                static_cast<std::size_t>(model.subtree_column_offset[body]) + local_column);
+            const std::size_t idx
+                = static_cast<std::size_t>(model.subtree_column_offset[body]) + local_column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.subtree_force, idx);
+            } else {
+                return scratch.subtree_force[scratch.index(idx)];
+            }
+        }
+
+        __device__ int crba_subtree_total() const
+        {
+            return model.subtree_column_offset[model.njoints];
+        }
+
+        __device__ void clear_crba_subtree_force_at(int index)
+        {
+            if constexpr (WorkspaceScratch) {
+                element(workspace.subtree_force, index) = SpatialForce<T> { };
+            } else {
+                scratch.subtree_force[scratch.index(static_cast<std::size_t>(index))]
+                    = SpatialForce<T> { };
+            }
         }
 
         __device__ void clear_crba_subtree_forces()
         {
-            const int total = model.subtree_column_offset[model.njoints];
+            const int total = crba_subtree_total();
             for (int index = 0; index < total; ++index) {
-                element(workspace.subtree_force, index) = SpatialForce<T> { };
+                clear_crba_subtree_force_at(index);
             }
         }
 
         __device__ SpatialForce<T>& minv_world_u(int velocity_index)
         {
-            return element(workspace.minv_u, velocity_index);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_u, velocity_index);
+            } else {
+                return scratch.minv_u[scratch.index(static_cast<std::size_t>(velocity_index))];
+            }
         }
 
         __device__ SpatialForce<T>& minv_world_udinv(int velocity_index)
         {
-            return element(workspace.minv_udinv, velocity_index);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_udinv, velocity_index);
+            } else {
+                return scratch.minv_udinv[scratch.index(static_cast<std::size_t>(velocity_index))];
+            }
         }
 
         __device__ SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return element(workspace.minv_fcrb,
-                static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column);
+            const std::size_t idx
+                = static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_fcrb, idx);
+            } else {
+                return scratch.minv_fcrb[scratch.index(idx)];
+            }
         }
 
         // Minv works directly in its output.

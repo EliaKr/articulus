@@ -30,24 +30,26 @@ namespace articulus::detail::algorithm_core
     // algorithms' own all-in-one entry points, skipping exactly the
     // redundant ones and nothing else - every remaining call is still doing
     // genuinely new work its neighbours do not already provide.
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD bool aba_derivatives(Context& context,
         const SpatialMotion<typename Context::value_type>& root_acceleration,
-        typename Context::scalar_type* Minv)
+        typename Context::scalar_type* Minv, const Exec& exec = { })
     {
-        forward_velocities(context);
-        initialize_aba(context);
-        if (!backward_aba(context)) {
+        forward_velocities(context, exec);
+        initialize_aba(context, exec);
+        if (!backward_aba(context, exec)) {
             return false;
         }
-        forward_aba(context, root_acceleration);
-        context.finish_aba();
+        forward_aba(context, root_acceleration, exec);
+        if (exec.is_leader()) {
+            context.finish_aba();
+        }
 
-        initialize_rnea_forces(context);
-        compute_world_frame(context);
-        rnea_derivatives_world_passes(context);
+        initialize_rnea_forces(context, exec);
+        compute_world_frame(context, exec);
+        rnea_derivatives_world_passes(context, exec);
 
-        fill_inverse_mass_matrix(context, Minv, true);
+        fill_inverse_mass_matrix(context, Minv, true, exec);
         return true;
     }
 

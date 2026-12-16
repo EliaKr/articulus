@@ -185,6 +185,10 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ int stride() const { return 32; }
         __device__ __forceinline__ bool is_leader() const { return lane == 0; }
         __device__ __forceinline__ void sync() const { __syncwarp(); }
+        __device__ __forceinline__ bool any_true(bool predicate) const
+        {
+            return __any_sync(0xffffffffu, predicate ? 1 : 0) != 0;
+        }
 
         __device__ __forceinline__ int robot_in_block() const
         {
@@ -238,6 +242,20 @@ namespace articulus::cuda::detail
             }
         }
 
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_bwd_levels(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                for (int idx = begin + lane; idx < end; idx += 32) {
+                    fn(model.schedule_level_nodes[idx]);
+                }
+                __syncwarp();
+            }
+        }
+
         template <class Context, class LevelFn, class ScatterFn>
         __device__ __forceinline__ void dag_bwd_colored(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
@@ -261,6 +279,38 @@ namespace articulus::cuda::detail
                 }
             }
         }
+
+        template <class Context, class LevelFn, class ScatterFn>
+        __device__ __forceinline__ bool dag_bwd_checked(
+            const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                bool failed = false;
+                for (int idx = begin + lane; idx < end; idx += 32) {
+                    if (!level_fn(model.schedule_level_nodes[idx])) {
+                        failed = true;
+                    }
+                }
+                if (any_true(failed)) {
+                    return false;
+                }
+                __syncwarp();
+                const int c_begin = model.schedule_bwd_level_color_offsets[level];
+                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                for (int c = c_begin; c < c_end; ++c) {
+                    const int n_begin = model.schedule_bwd_color_offsets[c];
+                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    for (int idx = n_begin + lane; idx < n_end; idx += 32) {
+                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                    }
+                    __syncwarp();
+                }
+            }
+            return true;
+        }
     };
 
     struct BlockExec
@@ -278,6 +328,10 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ int stride() const { return team_stride; }
         __device__ __forceinline__ bool is_leader() const { return lane == 0; }
         __device__ __forceinline__ void sync() const { __syncthreads(); }
+        __device__ __forceinline__ bool any_true(bool predicate) const
+        {
+            return __syncthreads_or(predicate ? 1 : 0) != 0;
+        }
 
         __device__ __forceinline__ int robot_in_block() const { return 0; }
         __device__ __forceinline__ int robots_per_block() const { return 1; }
@@ -320,6 +374,20 @@ namespace articulus::cuda::detail
             }
         }
 
+        template <class Context, class Fn>
+        __device__ __forceinline__ void dag_bwd_levels(const Context& ctx, Fn&& fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                for (int idx = begin + lane; idx < end; idx += team_stride) {
+                    fn(model.schedule_level_nodes[idx]);
+                }
+                __syncthreads();
+            }
+        }
+
         template <class Context, class LevelFn, class ScatterFn>
         __device__ __forceinline__ void dag_bwd_colored(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
@@ -342,6 +410,37 @@ namespace articulus::cuda::detail
                     __syncthreads();
                 }
             }
+        }
+
+        template <class Context, class LevelFn, class ScatterFn>
+        __device__ __forceinline__ bool dag_bwd_checked(
+            const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
+        {
+            const auto& model = ctx.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                const int begin = model.schedule_level_offsets[level];
+                const int end = model.schedule_level_offsets[level + 1];
+                bool failed = false;
+                for (int idx = begin + lane; idx < end; idx += team_stride) {
+                    if (!level_fn(model.schedule_level_nodes[idx])) {
+                        failed = true;
+                    }
+                }
+                if (any_true(failed)) {
+                    return false;
+                }
+                const int c_begin = model.schedule_bwd_level_color_offsets[level];
+                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                for (int c = c_begin; c < c_end; ++c) {
+                    const int n_begin = model.schedule_bwd_color_offsets[c];
+                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    for (int idx = n_begin + lane; idx < n_end; idx += team_stride) {
+                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                    }
+                    __syncthreads();
+                }
+            }
+            return true;
         }
     };
 

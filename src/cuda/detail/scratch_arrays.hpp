@@ -92,6 +92,10 @@ namespace articulus::cuda::detail
         SpatialMotion<T>* coord_c0 { };
         SpatialMotion<T>* coord_dv { };
         SpatialMotion<T>* coord_e { };
+        SpatialForce<T>* subtree_force { };
+        SpatialForce<T>* minv_u { };
+        SpatialForce<T>* minv_udinv { };
+        SpatialForce<T>* minv_fcrb { };
         int stride { };
         int lane { };
 
@@ -107,7 +111,8 @@ namespace articulus::cuda::detail
                 workspace.vjp_acceleration_cotangent, workspace.world_transform,
                 workspace.world_subspace, workspace.crba_composite_inertia, workspace.world_v,
                 workspace.world_a, workspace.inertia6, workspace.coriolis6, workspace.coord_c0,
-                workspace.coord_dv, workspace.coord_e, workspace.batch_size, environment };
+                workspace.coord_dv, workspace.coord_e, workspace.subtree_force, workspace.minv_u,
+                workspace.minv_udinv, workspace.minv_fcrb, workspace.batch_size, environment };
         }
 
         __device__ SymmetricMatrix6<T>* articulated_inertia_sym() const

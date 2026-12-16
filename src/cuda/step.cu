@@ -10,6 +10,7 @@
 #include <articulus/algorithm/cuda/step.hpp>
 #include <articulus/algorithm/detail/core/step_derivatives.hpp>
 
+#include "detail/exec_policy.hpp"
 #include "detail/launch.hpp"
 
 #include <cstddef>
@@ -42,6 +43,44 @@ namespace articulus::cuda
             finish_kernel_index,
             derivatives_kernel_index,
         };
+
+        template <class T, class Exec>
+        __global__ void step_update_multi_regime_kernel(ModelView<T> model, int batch_size,
+            const T* q, const T* v, const T* a, T dt, T* q_next, T* v_next)
+        {
+            const Exec exec;
+            const int robot = exec.env_index();
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t nq_size = static_cast<std::size_t>(model.nq);
+            const std::size_t nv_size = static_cast<std::size_t>(model.nv);
+            exec.par_for(model.nv, [&](int i) {
+                const std::size_t entry = static_cast<std::size_t>(robot) * nv_size + i;
+                v_next[entry] = v[entry] + dt * a[entry];
+            });
+            exec.sync();
+            exec.par_for(model.njoints, [&](int joint) {
+                const int qi = model.q_index[joint];
+                if (qi < 0) {
+                    return;
+                }
+                const int vi = model.v_index[joint];
+                T joint_q[7] { };
+                T joint_v[6] { };
+                T joint_q_next[7] { };
+                for (int i = 0; i < model.joint_nq[joint]; ++i) {
+                    joint_q[i] = q[static_cast<std::size_t>(robot) * nq_size + qi + i];
+                }
+                for (int i = 0; i < model.joint_nv[joint]; ++i) {
+                    joint_v[i] = v_next[static_cast<std::size_t>(robot) * nv_size + vi + i];
+                }
+                model.joint_models[joint].integrate(joint_q, joint_v, dt, joint_q_next);
+                for (int i = 0; i < model.joint_nq[joint]; ++i) {
+                    q_next[static_cast<std::size_t>(robot) * nq_size + qi + i] = joint_q_next[i];
+                }
+            });
+        }
 
         // v_next = v + dt a, then q_next = integrate(q, v_next, dt), for one robot.
         template <class T>
@@ -221,11 +260,30 @@ namespace articulus::cuda
         void update(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
             cudaStream_t stream)
         {
-            detail::launch_kernel(batch, step_update_kernel<T>,
-                detail::StepAccess<T>::threads(batch, update_kernel_index), stream,
-                "step update kernel launch", model.view(), batch.batch_size(),
-                static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
-                static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
+            const ModelView<T> mv = model.view();
+            const int mult = std::is_same_v<T, double> ? 8 : 24;
+            const detail::LaunchRegime regime = detail::select_regime(
+                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, 0, mult);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    step_update_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "step update warp kernel launch", mv, batch.batch_size(),
+                    static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+                    static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
+            } else if (regime == detail::LaunchRegime::BlockPerItem) {
+                const int threads = mv.njoints > 64 ? 128 : 64;
+                detail::launch_block_per_item(batch.batch_size(), threads, 0,
+                    step_update_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "step update block kernel launch", mv, batch.batch_size(),
+                    static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+                    static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
+            } else {
+                detail::launch_kernel(batch, step_update_kernel<T>,
+                    detail::StepAccess<T>::threads(batch, update_kernel_index), stream,
+                    "step update kernel launch", mv, batch.batch_size(),
+                    static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+                    static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
+            }
         }
 
         // Before update(), which may write v_next over the batch's own v.
