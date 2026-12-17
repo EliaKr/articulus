@@ -538,8 +538,9 @@ namespace articulus::cuda::detail
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                           : (mv.njoints <= 12 ? 8 : 20);
+                const int mult = std::is_same_v<T, double>
+                    ? (mv.njoints <= 12 ? 4 : 8)
+                    : (mv.njoints <= 12 ? 8 : (mv.njoints <= 36 ? 12 : 20));
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
                     mv.schedule_max_level_width, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {

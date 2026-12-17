@@ -5,6 +5,7 @@
 #include <articulus/algorithm/cuda/nonlinear_effects.hpp>
 
 #include "detail/dynamics_products.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/mimic_tree.hpp"
 #include "detail/staged_matrices.hpp"
 
@@ -19,6 +20,82 @@ namespace articulus::cuda
 
     namespace
     {
+
+        template <class T>
+        __host__ __device__ std::size_t coriolis_matrix_shared_bytes_per_robot(int n, int nv)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            return 2 * detail::align16(nb * sizeof(SpatialTransform<T>)) // Xup, world_transform
+                + detail::align16(nvs * sizeof(SpatialMotion<T>)) // world_subspace
+                + detail::align16(nb * sizeof(SpatialMotion<T>)) // world_v
+                + detail::align16(nvs * sizeof(SpatialMotion<T>)) // coord_dv
+                + 2 * detail::align16(nb * sizeof(SpatialMatrix6<T>)) // inertia6, coriolis6
+                + detail::align16(nvs * nvs * sizeof(T)); // s_C
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_coriolis_matrix_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv, T*& s_C)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.world_v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.coord_dv = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.inertia6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+            s.coriolis6 = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMatrix6<T>));
+            s_C = reinterpret_cast<T*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void coriolis_matrix_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, T* C)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t robot_bytes
+                = coriolis_matrix_shared_bytes_per_robot<T>(model.njoints, model.nv);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            T* s_C = nullptr;
+            const detail::ScratchArrays<T> shared_scratch = carve_coriolis_matrix_shared<T>(
+                workspace, robot_smem, model.njoints, model.nv, s_C);
+
+            const int nv = model.nv;
+            exec.par_for(nv * nv, [&](int idx) { s_C[idx] = T(0); });
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, false, true, true> context {
+                model, workspace, v, nullptr, env, nullptr, nullptr, nullptr, nullptr
+            };
+            context.scratch = shared_scratch;
+            context.dtau_dq_output = s_C;
+            articulus::detail::algorithm_core::coriolis_matrix(context, exec);
+
+            T* robot_C = C + static_cast<std::size_t>(env) * nv * nv;
+            exec.par_for(nv * nv, [&](int idx) { robot_C[idx] = s_C[idx]; });
+        }
 
         template <class T>
         __device__ __forceinline__ void coriolis_matrix_robot(
@@ -82,6 +159,30 @@ namespace articulus::cuda
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);
         } else {
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot
+                = coriolis_matrix_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
+            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 16)
+                                                       : (mv.njoints <= 12 ? 16 : 48);
+            const detail::LaunchRegime regime = detail::select_regime(
+                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    coriolis_matrix_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "Coriolis matrix warp kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.dtau_dq_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                const int threads = mv.njoints > 64 ? 128 : 64;
+                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
+                    coriolis_matrix_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "Coriolis matrix block kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.dtau_dq_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
             T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             bool bounded = false;
             if constexpr (std::is_same_v<T, float>) {
