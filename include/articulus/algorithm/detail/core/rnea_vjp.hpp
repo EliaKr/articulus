@@ -239,84 +239,77 @@ namespace articulus::detail::algorithm_core
         expand_mimic_torques(context, exec);
         reverse_propagate_rnea_forces(context, exec);
         reverse_initialize_rnea_forces(context, exec);
-        if constexpr (Exec::is_serial) {
-            reverse_forward_accelerations(context);
-            reverse_forward_velocities(context);
-        } else {
-            // Fused leaves -> root reduction for both acceleration_cotangent and
-            // velocity_cotangent: at depth L, children at depth L+1 have already
-            // scattered both cotangents into body, so body finalizes its own
-            // acceleration_cotangent -> velocity_cotangent update and scatters
-            // both up to parent in one colored backward sweep (halving barriers).
-            exec.dag_bwd_colored(
-                context,
-                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-                    const auto acceleration_bar = context.acceleration_cotangent(body);
-                    const int vjp_dimension = context.vjp_dimension(body);
+        // Fused leaves -> root reduction for both acceleration_cotangent and
+        // velocity_cotangent: at depth L, children at depth L+1 have already
+        // scattered both cotangents into body, so body finalizes its own
+        // acceleration_cotangent -> velocity_cotangent update and scatters
+        // both up to parent in one colored backward sweep (halving barriers on
+        // GPU and tree traversals on CPU/SIMD).
+        exec.dag_bwd_colored(
+            context,
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const auto acceleration_bar = context.acceleration_cotangent(body);
+                const int vjp_dimension = context.vjp_dimension(body);
+                for (int column = 0; column < vjp_dimension; ++column) {
+                    context.accumulate_a_bar(body, column,
+                        motion_force_dot(context.joint_subspace(body, column), acceleration_bar));
+                }
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    const auto transported
+                        = context.xup(body).apply_motion(context.acceleration(parent));
+                    const auto defect = cross_force(transported, acceleration_bar);
                     for (int column = 0; column < vjp_dimension; ++column) {
-                        context.accumulate_a_bar(body, column,
-                            motion_force_dot(
-                                context.joint_subspace(body, column), acceleration_bar));
+                        context.accumulate_q_bar(body, column,
+                            -motion_force_dot(context.joint_subspace(body, column), defect));
                     }
-                    const int parent = context.parent(body);
-                    if (parent >= 0) {
-                        const auto transported
-                            = context.xup(body).apply_motion(context.acceleration(parent));
+                    accumulate_placement_cotangent_hook(context, body, -defect);
+                } else {
+                    accumulate_gravity_cotangent_hook(context, body, acceleration_bar);
+                    if (wants_placement_cotangents_hook(context)) {
+                        const auto jv = context.joint_velocity(body);
+                        const auto transported = context.acceleration(body)
+                            - context.joint_acceleration(body)
+                            - cross_motion(context.velocity(body), jv);
                         const auto defect = cross_force(transported, acceleration_bar);
-                        for (int column = 0; column < vjp_dimension; ++column) {
-                            context.accumulate_q_bar(body, column,
-                                -motion_force_dot(context.joint_subspace(body, column), defect));
-                        }
-                        accumulate_placement_cotangent_hook(context, body, -defect);
-                    } else {
-                        accumulate_gravity_cotangent_hook(context, body, acceleration_bar);
-                        if (wants_placement_cotangents_hook(context)) {
-                            const auto jv = context.joint_velocity(body);
-                            const auto transported = context.acceleration(body)
-                                - context.joint_acceleration(body)
-                                - cross_motion(context.velocity(body), jv);
-                            const auto defect = cross_force(transported, acceleration_bar);
-                            accumulate_placement_cotangent_hook(context, body, -defect);
-                        }
-                    }
-
-                    const auto joint_velocity = context.joint_velocity(body);
-                    context.velocity_cotangent(body)
-                        += cross_force(joint_velocity, acceleration_bar);
-                    const auto velocity_defect
-                        = cross_force(context.velocity(body), acceleration_bar);
-                    for (int column = 0; column < vjp_dimension; ++column) {
-                        context.accumulate_v_bar(body, column,
-                            -motion_force_dot(
-                                context.joint_subspace(body, column), velocity_defect));
-                    }
-
-                    const auto velocity_bar = context.velocity_cotangent(body);
-                    for (int column = 0; column < vjp_dimension; ++column) {
-                        context.accumulate_v_bar(body, column,
-                            motion_force_dot(context.joint_subspace(body, column), velocity_bar));
-                    }
-                    if (parent >= 0) {
-                        const auto transported
-                            = context.xup(body).apply_motion(context.velocity(parent));
-                        const auto defect = cross_force(transported, velocity_bar);
-                        for (int column = 0; column < vjp_dimension; ++column) {
-                            context.accumulate_q_bar(body, column,
-                                -motion_force_dot(context.joint_subspace(body, column), defect));
-                        }
                         accumulate_placement_cotangent_hook(context, body, -defect);
                     }
-                },
-                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-                    const int parent = context.parent(body);
-                    if (parent >= 0) {
-                        context.acceleration_cotangent(parent) += context.xup(body)
-                            .apply_force_to_parent(context.acceleration_cotangent(body));
-                        context.velocity_cotangent(parent) += context.xup(body)
-                            .apply_force_to_parent(context.velocity_cotangent(body));
+                }
+
+                const auto joint_velocity = context.joint_velocity(body);
+                context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);
+                const auto velocity_defect
+                    = cross_force(context.velocity(body), acceleration_bar);
+                for (int column = 0; column < vjp_dimension; ++column) {
+                    context.accumulate_v_bar(body, column,
+                        -motion_force_dot(context.joint_subspace(body, column), velocity_defect));
+                }
+
+                const auto velocity_bar = context.velocity_cotangent(body);
+                for (int column = 0; column < vjp_dimension; ++column) {
+                    context.accumulate_v_bar(body, column,
+                        motion_force_dot(context.joint_subspace(body, column), velocity_bar));
+                }
+                if (parent >= 0) {
+                    const auto transported
+                        = context.xup(body).apply_motion(context.velocity(parent));
+                    const auto defect = cross_force(transported, velocity_bar);
+                    for (int column = 0; column < vjp_dimension; ++column) {
+                        context.accumulate_q_bar(body, column,
+                            -motion_force_dot(context.joint_subspace(body, column), defect));
                     }
-                });
-        }
+                    accumulate_placement_cotangent_hook(context, body, -defect);
+                }
+            },
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.acceleration_cotangent(parent) += context.xup(body)
+                        .apply_force_to_parent(context.acceleration_cotangent(body));
+                    context.velocity_cotangent(parent) += context.xup(body)
+                        .apply_force_to_parent(context.velocity_cotangent(body));
+                }
+            });
         add_joint_dynamics_cotangents(context, exec);
         if (exec.is_leader()) {
             contact_cotangents_hook(context);

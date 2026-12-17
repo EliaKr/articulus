@@ -94,15 +94,10 @@ namespace articulus::detail::algorithm_core
         const SpatialMotion<typename Context::value_type>& root_acceleration,
         const Exec& exec = { })
     {
-        if constexpr (Exec::is_serial) {
-            forward_velocities(context);
-            forward_accelerations(context, root_acceleration);
-        } else {
-            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-                forward_velocity_of_body(context, body);
-                forward_acceleration_of_body(context, body, root_acceleration);
-            });
-        }
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            forward_velocity_of_body(context, body);
+            forward_acceleration_of_body(context, body, root_acceleration);
+        });
         initialize_rnea_forces(context, exec);
         propagate_rnea_forces(context, exec);
         project_mimic_torques(context, exec);

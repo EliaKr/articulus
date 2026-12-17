@@ -192,15 +192,10 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void rnea_jvp_tangent(Context& context, const Exec& exec = { })
     {
-        if constexpr (Exec::is_serial) {
-            forward_velocities_jvp(context);
-            forward_accelerations_jvp(context);
-        } else {
-            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-                forward_velocity_jvp_of_body(context, body);
-                forward_acceleration_jvp_of_body(context, body);
-            });
-        }
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            forward_velocity_jvp_of_body(context, body);
+            forward_acceleration_jvp_of_body(context, body);
+        });
         initialize_rnea_forces_jvp(context, exec);
         propagate_rnea_forces_jvp(context, exec);
         project_mimic_torques_jvp(context, exec);
