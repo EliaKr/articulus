@@ -1,7 +1,8 @@
 # 8. Go Fast on GPU (CUDA)
 
-When scaling to thousands of robots, moving the batch to a GPU unlocks much higher throughput. The CUDA
-backend runs one GPU thread per robot, using the same algorithms and batch layout as the CPU SIMD backend.
+Moving your batch to a GPU unlocks both low-latency small-batch execution (via cooperative warp and block
+kernels in shared memory) and massive large-batch throughput (one GPU thread per robot), using the exact
+same algorithms and batch layout as the CPU SIMD backend.
 
 Full runnable programs (run from the repository root):
 [`08_cuda.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/08_cuda.py) ·

@@ -6,7 +6,7 @@
 |---|---|
 | One robot, a control loop, a solver that calls the dynamics one state at a time | the scalar CPU API (`articulus::rnea`, `arti.rnea`) |
 | A few to a couple of thousand robots or states on the CPU | SIMD batches (`articulus::simd`, `articulus.batch`), with threads |
-| Thousands of robots, or data already on a GPU | CUDA batches (`articulus::cuda`, `articulus.cuda`) |
+| GPU-resident workloads — from single-robot MPC ($B=1$, cooperative warp/block kernels) to thousands of robots | CUDA batches (`articulus::cuda`, `articulus.cuda`) |
 | Training in PyTorch | `articulus.torch`, which picks SIMD or CUDA from the tensors' device |
 | Training or optimization in JAX | `articulus.jax`, native XLA FFI custom calls lowering to CPU SIMD or CUDA |
 

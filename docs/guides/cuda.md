@@ -1,7 +1,9 @@
 # CUDA batches
 
-Thousands of robots on a GPU: one GPU thread per robot, the same algorithms and batch layout as the CPU,
-and the state kept on the device between calls. [Tutorial 8](../tutorials/08-cuda.md) is a gentler start.
+GPU kinematics, dynamics, and differentiation across every batch size — from single-robot MPC ($B=1$) to
+thousands of parallel robots: cooperative warp/block kernels in shared memory at small-to-medium batches,
+one thread per robot at large batches, the same algorithms and batch layout as the CPU, and state kept
+resident on the device between calls. [Tutorial 8](../tutorials/08-cuda.md) is a gentler start.
 
 ## Device model and batch
 

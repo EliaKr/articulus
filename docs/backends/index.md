@@ -37,7 +37,7 @@ One shared C++17 core compiled across scalar CPU, packed SIMD, and CUDA — expo
 
     ---
 
-    Device models, resident GPU batches, zero-copy `bind`, launch policies, and async streams.
+    Device models, resident GPU batches, multi-regime kernels (from $B=1$ to $4096+$), zero-copy `bind`, and async streams.
 
     [:octicons-arrow-right-24: Read guide](../guides/cuda.md)
 
