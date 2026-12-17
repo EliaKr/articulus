@@ -53,31 +53,45 @@ The public backend wrappers remain responsible for validation, packing, memory m
 or thread scheduling. A correction to a transform, joint recursion, or ABA update is therefore made once in the core
 and exercised by the parity tests of all three backends.
 
-Orthogonal to storage, the \code{Exec} policy (\code{include/articulus/algorithm/detail/exec.hpp}) abstracts the four
-traversal patterns that appear across rigid-body algorithms:
+Orthogonal to storage, the \code{Exec} policy (\code{include/articulus/algorithm/detail/exec.hpp}) abstracts the
+traversal and synchronization patterns that appear across rigid-body algorithms:
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{0.30\linewidth}p{0.33\linewidth}p{0.28\linewidth}@{}}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.31\linewidth}p{0.33\linewidth}@{}}
 \toprule
-\code{Exec} operation & Semantics & \code{SerialExec} lowering\\
+\code{Exec} operation & Semantics & \code{SerialExec} lowering \& typical uses\\
 \midrule
-\code{par\_for(n, fn)} & independent iterations $0 \dots n{-}1$ & plain \code{for (int i = 0; i < n; ++i)}\\
-\code{dag\_fwd(ctx, fn)} & parents before children (levels $0 \dots D{-}1$) & forward body loop $0 \dots N_b{-}1$\\
-\code{dag\_bwd\_colored(ctx, self, parent)} & children before parents, conflict-free parent accumulation & reverse body loop $N_b{-}1 \dots 0$ calling \code{self(b)} then \code{parent(b)}\\
-\code{dag\_bwd\_levels}, \code{dag\_bwd\_checked} & reverse level sweep (with optional early-exit failure check) & reverse body loop with \code{if (!fn(b)) return false}\\
-\code{is\_serial}, \code{is\_leader}, \code{sync}, \code{any\_true} & compile-time serial flag, leader guard, barrier, collective predicate & \code{true}, \code{true}, no-op, identity\\
+\code{par\_for(n, fn)} & independent iterations $0 \dots n{-}1$ & plain \code{for (int i = 0; i < n; ++i)}; used for transforms, \code{frame\_kinematics}, \code{compute\_joint\_jacobians}, \code{compute\_joint\_jacobian\_rates}, force initialization, CRBA subtree pairs\\
+\code{dag\_fwd(ctx, fn)} & parents before children (levels $0 \dots D{-}1$) & forward body loop $0 \dots N_b{-}1$; used for FK poses, RNEA/ABA velocities and accelerations, JVP forward sweeps\\
+\code{dag\_fwd\_from\_level1(ctx, fn)} & same, skipping root level $0$ & forward loop starting after root; used when root state is already initialized (e.g.\ ABA forward pass)\\
+\code{dag\_bwd\_colored(ctx, self, parent)} & children before parents, conflict-free parent accumulation & reverse loop $N_b{-}1 \dots 0$ calling \code{self(b)} then \code{parent(b)}; used for RNEA force propagation, ABA elimination, CRBA composite inertias, COM subtree moments, VJP reverse sweeps\\
+\code{dag\_bwd\_levels}, \code{dag\_bwd\_checked} & reverse level sweep (optional collective failure check) & reverse loop with \code{if (!fn(b)) return false}; used for ABA singular joint-inertia checks\\
+\code{is\_serial}, \code{is\_leader}, \code{sync}, \code{any\_true} & compile-time serial flag, single-lane guard, barrier, collective OR & \code{true}, \code{true}, no-op, identity; guards scalar writes (e.g.\ contact hooks, failure flags)\\
 \bottomrule
 \end{tabular}
 \end{center}
 
 Because \code{Exec} defaults to \code{SerialExec}, every scalar CPU, CPU SIMD, and single-thread-per-robot CUDA call
-site invokes a shared core entry point—for example, \code{algorithm\_core::rnea(context, root)}—with zero boilerplate,
-while a cooperative GPU kernel instantiates the exact same template with \code{WarpExec} or \code{BlockExec}
-(Section~\ref{sec:cuda-multi-regime}). Listing~\ref{lst:exec-rnea} shows how \code{algorithm\_core::rnea} combines
-\code{Context} and \code{Exec}.
+site invokes a shared core entry point—for example, \code{algorithm\_core::rnea(context, root)} or
+\code{algorithm\_core::frame\_kinematics(context)}—with zero boilerplate, while a cooperative GPU kernel instantiates
+the exact same template with \code{WarpExec} or \code{BlockExec} (Section~\ref{sec:cuda-multi-regime}).
+Listing~\ref{lst:exec-rnea} illustrates both extremes: a purely independent \code{par\_for} kernel
+(\code{frame\_kinematics}) and a full forward/backward tree recursion (\code{rnea}).
 
-\begin{lstlisting}[caption={Single-source \code{algorithm\_core::rnea} parameterized on \code{Context} and \code{Exec} (\code{include/articulus/algorithm/detail/core/rnea.hpp}).},label={lst:exec-rnea}]
+\begin{lstlisting}[caption={Single-source \code{algorithm\_core} templates parameterized on \code{Context} and \code{Exec}: independent frame poses (\code{core/frame\_kinematics.hpp}) and full forward/backward RNEA (\code{core/rnea.hpp}).},label={lst:exec-rnea}]
+// Purely parallel per-frame pass (core/frame_kinematics.hpp)
+template <class Context, class Exec = SerialExec>
+ARTICULUS_HD void frame_kinematics(Context& context, const Exec& exec = { })
+{
+    exec.par_for(context.frame_count(), [&](int frame) ARTICULUS_HOST_LAMBDA_INLINE {
+        const int parent = context.frame_parent(frame);
+        context.frame_pose(frame) = context.pose(parent) * context.frame_placement(frame);
+    });
+    exec.sync();
+}
+
+// Forward sweep + parallel initialization + colored backward reduction (core/rnea.hpp)
 template <class Context, class Exec = SerialExec>
 ARTICULUS_HD void rnea(Context& context,
     const SpatialMotion<typename Context::value_type>& root_accel,

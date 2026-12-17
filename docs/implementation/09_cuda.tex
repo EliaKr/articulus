@@ -132,25 +132,49 @@ A single-thread-per-robot kernel saturates the GPU only when the batch size $B$
 provides enough active threads to hide latency across all streaming
 multiprocessors (SMs). For $B=1$--$512$ (trajectory optimization, MPC, small-batch
 control), almost every SM sits idle while one thread walks a $30$--$50$ link
-tree serially. Using the shared \code{Exec} policy abstraction introduced in
-Section~\ref{sec:core-contexts-exec}, CUDA instantiates the same
+tree serially.
+
+Let $S$ denote the GPU's SM count (\code{cudaDevAttrMultiProcessorCount}) and
+let $m$ denote a per-operator \emph{crossover multiplier} (robots per SM,
+returned by \code{detail::regime\_tuning} as a function of operator, precision,
+body count $N_b$, and whether contacts are attached): once $B \ge S\cdot m$,
+inter-robot parallelism alone fills the GPU; below that threshold ($B < S\cdot m$),
+cooperative intra-robot parallelism wins. Using the shared \code{Exec} policy
+abstraction of Section~\ref{sec:core-contexts-exec}, CUDA instantiates the same
 \code{algorithm\_core} templates across three launch regimes
-(\code{src/cuda/detail/exec\_policy.hpp}):
+(\code{detail::LaunchRegime} in \code{src/cuda/detail/exec\_policy.hpp}):
 
 \begin{itemize}[leftmargin=2em]
   \item \textbf{\code{ThreadPerItem} (\code{SerialExec}):} one thread per robot
-  for large batches ($B \ge S\cdot m$, or whenever shared-memory capacity is
-  exceeded), operating over coalesced environment-fastest global scratch (and
-  \code{BlockScratch} for ABA).
+  for large batches ($B \ge S\cdot m$, $N_b < 4$, or whenever shared-memory
+  capacity is exceeded), operating over coalesced environment-fastest global
+  scratch (and \code{BlockScratch} for ABA).
   \item \textbf{\code{WarpPerItem} (\code{WarpExec}):} one $32$-thread warp per
-  robot (packing $1$--$4$ warps per block) for smaller models ($N_b \le 24$)
-  while $B < S\cdot m$, carving per-robot scratch in shared memory and
-  synchronizing with \code{\_\_syncwarp()}.
+  robot (packing $w \in \{1, 2, 4\}$ warps per block) for smaller models
+  ($N_b \le 24$) while $B < S\cdot m$, carving per-robot scratch in shared memory
+  and synchronizing with \code{\_\_syncwarp()}.
   \item \textbf{\code{BlockPerItem} (\code{BlockExec}):} one full thread block
   ($64$ or $128$ threads) per robot for larger models ($N_b > 24$) while
   $B < S\cdot m$, synchronizing with \code{\_\_syncthreads()} to maximize
   intra-robot parallelism across bodies and dense matrix pairs.
 \end{itemize}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.20\linewidth}p{0.34\linewidth}p{0.37\linewidth}@{}}
+\toprule
+\code{Exec} primitive & \code{WarpExec} (\code{WarpPerItem}) & \code{BlockExec} (\code{BlockPerItem})\\
+\midrule
+\code{lane}, \code{stride()} & \code{threadIdx.x \& 31}, \code{32} & \code{threadIdx.x}, \code{blockDim.x} ($64$ or $128$)\\
+\code{robot\_in\_block()} & \code{threadIdx.x >> 5} ($0 \dots w{-}1$) & \code{0} (one robot per block)\\
+\code{env\_index()} & \code{blockIdx.x * (blockDim.x >> 5) + robot\_in\_block()} & \code{blockIdx.x}\\
+\code{is\_leader()} & \code{lane == 0} & \code{threadIdx.x == 0}\\
+\code{sync()} & \code{\_\_syncwarp()} & \code{\_\_syncthreads()}\\
+\code{any\_true(p)} & \code{\_\_any\_sync(0xffffffffu, p)} & \code{\_\_syncthreads\_or(p) != 0}\\
+\code{par\_for(n, fn)} & strided loop \code{for (i = lane; i < n; i += 32)} & strided loop \code{for (i = lane; i < n; i += blockDim.x)}\\
+\bottomrule
+\end{tabular}
+\end{center}
 
 \begin{figure}[htbp]
 \centering
@@ -171,8 +195,8 @@ Section~\ref{sec:core-contexts-exec}, CUDA instantiates the same
 \caption{Multi-regime CUDA dispatch. All three regimes execute the same
 \code{algorithm\_core} templates; \code{detail::select\_regime} picks the regime
 per launch from \code{LaunchConfig::regime}, batch size $B$, body count $N_b$,
-SM count $S$, per-algorithm multiplier $m$ (\code{detail::regime\_tuning}), and
-shared-memory capacity (overridable via \code{LaunchConfig::regime} or
+SM count $S$, per-operator crossover multiplier $m$ (\code{detail::regime\_tuning}),
+and shared-memory capacity (overridable via \code{LaunchConfig::regime} or
 \code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}).}
 \label{fig:cuda-regimes}
 \end{figure}
@@ -181,11 +205,14 @@ shared-memory capacity (overridable via \code{LaunchConfig::regime} or
 
 Each multi-regime operator in \code{src/cuda/*.cu} pairs a host dispatcher with
 a templated cooperative kernel. At launch time, the host queries
-\code{detail::regime\_tuning(op, is\_double, count, has\_contacts)} for the
-per-operator crossover multiplier $m$, computes \code{smem\_per\_robot} for the
-model's body count, queries the kernel's static shared memory via
-\code{kernel\_static\_smem(kernel)}, and calls \code{detail::select\_regime} to
-pick the regime and launch geometry:
+\code{detail::regime\_tuning(op, is\_double, count, has\_contacts)} for a
+\code{RegimeTuning \{ int mult; int block\_threads; \}} struct—for example,
+$m \in [6, 80]$ for RNEA/CRBA, $m \in [1, 80]$ for ABA, and $m \in [10, 128]$
+for dense derivatives (capped to $m \le 24$ when contacts are active), with
+\code{block\_threads} set to $64$ or $128$ depending on model size and operator.
+It then computes \code{smem\_per\_robot}, queries the kernel's static shared
+memory via \code{kernel\_static\_smem(kernel)}, and calls
+\code{detail::select\_regime} to pick the launch helper and grid geometry:
 
 \begin{center}
 \small
@@ -195,19 +222,22 @@ Regime & Block size (\code{blockDim.x}) & Grid size (\code{gridDim.x}) & Dynamic
 \midrule
 \code{ThreadPerItem} & occupancy-guided (\code{auto\_block\_size}) & $\lceil B / \text{blockDim.x}\rceil$ & $0$ (or \code{BlockScratch} for ABA)\\
 \code{WarpPerItem} & $32 \cdot w$, $w \in \{1, 2, 4\}$ & $\lceil B / w \rceil$ & $w \cdot \text{smem\_per\_robot}$\\
-\code{BlockPerItem} & $64$ or $128$ threads & $B$ & $\text{smem\_per\_robot}$\\
+\code{BlockPerItem} & \code{tuning.block\_threads} ($64$ or $128$) & $B$ & $\text{smem\_per\_robot}$\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-For \code{WarpPerItem}, $w = \min\!\big(4,\, B,\, \lfloor(\text{max\_smem} - \text{static\_smem}) / \text{smem\_per\_robot}\rfloor\big)$
-packs up to four warps (four robots) per block so small models maintain high SM
-occupancy. Whenever the dynamic shared-memory request exceeds the default
-$48\text{ KB}$ opt-in threshold, \code{ensure\_dynamic\_smem\_limit} raises
+For \code{WarpPerItem}, \code{launch\_warp\_per\_item} spreads work across SMs
+first and then packs warps per block: letting
+$\text{cap} = \max\big(1,\, \lfloor(\text{max\_smem} - \text{static\_smem}) / \text{smem\_per\_robot}\rfloor\big)$,
+it chooses $w = 1$ when $B \le S$, $w = \min(2, \text{cap})$ when $S < B \le 2S$,
+and $w = \min(4, \text{cap})$ when $B > 2S$, clamped to $w \le B$. Whenever the
+dynamic shared-memory request exceeds the default $48\text{ KB}$ opt-in
+threshold, \code{ensure\_dynamic\_smem\_limit} raises
 \code{cudaFuncAttributeMaxDynamicSharedMemorySize} once per \code{(device, kernel)}
 pair and caches both the static shared-memory size and the highest configured
-dynamic limit under a mutex. Device SM count and maximum opt-in shared memory
-are queried once per device via \code{std::once\_flag} in
+dynamic limit under a mutex. Device SM count $S$ and maximum opt-in shared
+memory are queried once per device via \code{std::once\_flag} in
 \code{device\_exec\_info()} (with a direct query fallback for
 \code{device >= 16}). Setting \code{LaunchConfig::block\_scratch = false} under
 \code{Regime::automatic} disables cooperative shared-memory launches and falls
@@ -238,20 +268,17 @@ __global__ void rnea_multi_regime_kernel(ModelView<T> model,
 
 // Host dispatcher (simplified from src/cuda/rnea.cu)
 const std::size_t smem_per_robot = rnea_shared_bytes<T>(model.num_bodies());
-const int mult = detail::regime_tuning(detail::RegimeOp::rnea, std::is_same_v<T, double>,
+const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea, std::is_same_v<T, double>,
     model.num_bodies(), ws.has_contacts);
 const auto regime = detail::select_regime(batch.launch_config(), B, model.num_bodies(),
-    smem_per_robot, mult);
-if (regime == detail::ExecRegime::WarpPerItem) {
-    const int w = detail::warps_per_block(B, smem_per_robot);
-    const std::size_t smem = static_cast<std::size_t>(w) * smem_per_robot;
-    detail::ensure_dynamic_smem_limit(rnea_multi_regime_kernel<T, detail::WarpExec>, smem);
-    rnea_multi_regime_kernel<T, detail::WarpExec>
-        <<<(B + w - 1) / w, 32 * w, smem, stream>>>(mv, ws, q, v, a, ext, tau);
-} else if (regime == detail::ExecRegime::BlockPerItem) {
-    detail::ensure_dynamic_smem_limit(rnea_multi_regime_kernel<T, detail::BlockExec>, smem_per_robot);
-    rnea_multi_regime_kernel<T, detail::BlockExec>
-        <<<B, 64, smem_per_robot, stream>>>(mv, ws, q, v, a, ext, tau);
+    smem_per_robot, tuning.mult);
+if (regime == detail::LaunchRegime::WarpPerItem) {
+    detail::launch_warp_per_item(B, smem_per_robot, rnea_multi_regime_kernel<T, detail::WarpExec>,
+        stream, "rnea warp kernel", mv, ws, q, v, a, ext, tau);
+} else if (regime == detail::LaunchRegime::BlockPerItem) {
+    detail::launch_block_per_item(B, tuning.block_threads, smem_per_robot,
+        rnea_multi_regime_kernel<T, detail::BlockExec>, stream, "rnea block kernel",
+        mv, ws, q, v, a, ext, tau);
 } else {
     // ThreadPerItem: occupancy-guided block size over coalesced global scratch
     rnea_kernel<T><<<grid_for(B, block), block, 0, stream>>>(mv, ws, q, v, a, ext, tau);

@@ -47,9 +47,13 @@ lumps mass welded to the universe into the universe.
 
 For the same model, state, and pose, scalar CPU, SIMD, and all three CUDA
 execution regimes (\code{ThreadPerItem}, \code{WarpPerItem}, and
-\code{BlockPerItem}, exercised by setting
-\code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}) should agree
-within precision-dependent tolerances. The batched arrays are robot-major, so
+\code{BlockPerItem}, exercised both in-process via \code{LaunchConfig::regime} in
+\code{tests/cuda/regime\_tests.cu}—covering wide branching trees with level width
+$> 32$, mimic RNEA, and floating-base humanoids with contacts—and across the full
+CUDA suite via \code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}) must
+agree within precision-dependent tolerances and pass
+\code{compute-sanitizer --tool racecheck} with zero shared-memory hazards. The
+batched arrays are robot-major, so
 robot $r$'s block of a SIMD or CUDA output compares directly with the scalar
 output for that robot; only a library with another coordinate or spatial order
 (such as Pinocchio's) needs unpacking to a common body/frame and coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
