@@ -504,35 +504,72 @@ namespace articulus::detail::algorithm_core
     // and `inertia_com` of crba_composite_inertia(). A subtree's composite is then the plain sum
     // of its bodies', its wrench for a world column s = (w, u) is (I_O w + h x u, m u - h x w),
     // and the root's gives the center c = h / M; every column is shifted to it at the end.
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void centroidal_map_world(Context& context,
-        typename Context::scalar_type* map_output, typename Context::scalar_type* inertia_output)
+        typename Context::scalar_type* map_output, typename Context::scalar_type* inertia_output,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         const Vec3<value_type> origin = world_frame_origin(context);
-        for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            if (parent < 0) {
-                const auto& root = context.xup(body);
-                context.minv_world_transform(body) = { root.E, root.r - origin };
-            } else {
-                context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
-                    context.xup(body), context.minv_world_transform(parent));
+        if constexpr (Exec::is_serial) {
+            for (int body = 0; body < context.body_count(); ++body) {
+                const int parent = context.parent(body);
+                if (parent < 0) {
+                    const auto& root = context.xup(body);
+                    context.minv_world_transform(body) = { root.E, root.r - origin };
+                } else {
+                    context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
+                        context.xup(body), context.minv_world_transform(parent));
+                }
+                SpatialInertia<value_type> world { };
+                if (body >= 1) {
+                    const auto inertia = context.inertia(body).transform_to_parent(
+                        context.minv_world_transform(body));
+                    world
+                        = { inertia.mass, inertia.center * inertia.mass, inertia.inertia_origin() };
+                }
+                context.set_crba_composite_inertia(body, world);
             }
-            SpatialInertia<value_type> world { };
-            if (body >= 1) {
-                const auto inertia
-                    = context.inertia(body).transform_to_parent(context.minv_world_transform(body));
-                world = { inertia.mass, inertia.center * inertia.mass, inertia.inertia_origin() };
+            for (int body = context.body_count() - 1; body >= 1; --body) {
+                auto& parent = context.crba_composite_inertia(context.parent(body));
+                const auto& composite = context.crba_composite_inertia(body);
+                parent.mass = parent.mass + composite.mass;
+                parent.center += composite.center;
+                parent.inertia_com += composite.inertia_com;
             }
-            context.set_crba_composite_inertia(body, world);
-        }
-        for (int body = context.body_count() - 1; body >= 1; --body) {
-            auto& parent = context.crba_composite_inertia(context.parent(body));
-            const auto& composite = context.crba_composite_inertia(body);
-            parent.mass = parent.mass + composite.mass;
-            parent.center += composite.center;
-            parent.inertia_com += composite.inertia_com;
+        } else {
+            exec.dag_fwd(context, [&](int body) {
+                const int parent = context.parent(body);
+                if (parent < 0) {
+                    const auto& root = context.xup(body);
+                    context.minv_world_transform(body) = { root.E, root.r - origin };
+                } else {
+                    context.minv_world_transform(body) = SpatialTransform<value_type>::compose(
+                        context.xup(body), context.minv_world_transform(parent));
+                }
+            });
+            exec.par_for(context.body_count(), [&](int body) {
+                SpatialInertia<value_type> world { };
+                if (body >= 1) {
+                    const auto inertia = context.inertia(body).transform_to_parent(
+                        context.minv_world_transform(body));
+                    world
+                        = { inertia.mass, inertia.center * inertia.mass, inertia.inertia_origin() };
+                }
+                context.set_crba_composite_inertia(body, world);
+            });
+            exec.sync();
+            exec.dag_bwd_colored(
+                context, [](int) { },
+                [&](int body) {
+                    if (body >= 1) {
+                        auto& parent = context.crba_composite_inertia(context.parent(body));
+                        const auto& composite = context.crba_composite_inertia(body);
+                        parent.mass = parent.mass + composite.mass;
+                        parent.center += composite.center;
+                        parent.inertia_com += composite.inertia_com;
+                    }
+                });
         }
         const auto& total = context.crba_composite_inertia(0);
         const value_type mass = total.mass;
@@ -540,7 +577,8 @@ namespace articulus::detail::algorithm_core
             = total.center * safe_inverse_mass<value_type, typename Context::scalar_type>(mass);
         if (map_output != nullptr) {
             set_frame_array_size(context, context.velocity_dimension());
-            for (int body = 1; body < context.body_count(); ++body) {
+            exec.par_for(context.body_count() - 1, [&](int idx) {
+                const int body = idx + 1;
                 const auto& composite = context.crba_composite_inertia(body);
                 const auto& world = context.minv_world_transform(body);
                 const value_type weight = context.jacobian_weight(body);
@@ -561,12 +599,13 @@ namespace articulus::detail::algorithm_core
                             map_output, context.jacobian_coordinate(body, column), entry);
                     }
                 }
-            }
+            });
+            exec.sync();
         }
         if (inertia_output != nullptr) {
             set_frame_array_size(context, 6);
             const value_type squared = mass * c.dot(c);
-            for (int row = 0; row < 6; ++row) {
+            exec.par_for(6, [&](int row) {
                 SpatialMotion<value_type> entries { };
                 if (row < 3) {
                     for (int column = 0; column < 3; ++column) {
@@ -578,7 +617,8 @@ namespace articulus::detail::algorithm_core
                     entries.linear[row - 3] = mass;
                 }
                 context.store_frame_motion(inertia_output, row, entries);
-            }
+            });
+            exec.sync();
         }
     }
 

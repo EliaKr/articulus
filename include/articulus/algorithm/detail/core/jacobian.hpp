@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/exec.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/config.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -19,11 +20,12 @@ namespace articulus::detail::algorithm_core
 
     // Compute and cache one world-expressed motion subspace block per joint.
     // Target Jacobians can then transform only the relevant support path.
-    template <class Context> ARTICULUS_HD void compute_joint_jacobians(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void compute_joint_jacobians(Context& context, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
 
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) {
             const auto world_from_body
                 = SpatialTransform<value_type>::from_pose(context.pose(body).inverse());
             const int dimension = context.joint_dimension(body);
@@ -37,7 +39,8 @@ namespace articulus::detail::algorithm_core
                         = world_from_body.apply_motion(context.joint_subspace(body, 0));
                 }
             }
-        }
+        });
+        exec.sync();
     }
 
     template <class Context>

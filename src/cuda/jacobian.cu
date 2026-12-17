@@ -3,6 +3,7 @@
 
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 
+#include "detail/exec_policy.hpp"
 #include "detail/jacobian_context.hpp"
 #include "detail/launch.hpp"
 
@@ -10,6 +11,20 @@ namespace articulus::cuda
 {
     namespace
     {
+
+        template <class T, class Exec>
+        __global__ void compute_joint_jacobians_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace)
+        {
+            const Exec exec;
+            const int environment = exec.env_index();
+            if (environment >= workspace.batch_size) {
+                return;
+            }
+            detail::JacobianContext<T, false> context { model, workspace, nullptr, environment,
+                false };
+            articulus::detail::algorithm_core::compute_joint_jacobians(context, exec);
+        }
 
         template <class T>
         __global__ void compute_joint_jacobians_kernel(
@@ -96,6 +111,28 @@ namespace articulus::cuda
             forward_kinematics(model, batch, stream);
         }
         const bool mimic = model.view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                       : (mv.njoints <= 12 ? 8 : 16);
+            const detail::LaunchRegime regime = detail::select_regime(
+                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, 0, mult);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    compute_joint_jacobians_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "compute_jacobians warp kernel launch", mv, batch.workspace_view());
+                articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                const int threads = mv.njoints > 64 ? 128 : 64;
+                detail::launch_block_per_item(batch.batch_size(), threads, 0,
+                    compute_joint_jacobians_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "compute_jacobians block kernel launch", mv, batch.workspace_view());
+                articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+                return;
+            }
+        }
         const auto kernel
             = mimic ? compute_joint_jacobians_mimic_kernel<T> : compute_joint_jacobians_kernel<T>;
         detail::launch_kernel(batch, kernel,
