@@ -1,4 +1,4 @@
-# 5. Derivatives
+# 5. Differentiate Dynamics
 
 Optimal control, trajectory optimization, system identification and learning all need the derivatives
 of the dynamics. Articulus computes them **analytically**: exact (to rounding), much faster than finite

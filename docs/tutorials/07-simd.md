@@ -1,4 +1,4 @@
-# 7. Many robots: SIMD
+# 7. Scale Up on CPU (SIMD)
 
 Evaluating many robots (a population of policies, a batch of trajectories, randomized parameters) is
 where Articulus is fastest. On the CPU, a **batch** packs several robots into each SIMD register (4

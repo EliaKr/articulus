@@ -460,7 +460,7 @@ base_T, joints_T, v_T = graphed(base, joints, v)    # replay, with any arguments
 
 Every `articulus.torch` operation traces into `torch.compile(..., fullgraph=True)` with no graph break, on
 the CPU and on CUDA, and the compiled function gives the eager values and gradients.
-[Tutorial 14](../tutorials/09-pytorch.md#compiling-with-torchcompile) is a gentler start.
+[Tutorial 9](../tutorials/09-pytorch.md#compiling-with-torchcompile) is a gentler start.
 
 ```python
 @torch.compile(fullgraph=True)

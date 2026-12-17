@@ -1,4 +1,4 @@
-# 8. Many robots: CUDA
+# 8. Go Fast on GPU (CUDA)
 
 When scaling to thousands of robots, moving the batch to a GPU unlocks much higher throughput. The CUDA
 backend runs one GPU thread per robot, using the same algorithms and batch layout as the CPU SIMD backend.

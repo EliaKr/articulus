@@ -1,4 +1,4 @@
-# 10. JAX
+# 10. Compile & Roll Out in JAX
 
 `articulus.jax` exposes the batched CPU SIMD and CUDA algorithms as native **XLA FFI custom calls**
 (`jax.ffi`), composable with `jax.jit`, `jax.vmap`, `jax.jvp`, `jax.vjp`, `jax.grad`, `jax.jacfwd`,

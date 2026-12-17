@@ -1,4 +1,4 @@
-# 4. Dynamics
+# 4. Simulate Your Robot
 
 Full runnable programs (run from the repository root):
 [`04_dynamics.py`](https://github.com/upatras-lar/articulus/blob/master/docs/tutorials/code/04_dynamics.py) ·

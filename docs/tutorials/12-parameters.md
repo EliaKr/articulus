@@ -1,4 +1,4 @@
-# 12. Different parameters for every robot
+# 12. Randomize Every Robot
 
 Domain randomization, system identification and robust control evaluate the same robot with different
 physical parameters. A batch can give **each robot its own** values, without building a model per robot.

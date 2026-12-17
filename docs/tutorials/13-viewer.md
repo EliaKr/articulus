@@ -1,4 +1,4 @@
-# 13. The viewer
+# 13. Watch It in Your Browser
 
 Articulus has a small browser viewer for checking that a URDF loads as intended, watching a simulation,
 or debugging a controller. Because it runs as an embedded web server inside your program, you simply open
