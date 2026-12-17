@@ -81,14 +81,14 @@ namespace articulus::detail::algorithm_core
             + joint_acceleration + context.c(body);
     }
 
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void forward_accelerations(Context& context,
         const SpatialMotion<typename Context::value_type>& root_acceleration
-        = SpatialMotion<typename Context::value_type> { })
+        = SpatialMotion<typename Context::value_type> { },
+        const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
-            forward_acceleration_of_body(context, body, root_acceleration);
-        }
+        exec.dag_fwd(
+            context, [&](int body) { forward_acceleration_of_body(context, body, root_acceleration); });
     }
 
     template <class Context> ARTICULUS_HD void update_frame_velocity(Context& context, int frame)

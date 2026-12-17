@@ -119,12 +119,16 @@ namespace articulus::detail::algorithm_core
         return true;
     }
 
-    template <class Context> ARTICULUS_HD void initialize_rnea_forces_jvp(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void initialize_rnea_forces_jvp(Context& context, const Exec& exec = { })
     {
-        contact_tangents_hook(context);
+        if (exec.is_leader()) {
+            contact_tangents_hook(context);
+        }
+        exec.sync();
         const bool has_external_tangent = context_has_external_force_tangents(context);
         const bool has_inertia_tangent = has_inertia_tangents_hook(context);
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) {
             const auto& velocity = context.velocity(body);
             const auto& dv = context.tangent_velocity(body);
             const auto& inertia = context.inertia(body);
@@ -142,56 +146,74 @@ namespace articulus::detail::algorithm_core
                 context.tangent_force(body).torque -= external_tangent.torque;
                 context.tangent_force(body).force -= external_tangent.force;
             }
-        }
+        });
+        exec.sync();
     }
 
-    template <class Context> ARTICULUS_HD void propagate_rnea_forces_jvp(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void propagate_rnea_forces_jvp(Context& context, const Exec& exec = { })
     {
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            for (int column = 0; column < dimension; ++column) {
-                const auto value = motion_force_dot(
-                    context.joint_subspace(body, column), context.tangent_force(body));
-                context.store_torque_tangent(body, column, value);
-            }
-
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                const auto generator = transport_motion_tangent(context, body);
-                context.tangent_force(parent) += context.xup(body).apply_force_to_parent(
-                    context.tangent_force(body) + cross_force(generator, context.force(body)));
-            }
-        }
+        exec.dag_bwd_colored(
+            context,
+            [&](int body) {
+                const int dimension = context.joint_dimension(body);
+                for (int column = 0; column < dimension; ++column) {
+                    const auto value = motion_force_dot(
+                        context.joint_subspace(body, column), context.tangent_force(body));
+                    context.store_torque_tangent(body, column, value);
+                }
+            },
+            [&](int body) {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    const auto generator = transport_motion_tangent(context, body);
+                    context.tangent_force(parent) += context.xup(body).apply_force_to_parent(
+                        context.tangent_force(body) + cross_force(generator, context.force(body)));
+                }
+            });
     }
 
     // See rnea.hpp's project_mimic_torques: a separate pass because a mimic
     // body is visited before its source.
-    template <class Context> ARTICULUS_HD void project_mimic_torques_jvp(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void project_mimic_torques_jvp(Context& context, const Exec& exec = { })
     {
         if constexpr (context_supports_mimic<Context>::value) {
-            for (int index = 0; index < context.mimic_count(); ++index) {
-                context.accumulate_mimic_torque_tangent(index);
+            if (exec.is_leader()) {
+                for (int index = 0; index < context.mimic_count(); ++index) {
+                    context.accumulate_mimic_torque_tangent(index);
+                }
             }
+            exec.sync();
         }
     }
 
     // Assumes rnea()'s own passes already ran in `context` (same q, v, a).
-    template <class Context> ARTICULUS_HD void rnea_jvp_tangent(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_jvp_tangent(Context& context, const Exec& exec = { })
     {
-        forward_velocities_jvp(context);
-        forward_accelerations_jvp(context);
-        initialize_rnea_forces_jvp(context);
-        propagate_rnea_forces_jvp(context);
-        project_mimic_torques_jvp(context);
-        add_joint_dynamics_torque_tangent(context);
+        if constexpr (Exec::is_serial) {
+            forward_velocities_jvp(context);
+            forward_accelerations_jvp(context);
+        } else {
+            exec.dag_fwd(context, [&](int body) {
+                forward_velocity_jvp_of_body(context, body);
+                forward_acceleration_jvp_of_body(context, body);
+            });
+        }
+        initialize_rnea_forces_jvp(context, exec);
+        propagate_rnea_forces_jvp(context, exec);
+        project_mimic_torques_jvp(context, exec);
+        add_joint_dynamics_torque_tangent(context, exec);
     }
 
-    template <class Context>
-    ARTICULUS_HD void rnea_jvp(
-        Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_jvp(Context& context,
+        const SpatialMotion<typename Context::value_type>& root_acceleration,
+        const Exec& exec = { })
     {
-        rnea(context, root_acceleration);
-        rnea_jvp_tangent(context);
+        rnea(context, root_acceleration, exec);
+        rnea_jvp_tangent(context, exec);
     }
 
 } // namespace articulus::detail::algorithm_core

@@ -6,6 +6,7 @@
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -29,6 +30,173 @@ namespace articulus::cuda
             context.scratch.v = layout.v(kept);
             context.scratch.a = layout.a(kept);
             context.scratch.f = layout.f(kept);
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t rnea_keep_shared_bytes_per_robot(int n)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            return detail::align16(nb * sizeof(SpatialTransform<T>))
+                + 3 * detail::align16(nb * sizeof(SpatialMotion<T>))
+                + detail::align16(nb * sizeof(SpatialForce<T>));
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_rnea_keep_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void rnea_keep_state_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept,
+            const T* q, const T* v, const T* a, const T* external_forces, T* tau)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t robot_bytes = rnea_keep_shared_bytes_per_robot<T>(model.njoints);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_rnea_keep_shared<T>(workspace, robot_smem, model.njoints);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                external_forces, tau };
+            context.scratch = shared_scratch;
+            detail::attach_contacts(context);
+            articulus::detail::algorithm_core::rnea(
+                context, detail::root_acceleration(model, env), exec);
+
+            const std::size_t stride = static_cast<std::size_t>(workspace.batch_size);
+            auto* k_xup = layout.Xup(kept);
+            auto* k_v = layout.v(kept);
+            auto* k_a = layout.a(kept);
+            auto* k_f = layout.f(kept);
+            exec.par_for(model.njoints, [&](int body) {
+                const std::size_t dst = static_cast<std::size_t>(body) * stride + env;
+                k_xup[dst] = shared_scratch.Xup[body];
+                k_v[dst] = shared_scratch.v[body];
+                k_a[dst] = shared_scratch.a[body];
+                k_f[dst] = shared_scratch.f[body];
+            });
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t rnea_vjp_state_shared_bytes_per_robot(int n)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            return detail::align16(nb * sizeof(SpatialTransform<T>))
+                + 3 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v, a, force_cotangent
+                + 3 * detail::align16(nb * sizeof(SpatialForce<T>)); // f, v_cot, a_cot
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_rnea_vjp_state_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.vjp_force_cotangent = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.vjp_velocity_cotangent = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.vjp_acceleration_cotangent = reinterpret_cast<SpatialForce<T>*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void rnea_vjp_from_state_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, const T* kept,
+            const T* v, const T* a, const T* tau_bar, const T* external_forces, T* q_bar, T* v_bar,
+            T* a_bar)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t robot_bytes
+                = rnea_vjp_state_shared_bytes_per_robot<T>(model.njoints);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_rnea_vjp_state_shared<T>(workspace, robot_smem, model.njoints);
+
+            const std::size_t base = static_cast<std::size_t>(env) * model.nv;
+            exec.par_for(model.nv, [&](int i) {
+                q_bar[base + i] = T(0);
+                v_bar[base + i] = T(0);
+                a_bar[base + i] = T(0);
+            });
+
+            const std::size_t stride = static_cast<std::size_t>(workspace.batch_size);
+            T* k = const_cast<T*>(kept);
+            const auto* k_xup = layout.Xup(k);
+            const auto* k_v = layout.v(k);
+            const auto* k_a = layout.a(k);
+            const auto* k_f = layout.f(k);
+            exec.par_for(model.njoints, [&](int body) {
+                const std::size_t src = static_cast<std::size_t>(body) * stride + env;
+                shared_scratch.Xup[body] = k_xup[src];
+                shared_scratch.v[body] = k_v[src];
+                shared_scratch.a[body] = k_a[src];
+                shared_scratch.f[body] = k_f[src];
+                shared_scratch.vjp_velocity_cotangent[body] = SpatialForce<T> { };
+                shared_scratch.vjp_acceleration_cotangent[body] = SpatialForce<T> { };
+                shared_scratch.vjp_force_cotangent[body] = SpatialMotion<T> { };
+            });
+            exec.sync();
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                external_forces, nullptr };
+            context.scratch = shared_scratch;
+            detail::attach_contacts(context);
+            if (exec.is_leader()) {
+                articulus::detail::algorithm_core::contact_wrenches_hook(context);
+            }
+            exec.sync();
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            articulus::detail::algorithm_core::rnea_vjp_reverse(context, exec);
         }
 
         template <class T, bool HasMimic>
@@ -337,6 +505,37 @@ namespace articulus::cuda
                 return;
             }
             const bool mimic = batch.model_view().nmimic > 0;
+            if (!mimic) {
+                const ModelView<T> mv = batch.model_view();
+                const std::size_t smem_per_robot = rnea_keep_shared_bytes_per_robot<T>(mv.njoints);
+                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                           : (mv.njoints <= 12 ? 16 : 24);
+                const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
+                    mv.schedule_max_level_width, smem_per_robot, mult);
+                if (regime == LaunchRegime::WarpPerItem) {
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                        rnea_keep_state_multi_regime_kernel<T, WarpExec>, stream,
+                        "kept-state rnea warp kernel launch", mv, batch.workspace_view(),
+                        rnea_state_layout(batch), kept, batch.q_data(), batch.v_data(),
+                        batch.a_data(),
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                        batch.tau_data());
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                    return;
+                }
+                if (regime == LaunchRegime::BlockPerItem) {
+                    const int threads = mv.njoints > 64 ? 128 : 64;
+                    launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
+                        rnea_keep_state_multi_regime_kernel<T, BlockExec>, stream,
+                        "kept-state rnea block kernel launch", mv, batch.workspace_view(),
+                        rnea_state_layout(batch), kept, batch.q_data(), batch.v_data(),
+                        batch.a_data(),
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                        batch.tau_data());
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                    return;
+                }
+            }
             const auto kernel
                 = mimic ? rnea_keep_state_kernel<T, true> : rnea_keep_state_kernel<T, false>;
             launch_kernel(batch, kernel,
@@ -366,13 +565,45 @@ namespace articulus::cuda
             T* q_bar = batch.rnea_vjp_q_bar_device();
             T* v_bar = batch.rnea_vjp_v_bar_device();
             T* a_bar = batch.rnea_vjp_a_bar_device();
+            const bool mimic = batch.model_view().nmimic > 0;
+            if (!mimic) {
+                const ModelView<T> mv = batch.model_view();
+                const std::size_t smem_per_robot
+                    = rnea_vjp_state_shared_bytes_per_robot<T>(mv.njoints);
+                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                           : (mv.njoints <= 12 ? 16 : 24);
+                const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
+                    mv.schedule_max_level_width, smem_per_robot, mult);
+                if (regime == LaunchRegime::WarpPerItem) {
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                        rnea_vjp_from_state_multi_regime_kernel<T, WarpExec>, stream,
+                        "kept-state rnea-VJP warp kernel launch", mv, batch.workspace_view(),
+                        rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),
+                        batch.vjp_tau_bar_data(),
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch), q_bar,
+                        v_bar, a_bar);
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                    return;
+                }
+                if (regime == LaunchRegime::BlockPerItem) {
+                    const int threads = mv.njoints > 64 ? 128 : 64;
+                    launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
+                        rnea_vjp_from_state_multi_regime_kernel<T, BlockExec>, stream,
+                        "kept-state rnea-VJP block kernel launch", mv, batch.workspace_view(),
+                        rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),
+                        batch.vjp_tau_bar_data(),
+                        articulus::cuda::detail::BatchAccess::external_forces_device(batch), q_bar,
+                        v_bar, a_bar);
+                    articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                    return;
+                }
+            }
             check(cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream),
                 "cudaMemsetAsync kept-state rnea_vjp q_bar");
             check(cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream),
                 "cudaMemsetAsync kept-state rnea_vjp v_bar");
             check(cudaMemsetAsync(a_bar, 0, n * sizeof(T), stream),
                 "cudaMemsetAsync kept-state rnea_vjp a_bar");
-            const bool mimic = batch.model_view().nmimic > 0;
             const auto kernel = mimic ? rnea_vjp_from_state_kernel<T, true>
                                       : rnea_vjp_from_state_kernel<T, false>;
             launch_kernel(batch, kernel,
