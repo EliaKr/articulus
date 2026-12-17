@@ -94,10 +94,19 @@ namespace articulus::detail::algorithm_core
         const SpatialMotion<typename Context::value_type>& root_acceleration,
         const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-            forward_velocity_of_body(context, body);
-            forward_acceleration_of_body(context, body, root_acceleration);
-        });
+        // On serial host/SIMD backends, split velocity and acceleration into
+        // two sweeps so AVX2 (16 YMM registers) avoids stack spills when
+        // rnea() is inlined into callers such as nonlinear_effects_jvp.
+        // Parallel CUDA keeps a single fused dag_fwd to avoid extra barriers.
+        if constexpr (Exec::is_serial) {
+            forward_velocities(context);
+            forward_accelerations(context, root_acceleration);
+        } else {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                forward_velocity_of_body(context, body);
+                forward_acceleration_of_body(context, body, root_acceleration);
+            });
+        }
         initialize_rnea_forces(context, exec);
         propagate_rnea_forces(context, exec);
         project_mimic_torques(context, exec);

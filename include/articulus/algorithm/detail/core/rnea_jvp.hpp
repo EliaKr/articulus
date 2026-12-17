@@ -189,18 +189,22 @@ namespace articulus::detail::algorithm_core
     }
 
     // Assumes rnea()'s own passes already ran in `context` (same q, v, a).
-    // Kept as two separate dag_fwd sweeps (velocity JVP then acceleration JVP)
-    // so AVX2 SIMD (16 YMM registers) does not spill to stack inside a fused
-    // body loop.
+    // On serial host/SIMD backends, dispatch through the separate loop
+    // functions so AVX2 (16 YMM registers) allocates each sweep independently
+    // without blowing up the caller's register budget (e.g. nonlinear_effects_jvp).
+    // Parallel CUDA uses two dag_fwd sweeps or a fused sweep without host spills.
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void rnea_jvp_tangent(Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-            forward_velocity_jvp_of_body(context, body);
-        });
-        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-            forward_acceleration_jvp_of_body(context, body);
-        });
+        if constexpr (Exec::is_serial) {
+            forward_velocities_jvp(context);
+            forward_accelerations_jvp(context);
+        } else {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                forward_velocity_jvp_of_body(context, body);
+                forward_acceleration_jvp_of_body(context, body);
+            });
+        }
         initialize_rnea_forces_jvp(context, exec);
         propagate_rnea_forces_jvp(context, exec);
         project_mimic_torques_jvp(context, exec);
