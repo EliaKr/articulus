@@ -220,7 +220,7 @@ memory via \code{kernel\_static\_smem(kernel)}, and calls
 \toprule
 Regime & Block size (\code{blockDim.x}) & Grid size (\code{gridDim.x}) & Dynamic shared memory\\
 \midrule
-\code{ThreadPerItem} & occupancy-guided (\code{auto\_block\_size}) & $\lceil B / \text{blockDim.x}\rceil$ & $0$ (or \code{BlockScratch} for ABA)\\
+\code{ThreadPerItem} & occupancy-guided (\code{automatic\_threads\_per\_block}) & $\lceil B / \text{blockDim.x}\rceil$ & $0$ (or \code{BlockScratch} for ABA)\\
 \code{WarpPerItem} & $32 \cdot w$, $w \in \{1, 2, 4\}$ & $\lceil B / w \rceil$ & $w \cdot \text{smem\_per\_robot}$\\
 \code{BlockPerItem} & \code{tuning.block\_threads} ($64$ or $128$) & $B$ & $\text{smem\_per\_robot}$\\
 \bottomrule
@@ -301,8 +301,8 @@ two data dependencies must be respected without expensive atomics:
   $c \in \{0, \dots, C_\ell-1\}$ (typically $C_\ell \le 2$--$4$ on humanoids and
   quadrupeds, and $C_\ell = 1$ on single chains). Emitting \code{level\_nodes}
   in color order within every level makes color $0$ an exact prefix of
-  \code{level\_nodes[off[$\ell$]..)}, so each lane runs \code{self\_fn} and
-  color-$0$ \code{parent\_fn} on the exact same bodies with no barrier between
+  \code{level\_nodes[off[$\ell$]..)}, so each lane runs \code{level\_fn} and
+  color-$0$ \code{scatter\_fn} on the exact same bodies with no barrier between
   them; one \code{sync()} per color batch then guarantees completely race-free,
   deterministic accumulation in shared memory with zero atomics
   (Listing~\ref{lst:tree-schedule}).
@@ -320,18 +320,18 @@ dag_fwd(ctx, fn):
 
 # Backward tree sweep with conflict-free sibling coloring (no atomics)
 # Invariant: level_nodes is emitted in color order, so color 0 is an exact prefix
-# of level_nodes[off[$\ell$]..); lane i runs self_fn and color-0 parent_fn on the
+# of level_nodes[off[$\ell$]..); lane i runs level_fn and color-0 scatter_fn on the
 # same bodies with no barrier needed between them.
-dag_bwd_colored(ctx, self_fn, parent_fn):
+dag_bwd_colored(ctx, level_fn, scatter_fn):
     L, off, nodes   = ctx.tree_schedule.{num_levels, level_offsets, level_nodes}
     coff, cnodes    = ctx.tree_schedule.{bwd_color_offsets, bwd_color_nodes}
     cstart          = ctx.tree_schedule.bwd_level_color_offsets
     for $\ell$ = L - 1 down to 0:
         for idx = off[$\ell$] + lane to off[$\ell$+1] - 1 step stride:
-            self_fn(nodes[idx])              # disjoint bodies at level $\ell$
+            level_fn(nodes[idx])             # disjoint bodies at level $\ell$
         for c = cstart[$\ell$] to cstart[$\ell$+1] - 1:
             for idx = coff[c] + lane to coff[c+1] - 1 step stride:
-                parent_fn(cnodes[idx])       # distinct parents within color c
+                scatter_fn(cnodes[idx])      # distinct parents within color c
             sync()
 
 # Host-side regime selection (src/cuda/detail/exec_policy.hpp)
