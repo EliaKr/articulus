@@ -48,13 +48,8 @@ def main():
         )
         for i in range(args.batch)
     ])
-    q_init = np.stack([
-        np.asarray(arti.interpolate(model, q_neutral, q_star[i], 0.5), dtype=np.float64)
-        for i in range(args.batch)
-    ])
-
     q_star_j = jax.device_put(jnp.asarray(q_star), device)
-    q0 = jnp.clip(jax.device_put(jnp.asarray(q_init), device), q_low, q_high)
+    q0 = jnp.clip(jax.device_put(jnp.asarray(np.repeat(q_neutral[None], args.batch, axis=0)), device), q_low, q_high)
     target_pose = jax.jit(lambda q_: aj.frame_pose(model, q_, ee))(q_star_j)
 
     # --8<-- [start:ik_step]
@@ -66,10 +61,11 @@ def main():
             pose = aj.frame_pose(model, q, ee)
             err = aj.log6(target_b, pose)  # (B, 6): body-frame twist from pose to target
             J = aj.frame_jacobian(model, q, ee, reference=arti.ReferenceFrame.LOCAL)
+            # Damped least squares: dq = J^T (J J^T + lambda^2 I)^-1 err  (lambda = 1e-2 -> lambda^2 = 1e-4)
             A = jnp.matmul(J, jnp.swapaxes(J, 1, 2)) + 1e-4 * eye6
             dq = jnp.matmul(jnp.swapaxes(J, 1, 2), jnp.linalg.solve(A, err[..., None]))[..., 0]
             step_max = jnp.max(jnp.abs(dq), axis=1, keepdims=True)
-            dq = jnp.where(step_max > 0.25, dq * (0.25 / jnp.maximum(step_max, 1e-12)), dq)
+            dq = jnp.where(step_max > 0.5, dq * (0.5 / jnp.maximum(step_max, 1e-12)), dq)
             return jnp.clip(q + dq, q_low, q_high), None
 
         q_final, _ = jax.lax.scan(body, q_init_b, None, length=args.iters)

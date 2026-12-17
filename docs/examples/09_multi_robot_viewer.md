@@ -18,7 +18,7 @@ Visualize multiple distinct robots (a floating-base Go2/A1 quadruped and a fixed
 |---|---|
 | `viz::ViewerScene` / `arti.viz.ModelInstance` | Describes every robot instance in the scene: its `Model`, URDF visual or collision geometry (`load_urdf_visual_geometry` / `load_urdf_collision_geometry` or `collision=True`), display name, and initial world placement `SE3` / `4x4` matrix. |
 | `viz::VisualShape` / `arti.viz.SceneObject` | Adds standalone geometric primitives (`Box`, `Cylinder`, `Sphere`) with pose and RGBA color to `scene.objects` / `objects=[...]`. |
-| `viz::Viewer(scene, options)` / `arti.viz.Viewer(models, objects, port=...)` | Starts the embedded HTTP/WebSocket viewer server on `options.port` (default `8765`), exposes `url()` and `connected_clients()`, and `wait_until_loaded(timeout)` waits for browser meshes to finish loading. |
+| `viz::Viewer(scene, options)` / `arti.viz.Viewer(models, objects, port=...)` | Starts the embedded HTTP/WebSocket viewer server on `options.port` (default `8765`), exposes `url()` / `connected_clients()` (`url` / `connected_clients` properties in Python), and `wait_until_loaded(timeout)` waits for browser meshes to finish loading. |
 | `viz::Viewer::Update` / `arti.viz.Update` | Batches multiple changes into one atomic frame: `.model(idx, q)` updates a robot's joint configuration, `.model_pose(idx, pose)` moves a robot's base placement, and `.object_pose(idx, pose)` moves a scene primitive. Send with `viewer->apply(update)`. |
 | `integrate` + `is_configuration_valid` | Integrates sinusoidal velocities on both robots' configuration manifolds (preserving unit quaternions on the floating-base quadruped) and verifies configuration validity (`is_configuration_valid(model, q, 1e-9)`). |
 

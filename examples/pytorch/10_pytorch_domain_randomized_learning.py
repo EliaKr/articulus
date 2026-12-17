@@ -170,7 +170,7 @@ def main():
     tau = torch.ones(count, nv, dtype=torch.float64, device=device)
     acceleration = at.aba(shared, q, v, tau)
     inverse = at.rnea(shared, q, v, acceleration.detach())
-    report.small(float((inverse - tau).abs().max()), 1e-9, "RNEA inverts ABA with the model's values")
+    report.small(float((inverse - tau).detach().abs().max().item()), 1e-9, "RNEA inverts ABA with the model's values")
 
     # ---- forward mode: tangents from the analytical JVP, equal to the VJP's adjoint -------------
     dq = torch.tensor(rng.uniform(-1, 1, (count, nv)), dtype=torch.float64, device=device)

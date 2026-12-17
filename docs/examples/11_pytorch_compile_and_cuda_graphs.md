@@ -46,7 +46,7 @@ For $B = 16\text{–}256$ robots running $T = 100$ timesteps on a GPU, each Arti
     --8<-- "examples/jax/11_jax_jit_and_scan.py:scan_bptt"
     ```
 
-### Compiling a floating-base rollout
+### Compiling with `torch.compile` / `jax.jit`
 
 === "PyTorch (`torch.compile`)"
 

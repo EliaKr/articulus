@@ -84,7 +84,9 @@ $$
     --8<-- "examples/jax/01_inverse_kinematics.py:ik_step"
     ```
 
-Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_jacobian(model, workspace, frame, ...)` *without* passing `q` again — reusing the body poses already stored in `workspace` so only the ancestor chain of `frame` is traversed.
+Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_jacobian` *without* passing `q` again (`frame_jacobian(model, workspace, frame, ...)` in C++, `frame_jacobian(model, frame, LWA, workspace=workspace)` in Python) — reusing the body poses already stored in `workspace` so only the ancestor chain of `frame` is traversed.
+
+All four implementations start from `neutral(model)` and use the same damping ($\lambda = 10^{-2}$, $\lambda^2 = 10^{-4}$) and step bound ($\|\Delta\boldsymbol{q}\|_\infty \le 0.5$). C++ advances a single `std::mt19937_64(seed)` across targets whereas Python, PyTorch, and JAX seed each target with `seed * 1000 + i`, so C++ draws a different set of reachable targets for the same `--seed`. JAX runs a fixed `iters` count inside `jax.lax.scan`, whereas C++, Python, and PyTorch exit early once $\|\boldsymbol{e}\| < 10^{-9}$.
 
 ## Checks
 
@@ -93,10 +95,11 @@ Notice how C++ and Python call `forward_frame_kinematics` first and then `frame_
 
 ## Options
 
-- `--frame NAME` — target frame (default `panda_ee`)
+- `--frame NAME` — target frame (default `panda_ee`, C++ / Python)
 - `--targets N` — number of random reachable targets (default `5`, C++ / Python)
 - `--position-only` — solve the 3-row position system instead of full 6-D $\mathrm{SE}(3)$ pose (C++ / Python)
-- `--batch B`, `--iters K`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — batch size, iterations, and device (PyTorch / JAX)
+- `--seed S` — random seed for target generation (default `3`)
+- `--batch B`, `--iters K`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — batch size (default `64`), max iterations (default `100`), and device (PyTorch / JAX)
 - `--viewer` — animate every IK iteration in the browser (C++ / Python)
 
 ## Try it

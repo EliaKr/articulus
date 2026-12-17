@@ -120,12 +120,13 @@ We drop the known-offset assumption entirely and optimize $\boldsymbol{\xi} = [\
 
 - **Approach 1 (known offset):** recovered damping ($<3\%$), friction ($<3\%$), and payload mass $1.75\,\text{kg}$ ($<2\%$).
 - **Approach 2 (Log-Cholesky full 10-DoF):** recovered inertia is strictly SPD ($\mathbf{J} \succ 0$), damping ($<3\%$), friction ($<3\%$), loaded-body total mass ($<2\%$), loaded-body CoM error ($<1\,\text{cm}$), and torque RMSE near the $0.02\,\text{N}\cdot\text{m}$ noise floor.
+- Note: Python, PyTorch, and JAX share `np.random.default_rng(seed)` for the ground-truth parameters and torque noise; C++ uses `std::mt19937_64(seed)`, drawing a different synthetic dataset with comparable recovery accuracy.
 
 ## Options
 
 - `--samples N` — number of exciting trajectory samples (default `200`)
 - `--noise SIGMA` — Gaussian torque measurement noise standard deviation in $\text{N}\cdot\text{m}$ (default `0.02`)
-- `--seed S` — RNG seed
+- `--seed S` — RNG seed (default `0`)
 - `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — device selection (PyTorch / JAX)
 
 ## Try it

@@ -4,14 +4,14 @@
 
 **Robot:** Unitree G1 (`g1`, floating base, $n_q = 30$, $n_v = 29$, 23 actuated joints, 6-D wrench contact at `left_sole`)
 
-Train a causal closed-loop MLP whole-body controller on a floating-base **Unitree G1** humanoid ($n_q = 30$, $n_v = 29$, $23$ actuated joints) balancing on its **left foot** (6-D `WRENCH` contact at `left_sole` with the right swing leg raised) via reverse-mode BPTT through `constrained_step_vjp`, `center_of_mass_vjp`, and Lie-group `log6` base-orientation error. Crucially, the loss directly differentiates through the **6-D ground-reaction wrench** $\boldsymbol{\lambda}_t = [\boldsymbol{m}_t^{\mathsf T}, \boldsymbol{f}_t^{\mathsf T}]^{\mathsf T} \in \mathbb{R}^6$ to enforce Coulomb friction-cone, non-tensile, and foot-moment constraints. In the 2.4 s rollout below, the zero-bias policy $\pi_{\boldsymbol{\theta}}(\log_{\mathrm{SE}(3)}(\boldsymbol{T}_{b,0}^{-1}\boldsymbol{T}_{b,t}),\,\boldsymbol{q}_{j,t}-\boldsymbol{q}_{j,0},\,\boldsymbol{v}_t)$ reacts causally (no pre-emptive lean) to a lateral torso push followed by a forward-and-downward pull at the left hand palm (orange arrow), coordinating all 23 joints and arm counter-swing to keep the foot force strictly inside the $\mu = 0.25$ friction cone (`0.0%` slip) before settling back to upright equilibrium.
+Train a closed-loop MLP whole-body residual policy on a floating-base **Unitree G1** humanoid ($n_q = 30$, $n_v = 29$, $23$ actuated joints) balancing on its **left foot** (6-D `WRENCH` contact at `left_sole` with the right swing leg raised) via reverse-mode BPTT through `constrained_step_vjp` and `center_of_mass_vjp`. Over a $0.175\,\text{s}$ ($T = 35$, $\Delta t = 5\,\text{ms}$) domain-randomized rollout, the policy $\pi_{\boldsymbol{\theta}}(\boldsymbol{q}_j - \boldsymbol{q}_{\text{stand},j},\, 0.25\,\boldsymbol{v},\, 8\,(\boldsymbol{c} - \boldsymbol{c}^\star_t))$ tracks a smooth sinusoidal center-of-mass sway trajectory ($\pm 3\,\text{cm}$ lateral, $-1.5\,\text{cm}$ vertical) while differentiating directly through the **6-D ground-reaction wrench** $\boldsymbol{\lambda}_t = [\boldsymbol{m}_t^{\mathsf T}, \boldsymbol{f}_t^{\mathsf T}]^{\mathsf T} \in \mathbb{R}^6$ to enforce Coulomb friction-cone ($\mu = 0.25$), non-tensile, and foot-moment constraints (`0.0%` slip).
 
 <video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
   <source src="../assets/examples/07_vjp_g1.mp4" type="video/mp4">
 </video>
 
-![Unitree G1 causal push-recovery CoM sway and 6-D wrench friction-cone ablation](../assets/examples/07_vjp_g1_training-light.svg#only-light)
-![Unitree G1 causal push-recovery CoM sway and 6-D wrench friction-cone ablation](../assets/examples/07_vjp_g1_training-dark.svg#only-dark)
+![Unitree G1 single-leg balancing CoM sway training curve and 6-D wrench friction-cone penalty](../assets/examples/07_vjp_g1_training-light.svg#only-light)
+![Unitree G1 single-leg balancing CoM sway training curve and 6-D wrench friction-cone penalty](../assets/examples/07_vjp_g1_training-dark.svg#only-dark)
 
 ## Mathematical formulation
 
@@ -171,6 +171,7 @@ pulling $(\bar{\boldsymbol{q}}_{t+1}, \bar{\boldsymbol{v}}_{t+1}, \bar{\boldsymb
 - Directional BPTT gradient (including the 6-D wrench cotangent $\bar{\boldsymbol{\lambda}}_t$) matches central finite differences with relative error $< 10^{-4}$.
 - Adam reduces total G1 balancing loss by more than $30\%$ in 35 epochs across the domain-randomized batch.
 - Foot friction-cone violation rate stays below $2\%$ (typically $0.0\%$).
+- Note: Python, PyTorch, and JAX share `np.random.default_rng(seed)` for gravity randomization and initial weights (matching epoch-by-epoch); C++ uses `std::mt19937_64(seed)`, producing a different random batch with comparable loss reduction.
 
 ## Options
 

@@ -96,7 +96,6 @@ def policy_forward(weights, q_joints, v, com_err):
 
 def make_bptt_fn(model, contacts, settings, q0, v0, grav_batch, tau_eq, kp, kd, target_com, dt, mu, f_scale, w_slip):
     B = q0.shape[0]
-    steps = target_com.shape[0]
     zeros_base = jnp.zeros((B, 6), dtype=jnp.float64)
 
     def rollout_loss(weights):
@@ -225,8 +224,8 @@ def main():
     )
 
     # Warm up compilation
-    _ = bptt_val_grad(weights)
-    jax.block_until_ready(weights)
+    warm_out = bptt_val_grad(weights)
+    jax.block_until_ready(warm_out)
 
     m_opt = tuple(jnp.zeros_like(w) for w in weights)
     v_opt = tuple(jnp.zeros_like(w) for w in weights)

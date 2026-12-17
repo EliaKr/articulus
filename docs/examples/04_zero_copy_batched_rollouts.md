@@ -2,9 +2,9 @@
 
 [:fontawesome-brands-github: C++ SIMD](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts.cpp){ .md-button } [:fontawesome-brands-github: C++ CUDA](https://github.com/upatras-lar/articulus/blob/master/examples/cpp/04_zero_copy_batched_rollouts_cuda.cu){ .md-button } [:fontawesome-brands-github: Python](https://github.com/upatras-lar/articulus/blob/master/examples/python/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: PyTorch](https://github.com/upatras-lar/articulus/blob/master/examples/pytorch/04_zero_copy_batched_rollouts.py){ .md-button } [:fontawesome-brands-github: JAX](https://github.com/upatras-lar/articulus/blob/master/examples/jax/04_zero_copy_batched_rollouts.py){ .md-button }
 
-**Robot:** Unitree Go2 (`go2`, floating base; also supports `a1`, `g1`, `talos`, `panda`) — Franka Emika Panda (`panda`, fixed base) in PyTorch
+**Robot:** Unitree Go2 (`go2`, floating base; also supports `a1`, `g1`, `talos`, `panda`) in C++ / Python — Franka Emika Panda (`panda`, fixed base) in PyTorch / JAX
 
-Benchmark and verify **zero-copy, zero-allocation** batched dynamics loops across every Articulus backend — CPU SIMD (`simd::BatchView` and fused `simd::step`), raw CUDA (`cuda::Batch::bind` and `cuda::step`), pure Python (`articulus.batch`), and PyTorch (`articulus.torch` with contiguous tensors and `out=`).
+Benchmark and verify **zero-copy, zero-allocation** batched dynamics loops across every Articulus backend — CPU SIMD (`simd::BatchView` and fused `simd::step`), raw CUDA (`cuda::Batch::bind` and `cuda::step`), pure Python (`articulus.batch`), PyTorch (`articulus.torch` with contiguous tensors and `out=`), and JAX (`articulus.jax` with XLA-compiled `jax.lax.scan` and fused `aj.step`).
 
 ![Per-step latency comparison across copying, zero-copy, and fused batched loops](../assets/examples/04_zero_copy_bench-light.svg#only-light)
 ![Per-step latency comparison across copying, zero-copy, and fused batched loops](../assets/examples/04_zero_copy_bench-dark.svg#only-dark)
@@ -29,6 +29,7 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 | **C++ CUDA** | `cuda::DeviceModel<T>(model)` uploads topology/inertias once; `cuda::Batch<T>::bind(cuda::BatchArray::q, q_dev)` binds caller-owned device pointers directly into the batch; call `bound.invalidate_body_state()` whenever an external CUDA kernel modifies `q` or `v` before `cuda::step`. |
 | **Python (`articulus.batch`)** | `batch.BatchWorkspace(model, B, threads=0)` reuses the SIMD thread pool. Any C-contiguous `float64` (or `float32` for float32 models) NumPy array is read **in place**; `batch.step(ws, q, v, tau, dt)` fuses ABA + manifold integration into one call. |
 | **PyTorch (`articulus.torch`)** | Contiguous tensors matching the model dtype are passed directly by raw `data_ptr()`. Outside autograd (`torch.no_grad()`), passing `out=a` writes into a pre-allocated tensor with **0 bytes** allocated by PyTorch's caching allocator. |
+| **JAX (`articulus.jax`)** | XLA FFI custom calls (`aj.aba`, `aj.step`) fuse the entire $T$-step rollout into a single `jax.jit` + `jax.lax.scan` executable on CPU SIMD or CUDA with zero Python overhead and automatic `float32`/`float64` dispatch. |
 
 ### Zero-copy rollout patterns
 
@@ -70,10 +71,10 @@ Each implementation in this example runs the exact same $T$-step damped rollout 
 
 ## Options
 
-- `--robot go2|a1|g1|talos|panda` — robot model (default `go2` for C++/Python, `panda` for PyTorch/JAX)
+- `--robot go2|a1|g1|talos|panda` — robot model (default `go2` for C++ / Python; PyTorch / JAX accept `panda` only because their unfused loops use Euclidean $\boldsymbol{q} + \Delta t\,\boldsymbol{v}$ integration)
 - `--robots N` — batch size (default `1024` CPU SIMD / Python, `4096` CUDA / PyTorch / JAX)
-- `--threads T` — CPU worker threads (`0` = one per physical core)
-- `--steps S`, `--repetitions R` — rollout horizon and timing repetitions
+- `--threads T` — CPU worker threads (`0` = one per physical core; C++ SIMD / Python only)
+- `--steps S`, `--repetitions R` — rollout horizon (default `50`) and timing repetitions (default `5`)
 
 ## Try it
 

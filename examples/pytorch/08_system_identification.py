@@ -122,7 +122,8 @@ def main():
     fric_est = torch.zeros(n_act, device=device, dtype=dtype, requires_grad=True)
     pay_est = torch.zeros((), device=device, dtype=dtype, requires_grad=True)
 
-    opt = torch.optim.LBFGS([damp_est, fric_est, pay_est], lr=1.0, max_iter=20,
+    opt = torch.optim.LBFGS([damp_est, fric_est, pay_est], lr=1.0, max_iter=60,
+                            tolerance_grad=1e-12, tolerance_change=1e-14,
                             line_search_fn="strong_wolfe")
 
     def closure():

@@ -3,7 +3,7 @@ and BPTT training steps in `articulus.jax`.
 
 On a floating-base Go2 (float32, matching learning pipelines), verifies that:
   1. A 100-step PD-controlled rollout fused inside `jax.jit` + `jax.lax.scan` matches an eager
-     Python loop over `aj.aba` + `aj.SE3.exp`.
+     Python loop over `aj.aba` + `base.integrate`.
   2. A 20-step BPTT gradient (`jax.value_and_grad` through `jax.lax.scan` + `aj.step`) matches
      an eager Python loop.
   3. RNEA + `frame_jacobian` + reverse-mode gradient inside `jax.jit` matches eager execution.
