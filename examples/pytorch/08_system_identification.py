@@ -159,8 +159,8 @@ def main():
     body_mask = torch.zeros((nb, 1), device=device, dtype=dtype)
     body_mask[payload_body] = 1.0
 
-    opt_lc = torch.optim.LBFGS([lc_damp, lc_fric, theta_lc], lr=1.0, max_iter=120,
-                               history_size=30, tolerance_grad=1e-11, tolerance_change=1e-13,
+    opt_lc = torch.optim.LBFGS([lc_damp, lc_fric, theta_lc], lr=1.0, max_iter=300,
+                               history_size=50, tolerance_grad=1e-12, tolerance_change=1e-15,
                                line_search_fn="strong_wolfe")
 
     def closure_lc():
