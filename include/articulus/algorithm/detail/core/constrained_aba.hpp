@@ -384,7 +384,7 @@ namespace articulus::detail::algorithm_core
         for (int contact = 0; contact < set.count; ++contact) {
             const auto X = contact_placement(context, contact);
             const int body = set.body[contact];
-            auto& inertia = context.articulated_inertia(body);
+            auto inertia = context.articulated_inertia(body);
             const value_type rx = X.r.x;
             const value_type ry = X.r.y;
             const value_type rz = X.r.z;
@@ -425,6 +425,7 @@ namespace articulus::detail::algorithm_core
             inertia(3, 3) += penalty;
             inertia(4, 4) += penalty;
             inertia(5, 5) += penalty;
+            context.set_articulated_inertia(body, inertia);
             if (bias) {
                 context.articulated_bias(body) += X.apply_force_to_parent(
                     as_force(context.constraint_offset(contact) * penalty)
@@ -434,28 +435,32 @@ namespace articulus::detail::algorithm_core
     }
 
     // ABA's position-only factors of M + k J^T J.
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD bool constraint_factorization(
-        Context& context, typename Context::value_type penalty)
+        Context& context, typename Context::value_type penalty, const Exec& exec = { })
     {
-        initialize_aba_position_only(context);
-        add_constraint_inertias(context, penalty, false);
+        initialize_aba_position_only(context, exec);
+        if (exec.is_leader()) {
+            add_constraint_inertias(context, penalty, false);
+        }
+        exec.sync();
         if constexpr (Context::has_mimic) {
             initialize_mimic_clusters(context);
             return backward_aba_clustered<false>(context);
         } else {
-            return backward_aba_position_only(context);
+            return backward_aba_position_only(context, exec);
         }
     }
 
     // The mass solve on the factors, with tangent_force() as the bodies' bias and the step buffer
     // as the residual and the result.
-    template <class Context> ARTICULUS_HD void constraint_mass_solve(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void constraint_mass_solve(Context& context, const Exec& exec = { })
     {
         if constexpr (Context::has_mimic) {
             solve_mass_clustered_from_aba_factors(context);
         } else {
-            solve_mass_from_aba_factors(context);
+            solve_mass_from_aba_factors(context, exec);
         }
     }
 
@@ -478,9 +483,10 @@ namespace articulus::detail::algorithm_core
     // settings.mu_stall, mu decreases by settings.mu_decrease (down to settings.mu_min) and
     // `resolve(penalty)` refactors and solves again at the current lambda_f. Ends with lambda_f
     // updated from the final residual, which makes the dynamics hold exactly for the returned x.
-    template <class Context, class Settings, class Resolve>
+    template <class Context, class Settings, class Resolve, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constraint_iterate(Context& context,
-        const Settings& settings, typename Context::scalar_type* x, Resolve&& resolve)
+        const Settings& settings, typename Context::scalar_type* x, Resolve&& resolve,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         using scalar_type = typename Context::scalar_type;
@@ -493,29 +499,32 @@ namespace articulus::detail::algorithm_core
         for (int iteration = 0;; ++iteration) {
             const value_type penalty = value_type(scalar_type(1) / context.constraint_mu);
             value_type norm { };
-            for (int contact = 0; contact < set.count; ++contact) {
-                const auto rho = constraint_residual(context, contact);
-                norm += motion_squared_norm(rho);
-                context.constraint_force(contact) += as_force(rho * (-penalty));
+            bool done = false;
+            bool stall_stop = false;
+            bool need_resolve = false;
+            if (exec.is_leader()) {
+                for (int contact = 0; contact < set.count; ++contact) {
+                    const auto rho = constraint_residual(context, contact);
+                    norm += motion_squared_norm(rho);
+                    context.constraint_force(contact) += as_force(rho * (-penalty));
+                }
+                status.iterations = iteration;
+                status.residual_squared = norm;
+                done = iteration >= settings.max_iterations
+                    || context.constraint_converged(norm, tolerance);
+                if constexpr (stops_at_stall<Settings>::value) {
+                    stall_stop = !done && compare
+                        && context.constraint_stalled(
+                            norm, previous, scalar_type(0.81), scalar_type(1e4) * tolerance);
+                }
+                need_resolve = !done && !stall_stop && compare
+                    && context.constraint_mu > settings.mu_min
+                    && context.constraint_stalled(norm, previous, stall, tolerance);
             }
-            status.iterations = iteration;
-            status.residual_squared = norm;
-            if (iteration >= settings.max_iterations
-                || context.constraint_converged(norm, tolerance)) {
+            if (exec.any_true(done || stall_stop)) {
                 return status;
             }
-            if constexpr (stops_at_stall<Settings>::value) {
-                // A plateau (the norm shrinks by less than a tenth) far above the tolerance:
-                // what is left cannot be solved. Near the tolerance, roundoff can stall a solve
-                // that has converged in all but name, which lowers mu below as usual.
-                if (compare
-                    && context.constraint_stalled(
-                        norm, previous, scalar_type(0.81), scalar_type(1e4) * tolerance)) {
-                    return status;
-                }
-            }
-            if (compare && context.constraint_mu > settings.mu_min
-                && context.constraint_stalled(norm, previous, stall, tolerance)) {
+            if (exec.any_true(need_resolve)) {
                 const scalar_type mu = context.constraint_mu * settings.mu_decrease;
                 context.constraint_mu = mu > settings.mu_min ? mu : settings.mu_min;
                 if (!resolve(value_type(scalar_type(1) / context.constraint_mu))) {
@@ -526,22 +535,28 @@ namespace articulus::detail::algorithm_core
             }
             previous = norm;
             compare = true;
-            for (int body = 0; body < context.body_count(); ++body) {
-                context.tangent_force(body) = SpatialForce<value_type> { };
-            }
-            for (int contact = 0; contact < set.count; ++contact) {
-                context.tangent_force(set.body[contact])
-                    += contact_placement(context, contact)
-                           .apply_force_to_parent(context.constraint_base_force(contact)
-                               - context.constraint_force(contact));
+            exec.par_for(context.body_count(),
+                [&](int body) { context.tangent_force(body) = SpatialForce<value_type> { }; });
+            exec.sync();
+            if (exec.is_leader()) {
+                for (int contact = 0; contact < set.count; ++contact) {
+                    context.tangent_force(set.body[contact])
+                        += contact_placement(context, contact)
+                               .apply_force_to_parent(context.constraint_base_force(contact)
+                                   - context.constraint_force(contact));
+                }
             }
             context.constraint_step_begin(nullptr);
-            constraint_mass_solve(context);
-            for (int body = 0; body < context.body_count(); ++body) {
+            exec.sync();
+            constraint_mass_solve(context, exec);
+            exec.par_for(context.body_count(), [&](int body) {
                 context.contact_motion(body)
                     = context.acceleration(body) + context.tangent_acceleration(body);
+            });
+            if (exec.is_leader()) {
+                context.constraint_step_from(x, context.constraint_base_data);
             }
-            context.constraint_step_from(x, context.constraint_base_data);
+            exec.sync();
         }
     }
 
@@ -568,13 +583,17 @@ namespace articulus::detail::algorithm_core
 
     // The dynamics' solve at the current lambda_f with penalty k: ABA on M + k J^T J with the
     // contact wrenches X_f^T (lambda_f - k o_c), the base of the refinements.
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD bool constraint_dynamics_solve(Context& context,
         const SpatialMotion<typename Context::value_type>& root,
-        typename Context::value_type penalty, typename Context::scalar_type* a)
+        typename Context::value_type penalty, typename Context::scalar_type* a,
+        const Exec& exec = { })
     {
-        initialize_aba(context);
-        add_constraint_inertias(context, penalty, true);
+        initialize_aba(context, exec);
+        if (exec.is_leader()) {
+            add_constraint_inertias(context, penalty, true);
+        }
+        exec.sync();
         bool succeeded;
         if constexpr (Context::has_mimic) {
             initialize_mimic_clusters(context);
@@ -583,110 +602,143 @@ namespace articulus::detail::algorithm_core
                 forward_aba_clustered(context, root);
             }
         } else {
-            succeeded = backward_aba(context);
+            succeeded = backward_aba(context, exec);
             if (succeeded) {
-                forward_aba(context, root);
+                forward_aba(context, root, exec);
             }
         }
-        context.finish_aba();
+        if (exec.is_leader()) {
+            context.finish_aba();
+        }
+        exec.sync();
         if (!succeeded) {
             return false;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.contact_motion(body) = context.acceleration(body);
+        exec.par_for(context.body_count(),
+            [&](int body) { context.contact_motion(body) = context.acceleration(body); });
+        if (exec.is_leader()) {
+            context.constraint_copy(context.constraint_base_data, a);
+            keep_constraint_base_forces(context);
         }
-        context.constraint_copy(context.constraint_base_data, a);
-        keep_constraint_base_forces(context);
+        exec.sync();
         return true;
     }
 
     // a and lambda of the constrained dynamics. The kinematics and the bodies' velocities are done.
     // With settings.warm_start the refinements start from the forces in `lambda`.
-    template <class Context, class Settings>
+    template <class Context, class Settings, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constrained_aba(Context& context,
         const SpatialMotion<typename Context::value_type>& root, const Settings& settings,
-        typename Context::scalar_type* a, typename Context::scalar_type* lambda)
+        typename Context::scalar_type* a, typename Context::scalar_type* lambda,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
-        contact_world_transforms(context);
-        constraint_dynamics_offsets(context, root, settings);
-        if (settings.warm_start) {
-            load_constraint_forces(context, lambda);
+        contact_world_transforms(context, exec);
+        if (exec.is_leader()) {
+            constraint_dynamics_offsets(context, root, settings);
+            if (settings.warm_start) {
+                load_constraint_forces(context, lambda);
+            }
         }
+        exec.sync();
         context.constraint_mu = settings.mu;
-        if (!constraint_dynamics_solve(context, root, value_type(1 / settings.mu), a)) {
+        if (!constraint_dynamics_solve(context, root, value_type(1 / settings.mu), a, exec)) {
             return failed_constraint_status<Context>();
         }
-        const auto status = constraint_iterate(context, settings, a, [&](value_type penalty) {
-            return constraint_dynamics_solve(context, root, penalty, a);
-        });
-        store_constraint_forces(context, lambda);
+        const auto status = constraint_iterate(
+            context, settings, a,
+            [&](value_type penalty) {
+                return constraint_dynamics_solve(context, root, penalty, a, exec);
+            },
+            exec);
+        if (exec.is_leader()) {
+            store_constraint_forces(context, lambda);
+        }
+        exec.sync();
         return status;
     }
 
     // The system's solve at the current lambda_f with penalty k, on its factors: the mass solve
     // of b1 with the contact wrenches X_f^T (lambda_f - k o_c), the base of the refinements.
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void constraint_system_solve(Context& context,
         typename Context::value_type penalty, const typename Context::scalar_type* b1,
-        typename Context::scalar_type* x)
+        typename Context::scalar_type* x, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         const auto& set = *context.contact_set;
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.tangent_force(body) = SpatialForce<value_type> { };
-        }
-        for (int contact = 0; contact < set.count; ++contact) {
-            context.tangent_force(set.body[contact])
-                += contact_placement(context, contact)
-                       .apply_force_to_parent(as_force(context.constraint_offset(contact) * penalty)
-                           - context.constraint_force(contact));
+        exec.par_for(context.body_count(),
+            [&](int body) { context.tangent_force(body) = SpatialForce<value_type> { }; });
+        exec.sync();
+        if (exec.is_leader()) {
+            for (int contact = 0; contact < set.count; ++contact) {
+                context.tangent_force(set.body[contact])
+                    += contact_placement(context, contact)
+                           .apply_force_to_parent(
+                               as_force(context.constraint_offset(contact) * penalty)
+                               - context.constraint_force(contact));
+            }
         }
         context.constraint_step_begin(b1);
-        constraint_mass_solve(context);
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.sync();
+        constraint_mass_solve(context, exec);
+        exec.par_for(context.body_count(), [&](int body) {
             context.acceleration(body) = context.tangent_acceleration(body);
             context.contact_motion(body) = context.tangent_acceleration(body);
+        });
+        if (exec.is_leader()) {
+            context.constraint_step_store(x);
+            context.constraint_step_store(context.constraint_base_data);
+            keep_constraint_base_forces(context);
         }
-        context.constraint_step_store(x);
-        context.constraint_step_store(context.constraint_base_data);
-        keep_constraint_base_forces(context);
+        exec.sync();
     }
 
     // x and y of K (x, y) = (b1, b2), K = [M -J_c^T; J_c 0], on the factors of
     // constraint_factorization or constrained_aba (context.constraint_mu), from the offsets
     // already in constraint_offset() and lambda_f = 0. b1 is read through constraint_step_begin
     // (null is zero) and must stay valid; y may be null.
-    template <class Context, class Settings>
+    template <class Context, class Settings, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constraint_solve_from_offsets(
         Context& context, const Settings& settings, const typename Context::scalar_type* b1,
-        typename Context::scalar_type* x, typename Context::scalar_type* y)
+        typename Context::scalar_type* x, typename Context::scalar_type* y,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
-        constraint_system_solve(
-            context, value_type(typename Context::scalar_type(1) / context.constraint_mu), b1, x);
-        const auto status = constraint_iterate(context, settings, x, [&](value_type penalty) {
-            const bool factored = constraint_factorization(context, penalty);
-            context.finish_aba();
-            if (factored) {
-                constraint_system_solve(context, penalty, b1, x);
-            }
-            return factored;
-        });
-        if (y != nullptr) {
+        constraint_system_solve(context,
+            value_type(typename Context::scalar_type(1) / context.constraint_mu), b1, x, exec);
+        const auto status = constraint_iterate(
+            context, settings, x,
+            [&](value_type penalty) {
+                const bool factored = constraint_factorization(context, penalty, exec);
+                if (exec.is_leader()) {
+                    context.finish_aba();
+                }
+                exec.sync();
+                if (factored) {
+                    constraint_system_solve(context, penalty, b1, x, exec);
+                }
+                return factored;
+            },
+            exec);
+        if (y != nullptr && exec.is_leader()) {
             store_constraint_forces(context, y);
         }
+        exec.sync();
         return status;
     }
 
-    template <class Context, class Settings>
+    template <class Context, class Settings, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constrained_solve(Context& context,
         const Settings& settings, const typename Context::scalar_type* b1,
         const typename Context::scalar_type* b2, typename Context::scalar_type* x,
-        typename Context::scalar_type* y)
+        typename Context::scalar_type* y, const Exec& exec = { })
     {
-        constraint_solve_offsets(context, b2);
-        return constraint_solve_from_offsets(context, settings, b1, x, y);
+        if (exec.is_leader()) {
+            constraint_solve_offsets(context, b2);
+        }
+        exec.sync();
+        return constraint_solve_from_offsets(context, settings, b1, x, y, exec);
     }
 
     // The direct solve's free dynamics: a without the contacts (plain ABA), and the contacts'
@@ -767,24 +819,31 @@ namespace articulus::detail::algorithm_core
 
     // The velocity change dv and the impulses of an impact with restitution e:
     // M dv - J_c^T Lambda = 0, J_c dv = -(1 + e) J_c v. The bodies' velocities are done.
-    template <class Context, class Settings>
+    template <class Context, class Settings, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> impulse_dynamics(Context& context,
         const Settings& settings, typename Context::value_type restitution,
-        typename Context::scalar_type* dv, typename Context::scalar_type* impulse)
+        typename Context::scalar_type* dv, typename Context::scalar_type* impulse,
+        const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
-        contact_world_transforms(context);
+        contact_world_transforms(context, exec);
         context.constraint_mu = settings.mu;
-        if (!constraint_factorization(context, value_type(1 / settings.mu))) {
-            context.finish_aba();
+        if (!constraint_factorization(context, value_type(1 / settings.mu), exec)) {
+            if (exec.is_leader()) {
+                context.finish_aba();
+            }
+            exec.sync();
             return failed_constraint_status<Context>();
         }
-        context.finish_aba();
-        impulse_offsets(context, restitution);
-        if (settings.warm_start) {
-            load_constraint_forces(context, impulse);
+        if (exec.is_leader()) {
+            context.finish_aba();
+            impulse_offsets(context, restitution);
+            if (settings.warm_start) {
+                load_constraint_forces(context, impulse);
+            }
         }
-        return constraint_solve_from_offsets(context, settings, nullptr, dv, impulse);
+        exec.sync();
+        return constraint_solve_from_offsets(context, settings, nullptr, dv, impulse, exec);
     }
 
 } // namespace articulus::detail::algorithm_core

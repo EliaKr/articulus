@@ -1,6 +1,7 @@
 #pragma once
 
 #include "constrained_common.hpp"
+#include "exec_policy.hpp"
 
 namespace articulus::cuda::detail
 {
@@ -9,6 +10,153 @@ namespace articulus::cuda::detail
     {
 
         namespace core = articulus::detail::algorithm_core;
+
+        template <class T>
+        __host__ __device__ std::size_t constrained_recursive_shared_bytes_per_robot(
+            int n, int nv, int multi_dof_d_factor_size)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            return 2 * detail::align16(nb * sizeof(SpatialTransform<T>)) // Xup, world_transform
+                + 4 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v, a, c, jvp_a
+                + 2 * detail::align16(nb * sizeof(SpatialForce<T>)) // articulated_bias, jvp_f
+                + detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>)) // articulated_inertia
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // articulated_U
+                + detail::align16(nvs * sizeof(T)) // articulated_u
+                + detail::align16(nb * sizeof(T)) // articulated_D_inverse_scalar
+                + detail::align16(static_cast<std::size_t>(multi_dof_d_factor_size) * sizeof(T));
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_constrained_recursive_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            int multi_dof_d_factor_size)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_subspace = nullptr;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_acceleration = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.articulated_bias = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.jvp_tangent_force = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>));
+            s.articulated_U = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.articulated_u = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nvs * sizeof(T));
+            s.articulated_D_inverse_scalar = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nb * sizeof(T));
+            if (multi_dof_d_factor_size > 0) {
+                s.articulated_D_factor = reinterpret_cast<T*>(cursor);
+            }
+            return s;
+        }
+
+        template <class T, class Exec, ConstraintOperation Kind, bool HasMultiDof = true>
+        __global__ void constrained_recursive_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v,
+            ConstraintArguments<T> arguments)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size
+                || (arguments.only_if != nullptr && *arguments.only_if == 0)) {
+                return;
+            }
+            const int nv = model.nv;
+            const auto& settings = arguments.settings;
+            const auto root = root_acceleration(model, env);
+
+            const std::size_t robot_bytes = constrained_recursive_shared_bytes_per_robot<T>(
+                model.njoints, nv, model.multi_dof_d_factor_size);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch = carve_constrained_recursive_shared<T>(
+                workspace, robot_smem, model.njoints, nv, model.multi_dof_d_factor_size);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            core::compute_transforms(kin, exec);
+
+            constexpr bool is_dynamics
+                = Kind == constraint_dynamics || Kind == constraint_dynamics_keep;
+            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof> context {
+                model, workspace, v, nullptr, env,
+                is_dynamics ? arguments.external_forces : nullptr, nullptr,
+                is_dynamics ? arguments.tau : nullptr, is_dynamics ? arguments.a : nullptr
+            };
+            context.scratch = shared_scratch;
+            if constexpr (is_dynamics) {
+                context.external_force_tangents = arguments.external_force_tangents;
+            }
+            attach_contacts(context);
+            context.contact_forces = nullptr;
+            context.contact_force_tangents = nullptr;
+            context.contact_force_cotangents = nullptr;
+            attach_constraints(context, is_dynamics ? arguments.references : nullptr);
+
+            core::forward_velocities(context, exec);
+            if constexpr (is_dynamics) {
+                const auto status
+                    = core::constrained_aba(context, root, settings, arguments.a, arguments.lambda,
+                        exec);
+                if (exec.is_leader()) {
+                    record_constraint_status(
+                        workspace, env, status.iterations, status.residual_squared);
+                    poison_failed_constraint(context, status, nv, arguments.a, arguments.lambda);
+                }
+                exec.sync();
+                if constexpr (Kind == constraint_dynamics_keep) {
+                    if (exec.is_leader()) {
+                        copy_constrained_factors<true>(
+                            context, arguments.layout, arguments.kept, env);
+                    }
+                    T* kept_a = arguments.layout.a(arguments.kept);
+                    const std::size_t base = static_cast<std::size_t>(env) * nv;
+                    exec.par_for(nv, [&](int i) { kept_a[base + i] = arguments.a[base + i]; });
+                }
+            } else {
+                T* jump = arguments.a;
+                const auto status = core::impulse_dynamics(
+                    context, settings, arguments.restitution, jump, arguments.lambda, exec);
+                if (exec.is_leader()) {
+                    record_constraint_status(
+                        workspace, env, status.iterations, status.residual_squared);
+                    poison_failed_constraint(context, status, nv, jump, arguments.lambda);
+                }
+                exec.sync();
+                if constexpr (Kind == constraint_impulses_keep) {
+                    if (exec.is_leader()) {
+                        copy_constrained_factors<true>(
+                            context, arguments.layout, arguments.kept, env);
+                    }
+                    T* kept_a = arguments.layout.a(arguments.kept);
+                    const std::size_t base = static_cast<std::size_t>(env) * nv;
+                    exec.par_for(nv, [&](int i) { kept_a[base + i] = jump[base + i]; });
+                    exec.sync();
+                }
+                exec.par_for(nv, [&](int i) {
+                    context.coordinate(jump, i) += context.coordinate(const_cast<T*>(v), i);
+                });
+            }
+        }
 
         // The recursive solver: the dynamics or the impulses, and their tangents or cotangents.
         template <class T, bool HasMimic, ConstraintOperation Kind>
@@ -383,6 +531,36 @@ namespace articulus::cuda::detail
         const ConstraintArguments<T>& arguments, cudaStream_t stream, const char* name)
     {
         const bool mimic = batch.model_view().nmimic > 0;
+        if constexpr (Kind == constraint_dynamics || Kind == constraint_dynamics_keep
+            || Kind == constraint_impulses || Kind == constraint_impulses_keep) {
+            if (!mimic) {
+                const ModelView<T> mv = batch.model_view();
+                const bool multi_dof = mv.multi_dof_d_factor_size > 0;
+                const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
+                    mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
+                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                           : (mv.njoints <= 12 ? 8 : 20);
+                const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
+                    mv.schedule_max_level_width, smem_per_robot, mult);
+                if (regime == LaunchRegime::WarpPerItem) {
+                    const auto kernel = multi_dof
+                        ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>
+                        : constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, false>;
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot, kernel, stream, name,
+                        mv, batch.workspace_view(), batch.q_data(), v, arguments);
+                    return;
+                }
+                if (regime == LaunchRegime::BlockPerItem) {
+                    const int threads = mv.njoints > 64 ? 128 : 64;
+                    const auto kernel = multi_dof
+                        ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
+                        : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
+                    launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
+                        stream, name, mv, batch.workspace_view(), batch.q_data(), v, arguments);
+                    return;
+                }
+            }
+        }
         const auto kernel
             = mimic ? recursive_kernel<T, true, Kind> : recursive_kernel<T, false, Kind>;
         launch_kernel(batch, kernel,
