@@ -334,74 +334,76 @@ namespace articulus::detail::algorithm_core
                 minv_pass2_body(context, Minv, body);
             }
         } else {
-            exec.for_each_level_bwd(
-                context, [&](int begin, int end, const std::int32_t* nodes) {
-                    const int width = end - begin;
-                    if (width == 1) {
-                        // Single body at this level (serial chains and near-root humanoid links):
-                        // parallelize across all descendant columns and parent propagation.
-                        const int body = nodes[begin];
-                        const int joint_dimension = context.joint_dimension(body);
-                        const int vi = context.velocity_index(body);
-                        const int parent = context.parent(body);
-                        const bool propagate = parent > 0;
-                        const int column_begin = context.crba_subtree_column_begin(body);
-                        const int column_end = context.crba_subtree_column_end(body);
-                        if (joint_dimension > 0) {
-                            if (propagate) {
-                                exec.par_for(joint_dimension, [&](int column) {
-                                    context.crba_subtree_force(body, column)
-                                        = context.minv_world_udinv(vi + column);
-                                });
-                            }
-                            const int desc_count = column_end - (column_begin + joint_dimension);
-                            if (desc_count > 0) {
-                                SpatialMotion<T> sdinv[6] { };
-                                for (int row = 0; row < joint_dimension; ++row) {
-                                    for (int column = 0; column < joint_dimension; ++column) {
-                                        sdinv[row] += context.world_subspace(vi + column)
-                                            * context.minv_entry(Minv, vi + column, vi + row);
-                                    }
-                                }
-                                exec.par_for(desc_count, [&](int d) {
-                                    const int column_index = column_begin + joint_dimension + d;
-                                    const int global_column
-                                        = context.crba_subtree_column(column_index);
-                                    const int local = joint_dimension + d;
-                                    const auto fcrb_from_children
-                                        = context.crba_subtree_force(body, local);
-                                    SpatialForce<T> update { };
-                                    for (int row = 0; row < joint_dimension; ++row) {
-                                        const T value
-                                            = -motion_force_dot(sdinv[row], fcrb_from_children);
-                                        context.minv_entry(Minv, vi + row, global_column) = value;
-                                        if (propagate) {
-                                            add_scaled_force(
-                                                update, context.minv_world_u(vi + row), value);
-                                        }
-                                    }
-                                    if (propagate) {
-                                        context.crba_subtree_force(body, local) += update;
-                                    }
-                                });
-                            }
-                            exec.sync();
-                        }
+            // Flat (body, local_col) level-parallel backward sweep: every descendant column
+            // of every body at the current tree depth runs in parallel, writing directly to
+            // its disjoint parent slice in one pass with a single barrier per level.
+            const auto& model = context.model;
+            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
+                const int begin = model.schedule_minv_pass2_level_offsets[level];
+                const int end = model.schedule_minv_pass2_level_offsets[level + 1];
+                const int count = end - begin;
+                if (count == 0) {
+                    continue;
+                }
+                exec.par_for(count, [&](int idx) {
+                    const int body = model.schedule_minv_pass2_body[begin + idx];
+                    const int local = model.schedule_minv_pass2_local[begin + idx];
+                    const int joint_dimension = context.joint_dimension(body);
+                    const int parent = context.parent(body);
+                    const bool propagate = parent > 0;
+                    if (local < joint_dimension) {
                         if (propagate) {
-                            const int count = column_end - column_begin;
+                            const int vi = context.velocity_index(body);
                             const int target_offset = context.crba_subtree_child_offset(body);
-                            exec.par_for(count, [&](int local) {
-                                context.crba_subtree_force(parent, target_offset + local)
-                                    += context.crba_subtree_force(body, local);
-                            });
-                            exec.sync();
+                            context.crba_subtree_force(parent, target_offset + local)
+                                = context.minv_world_udinv(vi + local);
                         }
-                    } else {
-                        exec.par_for(width,
-                            [&](int idx) { minv_pass2_body(context, Minv, nodes[begin + idx]); });
-                        exec.sync();
+                        return;
+                    }
+                    SpatialForce<T> f = context.crba_subtree_force(body, local);
+                    if (joint_dimension > 0) {
+                        const int vi = context.velocity_index(body);
+                        const int column_begin = context.crba_subtree_column_begin(body);
+                        const int global_column
+                            = context.crba_subtree_column(column_begin + local);
+                        if (joint_dimension == 1) {
+                            const T value = -motion_force_dot(context.world_subspace(vi), f)
+                                * context.minv_entry(Minv, vi, vi);
+                            context.minv_entry(Minv, vi, global_column) = value;
+                            if (propagate) {
+                                add_scaled_force(f, context.minv_world_u(vi), value);
+                            }
+                        } else if constexpr (detail::context_has_multi_dof<Context>::value) {
+                            T s_dot_f[6];
+                            for (int col = 0; col < joint_dimension; ++col) {
+                                s_dot_f[col]
+                                    = motion_force_dot(context.world_subspace(vi + col), f);
+                            }
+                            SpatialForce<T> update { };
+                            for (int row = 0; row < joint_dimension; ++row) {
+                                T dot_sum = T(0);
+                                for (int col = 0; col < joint_dimension; ++col) {
+                                    dot_sum += s_dot_f[col]
+                                        * context.minv_entry(Minv, vi + col, vi + row);
+                                }
+                                const T value = -dot_sum;
+                                context.minv_entry(Minv, vi + row, global_column) = value;
+                                if (propagate) {
+                                    add_scaled_force(update, context.minv_world_u(vi + row), value);
+                                }
+                            }
+                            if (propagate) {
+                                f += update;
+                            }
+                        }
+                    }
+                    if (propagate) {
+                        const int target_offset = context.crba_subtree_child_offset(body);
+                        context.crba_subtree_force(parent, target_offset + local) = f;
                     }
                 });
+                exec.sync();
+            }
         }
     }
 

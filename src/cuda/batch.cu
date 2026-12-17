@@ -545,7 +545,7 @@ namespace articulus::cuda
         }
         {
             const articulus::detail::TreeSchedule schedule
-                = articulus::detail::build_tree_schedule(model);
+                = articulus::detail::build_tree_schedule(model, subtree);
             view_.schedule_num_levels = schedule.num_levels;
             view_.schedule_max_level_width = schedule.max_level_width;
             view_.schedule_level_offsets = upload_extra(schedule.level_offsets);
@@ -559,6 +559,17 @@ namespace articulus::cuda
             view_.schedule_bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
             if (!schedule.bwd_color_nodes.empty()) {
                 view_.schedule_bwd_color_nodes = upload_extra(schedule.bwd_color_nodes);
+            }
+            view_.schedule_minv_pass2_level_offsets
+                = upload_extra(schedule.minv_pass2_level_offsets);
+            if (!schedule.minv_pass2_body.empty()) {
+                view_.schedule_minv_pass2_body = upload_extra(schedule.minv_pass2_body);
+                view_.schedule_minv_pass2_local = upload_extra(schedule.minv_pass2_local);
+            }
+            view_.schedule_crba_pair_count = schedule.crba_pair_count;
+            if (!schedule.crba_pair_row.empty()) {
+                view_.schedule_crba_pair_row = upload_extra(schedule.crba_pair_row);
+                view_.schedule_crba_pair_col = upload_extra(schedule.crba_pair_col);
             }
         }
         if (!model.armature().empty()) {

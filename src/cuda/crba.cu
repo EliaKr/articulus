@@ -21,6 +21,7 @@ namespace articulus::cuda
             const std::size_t nvs = static_cast<std::size_t>(nv);
             return 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
                 + detail::align16(nvs * sizeof(SpatialMotion<T>))
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // F_w (minv_u)
                 + detail::align16(nb * sizeof(SpatialInertia<T>))
                 + detail::align16(nvs * nvs * sizeof(T)); // s_M
         }
@@ -41,6 +42,8 @@ namespace articulus::cuda
             cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
             s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
             cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.minv_u = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
             s.crba_composite_inertia = reinterpret_cast<SpatialInertia<T>*>(cursor);
             cursor += detail::align16(nb * sizeof(SpatialInertia<T>));
             s_M = reinterpret_cast<T*>(cursor);

@@ -318,8 +318,45 @@ namespace articulus::detail::algorithm_core
             }
         } else {
             exec.dag_bwd_colored(context, [](int) { }, accumulate_parent);
-            exec.par_for(
-                context.body_count(), [&](int body) { crba_world_fill_body(context, M, body); });
+            // Precompute F_w[vi + row] = Ic_w(body) * S_w(vi + row) once per coordinate,
+            // then flatten all lower-triangular ancestor-descendant (row, col) pairs across
+            // the entire warp/block for perfect load balance.
+            exec.par_for(context.body_count(), [&](int body) {
+                const int dimension = context.joint_dimension(body);
+                if (dimension == 0) {
+                    return;
+                }
+                const int vi = context.velocity_index(body);
+                const auto& composite = context.crba_composite_inertia(body);
+                for (int row = 0; row < dimension; ++row) {
+                    const int row_column = vi + row;
+                    const SpatialMotion<value_type>& s = context.world_subspace(row_column);
+                    const Vec3<value_type> force
+                        = s.linear * composite.mass - composite.center.cross(s.angular);
+                    const Vec3<value_type> torque
+                        = composite.inertia_com * s.angular + composite.center.cross(s.linear);
+                    context.minv_world_u(row_column) = SpatialForce<value_type> { torque, force };
+                }
+            });
+            exec.sync();
+
+            const auto& model = context.model;
+            const int pair_count = model.schedule_crba_pair_count;
+            exec.par_for(pair_count, [&](int p) {
+                const int row_column = model.schedule_crba_pair_row[p];
+                const int global_column = model.schedule_crba_pair_col[p];
+                const SpatialMotion<value_type>& t = context.world_subspace(global_column);
+                const SpatialForce<value_type>& f = context.minv_world_u(row_column);
+                const value_type value = t.angular.dot(f.torque) + t.linear.dot(f.force);
+                if constexpr (context_maps_pairs<Context>::value) {
+                    context.store_mass_matrix_pair(M, row_column, global_column, value);
+                } else {
+                    context.store_mass_matrix_entry(M, row_column, global_column, value);
+                    if (global_column != row_column) {
+                        context.store_mass_matrix_entry(M, global_column, row_column, value);
+                    }
+                }
+            });
             exec.sync();
         }
         add_armature_to_mass_matrix(context, M, exec);

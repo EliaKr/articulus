@@ -282,6 +282,12 @@ namespace articulus
         const std::int32_t* schedule_bwd_level_color_offsets { };
         const std::int32_t* schedule_bwd_color_offsets { };
         const std::int32_t* schedule_bwd_color_nodes { };
+        const std::int32_t* schedule_minv_pass2_level_offsets { };
+        const std::int32_t* schedule_minv_pass2_body { };
+        const std::int32_t* schedule_minv_pass2_local { };
+        int schedule_crba_pair_count { };
+        const std::int32_t* schedule_crba_pair_row { };
+        const std::int32_t* schedule_crba_pair_col { };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {

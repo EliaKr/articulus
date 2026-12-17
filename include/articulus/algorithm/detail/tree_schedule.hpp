@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/model/model.hpp>
 
 #include <algorithm>
@@ -32,9 +33,22 @@ namespace articulus::detail
         std::vector<std::int32_t> bwd_level_color_offsets;
         std::vector<std::int32_t> bwd_color_offsets;
         std::vector<std::int32_t> bwd_color_nodes;
+
+        // Flat (body, local_subtree_col) worklist per level for lock-free, fully
+        // load-balanced minv_pass2 across ALL bodies and ALL descendant columns in a level.
+        std::vector<std::int32_t> minv_pass2_level_offsets;
+        std::vector<std::int32_t> minv_pass2_body;
+        std::vector<std::int32_t> minv_pass2_local;
+
+        // Flat (row, col) lower-triangular ancestor-descendant pairs for load-balanced
+        // world-frame CRBA mass-matrix assembly.
+        int crba_pair_count { 0 };
+        std::vector<std::int32_t> crba_pair_row;
+        std::vector<std::int32_t> crba_pair_col;
     };
 
-    template <class T> TreeSchedule build_tree_schedule(const Model<T>& model)
+    template <class T>
+    TreeSchedule build_tree_schedule(const Model<T>& model, const SubtreeColumns& subtree)
     {
         TreeSchedule result;
         const int body_count = model.num_bodies();
@@ -42,6 +56,7 @@ namespace articulus::detail
             result.level_offsets.push_back(0);
             result.bwd_level_color_offsets.push_back(0);
             result.bwd_color_offsets.push_back(0);
+            result.minv_pass2_level_offsets.push_back(0);
             return result;
         }
 
@@ -119,6 +134,43 @@ namespace articulus::detail
             result.bwd_level_color_offsets.push_back(
                 static_cast<std::int32_t>(result.bwd_color_offsets.size()) - 1);
         }
+
+        // Flat (body, local_col) worklist per level for minv_pass2.
+        result.minv_pass2_level_offsets.reserve(static_cast<std::size_t>(result.num_levels) + 1);
+        result.minv_pass2_level_offsets.push_back(0);
+        for (int level = 0; level < result.num_levels; ++level) {
+            for (const std::int32_t body : levels[static_cast<std::size_t>(level)]) {
+                const int count = subtree.offset[static_cast<std::size_t>(body) + 1]
+                    - subtree.offset[static_cast<std::size_t>(body)];
+                for (int local = 0; local < count; ++local) {
+                    result.minv_pass2_body.push_back(body);
+                    result.minv_pass2_local.push_back(static_cast<std::int32_t>(local));
+                }
+            }
+            result.minv_pass2_level_offsets.push_back(
+                static_cast<std::int32_t>(result.minv_pass2_body.size()));
+        }
+
+        // Flat (row, col) lower-triangular pairs for world-frame CRBA.
+        const ModelView<T> mv = model.view();
+        for (int body = 0; body < body_count; ++body) {
+            const int dim = mv.joint_nv[body];
+            if (dim == 0) {
+                continue;
+            }
+            const int vi = mv.v_index[body];
+            const int col_begin = mv.ancestor_column_offset[body];
+            const int col_end = mv.ancestor_column_offset[body + 1];
+            for (int row = 0; row < dim; ++row) {
+                const int rc = vi + row;
+                const int row_end = col_end - dim + row + 1;
+                for (int idx = col_begin; idx < row_end; ++idx) {
+                    result.crba_pair_row.push_back(static_cast<std::int32_t>(rc));
+                    result.crba_pair_col.push_back(mv.ancestor_columns[idx]);
+                }
+            }
+        }
+        result.crba_pair_count = static_cast<int>(result.crba_pair_row.size());
 
         return result;
     }
