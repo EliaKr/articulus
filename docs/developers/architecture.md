@@ -282,7 +282,7 @@ and uniform `HasMimic` compile-time dispatch.
 | Configuration manifold ops (+ JVP, VJP, derivs) | `configuration*.hpp` | Joint manifold | Shared context | Shared context | Shared context |
 | RNEA (+ JVP, VJP, saved-state VJP) | `rnea*.hpp` | Local (`Xup`) | Shared context | Shared context | Shared context (`rnea_state.cu` for saved-state VJP) |
 | ABA (+ JVP, VJP, kept-factor VJP) | `aba.hpp`, `aba_mimic.hpp`, `aba_{jvp,vjp}*.hpp` | Local (`Xup`) | Shared context (`HasMultiDof` in joint-space helper) | Shared context (`HasMultiDof` in joint-space helper) | Shared core + `BlockScratch` shared memory, `HasMultiDof` kernel dispatch, and `PrecomputedInertia` on plain `aba` / `aba_factors` |
-| CRBA (`M`) | `crba.hpp` (`crba_world` & `crba_rigid`) | **World (CPU/SIMD) vs. Local (CUDA)** | **`crba_world`** (`world_frame`); mimic via tree projection | **`crba_world`** (`world_frame`) + `OutputTile`; mimic via tree projection | **`crba_rigid`** (local ancestor walk); mimic via tree projection |
+| CRBA (`M`) | `crba.hpp` (`crba_world` & `crba_rigid`) | **World (CPU/SIMD/CUDA multi-regime) vs. Local (CUDA `ThreadPerItem`)** | **`crba_world`** (`world_frame`); mimic via tree projection | **`crba_world`** (`world_frame`) + `OutputTile`; mimic via tree projection | **`crba_world`** (shared-memory `WarpPerItem`/`BlockPerItem`) or **`crba_rigid`** (`ThreadPerItem`); mimic via tree projection |
 | Inverse mass matrix (`Minv`) | `inverse_mass_matrix.hpp`, `inverse_mass_matrix_mimic.hpp` | World (`world_frame`) | Shared context | Shared context | Shared core + `HasMultiDof` kernel dispatch |
 | Mass & inverse-mass matvecs (+ JVP, VJP) | `mass_matvec.hpp`, `aba*.hpp`, `rnea*.hpp` | Local (`Xup`) | Shared context | Shared context | Shared core + `BlockScratch` / `HasMultiDof` on `Minv`-matvec JVP |
 | Dynamics products (gravity, `C(q,v)v`, energy, `C·w`, `A_G·v`, `dA_G·v` + JVP/VJP) | `dynamics_products.hpp`, `energy*.hpp`, `{coriolis,centroidal}_{jvp,vjp}.hpp` | Local (`Xup`) | Shared context (`run_dynamics_product`) | Shared context (`run_dynamics_product`) | Shared core, one kernel instantiation & occupancy cache per `DynamicsProduct` |
@@ -310,14 +310,13 @@ and uniform `HasMimic` compile-time dispatch.
   precision does not degrade when a floating-base robot moves far from
   $(0, 0, 0)$. This choice is shared across all three backends.
 * **CRBA (`crba_world` vs. `crba_rigid`):**
-  CRBA is the one algorithm whose frame choice differs by backend
-  ([Benchmarks — CRBA](../benchmarks/algorithms.md#crba)). Both
-  `algorithm_core::crba_world` (world-aligned frame) and
+  Both `algorithm_core::crba_world` (world-aligned frame) and
   `algorithm_core::crba_rigid` (local-frame ancestor walk) live in
-  `algorithm/detail/core/crba.hpp`. Scalar CPU and SIMD call `crba_world`;
-  CUDA calls `crba_rigid` because the local-frame ancestor walk uses less
-  per-thread scratch and measured faster on GPU, whereas `crba_world` measured
-  faster on CPU.
+  `algorithm/detail/core/crba.hpp`. Scalar CPU, SIMD, and CUDA's cooperative
+  multi-regime kernels (`WarpPerItem`/`BlockPerItem`, using shared memory and
+  subtree pair worklists) call `crba_world`; CUDA's `ThreadPerItem` kernel
+  calls `crba_rigid` because the local-frame ancestor walk uses less
+  per-thread scratch at large batches.
 * **Sparse chain-rule contraction (`negated_sparse_products`):**
   The $-\boldsymbol{M}^{-1}\frac{d\boldsymbol{\tau}}{d\boldsymbol{x}}$ step
   in `aba_derivatives` (`algorithm/aba_derivatives.hpp`,
@@ -335,6 +334,20 @@ and uniform `HasMimic` compile-time dispatch.
   `algorithm_core::forward_kinematics_path`. CUDA (`src/cuda/jacobian.cu`)
   calls `algorithm_core::forward_kinematics_path_iterative` to avoid device
   stack frames and dynamic recursion overhead.
+* **Multi-regime CUDA execution (`Exec` policy):**
+  To expose intra-robot parallelism at small and medium batch sizes without
+  forking algorithm equations, `algorithm_core::` functions accept a trailing
+  `const Exec& exec = {}` policy (`include/articulus/algorithm/detail/exec.hpp`).
+  Scalar CPU, CPU SIMD, and CUDA `ThreadPerItem` use the default `SerialExec`
+  (zero-overhead serial loops); CUDA cooperative kernels instantiate the exact
+  same `algorithm_core::` functions with `WarpExec` (1 warp per robot,
+  `__syncwarp`) or `BlockExec` (1 block per robot, `__syncthreads`) defined in
+  `src/cuda/detail/exec_policy.hpp`, backed by per-robot shared-memory scratch.
+  `detail::select_regime` chooses `BlockPerItem`, `WarpPerItem`, or
+  `ThreadPerItem` from batch size, joint count, SM count, and shared-memory
+  capacity (overridable via `ARTICULUS_CUDA_REGIME`). See
+  [Multi-regime CUDA scheduling](internals.md#multi-regime-cuda-scheduling) for
+  the tree schedule layout, lambda inlining, and crossover rules.
 * **CUDA shared-memory `BlockScratch`, `PrecomputedInertia`, and `HasMultiDof`:**
   On GPU, ABA and its JVP/VJP/kept-factor kernels (`src/cuda/aba.cu`,
   `aba_factors.cu`, `jvp.cu`, `vjp.cu`) instantiate a `BlockScratch = true`

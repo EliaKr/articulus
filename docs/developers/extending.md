@@ -67,7 +67,16 @@ Use this pattern for a new algorithm that should share all backends.
 
 1. Put the equation-level recursion in a new or existing
    `include/articulus/algorithm/detail/core/*.hpp` file. Make it a template
-   over the smallest context interface it needs.
+   over the smallest context interface it needs and accept a trailing
+   `class Exec = SerialExec` (`const Exec& exec = {}`) from
+   `include/articulus/algorithm/detail/exec.hpp`. Express body loops through
+   `exec.par_for`, `exec.dag_fwd`, and `exec.dag_bwd_colored` with
+   `ARTICULUS_HOST_LAMBDA_INLINE` on each lambda so GCC early-inlines the
+   `SerialExec` path with zero host/SIMD overhead while CUDA can instantiate
+   the exact same recursion under `WarpExec` and `BlockExec`. Only branch on
+   `if constexpr (Exec::is_serial)` when there is a genuine algorithmic or
+   cache-locality difference (see
+   [Multi-regime CUDA scheduling](internals.md#multi-regime-cuda-scheduling)).
 2. Add the required storage to `Workspace<T>` only if it is reusable scratch
    and cannot be derived cheaply. If the scratch is expensive and optional,
    follow `DerivativeWorkspace<T>` or the SIMD lazy-storage pattern.
@@ -137,10 +146,18 @@ For a new CUDA algorithm:
    `src/cuda/*.cu`;
 3. ensure the device context has every pointer it needs and no host-only type;
 4. reuse the core recursion instead of copying equations into the `.cu` file;
+   for tree/matrix algorithms that benefit from intra-robot parallelism at
+   small/medium batch sizes, instantiate a `template <class T, class Exec>`
+   cooperative kernel carving per-robot shared memory and dispatch via
+   `detail::select_regime` (`WarpExec` / `BlockExec`, falling back to the
+   `ThreadPerItem` kernel for large batches or mimic models). Pure `O(nv)`
+   elementwise operations (like configuration-manifold ops) can stay
+   `ThreadPerItem`-only while still accepting `Exec = SerialExec` in their
+   `algorithm_core` signature for API consistency;
 5. define where results live and add download/device-pointer accessors to the
    batch API; and
-6. check stream ordering, launch configuration, zero-size models, and failure
-   propagation.
+6. check stream ordering, launch configuration, zero-size models, failure
+   propagation, and all three CUDA regimes (`ARTICULUS_CUDA_REGIME={auto,thread,warp,block}`).
 
 Do not call host allocation, exceptions, iostreams, or non-device math from a
 device path. Host wrappers may throw after checking CUDA status, but kernels

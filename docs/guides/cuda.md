@@ -320,10 +320,25 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 - **Default vs automatic.** In C++, a default-constructed `LaunchConfig{}` uses 64 threads per block;
   `LaunchConfig::automatic_config()` chooses the block size by occupancy, cached per kernel family. In Python,
   `Batch(..., threads_per_block=0)` is automatic and is the default.
-- **Small batches.** ABA and its JVP and VJP keep each robot's per-body scratch in shared memory
-  (`LaunchConfig::block_scratch`); `{ 256, false }` turns it off.
-- **Mass matrices.** CRBA and the inverse mass matrix write each robot's `nv x nv` matrix through a
-  coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
+- **Multi-regime execution.** CUDA kernels automatically choose between three execution regimes per launch
+  based on batch size, joint count, GPU SM count, and per-robot shared memory:
+  - **`BlockPerItem`** (one thread block per robot) for very small batches (`B` near 1) on multi-limb
+    robots, exposing maximum intra-robot parallelism across the kinematic tree.
+  - **`WarpPerItem`** (one 32-thread warp per robot, multiple robots per block) for small to medium batches,
+    keeping per-robot scratch in shared memory and synchronizing with warp-level barriers.
+  - **`ThreadPerItem`** (one thread per robot) at large batches once the GPU SMs are saturated, where
+    inter-robot parallelism dominates.
+  
+  This covers kinematics/frames, Jacobians, RNEA, ABA, CRBA, `Minv`, `M`/`Minv`-matvecs, Coriolis,
+  centroidal `A_G`, RNEA/ABA derivatives, JVPs/VJPs, recursive constrained dynamics/impulses, and the
+  parameter regressor (mimic models and `O(nv)` configuration-manifold kernels stay on `ThreadPerItem`).
+  Set `ARTICULUS_CUDA_REGIME` to `auto` (default), `thread`, `warp`, or `block` to override regime
+  selection for profiling or testing.
+- **Small batches (ThreadPerItem fallback).** When running `ThreadPerItem`, ABA and its JVP and VJP keep
+  each robot's per-body scratch in shared memory (`LaunchConfig::block_scratch`); `{ 256, false }` turns
+  it off.
+- **Mass matrices.** On `ThreadPerItem`, CRBA and the inverse mass matrix write each robot's `nv x nv`
+  matrix through a coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
   (`LaunchConfig::matrix_staging`, `MatrixStaging::automatic`). Where the stage pays off depends on
   the GPU and the robot: `MatrixStaging::staged` or `MatrixStaging::direct` forces one path.
 

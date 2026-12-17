@@ -3,12 +3,14 @@
 
 \begin{ataglance}
 \textbf{Purpose.} How one set of equations runs on a scalar, on a packed vector of independent robots (SIMD), and
-on a device thread (CUDA), and where the backends deliberately differ.
+across three CUDA execution regimes (thread, warp, or block per robot), and where the backends deliberately differ.
 
-\textbf{Picture.} The parallelism is \emph{across robots}, never across tree edges: parents before children and
-children before parents are data dependencies that no backend may reorder.
+\textbf{Picture.} Tree dependencies (parents before children, children before parents) are preserved by every backend:
+scalar and SIMD execute one robot per lane serially, while CUDA exposes both \emph{inter-robot} parallelism and,
+at small-to-medium batches, \emph{intra-robot} parallelism across independent branches and body pairs through a single
+compile-time \code{Exec} policy.
 
-\textbf{Key rules.} A backend supplies storage and arithmetic, not new equations; a failed robot must not poison its
+\textbf{Key rules.} A backend supplies storage, arithmetic, and scheduling, not new equations; a failed robot must not poison its
 neighbors; a backend may choose a different \emph{form} of an algorithm only when the result is the same and a
 measurement justifies it.
 \end{ataglance}
@@ -59,7 +61,7 @@ Backend & Parallel unit & Primary storage view & Main overhead\\
 Scalar CPU & one robot, one tree & contiguous per-robot vectors & none beyond fixed-size arithmetic\\
 SIMD CPU & one lane per robot & robot-major arrays, packed SoA lanes inside & packing groups and tail handling\\
 Threaded SIMD & one packed group per worker & packed groups & worker scheduling\\
-CUDA & one thread per robot & robot-major arrays, environment-fastest scratch & launch and device memory\\
+CUDA & thread, warp, or block per robot & robot-major arrays; shared-memory (cooperative) or env-fastest scratch & launch, barriers, and device memory\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -89,8 +91,9 @@ access the caller's arrays.
 \subsection{Where backends differ on purpose}
 
 \begin{itemize}[leftmargin=2em]
-  \item \textbf{CRBA.} Scalar and SIMD run the world-frame form (\code{crba\_world}), CUDA the local-frame ancestor walk
-  (\code{crba\_rigid}). Section~\ref{sec:impl-crba} records the measurements.
+  \item \textbf{CRBA.} Scalar, SIMD, and CUDA's cooperative multi-regime kernels (\code{WarpPerItem}/\code{BlockPerItem})
+  run the world-frame form (\code{crba\_world}), while CUDA's large-batch \code{ThreadPerItem} kernel runs the
+  local-frame ancestor walk (\code{crba\_rigid}). Section~\ref{sec:impl-crba} records the measurements.
   \item \textbf{Failure.} Scalar throws, SIMD records failed lanes in a mask, and a CUDA thread poisons its own
   robot's outputs. The observable policy is the same (Section~\ref{sec:guide-aba}).
   \item \textbf{Scratch.} The scalar backend keeps derivative, JVP, and VJP scratch in separate workspaces; SIMD and

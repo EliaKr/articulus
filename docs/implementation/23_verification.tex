@@ -45,7 +45,10 @@ lumps mass welded to the universe into the universe.
 
 \subsection{Backend parity}
 
-For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
+For the same model, state, and pose, scalar CPU, SIMD, and all three CUDA
+execution regimes (\code{ThreadPerItem}, \code{WarpPerItem}, and
+\code{BlockPerItem}, exercised by setting
+\code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}) should agree
 within precision-dependent tolerances. The batched arrays are robot-major, so
 robot $r$'s block of a SIMD or CUDA output compares directly with the scalar
 output for that robot; only a library with another coordinate or spatial order

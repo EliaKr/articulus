@@ -57,6 +57,49 @@ threads instead of competing with them. The whole team is asked for even when th
 because OpenMP destroys the threads of a team that shrinks and the framework's next parallel region would have to
 start them again; threads beyond the workspace's count take no job, since they have no scratch.
 
+## Multi-regime CUDA scheduling
+
+See [CUDA — Launch configuration](../guides/cuda.md#launch-configuration) for the user-facing
+controls (`ARTICULUS_CUDA_REGIME`) and [Architecture](architecture.md#rationale-behind-each-specialization)
+for the high-level design.
+
+- **Single-source `Exec` abstraction.** Every multi-regime algorithm in
+  `include/articulus/algorithm/detail/core/` is parameterized on `class Exec = SerialExec`
+  (`include/articulus/algorithm/detail/exec.hpp`). The policy provides `par_for`, `dag_fwd`,
+  `dag_fwd_from_level1`, `dag_bwd_colored`, `dag_bwd_checked`, `is_leader`, and `sync`.
+  `SerialExec` compiles down to plain loops with `is_serial = true`. On CUDA, `WarpExec`
+  (32 lanes per robot, multiple robots per block) and `BlockExec` (64 or 128 threads per robot)
+  in `src/cuda/detail/exec_policy.hpp` distribute independent bodies and tree levels across lanes
+  with shared-memory scratch carved per robot.
+- **Precomputed tree schedule (`TreeScheduleView`).** `DeviceModel` builds a static
+  `TreeSchedule` once at upload time (`include/articulus/algorithm/detail/tree_schedule.hpp`):
+  BFS depth levels (`level_offsets`, `level_nodes`) for forward sweeps, conflict-free child
+  color groups (`bwd_color_offsets`, `bwd_color_nodes`) so sibling writes to `parent` never race
+  in backward reductions, and flat `(body, ancestor)` worklists for CRBA / `Minv`.
+  Crucially, `TreeScheduleView` is **not** embedded in `ModelView<T>` (which is copied by value
+  on every host/SIMD call and into CUDA `CONSTANT[0]` on every kernel); instead it is passed as
+  an 8-byte device pointer `BatchWorkspaceView::tree_schedule`. Inside `exec_policy.hpp`, each
+  sweep hoists only the 3 schedule fields it needs (`num_levels`, `offsets`, `nodes`) into local
+  `const` registers so NVCC neither reloads them across writes nor copies the full struct.
+- **Host lambda early-inlining (`ARTICULUS_HOST_LAMBDA_INLINE`).** On GCC, `always_inline` on
+  `SerialExec::par_for` / `dag_fwd` does not force early-inlining of the passed lambda's
+  `operator()(int)`. Annotating `Exec` lambdas with `ARTICULUS_HOST_LAMBDA_INLINE`
+  (`__attribute__((always_inline))` on GCC/Clang, empty under `__CUDACC__`, defined in
+  `include/articulus/config.hpp`) recovers exact serial codegen on CPU and SIMD without
+  duplicating loops under `if constexpr (Exec::is_serial)`.
+- **When `if constexpr (Exec::is_serial)` is justified.** Only branch on `Exec::is_serial` when
+  the serial and parallel algorithms have a genuine data-structure or cache-locality difference:
+  for example, fusing `write_body` + `accumulate_parent` in `coriolis_matrix` /
+  `rnea_derivatives_backward` / `joint_torque_regressor_core` keeps `inertia6`/`coriolis6` hot
+  in CPU/SIMD L1d (~9–14% faster on `talos`/`g1` SIMD `RNEA-deriv`), whereas GPU must split
+  them (`dag_bwd_colored` then `par_for`) so all `njoints` matrix writes run in parallel.
+- **Regime selection and contact cap.** `detail::select_regime(batch_size, njoints, sm_count,
+  smem_per_robot, mult)` picks `BlockPerItem` when `batch_size` is tiny relative to SM count,
+  `WarpPerItem` while `batch_size <= sm_count * mult` and shared memory fits, and `ThreadPerItem`
+  above the crossover. When `batch.workspace_view().has_contacts` is true on RNEA/ABA (and their
+  JVP/VJP), `mult` is capped at `24` because contact hooks run leader-only over global memory,
+  keeping `B <= 1024` cooperative while switching `B >= 2048` to `ThreadPerItem`.
+
 ## Mimic joints on the backends
 
 See [Mimic joints](../concepts/mimic.md) for the algorithms.

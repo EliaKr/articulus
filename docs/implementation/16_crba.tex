@@ -4,8 +4,9 @@
 \begin{ataglance}
 \textbf{Math reference.} Math.~Section~\ref{math:sec:crba}.
 
-\textbf{Core and layout.} \code{core/crba.hpp} (\code{crba\_world} on scalar CPU and SIMD;
-\code{crba\_rigid} on CUDA). Writes the symmetric $n_v\times n_v$ mass matrix $\boldsymbol{M}(\boldsymbol{q})$
+\textbf{Core and layout.} \code{core/crba.hpp} (\code{crba\_world} on scalar CPU, SIMD, and CUDA
+cooperative \code{WarpPerItem}/\code{BlockPerItem}; \code{crba\_rigid} on CUDA \code{ThreadPerItem}).
+Writes the symmetric $n_v\times n_v$ mass matrix $\boldsymbol{M}(\boldsymbol{q})$
 row-major; adds diagonal armature when \code{has\_joint\_dynamics} is active.
 \end{ataglance}
 
@@ -30,12 +31,14 @@ with the hardware:
     identical; the speedup is smaller than on the scalar path because packing
     robots across lanes yields less relative gain over the scalar path's
     hand-vectorized $6\times6$ kernels on the deepest trees.
-  \item \textbf{CUDA}: the local-frame ancestor walk. The world-frame form needs
-    each thread to keep its world transforms and world joint columns
-    (roughly $12\,N_b+6\,n_v$ extra scalars per thread) in global memory, and measured $5$--$40\%$
-    \emph{slower} than the walk, which keeps its state in registers. A
-    world-frame variant that stages these in shared memory is an open
-    experiment.
+  \item \textbf{CUDA}: \code{crba\_world} in shared memory for cooperative
+    multi-regime launches (\code{WarpPerItem}/\code{BlockPerItem}, where a flat
+    subtree-pair worklist distributes all $O(n_v \cdot \text{depth})$ inner
+    products across the warp/block), and the local-frame ancestor walk
+    (\code{crba\_rigid}) for large-batch \code{ThreadPerItem} launches, where
+    keeping world transforms and subspaces in global memory would cost
+    $12\,N_b+6\,n_v$ extra scalars per thread and measured $5$--$40\%$ slower
+    than the register-resident walk.
 \end{itemize}
 
 Mathematically equivalent formulations can have different hardware costs, so

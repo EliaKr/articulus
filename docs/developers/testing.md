@@ -17,7 +17,16 @@ With CUDA enabled, the same command adds `articulus_cuda_tests`. The CUDA test
 is marked skippable when no usable device is available. The backend tests
 compare batched results against scalar CPU results, including RNEA and ABA,
 external forces, body/frame propagation, Jacobians, manifold configuration
-operations, and non-multiple-of-width SIMD tails.
+operations, and non-multiple-of-width SIMD tails. When modifying CUDA kernels
+or `algorithm_core` `Exec` passes, run `articulus_cuda_tests` across every
+execution regime to verify exact parity between `ThreadPerItem`, `WarpPerItem`,
+and `BlockPerItem`:
+
+```sh
+for r in auto thread warp block; do
+  ARTICULUS_CUDA_REGIME=$r ./build/articulus_cuda_tests
+done
+```
 
 Optional URDF and Pinocchio comparison tests remain separate from the public
 library and can be enabled with the private dependency prefix described in

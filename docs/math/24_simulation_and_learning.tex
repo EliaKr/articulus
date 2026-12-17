@@ -337,7 +337,7 @@ For $B$ independent robots with fixed per-robot parameters $\boldsymbol{\mu}_b$
 $\boldsymbol{x}_{t+1}^{(b)}=S_t(\boldsymbol{x}_t^{(b)},\boldsymbol{u}_t^{(b)};\boldsymbol{\mu}_b)$
 and $L=B^{-1}\sum_{b=1}^B L_b$. The dynamics derivative is block diagonal
 across the batch: every robot runs the same $O(N_b)$ tangent or adjoint pass
-in parallel (SIMD on CPU or one thread/warp per robot on GPU), and shared
+in parallel (SIMD on CPU, or one thread, warp, or block per robot on GPU), and shared
 policy-parameter cotangents reduce across robots and time with the $1/B$
 scaling.
 
