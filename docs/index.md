@@ -10,8 +10,8 @@ hide:
 ![Articulus Dynamics](assets/articulus_logo.png#only-light){ .articulus-hero-logo }
 ![Articulus Dynamics](assets/articulus_logo_dark.png#only-dark){ .articulus-hero-logo }
 
-**Rigid-body kinematics and dynamics, with analytical derivatives, for one robot, a SIMD batch, or
-thousands of robots on the GPU.**
+**Rigid-body kinematics and dynamics, with analytical derivatives — from one robot on CPU or GPU
+to SIMD and massively parallel CUDA batches.**
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Examples](examples/index.md){ .md-button }
@@ -163,8 +163,9 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 
     ---
 
-    Scalar CPU, packed SIMD lanes and CUDA run the same algorithm templates, in single and double
-    precision, with the same batch layout.
+    Scalar CPU, packed SIMD lanes, and multi-regime CUDA (cooperative warp/block kernels at small
+    batches, thread-per-robot at large batches) all run the same single-source templates, in single
+    and double precision, with the same batch layout.
 
     [:octicons-arrow-right-24: Backends](guides/backends.md)
 
