@@ -30,8 +30,7 @@ developer's memory is not a maintainable convention.
 | [Building](building.md) | build options, dependencies, presets |
 | [Testing](testing.md) | the test suites, validation, and the testing strategy |
 | [Architecture](architecture.md) | the layers, the shared core, backend specializations, and why the implementation is shaped this way |
-| [Conventions](conventions.md) | model invariants, coordinate layouts, and the mathematical conventions |
-| [Extending Articulus](extending.md) | adding a joint, a scalar algorithm, SIMD and CUDA support |
+| [Extending Articulus](extending.md) | adding a joint, a scalar algorithm, SIMD/CUDA support, mimic joints, and Python/PyTorch/JAX bindings |
 | [Implementation notes](internals.md) | per-robot parameters, mimic joints and the bindings, inside |
 | [Documentation](documentation.md) | how the site, the API reference and the PDFs are built and written |
 | [Mathematics and implementation guides](guides.md) | the two PDF documents |

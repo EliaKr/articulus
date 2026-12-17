@@ -14,7 +14,7 @@ Write down:
 * motion $\boldsymbol{\mathcal{S}}(\boldsymbol{q})\,\boldsymbol{v}$ or constant subspace columns;
 * neutral/identity representation;
 * integration convention $\boldsymbol{q}\,\exp(\boldsymbol{v}\,dt)$ for group joints;
-* difference convention $\log(\boldsymbol{q}_{from}^{-1}\boldsymbol{q}_{to})$;
+* difference convention $\log(\boldsymbol{q}_{\mathrm{from}}^{-1}\boldsymbol{q}_{\mathrm{to}})$;
 * validity rules and any branch cuts; and
 * whether joint limits are Euclidean metadata or manifold-aware.
 
@@ -166,3 +166,43 @@ must leave an unambiguous result for the wrapper to report.
 CUDA batch dimensions follow the same state layout as SIMD. This is a feature:
 an application can choose a backend without rewriting its model or coordinate
 packing code.
+
+## Supporting mimic joints in a new algorithm
+
+Mimic bodies stay in the topological body list (`parent[child] < child`) and in
+kinematics, but own no public `q`/`v`/`tau` coordinates (`q_index == v_index == -1`).
+When adding an algorithm:
+
+* **Never assume every body owns coordinates:** test `is_mimic` and read implied
+  positions/rates from the source joint (`mimic_position` / `mimic_rate`).
+* **Dispatch with `HasMimic`:** contexts default to `HasMimic = false` and public
+  wrappers dispatch once on `model.nmimic > 0`, so mimic-free models pay zero
+  overhead. Either fuse mimic handling into the recursion (like kinematics, RNEA,
+  Jacobians, and cluster ABA/$\boldsymbol{M}^{-1}$) or run on `Model::independent_copy()`
+  and project back with $\boldsymbol{G}$ (like CRBA and dense derivatives).
+* **Test parity:** compare against `independent_copy()` in `tests/core/mimic_tests.cpp`
+  and add a `mimic<...>` case in the algorithm's SIMD and CUDA test suites using the
+  shared fixtures (`tests/support/simd_mimic_model.hpp`, `tests/support/cuda_mimic_batch.hpp`).
+
+## Adding Python, PyTorch, and JAX bindings
+
+The nanobind bindings in `python/src/` wrap the public scalar, SIMD, and CUDA C++ APIs
+(never `algorithm/detail/core`) and add no new mathematics:
+
+* **Core & SIMD (`articulus._core`):** normalizes NumPy dtype/layout and calls the C++
+  API directly, reading robot-major `(batch, dims)` arrays in place and returning views
+  of output buffers. Core bindings intentionally omit per-call shape/index validation so
+  the fast path stays fast (the optional viewer binding `_viz` may validate at its API
+  boundary).
+* **CUDA (`articulus._cuda`):** built as a separate extension so base installs never
+  require CUDA. It shares `Model` with `_core` via nanobind's type registry and links
+  `articulus_cuda` directly; any private C++ types registered in `_core` and `_cuda`
+  must have distinct names.
+* **PyTorch (`articulus.torch`):** operates on `(batch, dims)` tensors in place—directly
+  on CPU memory, and via `Batch.bind` (`cuda::BatchArray`) on CUDA.
+* **JAX (`articulus.jax`):** exposes XLA FFI capsules (`python/src/jax_ffi_{cpu,cuda}_*.cpp`)
+  with custom JVP/VJP rules that reuse saved forward state when available.
+* **Tests:** expose every new C++ algorithm in Python (and PyTorch/JAX where applicable)
+  together with a `pytest` identity or finite-difference check in the same change. See
+  [Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and
+  [JAX](../guides/jax.md).
