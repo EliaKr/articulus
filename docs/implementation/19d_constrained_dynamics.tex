@@ -205,7 +205,9 @@ on every backend.
   primal (\code{direct\_run}), the dense derivatives (\code{constraint\_dense\_packs}; with the direct solver on the
   primal's batch, one CRBA) and \code{simd::delassus} run this way; the direct JVPs and VJPs still solve robot by robot.
   A robot-major configuration is transposed for the dense SIMD functions.
-\item \textbf{CUDA.} \code{src/cuda/constrained\_dynamics.cu}: one thread per robot for the recursive solver, per-robot
+\item \textbf{CUDA.} \code{src/cuda/constrained\_dynamics.cu}: multi-regime cooperative
+  (\code{WarpPerItem}/\code{BlockPerItem}) or \code{ThreadPerItem} execution for the recursive solver
+  (\code{src/cuda/detail/constrained\_recursive.hpp}), per-robot
   dense scratch for the direct solver and the derivatives (\code{ensure\_constraint\_dense\_storage}), $\boldsymbol{M}$ from
   \code{cuda::crba}, and $\boldsymbol{J}_{\mathrm{loc}}$ and the frames written by each thread for its robot (\code{frame\_pass}). The
   recursive VJP runs once with a device flag (the last entry of the batch's status array), which a robot whose

@@ -140,8 +140,12 @@ allocated lazily on the first derivative call, so callers that use only
 \code{rnea}, \code{aba}, or \code{crba} incur no allocation. The chain-rule kernel uses the register-blocked form above
 with packed-vector accumulators.
 
-\paragraph{CUDA.} One thread per robot, with environment-fastest element-major
-scratch (index $\text{element}\times \boldsymbol{B}+\text{env}$) as everywhere else. Pass 3 carries one
+\paragraph{CUDA.} Small and medium non-contact batches run in cooperative
+\code{WarpPerItem} or \code{BlockPerItem} kernels with per-robot shared-memory
+scratch (Section~\ref{sec:cuda-multi-regime}); large batches (and derivative
+calls with attached contacts) switch to \code{ThreadPerItem} (one thread per
+robot) over environment-fastest element-major scratch (index
+$\text{element}\times \boldsymbol{B}+\text{env}$). Pass 3 carries one
 row of $n_v$ forces per body from parent to children, and bodies share rows: a body's row is
 reused once its last child has read it, so a tree needs only as many rows as are live at once
 (three or four for the humanoids, instead of one per body). The footprint is about

@@ -122,7 +122,9 @@ Three structural differences account for these results. Bard incurs PyTorch's pe
 dispatch overhead, which diminishes at large batch sizes but leaves Articulus faster across all measured
 cells. GRiD generates and compiles one kernel per robot model and parallelizes within each robot,
 so it leads on small and medium GPU batches ($1$--$128$ robots) and on dense derivatives for
-autotuned models; Articulus runs one robot per thread in a single generic kernel, overtaking GRiD
+autotuned models; Articulus compiles a single generic kernel library (with no per-robot codegen) that
+automatically switches between cooperative \code{WarpPerItem}/\code{BlockPerItem} kernels at small-to-medium
+batches and \code{ThreadPerItem} at large batches (Section~\ref{sec:cuda-multi-regime}), overtaking GRiD
 on RNEA, ABA, and CRBA at 4096 robots and leading on VJPs, where GRiD's autograd forms dense
 Jacobians. frax compiles one XLA program per model and batch shape from dense, mask-based matrix
 products and solves forward dynamics through the mass matrix: this keeps Articulus ahead across
