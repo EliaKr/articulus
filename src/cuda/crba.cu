@@ -144,19 +144,18 @@ namespace articulus::cuda
         } else {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = crba_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 20)
-                                                       : (mv.njoints <= 12 ? 24 : 80);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            const auto tuning
+                = detail::regime_tuning(detail::RegimeOp::crba, std::is_same_v<T, double>, mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     crba_multi_regime_kernel<T, detail::WarpExec>, stream,
                     "CRBA warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.mass_matrix_device(), only_if);
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = mv.njoints > 64 ? 128 : 64;
-                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
-                    crba_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                    smem_per_robot, crba_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "CRBA block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.mass_matrix_device(), only_if);
             } else if (only_if != nullptr || !detail::stage_matrices(batch)) {

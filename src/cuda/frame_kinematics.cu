@@ -8,6 +8,7 @@
 
 #include "detail/dynamics_context.hpp"
 #include "detail/dynamics_products.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -36,6 +37,26 @@ namespace articulus::cuda
             context.frame_blocks = frame_count;
             articulus::detail::algorithm_core::frame_kinematics(context, frames, frame_count,
                 support, support_count, pose, velocity, acceleration, reference);
+        }
+
+        template <class T, class Exec>
+        __global__ void frame_kinematics_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const int* frames,
+            int frame_count, const int* support, int support_count, T* pose, T* velocity,
+            T* acceleration, ReferenceFrame reference)
+        {
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, false> kinematics { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics, exec);
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env, nullptr,
+                nullptr };
+            context.frame_blocks = frame_count;
+            articulus::detail::algorithm_core::frame_kinematics(context, frames, frame_count,
+                support, support_count, pose, velocity, acceleration, reference, exec);
         }
 
         template <class T, bool HasMimic>
@@ -691,6 +712,31 @@ namespace articulus::cuda
         const int* list = batch.frame_list_device(frames, stream);
         const int count = static_cast<int>(frames.size());
         const bool mimic = batch.model_view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const auto tuning = detail::regime_tuning(
+                detail::RegimeOp::frame_kinematics, std::is_same_v<T, double>, mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(
+                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    frame_kinematics_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "frame kinematics warp kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.a_data(), list, count, list + count,
+                    batch.frame_support_count(), pose, velocity, acceleration, reference);
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
+                    frame_kinematics_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "frame kinematics block kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.a_data(), list, count, list + count,
+                    batch.frame_support_count(), pose, velocity, acceleration, reference);
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+        }
         const auto kernel
             = mimic ? frame_kinematics_kernel<T, true> : frame_kinematics_kernel<T, false>;
         detail::launch_kernel(batch, kernel,

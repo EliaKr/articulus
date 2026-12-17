@@ -141,12 +141,13 @@ every shared core recursion on a compile-time execution policy \code{Exec}
   \code{is\_serial = true}. Used by scalar CPU, CPU SIMD, and CUDA's large-batch
   \code{ThreadPerItem} kernels.
   \item \textbf{\code{WarpExec}} (\code{WarpPerItem}): assigns one $32$-thread
-  warp to each robot (packing multiple warps per block), carving per-robot scratch
-  in shared memory and synchronizing with \code{\_\_syncwarp()}.
+  warp to each robot (packing $1$--$4$ warps per block) for smaller models
+  ($N_b \le 24$) while $B < S\cdot m$, carving per-robot scratch in shared memory
+  and synchronizing with \code{\_\_syncwarp()}.
   \item \textbf{\code{BlockExec}} (\code{BlockPerItem}): assigns an entire thread
-  block ($64$ or $128$ threads) to one robot for very small batches ($B$ near $1$),
-  synchronizing with \code{\_\_syncthreads()} to maximize intra-robot parallelism
-  across bodies and dense matrix pairs.
+  block ($64$ or $128$ threads) to one robot for larger models ($N_b > 24$) while
+  $B < S\cdot m$, synchronizing with \code{\_\_syncthreads()} to maximize
+  intra-robot parallelism across bodies and dense matrix pairs.
 \end{itemize}
 
 \begin{figure}[htbp]
@@ -157,18 +158,20 @@ every shared core recursion on a compile-time execution policy \code{Exec}
   box/.style={draw=#1!65!black, fill=#1!10, rounded corners=2pt, align=center, minimum height=14mm, text width=41mm, font=\scriptsize},
   arr/.style={->, thick, draw=black!55}
 ]
-  \node[box=violet] (blk) at (0, 0) {\textbf{BlockPerItem} (\code{BlockExec})\\64--128 threads / robot\\shared-memory scratch\\tiny batches ($B \approx 1$--$8$)};
-  \node[box=teal]   (wrp) at (5.0, 0) {\textbf{WarpPerItem} (\code{WarpExec})\\32 threads (1 warp) / robot\\shared-memory scratch\\small--medium ($B \le S\cdot m$)};
-  \node[box=blue]   (thr) at (10.0, 0) {\textbf{ThreadPerItem} (\code{SerialExec})\\1 thread / robot\\env-fastest global / \code{BlockScratch}\\large batches ($B > S\cdot m$)};
-  \draw[arr] (blk.east) -- (wrp.west);
-  \draw[arr] (wrp.east) -- (thr.west);
+  \node[box=teal]   (wrp) at (0, 0) {\textbf{WarpPerItem} (\code{WarpExec})\\32 threads (1 warp) / robot\\shared-memory scratch\\$N_b \le 24,\ B < S\cdot m$};
+  \node[box=violet] (blk) at (5.0, 0) {\textbf{BlockPerItem} (\code{BlockExec})\\64--128 threads / robot\\shared-memory scratch\\$N_b > 24,\ B < S\cdot m$};
+  \node[box=blue]   (thr) at (10.0, 0) {\textbf{ThreadPerItem} (\code{SerialExec})\\1 thread / robot\\env-fastest global / \code{BlockScratch}\\$B \ge S\cdot m$ (or smem exceeded)};
+  \draw[arr] (wrp.east) -- (blk.west);
+  \draw[arr] (blk.east) -- (thr.west);
   \node[font=\scriptsize\itshape, text=black!65] at (5.0, -1.15)
-    {Increasing batch size $B$ (relative to SM count $S$ and per-kernel crossover multiplier $m$) $\longrightarrow$};
+    {Cooperative regimes ($B < S\cdot m$, split by $N_b \le 24$ vs.\ $N_b > 24$) $\longrightarrow$ ThreadPerItem ($B \ge S\cdot m$)};
 \end{tikzpicture}
 \caption{Multi-regime CUDA dispatch. All three regimes execute the same
 \code{algorithm\_core} templates; \code{detail::select\_regime} picks the regime
-per launch from batch size, joint count, SM count, and shared-memory capacity
-(overridable via \code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}).}
+per launch from \code{LaunchConfig::regime}, batch size $B$, body count $N_b$,
+SM count $S$, per-algorithm multiplier $m$ (\code{detail::regime\_tuning}), and
+shared-memory capacity (overridable via \code{LaunchConfig::regime} or
+\code{ARTICULUS\_CUDA\_REGIME=\{auto,thread,warp,block\}}).}
 \label{fig:cuda-regimes}
 \end{figure}
 
@@ -254,28 +257,30 @@ dag_fwd(ctx, fn):
         sync()
 
 # Backward tree sweep with conflict-free sibling coloring (no atomics)
+# Invariant: level_nodes is emitted in color order, so color 0 is an exact prefix
+# of level_nodes[off[$\ell$]..); lane i runs self_fn and color-0 parent_fn on the
+# same bodies with no barrier needed between them.
 dag_bwd_colored(ctx, self_fn, parent_fn):
     L, off, nodes   = ctx.tree_schedule.{num_levels, level_offsets, level_nodes}
     coff, cnodes    = ctx.tree_schedule.{bwd_color_offsets, bwd_color_nodes}
-    cstart          = ctx.tree_schedule.level_color_offsets
+    cstart          = ctx.tree_schedule.bwd_level_color_offsets
     for $\ell$ = L - 1 down to 0:
         for idx = off[$\ell$] + lane to off[$\ell$+1] - 1 step stride:
             self_fn(nodes[idx])              # disjoint bodies at level $\ell$
-        sync()
         for c = cstart[$\ell$] to cstart[$\ell$+1] - 1:
             for idx = coff[c] + lane to coff[c+1] - 1 step stride:
                 parent_fn(cnodes[idx])       # distinct parents within color c
             sync()
 
-# Host-side regime selection (src/cuda/detail/launch.hpp)
-select_regime(B, njoints, sm_count, smem_per_robot, mult):
+# Host-side regime selection (src/cuda/detail/exec_policy.hpp)
+select_regime(cfg, B, num_bodies, smem_per_robot, mult, static_smem):
+    smem_fits = (smem_per_robot + static_smem) <= max_smem_per_block
+    if cfg.regime != automatic: return cfg.regime (if smem_fits else ThreadPerItem)
+    if not cfg.block_scratch: return ThreadPerItem
     if override := env("ARTICULUS_CUDA_REGIME") != "auto": return override
-    if njoints < 2 or smem_per_robot > max_smem_per_block: return ThreadPerItem
-    if B <= block_cutoff(sm_count, njoints) and fits_block(smem_per_robot):
-        return BlockPerItem
-    if B <= sm_count * mult and fits_warp(smem_per_robot):
-        return WarpPerItem
-    return ThreadPerItem
+    if B <= 0 or num_bodies < 4 or not smem_fits: return ThreadPerItem
+    if B >= sm_count * mult: return ThreadPerItem
+    return WarpPerItem if num_bodies <= 24 else BlockPerItem
 \end{lstlisting}
 
 \subsubsection{Engineering invariants for zero host/SIMD regression}

@@ -86,50 +86,66 @@ namespace articulus::detail::algorithm_core
 
     // Subtree mass m_j and mass-weighted COM moment  sum_{i in subtree(j)} m_i p_i  (world), and
     // with `WithVelocity` the moment rate  sum m_i dp_i/dt. Returns the total mass.
-    template <bool WithVelocity, class Context>
-    ARTICULUS_HD typename Context::value_type subtree_moments(Context& context)
+    template <bool WithVelocity, class Context, class Exec = SerialExec>
+    ARTICULUS_HD typename Context::value_type subtree_moments(
+        Context& context, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         const int count = context.body_count();
-        value_type total(0);
-        for (int body = 1; body < count; ++body) {
+        exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            if (body == 0) {
+                context.subtree_mass(0) = value_type(0);
+                context.subtree_moment(0) = Vec3<value_type> { };
+                if constexpr (WithVelocity) {
+                    context.subtree_moment_rate(0) = Vec3<value_type> { };
+                }
+                return;
+            }
             const value_type mass = context.mass(body);
             const auto pose = context.pose(body);
-            total = total + mass;
             context.subtree_mass(body) = mass;
             context.subtree_moment(body)
                 = (pose.translation + pose.rotation.act(context.center(body))) * mass;
             if constexpr (WithVelocity) {
                 context.subtree_moment_rate(body) = com_point_velocity(context, body) * mass;
             }
-        }
-        for (int body = count - 1; body >= 1; --body) {
-            const int parent = context.parent(body);
-            if (parent >= 1) {
-                context.subtree_mass(parent)
-                    = context.subtree_mass(parent) + context.subtree_mass(body);
-                context.subtree_moment(parent) += context.subtree_moment(body);
-                if constexpr (WithVelocity) {
-                    context.subtree_moment_rate(parent) += context.subtree_moment_rate(body);
+        });
+        exec.sync();
+        exec.dag_bwd_colored(
+            context, [](int) { },
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.subtree_mass(parent)
+                        = context.subtree_mass(parent) + context.subtree_mass(body);
+                    context.subtree_moment(parent) += context.subtree_moment(body);
+                    if constexpr (WithVelocity) {
+                        context.subtree_moment_rate(parent) += context.subtree_moment_rate(body);
+                    }
                 }
-            }
-        }
-        return total;
+            });
+        return count > 0 ? context.subtree_mass(0) : value_type(0);
     }
 
     // COM Jacobian, 3 x nv column-major (`output[3 * k + r]`). A joint column s = (w, v0) (world
     // origin) moves every body of the joint's subtree, so the COM moves with
     //   dcom/dq_k = (1/M) sum_{i in subtree} m_i (v0 + w x p_i) = (m_sub v0 + w x moment_sub) / M .
     // A mimic joint adds its own column, scaled by the multiplier, to its source's column.
-    template <class Context>
-    ARTICULUS_HD void compute_com_jacobian(Context& context, typename Context::scalar_type* output)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void compute_com_jacobian(
+        Context& context, typename Context::scalar_type* output, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
 
         const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
-            subtree_moments<false>(context));
-        context.clear_com_jacobian(output);
-        for (int body = 1; body < context.body_count(); ++body) {
+            subtree_moments<false>(context, exec));
+        if (exec.is_leader()) {
+            context.clear_com_jacobian(output);
+        }
+        exec.sync();
+        const int count = context.body_count();
+        exec.par_for(count > 1 ? count - 1 : 0, [&](int idx) ARTICULUS_HOST_LAMBDA_INLINE {
+            const int body = idx + 1;
             const int dimension = context.joint_dimension(body);
             const value_type mass = context.subtree_mass(body) * inverse;
             const auto moment = context.subtree_moment(body) * inverse;
@@ -146,29 +162,35 @@ namespace articulus::detail::algorithm_core
                             * context.mimic_multiplier(body));
                 }
             }
-        }
+        });
+        exec.sync();
     }
 
     // Time derivative of the COM Jacobian. A world column moves as d s/dt = V_j x s with V_j the
     // world-origin velocity of its body, so
     //   d/dt (m_sub v0 + w x moment) = m_sub dv0 + dw x moment + w x moment_rate .
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void compute_com_jacobian_derivative(
-        Context& context, typename Context::scalar_type* output)
+        Context& context, typename Context::scalar_type* output, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
 
         const value_type inverse = safe_inverse_mass<value_type, typename Context::scalar_type>(
-            subtree_moments<true>(context));
-        context.clear_com_jacobian(output);
-        for (int body = 1; body < context.body_count(); ++body) {
+            subtree_moments<true>(context, exec));
+        if (exec.is_leader()) {
+            context.clear_com_jacobian(output);
+        }
+        exec.sync();
+        const int count = context.body_count();
+        exec.par_for(count > 1 ? count - 1 : 0, [&](int idx) ARTICULUS_HOST_LAMBDA_INLINE {
+            const int body = idx + 1;
             const int dimension = context.joint_dimension(body);
             bool mimic = false;
             if constexpr (context_supports_mimic<Context>::value) {
                 mimic = context.body_is_mimic(body);
             }
             if (dimension == 0 && !mimic) {
-                continue;
+                return;
             }
             const value_type mass = context.subtree_mass(body) * inverse;
             const auto moment = context.subtree_moment(body) * inverse;
@@ -193,7 +215,8 @@ namespace articulus::detail::algorithm_core
                             * context.mimic_multiplier(body));
                 }
             }
-        }
+        });
+        exec.sync();
     }
 
     // The center of mass, and optionally its tangent along dq, of one pass. A body's first moment

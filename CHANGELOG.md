@@ -103,8 +103,12 @@ robots on the GPU (CUDA).
   pack blocks and a fork-safe thread pool respecting process CPU affinity (one worker per physical core by
   default); a portable non-vectorized fallback on other CPUs.
 - **CUDA:** one generic kernel per algorithm that reads any model at runtime (no per-robot code generation), float
-  and double; shared-memory scratch for small batches; RAII device memory, zero-copy device-resident bindings,
-  stream-ordered allocations, per-stream batch isolation and CUDA graph capture.
+  and double; automatic **multi-regime execution** (`ThreadPerItem` / `WarpPerItem` / `BlockPerItem`) driven by a
+  single-source `Exec` policy and static `TreeSchedule` for 4×–18× (`f32`) and up to 47× (`f64`) speedups at small
+  and medium batch sizes, controllable programmatically via `LaunchConfig::regime` (`Batch(..., regime=...)` in
+  Python) or `ARTICULUS_CUDA_REGIME={auto,thread,warp,block}`; shared-memory scratch for small batches; RAII device
+  memory, zero-copy device-resident bindings, stream-ordered allocations, per-stream batch isolation and CUDA graph
+  capture.
 - **One batch layout:** every batch array, in C++ (SIMD and CUDA), NumPy, PyTorch and JAX, is batch-first
   (robot-major): robot `r`'s block is exactly the single-robot array, so arrays and tensors pass between the
   backends and the frameworks without transposes.

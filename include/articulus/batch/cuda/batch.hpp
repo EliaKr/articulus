@@ -59,6 +59,19 @@ namespace articulus::cuda
     // clang-format on
     struct LaunchConfig
     {
+        // Execution regime for multi-regime CUDA kernels:
+        //   automatic: choose per launch (ARTICULUS_CUDA_REGIME overrides when set)
+        //   thread:    one thread per robot (ThreadPerItem)
+        //   warp:      one 32-thread warp per robot in shared memory (WarpPerItem)
+        //   block:     one thread block per robot in shared memory (BlockPerItem)
+        enum class Regime
+        {
+            automatic,
+            thread,
+            warp,
+            block,
+        };
+
         // A value of zero requests CUDA occupancy-based selection.
         static constexpr int automatic = 0;
 
@@ -69,11 +82,14 @@ namespace articulus::cuda
         int threads_per_block { default_threads_per_block };
         // Small batches: ABA and its JVP/VJP keep each robot's per-body scratch in
         // shared memory, one robot per thread, while the whole batch fits on the
-        // device at once (threads_per_block does not apply to those launches). False
-        // always uses the workspace kernels.
+        // device at once (`threads_per_block` applies to ThreadPerItem only). False
+        // always uses the workspace kernels and also opts out of shared-memory
+        // cooperative regimes when `regime == Regime::automatic`.
         bool block_scratch { true };
         // CRBA's and the inverse mass matrix's output path (see MatrixStaging).
         MatrixStaging matrix_staging { MatrixStaging::automatic };
+        // Execution regime of multi-regime kernels (see Regime).
+        Regime regime { Regime::automatic };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };

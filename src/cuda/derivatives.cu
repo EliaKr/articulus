@@ -919,11 +919,12 @@ namespace articulus::cuda
 
         const std::size_t smem_per_robot
             = rnea_deriv_shared_bytes_per_robot<T, false>(full_model.njoints, full_model.nv);
-        const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 14) : 128;
+        const auto tuning = detail::regime_tuning(
+            detail::RegimeOp::rnea_derivatives, std::is_same_v<T, double>, full_model.njoints);
         const detail::LaunchRegime regime = full_ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
-            : detail::select_regime(total, full_model.njoints, 0,
-                  smem_per_robot, mult);
+            : detail::select_regime(batch.launch_config(), total, full_model.njoints,
+                  smem_per_robot, tuning.mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
             T* dq_out = articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get();
@@ -945,15 +946,14 @@ namespace articulus::cuda
             T* dq_out = articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get();
             T* dv_out = articulus::cuda::detail::BatchAccess::dtau_dv_(batch).get();
             T* m_out = with_mass_matrix ? batch.mass_matrix_device() : static_cast<T*>(nullptr);
-            const int threads = full_model.njoints > 32 ? 128 : 64;
             if (with_mass_matrix) {
-                detail::launch_block_per_item(total, threads, smem_per_robot,
+                detail::launch_block_per_item(total, tuning.block_threads, smem_per_robot,
                     rnea_derivatives_multi_regime_kernel<T, false, true, detail::BlockExec>, stream,
                     "RNEA derivatives with mass block kernel launch", full_model, full_ws,
                     batch.q_data(), batch.v_data(), batch.a_data(), ext_base, dq_out, dv_out,
                     m_out);
             } else {
-                detail::launch_block_per_item(total, threads, smem_per_robot,
+                detail::launch_block_per_item(total, tuning.block_threads, smem_per_robot,
                     rnea_derivatives_multi_regime_kernel<T, false, false, detail::BlockExec>,
                     stream, "RNEA derivatives block kernel launch", full_model, full_ws,
                     batch.q_data(), batch.v_data(), batch.a_data(), ext_base, dq_out, dv_out,
@@ -1051,11 +1051,12 @@ namespace articulus::cuda
             const T* ext_base = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             const std::size_t smem_per_robot
                 = rnea_deriv_shared_bytes_per_robot<T, true>(full_model.njoints, full_model.nv);
-            const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 14) : 128;
+            const auto tuning = detail::regime_tuning(
+                detail::RegimeOp::rnea_derivatives, std::is_same_v<T, double>, full_model.njoints);
             const detail::LaunchRegime regime = full_ws.has_contacts
                 ? detail::LaunchRegime::ThreadPerItem
-                : detail::select_regime(total, full_model.njoints,
-                      0, smem_per_robot, mult);
+                : detail::select_regime(batch.launch_config(), total, full_model.njoints,
+                      smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(total, smem_per_robot,
                     rnea_derivatives_multi_regime_kernel<T, true, false, detail::WarpExec>, stream,
@@ -1064,8 +1065,7 @@ namespace articulus::cuda
                     articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),
                     static_cast<T*>(nullptr), static_cast<T*>(nullptr));
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = full_model.njoints > 32 ? 128 : 64;
-                detail::launch_block_per_item(total, threads, smem_per_robot,
+                detail::launch_block_per_item(total, tuning.block_threads, smem_per_robot,
                     rnea_derivatives_multi_regime_kernel<T, true, false, detail::BlockExec>, stream,
                     "RNEA derivatives at rest block kernel launch", full_model, full_ws,
                     batch.q_data(), batch.v_data(), batch.a_data(), ext_base,
@@ -1128,12 +1128,12 @@ namespace articulus::cuda
         const int fcrb_slots = 2 * model.tree_schedule_max_level_width();
         const std::size_t smem_per_robot = minv_shared_bytes_per_robot<T>(
             mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots);
-        const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 12)
-                                                   : (mv.njoints <= 32 ? 128 : 48);
+        const auto tuning
+            = detail::regime_tuning(detail::RegimeOp::minv, std::is_same_v<T, double>, mv.njoints);
         const detail::LaunchRegime regime = mimic
             ? detail::LaunchRegime::ThreadPerItem
-            : detail::select_regime(
-                  batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            : detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                  smem_per_robot, tuning.mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
             const auto kernel = multi_dof
@@ -1146,10 +1146,10 @@ namespace articulus::cuda
             const auto kernel = multi_dof
                 ? inverse_mass_matrix_multi_regime_kernel<T, true, detail::BlockExec>
                 : inverse_mass_matrix_multi_regime_kernel<T, false, detail::BlockExec>;
-            const int threads = mv.njoints > 32 ? 128 : 64;
-            detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                stream, "Minv block kernel launch", mv, batch.workspace_view(), batch.q_data(),
-                articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
+            detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                kernel, stream, "Minv block kernel launch", mv, batch.workspace_view(),
+                batch.q_data(), articulus::cuda::detail::BatchAccess::minv_(batch).get(),
+                subtree_total);
         } else if (detail::stage_matrices(batch)) {
             T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
             const auto kernel = mimic ? inverse_mass_matrix_mimic_kernel<T, true>
@@ -1217,11 +1217,12 @@ namespace articulus::cuda
             ? smem_staged
             : aba_deriv_shared_bytes_per_robot<T>(
                   mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots, false);
-        const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 10 : 24) : 128;
+        const auto tuning = detail::regime_tuning(
+            detail::RegimeOp::aba_derivatives, std::is_same_v<T, double>, mv.njoints);
         const detail::LaunchRegime regime = ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
-            : detail::select_regime(
-                  batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            : detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                  smem_per_robot, tuning.mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
             const auto kernel = multi_dof
@@ -1241,7 +1242,6 @@ namespace articulus::cuda
                 articulus::cuda::detail::BatchAccess::ddq_dv_(batch).get(),
                 articulus::cuda::detail::BatchAccess::minv_(batch).get(), subtree_total);
         } else if (regime == detail::LaunchRegime::BlockPerItem) {
-            const int threads = mv.njoints > 32 ? 128 : 64;
             const auto kernel = multi_dof
                 ? (stage_mats
                           ? aba_derivatives_multi_regime_kernel<T, true, true, detail::BlockExec>
@@ -1250,8 +1250,8 @@ namespace articulus::cuda
                           ? aba_derivatives_multi_regime_kernel<T, false, true, detail::BlockExec>
                           : aba_derivatives_multi_regime_kernel<T, false, false,
                                 detail::BlockExec>);
-            detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                stream, "ABA derivatives block kernel launch", mv, ws, batch.q_data(),
+            detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                kernel, stream, "ABA derivatives block kernel launch", mv, ws, batch.q_data(),
                 batch.v_data(), batch.tau_data(),
                 articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data(),
                 articulus::cuda::detail::BatchAccess::dtau_dq_(batch).get(),

@@ -4,6 +4,7 @@
 #include <articulus/model/model.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -20,6 +21,13 @@ namespace articulus::detail
     //     with bodies bwd_color_nodes[bwd_color_offsets[c] .. bwd_color_offsets[c + 1]).
     //     No two bodies in the same color share a parent, so backward force / inertia
     //     accumulation into parents needs zero atomics and stays bit-deterministic.
+    //   - Invariant: level_nodes is emitted in color order within every level L, so
+    //     color 0 of level L is an exact prefix of level_nodes[level_offsets[L] ..)
+    //     (bwd_color_offsets[bwd_level_color_offsets[L]] == level_offsets[L] and
+    //     bwd_color_nodes == level_nodes). In dag_bwd_colored, each lane therefore
+    //     runs level_fn and color-0 scatter_fn on the exact same bodies without needing
+    //     an extra barrier between the two loops; later colors sit behind the barrier
+    //     at the end of the preceding color.
     struct TreeSchedule
     {
         int num_levels { 0 };
@@ -79,29 +87,12 @@ namespace articulus::detail
                 static_cast<std::int32_t>(body));
         }
 
+        // Partition each level into conflict-free backward scatter colors (k-th child
+        // of each parent -> color k), and emit level_nodes in color order so color 0
+        // is an exact prefix of every level.
         result.level_offsets.reserve(static_cast<std::size_t>(result.num_levels) + 1);
         result.level_nodes.reserve(static_cast<std::size_t>(body_count));
         result.level_offsets.push_back(0);
-        for (int level = 0; level < result.num_levels; ++level) {
-            const auto& nodes = levels[static_cast<std::size_t>(level)];
-            result.max_level_width
-                = std::max(result.max_level_width, static_cast<int>(nodes.size()));
-            result.level_nodes.insert(result.level_nodes.end(), nodes.begin(), nodes.end());
-            result.level_offsets.push_back(static_cast<std::int32_t>(result.level_nodes.size()));
-        }
-
-        result.level_slot.assign(static_cast<std::size_t>(body_count), 0);
-        for (int level = 0; level < result.num_levels; ++level) {
-            const auto& nodes = levels[static_cast<std::size_t>(level)];
-            const int base_slot = (level & 1) * result.max_level_width;
-            for (int pos = 0; pos < static_cast<int>(nodes.size()); ++pos) {
-                result.level_slot[static_cast<std::size_t>(nodes[static_cast<std::size_t>(pos)])]
-                    = static_cast<std::int32_t>(base_slot + pos);
-            }
-        }
-
-        // Partition each level into conflict-free backward scatter colors:
-        // two bodies in the same level get distinct colors iff they share the same parent >= 0.
         result.bwd_level_color_offsets.reserve(static_cast<std::size_t>(result.num_levels) + 1);
         result.bwd_level_color_offsets.push_back(0);
         result.bwd_color_offsets.push_back(0);
@@ -126,13 +117,33 @@ namespace articulus::detail
                 }
             }
             for (const auto& group : colors) {
+                result.level_nodes.insert(result.level_nodes.end(), group.begin(), group.end());
                 result.bwd_color_nodes.insert(
                     result.bwd_color_nodes.end(), group.begin(), group.end());
                 result.bwd_color_offsets.push_back(
                     static_cast<std::int32_t>(result.bwd_color_nodes.size()));
             }
+            result.level_offsets.push_back(static_cast<std::int32_t>(result.level_nodes.size()));
             result.bwd_level_color_offsets.push_back(
                 static_cast<std::int32_t>(result.bwd_color_offsets.size()) - 1);
+            result.max_level_width
+                = std::max(result.max_level_width, static_cast<int>(nodes.size()));
+            assert(result.bwd_color_offsets[static_cast<std::size_t>(
+                       result.bwd_level_color_offsets[static_cast<std::size_t>(level)])]
+                == result.level_offsets[static_cast<std::size_t>(level)]);
+        }
+
+        // Compute ping-pong level slots from the final level_nodes order.
+        result.level_slot.assign(static_cast<std::size_t>(body_count), 0);
+        for (int level = 0; level < result.num_levels; ++level) {
+            const int begin = result.level_offsets[static_cast<std::size_t>(level)];
+            const int end = result.level_offsets[static_cast<std::size_t>(level) + 1];
+            const int base_slot = (level & 1) * result.max_level_width;
+            for (int idx = begin; idx < end; ++idx) {
+                result.level_slot[static_cast<std::size_t>(
+                    result.level_nodes[static_cast<std::size_t>(idx)])]
+                    = static_cast<std::int32_t>(base_slot + idx - begin);
+            }
         }
 
         // Flat (body, local_col) worklist per level for minv_pass2.

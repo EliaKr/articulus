@@ -65,17 +65,21 @@ for the high-level design.
 
 - **Single-source `Exec` abstraction.** Every multi-regime algorithm in
   `include/articulus/algorithm/detail/core/` is parameterized on `class Exec = SerialExec`
-  (`include/articulus/algorithm/detail/exec.hpp`). The policy provides `par_for`, `dag_fwd`,
-  `dag_fwd_from_level1`, `dag_bwd_colored`, `dag_bwd_checked`, `is_leader`, and `sync`.
-  `SerialExec` compiles down to plain loops with `is_serial = true`. On CUDA, `WarpExec`
-  (32 lanes per robot, multiple robots per block) and `BlockExec` (64 or 128 threads per robot)
-  in `src/cuda/detail/exec_policy.hpp` distribute independent bodies and tree levels across lanes
-  with shared-memory scratch carved per robot.
+  (`include/articulus/algorithm/detail/exec.hpp`). The shared concept provides `is_serial`,
+  `is_leader`, `sync`, `any_true`, `par_for`, `dag_fwd`, `dag_fwd_from_level1`, `dag_bwd_levels`,
+  `dag_bwd_colored`, and `dag_bwd_checked`. `SerialExec` compiles down to plain loops with
+  `is_serial = true`. On CUDA, `WarpExec` (32 lanes per robot, 1–4 robots per block) and
+  `BlockExec` (64 or 128 threads per robot) in `src/cuda/detail/exec_policy.hpp` additionally
+  expose parallel-only helpers (`for_each_level_fwd`/`bwd`, `stride`, `env_index`,
+  `robot_in_block`, `robots_per_block`) used only under `if constexpr (!Exec::is_serial)`.
 - **Precomputed tree schedule (`TreeScheduleView`).** `DeviceModel` builds a static
   `TreeSchedule` once at upload time (`include/articulus/algorithm/detail/tree_schedule.hpp`):
   BFS depth levels (`level_offsets`, `level_nodes`) for forward sweeps, conflict-free child
   color groups (`bwd_color_offsets`, `bwd_color_nodes`) so sibling writes to `parent` never race
-  in backward reductions, and flat `(body, ancestor)` worklists for CRBA / `Minv`.
+  in backward reductions, and flat `(body, ancestor)` worklists for CRBA / `Minv`. Within each
+  level, `level_nodes` is emitted in color order so color 0 is an exact prefix of the level —
+  each lane runs `level_fn` and color-0 `scatter_fn` on the exact same bodies without needing an
+  extra barrier between the two loops.
   Crucially, `TreeScheduleView` is **not** embedded in `ModelView<T>` (which is copied by value
   on every host/SIMD call and into CUDA `CONSTANT[0]` on every kernel); instead it is passed as
   an 8-byte device pointer `BatchWorkspaceView::tree_schedule`. Inside `exec_policy.hpp`, each
@@ -93,12 +97,18 @@ for the high-level design.
   `rnea_derivatives_backward` / `joint_torque_regressor_core` keeps `inertia6`/`coriolis6` hot
   in CPU/SIMD L1d (~9–14% faster on `talos`/`g1` SIMD `RNEA-deriv`), whereas GPU must split
   them (`dag_bwd_colored` then `par_for`) so all `njoints` matrix writes run in parallel.
-- **Regime selection and contact cap.** `detail::select_regime(batch_size, njoints, sm_count,
-  smem_per_robot, mult)` picks `BlockPerItem` when `batch_size` is tiny relative to SM count,
-  `WarpPerItem` while `batch_size <= sm_count * mult` and shared memory fits, and `ThreadPerItem`
-  above the crossover. When `batch.workspace_view().has_contacts` is true on RNEA/ABA (and their
-  JVP/VJP), `mult` is capped at `24` because contact hooks run leader-only over global memory,
-  keeping `B <= 1024` cooperative while switching `B >= 2048` to `ThreadPerItem`.
+- **Regime selection, tuning table, and contact rules.** Per-algorithm crossover multipliers and
+  block sizes are centralized in `detail::regime_tuning` (`src/cuda/detail/exec_policy.hpp`).
+  `detail::select_regime` honors `LaunchConfig::regime` first (then `ARTICULUS_CUDA_REGIME` when
+  `automatic`, with `block_scratch = false` opting out of cooperative regimes). In automatic mode,
+  it selects `WarpPerItem` for `num_bodies <= 24` and `BlockPerItem` for `num_bodies > 24` while
+  `batch_size < sm_count * mult` and `smem_per_robot + static_smem <= max_smem_per_block`, and
+  `ThreadPerItem` otherwise. Per-device attributes use `std::once_flag` and kernel shared-memory
+  attributes (`cudaFuncGetAttributes` / `cudaFuncSetAttribute`) are cached per `(device, kernel)`.
+  When contacts are attached (`has_contacts`), RNEA/ABA and their JVP/VJP cap `mult <= 24`
+  (leader-only contact hooks over global memory), while RNEA/ABA derivatives force `ThreadPerItem`.
+  RNEA also supports multi-regime execution for mimic models (with leader-only `project_mimic_torques`),
+  while other mimic kernels stay on `ThreadPerItem`.
 
 ## Mimic joints on the backends
 

@@ -128,13 +128,10 @@ namespace articulus::cuda
         const ModelView<T> mv = batch.model_view();
         const bool mimic = mv.nmimic > 0;
         const std::size_t smem_per_robot = rnea_shared_bytes_per_robot<T>(mv.njoints);
-        int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 12)
-                                             : (mv.njoints <= 12 ? 24 : 80);
-        if (batch.workspace_view().has_contacts && mult > 24) {
-            mult = 24;
-        }
+        const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea,
+            std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
         const detail::LaunchRegime regime = detail::select_regime(
-            batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
         const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -146,10 +143,9 @@ namespace articulus::cuda
         } else if (regime == detail::LaunchRegime::BlockPerItem) {
             const auto kernel = mimic ? rnea_multi_regime_kernel<T, true, detail::BlockExec>
                                       : rnea_multi_regime_kernel<T, false, detail::BlockExec>;
-            const int threads = mv.njoints > 64 ? 128 : 64;
-            detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                stream, "rnea block kernel launch", mv, batch.workspace_view(), batch.q_data(),
-                batch.v_data(), batch.a_data(), ext, batch.tau_data());
+            detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                kernel, stream, "rnea block kernel launch", mv, batch.workspace_view(),
+                batch.q_data(), batch.v_data(), batch.a_data(), ext, batch.tau_data());
         } else {
             const auto kernel = mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>;
             detail::launch_kernel(batch, kernel,

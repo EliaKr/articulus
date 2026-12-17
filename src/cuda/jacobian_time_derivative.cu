@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/jacobian_time_derivative.hpp>
 
+#include "detail/exec_policy.hpp"
 #include "detail/jacobian_time_derivative_context.hpp"
 #include "detail/launch.hpp"
 #include "detail/motion_state.hpp"
@@ -104,6 +105,26 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_joint_jacobian_rates(context);
         }
 
+        template <class T, class Exec>
+        __global__ void joint_jacobian_rates_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, bool poses, bool velocities,
+            bool cached)
+        {
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::prepare_motion_state<T, false>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false, exec);
+            detail::JacobianDerivativeContext<T, false> context { model, workspace, q, env, false,
+                false };
+            if (!cached || poses) {
+                articulus::detail::algorithm_core::compute_joint_jacobians(context, exec);
+            }
+            articulus::detail::algorithm_core::compute_joint_jacobian_rates(context, exec);
+        }
+
     } // namespace
 
     template <class T>
@@ -148,6 +169,39 @@ namespace articulus::cuda
         const bool velocities
             = poses || !articulus::cuda::detail::BatchAccess::body_velocities_valid_(batch);
         const bool mimic = model.view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const auto tuning = detail::regime_tuning(
+                detail::RegimeOp::jacobian_time_derivative, std::is_same_v<T, double>, mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(
+                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    joint_jacobian_rates_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "compute_jacobians_time_derivative warp kernel launch", mv,
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+                    batch.has_jacobians());
+                if (velocities) {
+                    articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
+                }
+                articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+                articulus::cuda::detail::BatchAccess::jacobian_rates_valid_(batch) = true;
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
+                    joint_jacobian_rates_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "compute_jacobians_time_derivative block kernel launch", mv,
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+                    batch.has_jacobians());
+                if (velocities) {
+                    articulus::cuda::detail::BatchAccess::mark_body_velocities(batch);
+                }
+                articulus::cuda::detail::BatchAccess::mark_jacobians(batch);
+                articulus::cuda::detail::BatchAccess::jacobian_rates_valid_(batch) = true;
+                return;
+            }
+        }
         const auto kernel
             = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
         detail::launch_kernel(batch, kernel,

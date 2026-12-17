@@ -45,9 +45,10 @@ namespace articulus::detail::algorithm_core
 
     // Compute and cache the rate ds/dt of every joint column (the counterpart of
     // compute_joint_jacobians). Needs the joint Jacobian cache and the body velocities.
-    template <class Context> ARTICULUS_HD void compute_joint_jacobian_rates(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void compute_joint_jacobian_rates(Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto velocity = world_body_velocity(context, body);
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
@@ -60,7 +61,8 @@ namespace articulus::detail::algorithm_core
                         = cross_motion(velocity, context.joint_jacobian(body, 0));
                 }
             }
-        }
+        });
+        exec.sync();
     }
 
     // Time derivative of a body or frame Jacobian, in the same reference convention as

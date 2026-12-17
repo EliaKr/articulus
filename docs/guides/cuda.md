@@ -321,22 +321,33 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
   `LaunchConfig::automatic_config()` chooses the block size by occupancy, cached per kernel family. In Python,
   `Batch(..., threads_per_block=0)` is automatic and is the default.
 - **Multi-regime execution.** CUDA kernels automatically choose between three execution regimes per launch
-  based on batch size, joint count, GPU SM count, and per-robot shared memory:
-  - **`BlockPerItem`** (one thread block per robot) for very small batches (`B` near 1) on multi-limb
-    robots, exposing maximum intra-robot parallelism across the kinematic tree.
-  - **`WarpPerItem`** (one 32-thread warp per robot, multiple robots per block) for small to medium batches,
-    keeping per-robot scratch in shared memory and synchronizing with warp-level barriers.
-  - **`ThreadPerItem`** (one thread per robot) at large batches once the GPU SMs are saturated, where
-    inter-robot parallelism dominates.
-  
-  This covers kinematics/frames, Jacobians, RNEA, ABA, CRBA, `Minv`, `M`/`Minv`-matvecs, Coriolis,
-  centroidal `A_G`, RNEA/ABA derivatives, JVPs/VJPs, recursive constrained dynamics/impulses, and the
-  parameter regressor (mimic models and `O(nv)` configuration-manifold kernels stay on `ThreadPerItem`).
-  Set `ARTICULUS_CUDA_REGIME` to `auto` (default), `thread`, `warp`, or `block` to override regime
-  selection for profiling or testing.
-- **Small batches (ThreadPerItem fallback).** When running `ThreadPerItem`, ABA and its JVP and VJP keep
-  each robot's per-body scratch in shared memory (`LaunchConfig::block_scratch`); `{ 256, false }` turns
-  it off.
+  based on batch size, body count, GPU SM count, and per-robot shared memory:
+  - **`WarpPerItem`** (one 32-thread warp per robot, 1–4 robots per block) for smaller models (`num_bodies <= 24`)
+    while `batch_size < sm_count * mult`, keeping per-robot scratch in shared memory with warp-level barriers.
+  - **`BlockPerItem`** (one 64- or 128-thread block per robot) for larger models (`num_bodies > 24`) while
+    `batch_size < sm_count * mult`, exposing full intra-robot parallelism across the kinematic tree and dense
+    matrix pairs in shared memory.
+  - **`ThreadPerItem`** (one thread per robot) once `batch_size >= sm_count * mult` (or when shared memory
+    cannot fit a robot), where inter-robot parallelism saturates the GPU.
+
+  Multi-regime execution covers forward kinematics, `update_frames`, `frame_kinematics`, `compute_jacobians`,
+  `compute_jacobians_time_derivative`, `center_of_mass_jacobian` (and its time derivative), RNEA (including
+  mimic models), ABA, `step`, CRBA, `Minv`, `M`/`Minv`-matvecs (and their JVPs/VJPs), Coriolis, nonlinear
+  effects, centroidal `A_G`, RNEA/ABA derivatives (without contacts), RNEA/ABA JVPs/VJPs (including saved-state
+  and kept-factor paths), recursive constrained dynamics/impulses, and the parameter regressor (`joint_torque_regressor`,
+  `rnea_gravity_jacobian`).
+
+  Intentionally `ThreadPerItem`-only: `O(nv)` configuration-manifold kernels, `energy`, `jvp_group`,
+  `contacts` kinematics, `dense_derivatives`, `constrained_derivatives`, direct constrained solvers and their
+  VJPs, recursive constrained VJPs, and mimic models on algorithms other than RNEA.
+
+  Override regime selection programmatically via `LaunchConfig::regime` (`Regime::automatic`, `thread`,
+  `warp`, `block`; in Python, `Batch(..., regime="auto"|"thread"|"warp"|"block")` or `batch.regime`), or
+  process-wide via `ARTICULUS_CUDA_REGIME={auto,thread,warp,block}` when `regime` is `automatic`.
+- **ThreadPerItem options (`threads_per_block`, `block_scratch`).** `threads_per_block` and `block_scratch`
+  apply to `ThreadPerItem` launches (where ABA and its JVP/VJP stage per-body scratch in shared memory).
+  Setting `block_scratch = false` with `regime = Regime::automatic` also opts out of shared-memory
+  cooperative regimes; use `LaunchConfig::Regime::thread` to force `ThreadPerItem` explicitly.
 - **Mass matrices.** On `ThreadPerItem`, CRBA and the inverse mass matrix write each robot's `nv x nv`
   matrix through a coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
   (`LaunchConfig::matrix_staging`, `MatrixStaging::automatic`). Where the stage pays off depends on

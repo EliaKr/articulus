@@ -127,13 +127,10 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const detail::BlockScratch<T> layout { };
             const std::size_t smem_per_robot = layout.bytes_for_block(mv, 1);
-            int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 1 : 8)
-                                                 : (mv.njoints <= 32 ? 10 : 80);
-            if (batch.workspace_view().has_contacts && mult > 24) {
-                mult = 24;
-            }
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::aba,
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
@@ -154,10 +151,10 @@ namespace articulus::cuda
                               : aba_multi_regime_kernel<T, false, true, detail::BlockExec>)
                     : (shared ? aba_multi_regime_kernel<T, true, false, detail::BlockExec>
                               : aba_multi_regime_kernel<T, false, false, detail::BlockExec>);
-                const int threads = mv.njoints > 64 ? 128 : 64;
-                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                    stream, "ABA block kernel launch", mv, batch.workspace_view(), batch.q_data(),
-                    batch.v_data(), batch.tau_data(), ext, batch.a_data());
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                    smem_per_robot, kernel, stream, "ABA block kernel launch", mv,
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(), ext,
+                    batch.a_data());
                 articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
                 articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
                 return;

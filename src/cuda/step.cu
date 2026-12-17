@@ -261,9 +261,10 @@ namespace articulus::cuda
             cudaStream_t stream)
         {
             const ModelView<T> mv = model.view();
-            const int mult = std::is_same_v<T, double> ? 8 : 24;
+            const auto tuning
+                = detail::regime_tuning(detail::RegimeOp::step, std::is_same_v<T, double>, mv.njoints);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, 0, mult);
+                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     step_update_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -271,8 +272,7 @@ namespace articulus::cuda
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
                     static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = mv.njoints > 64 ? 128 : 64;
-                detail::launch_block_per_item(batch.batch_size(), threads, 0,
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
                     step_update_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "step update block kernel launch", mv, batch.batch_size(),
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),

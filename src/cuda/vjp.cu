@@ -509,13 +509,10 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_vjp_shared_bytes_per_robot<T>(mv.njoints);
-            int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                 : (mv.njoints <= 12 ? 16 : 44);
-            if (batch.workspace_view().has_contacts && mult > 24) {
-                mult = 24;
-            }
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea_vjp,
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_vjp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -527,9 +524,8 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = mv.njoints > 64 ? 128 : 64;
-                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
-                    rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                    smem_per_robot, rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "RNEA-VJP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.v_data(), batch.a_data(), batch.vjp_tau_bar_data(),
                     articulus::cuda::detail::BatchAccess::external_forces_device(batch),
@@ -622,14 +618,10 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot
                 = aba_vjp_shared_bytes_per_robot<T>(mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-            int mult = std::is_same_v<T, double>
-                ? (mv.njoints <= 12 ? 2 : 8)
-                : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 24 : 44));
-            if (batch.workspace_view().has_contacts && mult > 24) {
-                mult = 24;
-            }
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::aba_vjp,
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? aba_vjp_multi_regime_kernel<T, detail::WarpExec, true>
@@ -645,13 +637,13 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = mv.njoints > 64 ? 128 : 64;
                 const auto kernel = multi_dof
                     ? aba_vjp_multi_regime_kernel<T, detail::BlockExec, true>
                     : aba_vjp_multi_regime_kernel<T, detail::BlockExec, false>;
-                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                    stream, "ABA-VJP block kernel launch", mv, batch.workspace_view(),
-                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                    smem_per_robot, kernel, stream, "ABA-VJP block kernel launch", mv,
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
+                    batch.vjp_a_bar_data(),
                     articulus::cuda::detail::BatchAccess::external_forces_device(batch),
                     batch.a_data(), batch.aba_vjp_tau_bar_device(), q_bar, v_bar,
                     batch.vjp_discard_device());

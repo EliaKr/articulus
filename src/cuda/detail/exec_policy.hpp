@@ -2,12 +2,17 @@
 
 #include "launch.hpp"
 
+#include <articulus/batch/cuda/batch.hpp>
+
 #include <cuda_runtime.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 namespace articulus::cuda::detail
 {
@@ -27,36 +32,99 @@ namespace articulus::cuda::detail
         std::size_t max_smem_per_block { 48 * 1024 };
     };
 
-    inline const DeviceExecInfo& device_exec_info()
+    inline DeviceExecInfo query_device_exec_info(int device)
+    {
+        DeviceExecInfo info;
+        int sm_count = 0;
+        int default_smem = 0;
+        int optin_smem = 0;
+        check(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device),
+            "cudaDeviceGetAttribute SM count");
+        check(cudaDeviceGetAttribute(&default_smem, cudaDevAttrMaxSharedMemoryPerBlock, device),
+            "cudaDeviceGetAttribute default shared memory");
+        if (cudaDeviceGetAttribute(&optin_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin, device)
+            != cudaSuccess) {
+            cudaGetLastError();
+            optin_smem = default_smem;
+        }
+        info.sm_count = std::max(1, sm_count);
+        info.default_smem_per_block = static_cast<std::size_t>(std::max(0, default_smem));
+        info.max_smem_per_block = static_cast<std::size_t>(std::max(default_smem, optin_smem));
+        return info;
+    }
+
+    inline DeviceExecInfo device_exec_info()
     {
         int device = 0;
         check(cudaGetDevice(&device), "cudaGetDevice");
-        static DeviceExecInfo cache[16] { };
-        static bool initialized[16] { };
-        const int slot = (device >= 0 && device < 16) ? device : 0;
-        if (!initialized[slot]) {
-            DeviceExecInfo info;
-            int sm_count = 0;
-            int default_smem = 0;
-            int optin_smem = 0;
-            check(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device),
-                "cudaDeviceGetAttribute SM count");
-            check(cudaDeviceGetAttribute(&default_smem, cudaDevAttrMaxSharedMemoryPerBlock, device),
-                "cudaDeviceGetAttribute default shared memory");
-            if (cudaDeviceGetAttribute(
-                    &optin_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin, device)
-                != cudaSuccess) {
-                cudaGetLastError();
-                optin_smem = default_smem;
-            }
-            info.sm_count = std::max(1, sm_count);
-            info.default_smem_per_block = static_cast<std::size_t>(std::max(0, default_smem));
-            info.max_smem_per_block
-                = static_cast<std::size_t>(std::max(default_smem, optin_smem));
-            cache[slot] = info;
-            initialized[slot] = true;
+        static constexpr int max_cached_devices = 16;
+        if (device < 0 || device >= max_cached_devices) {
+            return query_device_exec_info(device);
         }
-        return cache[slot];
+        static DeviceExecInfo cache[max_cached_devices] { };
+        static std::once_flag flags[max_cached_devices];
+        std::call_once(
+            flags[device], [device]() { cache[device] = query_device_exec_info(device); });
+        return cache[device];
+    }
+
+    // Per-(device, kernel) shared-memory attribute cache: avoids calling
+    // cudaFuncSetAttribute on every B=1 launch and accounts for static __shared__.
+    struct KernelSmemCacheEntry
+    {
+        bool has_static_smem { false };
+        std::size_t static_smem { 0 };
+        std::size_t max_dynamic_set { 0 };
+    };
+
+    struct KernelCacheKey
+    {
+        int device;
+        const void* kernel;
+
+        bool operator==(const KernelCacheKey& other) const
+        {
+            return device == other.device && kernel == other.kernel;
+        }
+    };
+
+    struct KernelCacheKeyHash
+    {
+        std::size_t operator()(const KernelCacheKey& k) const noexcept
+        {
+            const std::size_t h1 = std::hash<int> { }(k.device);
+            const std::size_t h2 = std::hash<const void*> { }(k.kernel);
+            return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+        }
+    };
+
+    inline std::mutex& kernel_smem_cache_mutex()
+    {
+        static std::mutex m;
+        return m;
+    }
+
+    inline std::unordered_map<KernelCacheKey, KernelSmemCacheEntry, KernelCacheKeyHash>&
+    kernel_smem_cache()
+    {
+        static std::unordered_map<KernelCacheKey, KernelSmemCacheEntry, KernelCacheKeyHash> map;
+        return map;
+    }
+
+    template <class Kernel> inline std::size_t kernel_static_smem(Kernel kernel)
+    {
+        int device = 0;
+        check(cudaGetDevice(&device), "cudaGetDevice");
+        const KernelCacheKey key { device, reinterpret_cast<const void*>(kernel) };
+        std::lock_guard<std::mutex> lock(kernel_smem_cache_mutex());
+        auto& entry = kernel_smem_cache()[key];
+        if (!entry.has_static_smem) {
+            cudaFuncAttributes attrs { };
+            check(cudaFuncGetAttributes(&attrs, kernel), "cudaFuncGetAttributes");
+            entry.static_smem = attrs.sharedSizeBytes;
+            entry.has_static_smem = true;
+        }
+        return entry.static_smem;
     }
 
     // Optional runtime override via ARTICULUS_CUDA_REGIME={auto,thread,warp,block}
@@ -82,14 +150,165 @@ namespace articulus::cuda::detail
         return mode;
     }
 
-    // Select execution regime in O(1) (~5 ns).
-    // `thread_regime_batch_multiplier`: switch to ThreadPerItem once batch_size >= sm_count * mult.
-    inline LaunchRegime select_regime(int batch_size, int num_bodies, int max_level_width,
-        std::size_t smem_per_robot, int thread_regime_batch_multiplier = 16)
+    // Centralized cooperative-regime tuning table:
+    //   mult:          switch to ThreadPerItem once batch_size >= sm_count * mult
+    //   block_threads: threads per block when BlockPerItem is selected
+    enum class RegimeOp
     {
-        (void)max_level_width;
-        const auto& info = device_exec_info();
-        const bool smem_fits = smem_per_robot <= info.max_smem_per_block;
+        rnea,
+        aba,
+        crba,
+        minv,
+        rnea_derivatives,
+        aba_derivatives,
+        rnea_jvp,
+        aba_jvp,
+        rnea_vjp,
+        aba_vjp,
+        rnea_state,
+        aba_factors,
+        mass_matvec,
+        inverse_mass_matvec,
+        mass_matvec_vjp,
+        inverse_mass_matvec_vjp,
+        coriolis_matrix,
+        nonlinear_effects,
+        centroidal_map,
+        kinematics,
+        jacobians,
+        frame_kinematics,
+        center_of_mass,
+        jacobian_time_derivative,
+        constrained_recursive,
+        parameter_regressor,
+        step,
+    };
+
+    struct RegimeTuning
+    {
+        int mult { 16 };
+        int block_threads { 64 };
+    };
+
+    inline RegimeTuning regime_tuning(
+        RegimeOp op, bool is_double, int count, bool has_contacts = false)
+    {
+        int mult = 16;
+        int block_threads = count > 64 ? 128 : 64;
+        switch (op) {
+        case RegimeOp::rnea:
+            mult = is_double ? (count <= 16 ? 6 : 12) : (count <= 12 ? 24 : 80);
+            if (has_contacts && mult > 24) {
+                mult = 24;
+            }
+            break;
+        case RegimeOp::aba:
+            mult = is_double ? (count <= 16 ? 1 : 8) : (count <= 32 ? 10 : 80);
+            if (has_contacts && mult > 24) {
+                mult = 24;
+            }
+            break;
+        case RegimeOp::crba:
+            mult = is_double ? (count <= 16 ? 6 : 20) : (count <= 12 ? 24 : 80);
+            block_threads = count > 32 ? 128 : 64;
+            break;
+        case RegimeOp::minv:
+            mult = is_double ? (count <= 16 ? 8 : 12) : (count <= 32 ? 128 : 48);
+            block_threads = count > 32 ? 128 : 64;
+            break;
+        case RegimeOp::rnea_derivatives:
+            mult = is_double ? (count <= 16 ? 10 : 14) : 128;
+            block_threads = count > 32 ? 128 : 64;
+            break;
+        case RegimeOp::aba_derivatives:
+            mult = is_double ? (count <= 16 ? 10 : 24) : 128;
+            block_threads = count > 32 ? 128 : 64;
+            break;
+        case RegimeOp::rnea_jvp:
+        case RegimeOp::rnea_vjp:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 44);
+            if (has_contacts && mult > 24) {
+                mult = 24;
+            }
+            break;
+        case RegimeOp::aba_jvp:
+        case RegimeOp::aba_vjp:
+            mult = is_double ? (count <= 12 ? 2 : 8)
+                             : (count <= 12 ? 4 : (count <= 36 ? 24 : 44));
+            if (has_contacts && mult > 24) {
+                mult = 24;
+            }
+            break;
+        case RegimeOp::rnea_state:
+        case RegimeOp::mass_matvec_vjp:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 24);
+            break;
+        case RegimeOp::aba_factors:
+            mult = is_double ? (count <= 12 ? 2 : 8)
+                             : (count <= 12 ? 4 : (count <= 36 ? 12 : 24));
+            break;
+        case RegimeOp::mass_matvec:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 48);
+            break;
+        case RegimeOp::inverse_mass_matvec:
+        case RegimeOp::constrained_recursive:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 8 : 24);
+            break;
+        case RegimeOp::inverse_mass_matvec_vjp:
+            mult = is_double ? (count <= 12 ? 2 : 8)
+                             : (count <= 12 ? 4 : (count <= 36 ? 24 : 44));
+            break;
+        case RegimeOp::coriolis_matrix:
+            mult = is_double ? (count <= 16 ? 8 : 16) : (count <= 12 ? 16 : 48);
+            break;
+        case RegimeOp::nonlinear_effects:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 48);
+            break;
+        case RegimeOp::centroidal_map:
+            mult = is_double ? (count <= 12 ? 4 : 12) : (count <= 12 ? 16 : 48);
+            break;
+        case RegimeOp::kinematics:
+        case RegimeOp::jacobians:
+        case RegimeOp::frame_kinematics:
+        case RegimeOp::center_of_mass:
+        case RegimeOp::jacobian_time_derivative:
+            mult = is_double ? (count <= 12 ? 4 : 12) : (count <= 12 ? 8 : 16);
+            break;
+        case RegimeOp::parameter_regressor:
+            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 24);
+            break;
+        case RegimeOp::step:
+            mult = is_double ? 8 : 24;
+            break;
+        }
+        return { mult, block_threads };
+    }
+
+    // Select execution regime in O(1).
+    // Honors explicit `config.regime` first, then `ARTICULUS_CUDA_REGIME` when
+    // `config.regime == automatic` (and treats `block_scratch == false` under
+    // `automatic` as opting out of shared-memory cooperative regimes).
+    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size, int num_bodies,
+        std::size_t smem_per_robot, int thread_regime_batch_multiplier = 16,
+        std::size_t static_smem = 0)
+    {
+        const auto info = device_exec_info();
+        const bool smem_fits = (smem_per_robot + static_smem) <= info.max_smem_per_block;
+
+        if (config.regime == LaunchConfig::Regime::thread) {
+            return LaunchRegime::ThreadPerItem;
+        }
+        if (config.regime == LaunchConfig::Regime::warp) {
+            return smem_fits ? LaunchRegime::WarpPerItem : LaunchRegime::ThreadPerItem;
+        }
+        if (config.regime == LaunchConfig::Regime::block) {
+            return smem_fits ? LaunchRegime::BlockPerItem : LaunchRegime::ThreadPerItem;
+        }
+
+        if (!config.block_scratch) {
+            return LaunchRegime::ThreadPerItem;
+        }
+
         const int ov = regime_override_mode();
         if (ov == 1) {
             return LaunchRegime::ThreadPerItem;
@@ -116,16 +335,25 @@ namespace articulus::cuda::detail
     template <class Kernel>
     inline void ensure_dynamic_smem_limit(Kernel kernel, std::size_t smem_bytes)
     {
-        const auto& info = device_exec_info();
-        if (smem_bytes > info.default_smem_per_block) {
+        const auto info = device_exec_info();
+        if (smem_bytes <= info.default_smem_per_block) {
+            return;
+        }
+        int device = 0;
+        check(cudaGetDevice(&device), "cudaGetDevice");
+        const KernelCacheKey key { device, reinterpret_cast<const void*>(kernel) };
+        std::lock_guard<std::mutex> lock(kernel_smem_cache_mutex());
+        auto& entry = kernel_smem_cache()[key];
+        if (smem_bytes > entry.max_dynamic_set) {
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
                       static_cast<int>(smem_bytes)),
                 "cudaFuncSetAttribute max dynamic shared memory");
+            entry.max_dynamic_set = smem_bytes;
         }
     }
 
     // Launch helper for WarpPerItem kernels: packs 1..4 warps (robots) per block
-    // depending on batch size, SM count, and per-robot shared memory.
+    // depending on batch size, SM count, and per-robot shared memory (including static smem).
     template <class Kernel, class... Args>
     inline void launch_warp_per_item(int batch_size, std::size_t smem_per_robot, Kernel kernel,
         cudaStream_t stream, const char* error_message, Args&&... args)
@@ -133,9 +361,13 @@ namespace articulus::cuda::detail
         if (batch_size <= 0) {
             return;
         }
-        const auto& info = device_exec_info();
+        const auto info = device_exec_info();
+        const std::size_t static_smem = kernel_static_smem(kernel);
+        const std::size_t avail_smem = info.max_smem_per_block > static_smem
+            ? (info.max_smem_per_block - static_smem)
+            : 0;
         const int smem_cap = smem_per_robot > 0
-            ? std::max(1, static_cast<int>(info.max_smem_per_block / smem_per_robot))
+            ? std::max(1, static_cast<int>(avail_smem / smem_per_robot))
             : 4;
         int warps_per_block = 1;
         if (batch_size > info.sm_count * 2) {
@@ -304,6 +536,9 @@ namespace articulus::cuda::detail
                 for (int idx = begin + lane; idx < end; idx += 32) {
                     level_fn(nodes[idx]);
                 }
+                // Color 0 is an exact prefix of level_nodes[begin..) (see TreeSchedule),
+                // so each lane scatters the exact color-0 bodies it just computed in level_fn
+                // without an extra barrier; colors c >= 1 sit behind color c - 1's __syncwarp().
                 const int c_begin = level_color_offsets[level];
                 const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {
@@ -479,6 +714,9 @@ namespace articulus::cuda::detail
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
                     level_fn(nodes[idx]);
                 }
+                // Color 0 is an exact prefix of level_nodes[begin..) (see TreeSchedule),
+                // so each lane scatters the exact color-0 bodies it just computed in level_fn
+                // without an extra barrier; colors c >= 1 sit behind color c - 1's __syncthreads().
                 const int c_begin = level_color_offsets[level];
                 const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {

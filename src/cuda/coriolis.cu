@@ -162,10 +162,10 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot
                 = coriolis_matrix_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 16)
-                                                       : (mv.njoints <= 12 ? 16 : 48);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
+            const auto tuning = detail::regime_tuning(
+                detail::RegimeOp::coriolis_matrix, std::is_same_v<T, double>, mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     coriolis_matrix_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -175,10 +175,9 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                const int threads = mv.njoints > 64 ? 128 : 64;
-                detail::launch_block_per_item(batch.batch_size(), threads, smem_per_robot,
-                    coriolis_matrix_multi_regime_kernel<T, detail::BlockExec>, stream,
-                    "Coriolis matrix block kernel launch", mv, batch.workspace_view(),
+                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                    smem_per_robot, coriolis_matrix_multi_regime_kernel<T, detail::BlockExec>,
+                    stream, "Coriolis matrix block kernel launch", mv, batch.workspace_view(),
                     batch.q_data(), batch.v_data(), batch.dtau_dq_device());
                 articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
                 return;

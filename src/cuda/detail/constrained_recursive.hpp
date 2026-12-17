@@ -532,10 +532,10 @@ namespace articulus::cuda::detail
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                           : (mv.njoints <= 12 ? 8 : 24);
-                const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    0, smem_per_robot, mult);
+                const auto tuning = regime_tuning(
+                    RegimeOp::constrained_recursive, std::is_same_v<T, double>, mv.njoints);
+                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
+                    mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>
@@ -545,12 +545,12 @@ namespace articulus::cuda::detail
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    const int threads = mv.njoints > 64 ? 128 : 64;
                     const auto kernel = multi_dof
                         ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
                         : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
-                    launch_block_per_item(batch.batch_size(), threads, smem_per_robot, kernel,
-                        stream, name, mv, batch.workspace_view(), batch.q_data(), v, arguments);
+                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                        kernel, stream, name, mv, batch.workspace_view(), batch.q_data(), v,
+                        arguments);
                     return;
                 }
             }

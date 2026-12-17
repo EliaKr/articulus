@@ -7,9 +7,14 @@ namespace articulus::detail
 
     // Default single-threaded execution policy for algorithm_core::*.
     // Compiles to plain sequential loops with zero overhead on CPU scalar,
-    // CPU SIMD, and CUDA ThreadPerItem kernels. CUDA WarpExec / BlockExec
-    // implement the exact same 6-method concept to run the same algorithm_core
-    // templates cooperatively across warps or blocks in shared memory.
+    // CPU SIMD, and CUDA ThreadPerItem kernels.
+    //
+    // Shared Exec concept implemented by SerialExec, WarpExec, and BlockExec:
+    //   is_serial, is_leader, sync, any_true, par_for, dag_fwd,
+    //   dag_fwd_from_level1, dag_bwd_levels, dag_bwd_colored, dag_bwd_checked.
+    // CUDA WarpExec / BlockExec additionally expose parallel-only helpers
+    // (for_each_level_fwd/bwd, stride, env_index, robot_in_block,
+    // robots_per_block) used only under `if constexpr (!Exec::is_serial)`.
     struct SerialExec
     {
         static constexpr bool is_serial = true;

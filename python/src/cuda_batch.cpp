@@ -41,16 +41,28 @@ namespace articulus_py
                 "release_gil=True: the GIL is released meanwhile (use one batch per thread).");
             cls.def(
                    "__init__",
-                   [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block) {
+                   [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block,
+                       const std::string& regime) {
                        const DeviceGuard device_guard(model.device_id);
-                       new (self) B(model, batch_size, threads_per_block, &host);
+                       new (self) B(model, batch_size, threads_per_block, &host,
+                           B::parse_regime(regime));
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
-                   nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>(),
+                   "regime"_a = "auto", nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>(),
                    "`model` is the host Model the DeviceModel was made from (for the state "
                    "dimensions). "
-                   "threads_per_block: 0 = choose by occupancy.")
+                   "threads_per_block: 0 = choose by occupancy. "
+                   "regime: 'auto', 'thread', 'warp', or 'block'.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
+                .def_prop_rw(
+                    "regime",
+                    [](const B& self) { return B::regime_name(self.batch.launch_config().regime); },
+                    [](B& self, const std::string& name) {
+                        auto cfg = self.batch.launch_config();
+                        cfg.regime = B::parse_regime(name);
+                        self.batch.set_launch_config(cfg);
+                    },
+                    "Execution regime for multi-regime kernels ('auto', 'thread', 'warp', 'block').")
                 .def(
                     "bind",
                     [](B& b, nb::kwargs arrays) {
