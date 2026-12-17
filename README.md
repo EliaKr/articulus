@@ -260,15 +260,6 @@ dependency), Three.js 0.160.0 (MIT, embedded in the optional browser viewer), th
 Boost, urdfdom, and console_bridge. The URDF robot descriptions under `assets/` (Unitree A1, G1,
 Go2; Franka Emika Panda; TALOS) are third-party assets and remain subject to their own licenses.
 
-## Use of AI tools
-
-Articulus is developed with the help of LLM coding assistants, for code, tests, derivations and
-documentation. We review everything they produce and take full responsibility for the code and the
-mathematics. Every algorithm is checked by the test suite against finite differences, closed forms and
-Pinocchio. If you find an error, please [open an issue](https://github.com/upatras-lar/articulus/issues).
-Contributors may use these tools as well, under the same responsibility (see
-[Contributing](CONTRIBUTING.md)).
-
 ## Authors
 
 Articulus is developed at the [Laboratory of Automation and Robotics (LAR)](https://lar.upatras.gr/)
