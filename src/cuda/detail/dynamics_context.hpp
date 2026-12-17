@@ -548,10 +548,16 @@ namespace articulus::cuda::detail
             }
         }
 
+        __device__ const articulus::detail::TreeScheduleView& tree_schedule() const
+        {
+            return *workspace.tree_schedule;
+        }
+
         __device__ SpatialForce<T>& minv_fcrb_level(int body, int column)
         {
             const std::size_t idx
-                = static_cast<std::size_t>(model.schedule_level_slot[body]) * model.nv + column;
+                = static_cast<std::size_t>(workspace.tree_schedule->level_slot[body]) * model.nv
+                + column;
             if constexpr (WorkspaceScratch) {
                 return element(workspace.minv_fcrb, idx);
             } else {

@@ -51,7 +51,7 @@ namespace articulus::detail::algorithm_core
         }
         exec.sync();
 
-        exec.dag_fwd_from_level1(context, [&](int body) {
+        exec.dag_fwd_from_level1(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             context.minv_world_transform(body) = SpatialTransform<T>::compose(
                 context.xup(body), context.minv_world_transform(parent));

@@ -263,7 +263,7 @@ namespace articulus::cuda
             const ModelView<T> mv = model.view();
             const int mult = std::is_same_v<T, double> ? 8 : 24;
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, 0, mult);
+                batch.batch_size(), mv.njoints, 0, 0, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     step_update_multi_regime_kernel<T, detail::WarpExec>, stream,

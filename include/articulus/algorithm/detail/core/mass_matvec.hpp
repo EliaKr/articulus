@@ -29,7 +29,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void forward_mass_matrix_vector_product(Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             const auto parent_acceleration = parent >= 0
                 ? context.tangent_acceleration(parent)
@@ -46,7 +46,7 @@ namespace articulus::detail::algorithm_core
     {
         exec.dag_bwd_colored(
             context,
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int dimension = context.joint_dimension(body);
                 for (int column = 0; column < dimension; ++column) {
                     const auto value = motion_force_dot(
@@ -54,7 +54,7 @@ namespace articulus::detail::algorithm_core
                     context.store_torque_tangent(body, column, value);
                 }
             },
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int parent = context.parent(body);
                 if (parent >= 0) {
                     context.tangent_force(parent)

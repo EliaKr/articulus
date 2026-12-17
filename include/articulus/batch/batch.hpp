@@ -151,6 +151,30 @@ namespace articulus
         const T* tree_weight { };
     };
 
+    namespace detail
+    {
+        // Device-side view of TreeSchedule (see algorithm/detail/tree_schedule.hpp).
+        // Stored once in device memory per DeviceModel and referenced via a single
+        // pointer in BatchWorkspaceView so ModelView stays compact on host and device.
+        struct TreeScheduleView
+        {
+            int num_levels { };
+            int max_level_width { };
+            const std::int32_t* level_offsets { };
+            const std::int32_t* level_nodes { };
+            const std::int32_t* level_slot { };
+            const std::int32_t* bwd_level_color_offsets { };
+            const std::int32_t* bwd_color_offsets { };
+            const std::int32_t* bwd_color_nodes { };
+            const std::int32_t* minv_pass2_level_offsets { };
+            const std::int32_t* minv_pass2_body { };
+            const std::int32_t* minv_pass2_local { };
+            int crba_pair_count { };
+            const std::int32_t* crba_pair_row { };
+            const std::int32_t* crba_pair_col { };
+        };
+    } // namespace detail
+
     template <class T> struct BatchWorkspaceView
     {
         int batch_size { };
@@ -252,6 +276,7 @@ namespace articulus
         // kernels' contexts to point at: taking the address of `contact_set` in a kernel would put
         // the whole context in local memory.
         const ContactSetView<T>* contact_set_device { };
+        const detail::TreeScheduleView* tree_schedule { };
     };
 
     // The coordinate vectors of scratch of BatchWorkspaceView::constraint_vectors.

@@ -215,13 +215,15 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_fwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 0; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += 32) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncwarp();
             }
@@ -230,13 +232,15 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_fwd_from_level1(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 1; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += 32) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncwarp();
             }
@@ -245,33 +249,39 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void for_each_level_fwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 0; level < levels; ++level) {
-                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
-                    model.schedule_level_nodes);
+                fn(offsets[level], offsets[level + 1], nodes);
             }
         }
 
         template <class Context, class Fn>
         __device__ __forceinline__ void for_each_level_bwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
-                    model.schedule_level_nodes);
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                fn(offsets[level], offsets[level + 1], nodes);
             }
         }
 
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_bwd_levels(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += 32) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncwarp();
             }
@@ -281,20 +291,26 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ void dag_bwd_colored(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            const std::int32_t* const level_color_offsets = sched->bwd_level_color_offsets;
+            const std::int32_t* const color_offsets = sched->bwd_color_offsets;
+            const std::int32_t* const color_nodes = sched->bwd_color_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += 32) {
-                    level_fn(model.schedule_level_nodes[idx]);
+                    level_fn(nodes[idx]);
                 }
-                const int c_begin = model.schedule_bwd_level_color_offsets[level];
-                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                const int c_begin = level_color_offsets[level];
+                const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {
-                    const int n_begin = model.schedule_bwd_color_offsets[c];
-                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    const int n_begin = color_offsets[c];
+                    const int n_end = color_offsets[c + 1];
                     for (int idx = n_begin + lane; idx < n_end; idx += 32) {
-                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                        scatter_fn(color_nodes[idx]);
                     }
                     __syncwarp();
                 }
@@ -305,13 +321,19 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ bool dag_bwd_checked(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            const std::int32_t* const level_color_offsets = sched->bwd_level_color_offsets;
+            const std::int32_t* const color_offsets = sched->bwd_color_offsets;
+            const std::int32_t* const color_nodes = sched->bwd_color_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 bool failed = false;
                 for (int idx = begin + lane; idx < end; idx += 32) {
-                    if (!level_fn(model.schedule_level_nodes[idx])) {
+                    if (!level_fn(nodes[idx])) {
                         failed = true;
                     }
                 }
@@ -319,13 +341,13 @@ namespace articulus::cuda::detail
                     return false;
                 }
                 __syncwarp();
-                const int c_begin = model.schedule_bwd_level_color_offsets[level];
-                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                const int c_begin = level_color_offsets[level];
+                const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {
-                    const int n_begin = model.schedule_bwd_color_offsets[c];
-                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    const int n_begin = color_offsets[c];
+                    const int n_end = color_offsets[c + 1];
                     for (int idx = n_begin + lane; idx < n_end; idx += 32) {
-                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                        scatter_fn(color_nodes[idx]);
                     }
                     __syncwarp();
                 }
@@ -368,13 +390,15 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_fwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 0; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncthreads();
             }
@@ -383,13 +407,15 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_fwd_from_level1(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 1; level < levels; ++level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncthreads();
             }
@@ -398,33 +424,39 @@ namespace articulus::cuda::detail
         template <class Context, class Fn>
         __device__ __forceinline__ void for_each_level_fwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            const int levels = model.schedule_num_levels;
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
             for (int level = 0; level < levels; ++level) {
-                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
-                    model.schedule_level_nodes);
+                fn(offsets[level], offsets[level + 1], nodes);
             }
         }
 
         template <class Context, class Fn>
         __device__ __forceinline__ void for_each_level_bwd(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                fn(model.schedule_level_offsets[level], model.schedule_level_offsets[level + 1],
-                    model.schedule_level_nodes);
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                fn(offsets[level], offsets[level + 1], nodes);
             }
         }
 
         template <class Context, class Fn>
         __device__ __forceinline__ void dag_bwd_levels(const Context& ctx, Fn&& fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
-                    fn(model.schedule_level_nodes[idx]);
+                    fn(nodes[idx]);
                 }
                 __syncthreads();
             }
@@ -434,20 +466,26 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ void dag_bwd_colored(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            const std::int32_t* const level_color_offsets = sched->bwd_level_color_offsets;
+            const std::int32_t* const color_offsets = sched->bwd_color_offsets;
+            const std::int32_t* const color_nodes = sched->bwd_color_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
-                    level_fn(model.schedule_level_nodes[idx]);
+                    level_fn(nodes[idx]);
                 }
-                const int c_begin = model.schedule_bwd_level_color_offsets[level];
-                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                const int c_begin = level_color_offsets[level];
+                const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {
-                    const int n_begin = model.schedule_bwd_color_offsets[c];
-                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    const int n_begin = color_offsets[c];
+                    const int n_end = color_offsets[c + 1];
                     for (int idx = n_begin + lane; idx < n_end; idx += team_stride) {
-                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                        scatter_fn(color_nodes[idx]);
                     }
                     __syncthreads();
                 }
@@ -458,26 +496,32 @@ namespace articulus::cuda::detail
         __device__ __forceinline__ bool dag_bwd_checked(
             const Context& ctx, LevelFn&& level_fn, ScatterFn&& scatter_fn) const
         {
-            const auto& model = ctx.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_level_offsets[level];
-                const int end = model.schedule_level_offsets[level + 1];
+            const auto* const sched = ctx.workspace.tree_schedule;
+            const int levels = sched->num_levels;
+            const std::int32_t* const offsets = sched->level_offsets;
+            const std::int32_t* const nodes = sched->level_nodes;
+            const std::int32_t* const level_color_offsets = sched->bwd_level_color_offsets;
+            const std::int32_t* const color_offsets = sched->bwd_color_offsets;
+            const std::int32_t* const color_nodes = sched->bwd_color_nodes;
+            for (int level = levels - 1; level >= 0; --level) {
+                const int begin = offsets[level];
+                const int end = offsets[level + 1];
                 bool failed = false;
                 for (int idx = begin + lane; idx < end; idx += team_stride) {
-                    if (!level_fn(model.schedule_level_nodes[idx])) {
+                    if (!level_fn(nodes[idx])) {
                         failed = true;
                     }
                 }
                 if (any_true(failed)) {
                     return false;
                 }
-                const int c_begin = model.schedule_bwd_level_color_offsets[level];
-                const int c_end = model.schedule_bwd_level_color_offsets[level + 1];
+                const int c_begin = level_color_offsets[level];
+                const int c_end = level_color_offsets[level + 1];
                 for (int c = c_begin; c < c_end; ++c) {
-                    const int n_begin = model.schedule_bwd_color_offsets[c];
-                    const int n_end = model.schedule_bwd_color_offsets[c + 1];
+                    const int n_begin = color_offsets[c];
+                    const int n_end = color_offsets[c + 1];
                     for (int idx = n_begin + lane; idx < n_end; idx += team_stride) {
-                        scatter_fn(model.schedule_bwd_color_nodes[idx]);
+                        scatter_fn(color_nodes[idx]);
                     }
                     __syncthreads();
                 }

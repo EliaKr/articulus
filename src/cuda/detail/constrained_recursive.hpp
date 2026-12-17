@@ -289,21 +289,15 @@ namespace articulus::cuda::detail
                     T tol_scale = T(0);
                     if (!arguments.project && cotangent != nullptr) {
                         tol_scale = core::cotangent_redundant_tolerance_scale(context, cotangent);
-                        if (tol_scale > T(0)) {
-                            ConstraintSettings<T> attempt = settings;
-                            attempt.tolerance = settings.tolerance * tol_scale;
-                            cotangent_status = core::constrained_aba_cotangent(context, root,
-                                core::stop_at_stall(attempt), arguments.a, arguments.lambda,
-                                arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 0),
-                                constraint_values_of(workspace, m, 0),
-                                constraint_values_of(workspace, m, 1), arguments.tau_bar);
-                        } else {
-                            cotangent_status = core::constrained_aba_cotangent(context, root,
-                                settings, arguments.a, arguments.lambda, arguments.a_bar, cotangent,
-                                constraint_vector_of(workspace, nv, 0),
-                                constraint_values_of(workspace, m, 0),
-                                constraint_values_of(workspace, m, 1), arguments.tau_bar);
-                        }
+                    }
+                    if (tol_scale > T(0)) {
+                        ConstraintSettings<T> attempt = settings;
+                        attempt.tolerance = settings.tolerance * tol_scale;
+                        cotangent_status = core::constrained_aba_cotangent(context, root,
+                            core::stop_at_stall(attempt), arguments.a, arguments.lambda,
+                            arguments.a_bar, cotangent, constraint_vector_of(workspace, nv, 0),
+                            constraint_values_of(workspace, m, 0),
+                            constraint_values_of(workspace, m, 1), arguments.tau_bar);
                     } else {
                         cotangent_status = core::constrained_aba_cotangent(context, root, settings,
                             arguments.a, arguments.lambda, arguments.a_bar, cotangent,
@@ -538,11 +532,10 @@ namespace articulus::cuda::detail
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const int mult = std::is_same_v<T, double>
-                    ? (mv.njoints <= 12 ? 4 : 8)
-                    : (mv.njoints <= 12 ? 8 : (mv.njoints <= 36 ? 12 : 20));
+                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                           : (mv.njoints <= 12 ? 8 : 24);
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>

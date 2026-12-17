@@ -449,6 +449,13 @@ namespace articulus::cuda
         // tolerances from it.
         const Model<T>& host_model() const { return host_model_; }
 
+        const articulus::detail::TreeScheduleView* tree_schedule_device() const
+        {
+            return tree_schedule_device_;
+        }
+
+        int tree_schedule_max_level_width() const { return tree_schedule_max_level_width_; }
+
     private:
         Model<T> host_model_;
 
@@ -465,6 +472,8 @@ namespace articulus::cuda
         int tree_nv_ { };
         int subtree_total_ { };
         int minv_carry_slots_ { };
+        int tree_schedule_max_level_width_ { };
+        const articulus::detail::TreeScheduleView* tree_schedule_device_ { };
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;

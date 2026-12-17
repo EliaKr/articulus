@@ -401,7 +401,7 @@ namespace articulus::cuda
                     ? (mv.njoints <= 12 ? 2 : 8)
                     : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 12 : 24));
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? aba_keep_factors_multi_regime_kernel<T, WarpExec, true>
@@ -507,7 +507,7 @@ namespace articulus::cuda
                     ? (mv.njoints <= 12 ? 2 : 8)
                     : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 12 : 24));
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, true>

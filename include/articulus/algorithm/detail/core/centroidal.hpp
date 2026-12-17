@@ -538,7 +538,7 @@ namespace articulus::detail::algorithm_core
                 parent.inertia_com += composite.inertia_com;
             }
         } else {
-            exec.dag_fwd(context, [&](int body) {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int parent = context.parent(body);
                 if (parent < 0) {
                     const auto& root = context.xup(body);
@@ -548,7 +548,7 @@ namespace articulus::detail::algorithm_core
                         context.xup(body), context.minv_world_transform(parent));
                 }
             });
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 SpatialInertia<value_type> world { };
                 if (body >= 1) {
                     const auto inertia = context.inertia(body).transform_to_parent(
@@ -561,7 +561,7 @@ namespace articulus::detail::algorithm_core
             exec.sync();
             exec.dag_bwd_colored(
                 context, [](int) { },
-                [&](int body) {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                     if (body >= 1) {
                         auto& parent = context.crba_composite_inertia(context.parent(body));
                         const auto& composite = context.crba_composite_inertia(body);
@@ -577,7 +577,7 @@ namespace articulus::detail::algorithm_core
             = total.center * safe_inverse_mass<value_type, typename Context::scalar_type>(mass);
         if (map_output != nullptr) {
             set_frame_array_size(context, context.velocity_dimension());
-            exec.par_for(context.body_count() - 1, [&](int idx) {
+            exec.par_for(context.body_count() - 1, [&](int idx) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int body = idx + 1;
                 const auto& composite = context.crba_composite_inertia(body);
                 const auto& world = context.minv_world_transform(body);
@@ -605,7 +605,7 @@ namespace articulus::detail::algorithm_core
         if (inertia_output != nullptr) {
             set_frame_array_size(context, 6);
             const value_type squared = mass * c.dot(c);
-            exec.par_for(6, [&](int row) {
+            exec.par_for(6, [&](int row) ARTICULUS_HOST_LAMBDA_INLINE {
                 SpatialMotion<value_type> entries { };
                 if (row < 3) {
                     for (int column = 0; column < 3; ++column) {

@@ -131,7 +131,7 @@ namespace articulus::cuda
         const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 12)
                                                    : (mv.njoints <= 12 ? 24 : 80);
         const detail::LaunchRegime regime = detail::select_regime(
-            batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+            batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
         const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {

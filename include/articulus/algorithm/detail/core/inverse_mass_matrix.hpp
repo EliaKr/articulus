@@ -22,10 +22,12 @@ namespace articulus::detail::algorithm_core
     // aba_derivatives() keep using the full, unmodified versions - they
     // still need the bias machinery.
     template <class Context, class Exec = SerialExec>
-    ARTICULUS_HD void initialize_aba_position_only(Context& context, const Exec& exec = { })
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void initialize_aba_position_only(
+        Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.body_count(),
-            [&](int body) { context.set_articulated_inertia(body, context.inertia_matrix(body)); });
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            context.set_articulated_inertia(body, context.inertia_matrix(body));
+        });
         exec.sync();
     }
 
@@ -337,17 +339,21 @@ namespace articulus::detail::algorithm_core
             // Flat (body, local_col) level-parallel backward sweep: every descendant column
             // of every body at the current tree depth runs in parallel, writing directly to
             // its disjoint parent slice in one pass with a single barrier per level.
-            const auto& model = context.model;
-            for (int level = model.schedule_num_levels - 1; level >= 0; --level) {
-                const int begin = model.schedule_minv_pass2_level_offsets[level];
-                const int end = model.schedule_minv_pass2_level_offsets[level + 1];
+            const auto& sched = context.tree_schedule();
+            const int num_levels = sched.num_levels;
+            const std::int32_t* const level_offsets = sched.minv_pass2_level_offsets;
+            const std::int32_t* const pass2_body = sched.minv_pass2_body;
+            const std::int32_t* const pass2_local = sched.minv_pass2_local;
+            for (int level = num_levels - 1; level >= 0; --level) {
+                const int begin = level_offsets[level];
+                const int end = level_offsets[level + 1];
                 const int count = end - begin;
                 if (count == 0) {
                     continue;
                 }
                 exec.par_for(count, [&](int idx) {
-                    const int body = model.schedule_minv_pass2_body[begin + idx];
-                    const int local = model.schedule_minv_pass2_local[begin + idx];
+                    const int body = pass2_body[begin + idx];
+                    const int local = pass2_local[begin + idx];
                     const int joint_dimension = context.joint_dimension(body);
                     const int parent = context.parent(body);
                     const bool propagate = parent > 0;

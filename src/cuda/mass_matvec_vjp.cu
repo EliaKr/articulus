@@ -729,7 +729,7 @@ namespace articulus::cuda
             const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
                                                        : (mv.njoints <= 12 ? 16 : 24);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -789,9 +789,9 @@ namespace articulus::cuda
                 mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
             const int mult = std::is_same_v<T, double>
                 ? (mv.njoints <= 12 ? 2 : 8)
-                : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 12 : 24));
+                : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 24 : 44));
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec, true>
@@ -927,7 +927,7 @@ namespace articulus::cuda
                 const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
                                                            : (mv.njoints <= 12 ? 16 : 24);
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         mass_matvec_jvp_multi_regime_kernel<T, WarpExec>, stream,
@@ -979,9 +979,9 @@ namespace articulus::cuda
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
                 const int mult = std::is_same_v<T, double>
                     ? (mv.njoints <= 12 ? 2 : 8)
-                    : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 12 : 24));
+                    : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 24 : 44));
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? inverse_mass_matvec_jvp_multi_regime_kernel<T, WarpExec, true>

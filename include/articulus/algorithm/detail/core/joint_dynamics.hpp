@@ -23,7 +23,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_joint_dynamics()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_torque(body, column, context.joint_dynamics_torque(body, column));
@@ -42,7 +42,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_joint_dynamics()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_torque_tangent(
@@ -63,7 +63,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_joint_dynamics()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 const auto tau_bar = context.tau_bar(body, column);
@@ -83,7 +83,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_armature()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_mass_matrix_diagonal(
@@ -98,7 +98,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_joint_dynamics()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_dtau_dv_diagonal(context.velocity_index(body) + column,
@@ -113,7 +113,7 @@ namespace articulus::detail::algorithm_core
         if (!context.has_armature()) {
             return;
         }
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_rnea_mass_diagonal(

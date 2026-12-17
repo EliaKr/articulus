@@ -25,7 +25,7 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
 
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto world_from_body
                 = SpatialTransform<value_type>::from_pose(context.pose(body).inverse());
             const int dimension = context.joint_dimension(body);

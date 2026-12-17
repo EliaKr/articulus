@@ -277,7 +277,7 @@ namespace articulus::cuda
             }
             const int n = model.njoints;
             const int nv = model.nv;
-            const int fcrb_slots = 2 * model.schedule_max_level_width;
+            const int fcrb_slots = 2 * workspace.tree_schedule->max_level_width;
             const std::size_t robot_bytes = minv_shared_bytes_per_robot<T>(
                 n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots);
             unsigned char* robot_smem
@@ -429,7 +429,7 @@ namespace articulus::cuda
             const int n = model.njoints;
             const int nv = model.nv;
             const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
-            const int fcrb_slots = 2 * model.schedule_max_level_width;
+            const int fcrb_slots = 2 * workspace.tree_schedule->max_level_width;
             const std::size_t robot_bytes = aba_deriv_shared_bytes_per_robot<T>(n, nv,
                 model.multi_dof_d_factor_size, subtree_total, fcrb_slots, StageMatrices);
             unsigned char* robot_smem
@@ -919,10 +919,10 @@ namespace articulus::cuda
 
         const std::size_t smem_per_robot
             = rnea_deriv_shared_bytes_per_robot<T, false>(full_model.njoints, full_model.nv);
-        const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 24) : 128;
+        const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 14) : 128;
         const detail::LaunchRegime regime = full_ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
-            : detail::select_regime(total, full_model.njoints, full_model.schedule_max_level_width,
+            : detail::select_regime(total, full_model.njoints, 0,
                   smem_per_robot, mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -1051,11 +1051,11 @@ namespace articulus::cuda
             const T* ext_base = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             const std::size_t smem_per_robot
                 = rnea_deriv_shared_bytes_per_robot<T, true>(full_model.njoints, full_model.nv);
-            const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 24) : 128;
+            const int mult = std::is_same_v<T, double> ? (full_model.njoints <= 16 ? 10 : 14) : 128;
             const detail::LaunchRegime regime = full_ws.has_contacts
                 ? detail::LaunchRegime::ThreadPerItem
                 : detail::select_regime(total, full_model.njoints,
-                      full_model.schedule_max_level_width, smem_per_robot, mult);
+                      0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(total, smem_per_robot,
                     rnea_derivatives_multi_regime_kernel<T, true, false, detail::WarpExec>, stream,
@@ -1125,15 +1125,15 @@ namespace articulus::cuda
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
         const ModelView<T> mv = batch.model_view();
         const int subtree_total = model.subtree_column_total();
-        const int fcrb_slots = 2 * mv.schedule_max_level_width;
+        const int fcrb_slots = 2 * model.tree_schedule_max_level_width();
         const std::size_t smem_per_robot = minv_shared_bytes_per_robot<T>(
             mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots);
         const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 8 : 12)
-                                                   : (mv.njoints <= 32 ? 128 : 40);
+                                                   : (mv.njoints <= 32 ? 128 : 48);
         const detail::LaunchRegime regime = mimic
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(
-                  batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                  batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
             const auto kernel = multi_dof
@@ -1208,7 +1208,7 @@ namespace articulus::cuda
         const ModelView<T> mv = batch.model_view();
         const BatchWorkspaceView<T> ws = batch.workspace_view();
         const int subtree_total = model.subtree_column_total();
-        const int fcrb_slots = 2 * mv.schedule_max_level_width;
+        const int fcrb_slots = 2 * model.tree_schedule_max_level_width();
         const bool multi_dof = mv.multi_dof_d_factor_size > 0;
         const std::size_t smem_staged = aba_deriv_shared_bytes_per_robot<T>(
             mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots, true);
@@ -1221,7 +1221,7 @@ namespace articulus::cuda
         const detail::LaunchRegime regime = ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(
-                  batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                  batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
             const auto kernel = multi_dof

@@ -511,7 +511,7 @@ namespace articulus::cuda
                 const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
                                                            : (mv.njoints <= 12 ? 16 : 24);
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         rnea_keep_state_multi_regime_kernel<T, WarpExec>, stream,
@@ -573,7 +573,7 @@ namespace articulus::cuda
                 const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
                                                            : (mv.njoints <= 12 ? 16 : 24);
                 const LaunchRegime regime = select_regime(batch.batch_size(), mv.njoints,
-                    mv.schedule_max_level_width, smem_per_robot, mult);
+                    0, smem_per_robot, mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         rnea_vjp_from_state_multi_regime_kernel<T, WarpExec>, stream,

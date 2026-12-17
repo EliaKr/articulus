@@ -58,7 +58,7 @@ namespace articulus::detail::algorithm_core
     // then broadcasts each body's force_cotangent down from its (already
     // finalized, since this runs root -> leaves) parent.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_propagate_rnea_force_of_body(
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void reverse_propagate_rnea_force_of_body(
         Context& context, int body)
     {
         const int dimension = context.joint_dimension(body);
@@ -84,7 +84,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void reverse_propagate_rnea_forces(Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) { reverse_propagate_rnea_force_of_body(context, body); });
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { reverse_propagate_rnea_force_of_body(context, body); });
     }
 
     // A mimic body has no tau_output slot of its own, so its force_cotangent
@@ -108,7 +108,7 @@ namespace articulus::detail::algorithm_core
 
     // Reverse of initialize_rnea_forces(): f_i = I_i.a_i + v_i x* (I_i.v_i) - f_ext_i.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_initialize_rnea_force_of_body(
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void reverse_initialize_rnea_force_of_body(
         Context& context, int body, bool has_inertia_cotangent)
     {
         const auto& force_bar = context.force_cotangent(body);
@@ -136,7 +136,7 @@ namespace articulus::detail::algorithm_core
     {
         const bool has_inertia_cotangent = has_inertia_cotangents_hook(context);
         exec.par_for(context.body_count(),
-            [&](int body) { reverse_initialize_rnea_force_of_body(context, body, has_inertia_cotangent); });
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { reverse_initialize_rnea_force_of_body(context, body, has_inertia_cotangent); });
         exec.sync();
     }
 
@@ -146,7 +146,7 @@ namespace articulus::detail::algorithm_core
     // same already-accumulated acceleration_cotangent(body) this pass
     // produces.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_forward_acceleration_of_body(
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void reverse_forward_acceleration_of_body(
         Context& context, int body)
     {
         const auto acceleration_bar = context.acceleration_cotangent(body);
@@ -197,7 +197,7 @@ namespace articulus::detail::algorithm_core
     // Reverse of forward_velocities() (v_i = X_i.v_parent + jv_i): a
     // reduction (leaves -> root), same shape as reverse_forward_accelerations.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void reverse_forward_velocity_of_body(
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void reverse_forward_velocity_of_body(
         Context& context, int body)
     {
         const auto velocity_bar = context.velocity_cotangent(body);
@@ -250,7 +250,7 @@ namespace articulus::detail::algorithm_core
             // both up to parent in one colored backward sweep (halving barriers).
             exec.dag_bwd_colored(
                 context,
-                [&](int body) {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                     const auto acceleration_bar = context.acceleration_cotangent(body);
                     const int vjp_dimension = context.vjp_dimension(body);
                     for (int column = 0; column < vjp_dimension; ++column) {
@@ -307,7 +307,7 @@ namespace articulus::detail::algorithm_core
                         accumulate_placement_cotangent_hook(context, body, -defect);
                     }
                 },
-                [&](int body) {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                     const int parent = context.parent(body);
                     if (parent >= 0) {
                         context.acceleration_cotangent(parent) += context.xup(body)

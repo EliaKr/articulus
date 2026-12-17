@@ -213,7 +213,7 @@ namespace articulus::detail::algorithm_core
                 }
             }
         } else {
-            exec.dag_fwd(context, [&](int body) {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 if (!body_moves(context, body)) {
                     return;
                 }
@@ -223,7 +223,7 @@ namespace articulus::detail::algorithm_core
                                                    : SpatialMotion<value_type> { })
                     + world_joint_motion(context, body, v);
             });
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 if (!body_moves(context, body)) {
                     return;
                 }
@@ -309,7 +309,7 @@ namespace articulus::detail::algorithm_core
         } else {
             exec.dag_bwd_colored(
                 context, [](int) { },
-                [&](int body) {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                     const int parent = context.parent(body);
                     if (parent >= 0
                         && context.ancestor_column_begin(body) != context.ancestor_column_end(body)
@@ -320,7 +320,7 @@ namespace articulus::detail::algorithm_core
                     }
                 });
             exec.par_for(
-                context.body_count(), [&](int body) { coriolis_matrix_write_body(context, body); });
+                context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { coriolis_matrix_write_body(context, body); });
             exec.sync();
         }
     }

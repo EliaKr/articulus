@@ -340,11 +340,13 @@ namespace articulus::detail::algorithm_core
             });
             exec.sync();
 
-            const auto& model = context.model;
-            const int pair_count = model.schedule_crba_pair_count;
+            const auto& sched = context.tree_schedule();
+            const int pair_count = sched.crba_pair_count;
+            const std::int32_t* const pair_row = sched.crba_pair_row;
+            const std::int32_t* const pair_col = sched.crba_pair_col;
             exec.par_for(pair_count, [&](int p) {
-                const int row_column = model.schedule_crba_pair_row[p];
-                const int global_column = model.schedule_crba_pair_col[p];
+                const int row_column = pair_row[p];
+                const int global_column = pair_col[p];
                 const SpatialMotion<value_type>& t = context.world_subspace(global_column);
                 const SpatialForce<value_type>& f = context.minv_world_u(row_column);
                 const value_type value = t.angular.dot(f.torque) + t.linear.dot(f.force);

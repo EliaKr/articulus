@@ -43,7 +43,7 @@ namespace articulus::detail::algorithm_core
         if constexpr (context_compact_articulated_scratch<Context>::value) {
             // Consume v for every body before writing articulated_inertia so plain-ABA shared
             // scratch can overlay articulated_inertia onto v once v is dead.
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const auto velocity = context.velocity(body);
                 auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
                 const auto external = context.external_force(body);
@@ -53,12 +53,12 @@ namespace articulus::detail::algorithm_core
                 context.reset_aba_joint(body);
             });
             exec.sync();
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 context.set_articulated_inertia(body, context.inertia_matrix(body));
             });
             exec.sync();
         } else {
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const auto velocity = context.velocity(body);
                 auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));
                 const auto external = context.external_force(body);
@@ -264,7 +264,7 @@ namespace articulus::detail::algorithm_core
         } else {
             return exec.dag_bwd_checked(
                 context,
-                [&](int body) -> bool {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE -> bool {
                     const int parent = context.parent(body);
                     const bool propagate = parent > 0;
                     auto reduced_inertia = context.articulated_inertia(body);
@@ -283,7 +283,7 @@ namespace articulus::detail::algorithm_core
                     }
                     return true;
                 },
-                [&](int body) {
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                     const int parent = context.parent(body);
                     if (parent > 0) {
                         if constexpr (context_compact_articulated_scratch<Context>::value) {
@@ -328,7 +328,7 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
 
-        exec.dag_fwd(context, [&](int body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             const auto parent_acceleration
                 = parent >= 0 ? context.acceleration(parent) : root_acceleration;

@@ -384,7 +384,7 @@ namespace articulus::detail::algorithm_core
         for (int contact = 0; contact < set.count; ++contact) {
             const auto X = contact_placement(context, contact);
             const int body = set.body[contact];
-            auto inertia = context.articulated_inertia(body);
+            decltype(auto) inertia = context.articulated_inertia(body);
             const value_type rx = X.r.x;
             const value_type ry = X.r.y;
             const value_type rz = X.r.z;
@@ -425,7 +425,9 @@ namespace articulus::detail::algorithm_core
             inertia(3, 3) += penalty;
             inertia(4, 4) += penalty;
             inertia(5, 5) += penalty;
-            context.set_articulated_inertia(body, inertia);
+            if constexpr (!std::is_lvalue_reference_v<decltype(inertia)>) {
+                context.set_articulated_inertia(body, inertia);
+            }
             if (bias) {
                 context.articulated_bias(body) += X.apply_force_to_parent(
                     as_force(context.constraint_offset(contact) * penalty)
@@ -535,8 +537,9 @@ namespace articulus::detail::algorithm_core
             }
             previous = norm;
             compare = true;
-            exec.par_for(context.body_count(),
-                [&](int body) { context.tangent_force(body) = SpatialForce<value_type> { }; });
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                context.tangent_force(body) = SpatialForce<value_type> { };
+            });
             exec.sync();
             if (exec.is_leader()) {
                 for (int contact = 0; contact < set.count; ++contact) {
@@ -549,7 +552,7 @@ namespace articulus::detail::algorithm_core
             context.constraint_step_begin(nullptr);
             exec.sync();
             constraint_mass_solve(context, exec);
-            exec.par_for(context.body_count(), [&](int body) {
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 context.contact_motion(body)
                     = context.acceleration(body) + context.tangent_acceleration(body);
             });

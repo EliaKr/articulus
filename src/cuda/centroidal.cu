@@ -133,10 +133,10 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = centroidal_map_shared_bytes_per_robot<T>(mv.njoints);
-                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                           : (mv.njoints <= 12 ? 16 : 24);
+                const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 12)
+                                                           : (mv.njoints <= 12 ? 16 : 48);
                 const detail::LaunchRegime regime = detail::select_regime(batch.batch_size(),
-                    mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                    mv.njoints, 0, smem_per_robot, mult);
                 if (regime == detail::LaunchRegime::WarpPerItem) {
                     detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         centroidal_map_world_multi_regime_kernel<T, detail::WarpExec>, stream,

@@ -262,10 +262,10 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
-            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 12)
                                                        : (mv.njoints <= 12 ? 8 : 16);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, 0, mult);
+                batch.batch_size(), mv.njoints, 0, 0, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     forward_kinematics_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -310,10 +310,10 @@ namespace articulus::cuda
         articulus::cuda::detail::BatchAccess::ensure_frame_pose_storage(batch);
         {
             const ModelView<T> mv = batch.model_view();
-            const int mult = std::is_same_v<T, double> ? (mv.nframes <= 12 ? 4 : 8)
+            const int mult = std::is_same_v<T, double> ? (mv.nframes <= 12 ? 4 : 12)
                                                        : (mv.nframes <= 12 ? 8 : 16);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.nframes, mv.schedule_max_level_width, 0, mult);
+                batch.batch_size(), mv.nframes, 0, 0, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     update_frames_multi_regime_kernel<T, detail::WarpExec>, stream,

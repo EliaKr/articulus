@@ -14,10 +14,12 @@ namespace articulus::detail::algorithm_core
     // primal backend and remains suitable for later analytical derivative
     // passes.
     template <class Context, class Exec = SerialExec>
-    ARTICULUS_HD void compute_transforms(Context& context, const Exec& exec = { })
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void compute_transforms(
+        Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.body_count(),
-            [&](int body) { context.xup(body) = context.compose_joint_transform(body); });
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            context.xup(body) = context.compose_joint_transform(body);
+        });
         exec.sync();
     }
 
@@ -42,9 +44,10 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context, class Exec = SerialExec>
-    ARTICULUS_HD void update_frames(Context& context, const Exec& exec = { })
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void update_frames(
+        Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.frame_count(), [&](int frame) {
+        exec.par_for(context.frame_count(), [&](int frame) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.frame_parent(frame);
             context.frame_pose(frame)
                 = context.pose(parent) * context.frame_transform(frame).to_pose();

@@ -35,7 +35,7 @@ namespace articulus::detail::algorithm_core
         }
         exec.sync();
         const bool has_external = context_has_external_forces(context);
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto& velocity = context.velocity(body);
             const auto& inertia = context.inertia(body);
             const auto momentum = inertia.momentum(velocity);
@@ -56,7 +56,7 @@ namespace articulus::detail::algorithm_core
     {
         exec.dag_bwd_colored(
             context,
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int dimension = context.joint_dimension(body);
                 for (int column = 0; column < dimension; ++column) {
                     const auto value = motion_force_dot_typed(context.subspace_kind(body, column),
@@ -64,7 +64,7 @@ namespace articulus::detail::algorithm_core
                     context.store_torque(body, column, value);
                 }
             },
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int parent = context.parent(body);
                 if (parent >= 0) {
                     context.force(parent)
@@ -98,7 +98,7 @@ namespace articulus::detail::algorithm_core
             forward_velocities(context);
             forward_accelerations(context, root_acceleration);
         } else {
-            exec.dag_fwd(context, [&](int body) {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 forward_velocity_of_body(context, body);
                 forward_acceleration_of_body(context, body, root_acceleration);
             });

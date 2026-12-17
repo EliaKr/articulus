@@ -707,9 +707,9 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_jvp_shared_bytes_per_robot<T>(mv.njoints);
             const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                       : (mv.njoints <= 12 ? 16 : 24);
+                                                       : (mv.njoints <= 12 ? 16 : 44);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_jvp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -795,9 +795,9 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = mass_matvec_shared_bytes_per_robot<T>(mv.njoints);
             const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                       : (mv.njoints <= 12 ? 12 : 24);
+                                                       : (mv.njoints <= 12 ? 12 : 48);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     mass_matvec_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -847,9 +847,9 @@ namespace articulus::cuda
                 = aba_jvp_shared_bytes_per_robot<T>(mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
             const int mult = std::is_same_v<T, double>
                 ? (mv.njoints <= 12 ? 2 : 8)
-                : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 12 : 24));
+                : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 24 : 44));
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? aba_jvp_multi_regime_kernel<T, detail::WarpExec, true>
@@ -978,9 +978,9 @@ namespace articulus::cuda
             const std::size_t smem_per_robot = inverse_mass_matvec_shared_bytes_per_robot<T>(
                 mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
             const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                       : (mv.njoints <= 12 ? 8 : 20);
+                                                       : (mv.njoints <= 12 ? 8 : 24);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? inverse_mass_matvec_multi_regime_kernel<T, detail::WarpExec, true>

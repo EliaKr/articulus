@@ -50,7 +50,7 @@ namespace articulus::detail::algorithm_core
         using T = typename Context::value_type;
         exec.dag_bwd_colored(
             context,
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int dimension = context.joint_dimension(body);
                 SpatialForce<T> reduced_p = context.tangent_force(body);
 
@@ -87,7 +87,7 @@ namespace articulus::detail::algorithm_core
 
                 context.tangent_force(body) = reduced_p;
             },
-            [&](int body) {
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int parent = context.parent(body);
                 if (parent >= 0) {
                     context.tangent_force(parent)
@@ -100,7 +100,7 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void forward_mass_solve(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
-        exec.dag_fwd(context, [&](int body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             const auto parent_acceleration
                 = parent >= 0 ? context.tangent_acceleration(parent) : SpatialMotion<T> { };

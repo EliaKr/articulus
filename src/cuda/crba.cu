@@ -147,7 +147,7 @@ namespace articulus::cuda
             const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 20)
                                                        : (mv.njoints <= 12 ? 24 : 80);
             const detail::LaunchRegime regime = detail::select_regime(
-                batch.batch_size(), mv.njoints, mv.schedule_max_level_width, smem_per_robot, mult);
+                batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     crba_multi_regime_kernel<T, detail::WarpExec>, stream,

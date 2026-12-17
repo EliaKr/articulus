@@ -272,22 +272,6 @@ namespace articulus
         // multi-DoF bodies. Filled by DeviceModel for compact shared-memory scratch.
         const std::int32_t* multi_dof_d_factor_offset { };
         int multi_dof_d_factor_size { };
-        // Multi-regime CUDA tree schedule (see algorithm/detail/tree_schedule.hpp).
-        // Filled by DeviceModel; null on host views.
-        int schedule_num_levels { };
-        int schedule_max_level_width { };
-        const std::int32_t* schedule_level_offsets { };
-        const std::int32_t* schedule_level_nodes { };
-        const std::int32_t* schedule_level_slot { };
-        const std::int32_t* schedule_bwd_level_color_offsets { };
-        const std::int32_t* schedule_bwd_color_offsets { };
-        const std::int32_t* schedule_bwd_color_nodes { };
-        const std::int32_t* schedule_minv_pass2_level_offsets { };
-        const std::int32_t* schedule_minv_pass2_body { };
-        const std::int32_t* schedule_minv_pass2_local { };
-        int schedule_crba_pair_count { };
-        const std::int32_t* schedule_crba_pair_row { };
-        const std::int32_t* schedule_crba_pair_col { };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {

@@ -387,7 +387,7 @@ namespace articulus::cuda
             const int mult = std::is_same_v<T, double> ? (public_mv.njoints <= 12 ? 4 : 8)
                                                        : (public_mv.njoints <= 12 ? 12 : 24);
             const detail::LaunchRegime regime = detail::select_regime(batch.batch_size(),
-                public_mv.njoints, public_mv.schedule_max_level_width, smem_per_robot, mult);
+                public_mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     joint_torque_regressor_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -458,7 +458,7 @@ namespace articulus::cuda
             const int mult = std::is_same_v<T, double> ? (public_mv.njoints <= 12 ? 4 : 8)
                                                        : (public_mv.njoints <= 12 ? 12 : 24);
             const detail::LaunchRegime regime = detail::select_regime(batch.batch_size(),
-                public_mv.njoints, public_mv.schedule_max_level_width, smem_per_robot, mult);
+                public_mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_gravity_jacobian_multi_regime_kernel<T, detail::WarpExec>, stream,

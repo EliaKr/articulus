@@ -64,9 +64,12 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context, class Exec = SerialExec>
-    ARTICULUS_HD void forward_velocities(Context& context, const Exec& exec = { })
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void forward_velocities(
+        Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) { forward_velocity_of_body(context, body); });
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            forward_velocity_of_body(context, body);
+        });
     }
 
     template <class Context>
@@ -88,7 +91,7 @@ namespace articulus::detail::algorithm_core
         const Exec& exec = { })
     {
         exec.dag_fwd(
-            context, [&](int body) { forward_acceleration_of_body(context, body, root_acceleration); });
+            context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { forward_acceleration_of_body(context, body, root_acceleration); });
     }
 
     template <class Context> ARTICULUS_HD void update_frame_velocity(Context& context, int frame)

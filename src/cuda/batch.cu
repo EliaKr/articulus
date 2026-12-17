@@ -546,31 +546,34 @@ namespace articulus::cuda
         {
             const articulus::detail::TreeSchedule schedule
                 = articulus::detail::build_tree_schedule(model, subtree);
-            view_.schedule_num_levels = schedule.num_levels;
-            view_.schedule_max_level_width = schedule.max_level_width;
-            view_.schedule_level_offsets = upload_extra(schedule.level_offsets);
+            articulus::detail::TreeScheduleView sched_view { };
+            sched_view.num_levels = schedule.num_levels;
+            sched_view.max_level_width = schedule.max_level_width;
+            sched_view.level_offsets = upload_extra(schedule.level_offsets);
             if (!schedule.level_nodes.empty()) {
-                view_.schedule_level_nodes = upload_extra(schedule.level_nodes);
+                sched_view.level_nodes = upload_extra(schedule.level_nodes);
             }
             if (!schedule.level_slot.empty()) {
-                view_.schedule_level_slot = upload_extra(schedule.level_slot);
+                sched_view.level_slot = upload_extra(schedule.level_slot);
             }
-            view_.schedule_bwd_level_color_offsets = upload_extra(schedule.bwd_level_color_offsets);
-            view_.schedule_bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
+            sched_view.bwd_level_color_offsets = upload_extra(schedule.bwd_level_color_offsets);
+            sched_view.bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
             if (!schedule.bwd_color_nodes.empty()) {
-                view_.schedule_bwd_color_nodes = upload_extra(schedule.bwd_color_nodes);
+                sched_view.bwd_color_nodes = upload_extra(schedule.bwd_color_nodes);
             }
-            view_.schedule_minv_pass2_level_offsets
-                = upload_extra(schedule.minv_pass2_level_offsets);
+            sched_view.minv_pass2_level_offsets = upload_extra(schedule.minv_pass2_level_offsets);
             if (!schedule.minv_pass2_body.empty()) {
-                view_.schedule_minv_pass2_body = upload_extra(schedule.minv_pass2_body);
-                view_.schedule_minv_pass2_local = upload_extra(schedule.minv_pass2_local);
+                sched_view.minv_pass2_body = upload_extra(schedule.minv_pass2_body);
+                sched_view.minv_pass2_local = upload_extra(schedule.minv_pass2_local);
             }
-            view_.schedule_crba_pair_count = schedule.crba_pair_count;
+            sched_view.crba_pair_count = schedule.crba_pair_count;
             if (!schedule.crba_pair_row.empty()) {
-                view_.schedule_crba_pair_row = upload_extra(schedule.crba_pair_row);
-                view_.schedule_crba_pair_col = upload_extra(schedule.crba_pair_col);
+                sched_view.crba_pair_row = upload_extra(schedule.crba_pair_row);
+                sched_view.crba_pair_col = upload_extra(schedule.crba_pair_col);
             }
+            tree_schedule_max_level_width_ = schedule.max_level_width;
+            tree_schedule_device_
+                = upload_extra(std::vector<articulus::detail::TreeScheduleView> { sched_view });
         }
         if (!model.armature().empty()) {
             view_.armature = upload_extra(model.armature());
@@ -964,6 +967,7 @@ namespace articulus::cuda
         view.constraint_dense = constraint_dense_;
         view.constraint_dense_size = constraint_dense_size_;
         view.contact_set_device = contact_view_device_;
+        view.tree_schedule = model_owner_->tree_schedule_device();
         return view;
     }
 
