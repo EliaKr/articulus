@@ -11,7 +11,8 @@ the contract that a caller needs:
 * exceptional or singular cases.
 
 Avoid repeating implementation line-by-line in a public comment. Put derivation,
-complexity, and rationale in the [mathematics and implementation guides](guides.md) or in the [Concepts](../concepts/workspaces.md) pages, then link to it from
+complexity, and rationale in [articulus_math.pdf](../articulus_math.pdf),
+[articulus_implementation.pdf](../articulus_implementation.pdf), or the [Concepts](../concepts/workspaces.md) pages, then link to it from
 the API comment. Private implementation comments should explain why a fast path
 is valid, what invariant it relies on, or what numerical cancellation it avoids.
 

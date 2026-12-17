@@ -33,7 +33,6 @@ developer's memory is not a maintainable convention.
 | [Extending Articulus](extending.md) | adding a joint, a scalar algorithm, SIMD/CUDA support, mimic joints, and Python/PyTorch/JAX bindings |
 | [Implementation notes](internals.md) | per-robot parameters, mimic joints and the bindings, inside |
 | [Documentation](documentation.md) | how the site, the API reference and the PDFs are built and written |
-| [Mathematics and implementation guides](guides.md) | the two PDF documents |
 
 ## What the project is optimizing for
 
