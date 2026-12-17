@@ -189,11 +189,16 @@ namespace articulus::detail::algorithm_core
     }
 
     // Assumes rnea()'s own passes already ran in `context` (same q, v, a).
+    // Kept as two separate dag_fwd sweeps (velocity JVP then acceleration JVP)
+    // so AVX2 SIMD (16 YMM registers) does not spill to stack inside a fused
+    // body loop.
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void rnea_jvp_tangent(Context& context, const Exec& exec = { })
     {
         exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             forward_velocity_jvp_of_body(context, body);
+        });
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             forward_acceleration_jvp_of_body(context, body);
         });
         initialize_rnea_forces_jvp(context, exec);
