@@ -618,7 +618,7 @@ namespace articulus::detail::algorithm_core
             return false;
         }
         exec.par_for(context.body_count(),
-            [&](int body) { context.contact_motion(body) = context.acceleration(body); });
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { context.contact_motion(body) = context.acceleration(body); });
         if (exec.is_leader()) {
             context.constraint_copy(context.constraint_base_data, a);
             keep_constraint_base_forces(context);
@@ -671,7 +671,7 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         const auto& set = *context.contact_set;
         exec.par_for(context.body_count(),
-            [&](int body) { context.tangent_force(body) = SpatialForce<value_type> { }; });
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { context.tangent_force(body) = SpatialForce<value_type> { }; });
         exec.sync();
         if (exec.is_leader()) {
             for (int contact = 0; contact < set.count; ++contact) {
@@ -685,7 +685,7 @@ namespace articulus::detail::algorithm_core
         context.constraint_step_begin(b1);
         exec.sync();
         constraint_mass_solve(context, exec);
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             context.acceleration(body) = context.tangent_acceleration(body);
             context.contact_motion(body) = context.tangent_acceleration(body);
         });

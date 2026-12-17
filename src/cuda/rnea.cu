@@ -128,8 +128,11 @@ namespace articulus::cuda
         const ModelView<T> mv = batch.model_view();
         const bool mimic = mv.nmimic > 0;
         const std::size_t smem_per_robot = rnea_shared_bytes_per_robot<T>(mv.njoints);
-        const int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 12)
-                                                   : (mv.njoints <= 12 ? 24 : 80);
+        int mult = std::is_same_v<T, double> ? (mv.njoints <= 16 ? 6 : 12)
+                                             : (mv.njoints <= 12 ? 24 : 80);
+        if (batch.workspace_view().has_contacts && mult > 24) {
+            mult = 24;
+        }
         const detail::LaunchRegime regime = detail::select_regime(
             batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
         const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);

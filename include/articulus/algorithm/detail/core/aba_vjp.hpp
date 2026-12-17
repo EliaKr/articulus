@@ -54,7 +54,7 @@ namespace articulus::detail::algorithm_core
         propagate_rnea_forces(context, exec);
 
         // z = M(q)^-1 . a_bar, reusing aba()'s cached U/D-factor/Dinv.
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.store_torque_tangent(body, column, context.acceleration_bar(body, column));
@@ -68,7 +68,7 @@ namespace articulus::detail::algorithm_core
         // into (see aba_vjp.hpp for how the public wrapper arranges this).
         rnea_vjp_reverse(context, exec);
 
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.negate_q_bar(body, column);

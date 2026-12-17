@@ -15,7 +15,7 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void integrate_configuration(
         Context& context, typename Context::value_type dt, const Exec& exec = { })
     {
-        exec.par_for(context.joint_count(), [&](int joint) {
+        exec.par_for(context.joint_count(), [&](int joint) ARTICULUS_HOST_LAMBDA_INLINE {
             if (context.q_index(joint) >= 0) {
                 context.integrate_joint(joint, dt);
             }
@@ -27,7 +27,7 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void interpolate_configuration(
         Context& context, typename Context::value_type alpha, const Exec& exec = { })
     {
-        exec.par_for(context.joint_count(), [&](int joint) {
+        exec.par_for(context.joint_count(), [&](int joint) ARTICULUS_HOST_LAMBDA_INLINE {
             if (context.q_index(joint) >= 0) {
                 context.interpolate_joint(joint, alpha);
             }
@@ -38,7 +38,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void difference_configuration(Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.joint_count(), [&](int joint) {
+        exec.par_for(context.joint_count(), [&](int joint) ARTICULUS_HOST_LAMBDA_INLINE {
             if (context.q_index(joint) >= 0) {
                 context.difference_joint(joint);
             }
@@ -64,7 +64,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void zero_configuration(Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.joint_count(), [&](int joint) {
+        exec.par_for(context.joint_count(), [&](int joint) ARTICULUS_HOST_LAMBDA_INLINE {
             if (context.q_index(joint) >= 0) {
                 context.zero_joint(joint);
             }
@@ -75,7 +75,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void neutral_configuration(Context& context, const Exec& exec = { })
     {
-        exec.par_for(context.joint_count(), [&](int joint) {
+        exec.par_for(context.joint_count(), [&](int joint) ARTICULUS_HOST_LAMBDA_INLINE {
             if (context.q_index(joint) >= 0) {
                 context.neutral_joint(joint);
             }

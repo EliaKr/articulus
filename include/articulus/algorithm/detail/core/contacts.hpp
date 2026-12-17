@@ -91,7 +91,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void contact_world_transforms(Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             context.minv_world_transform(body) = parent < 0
                 ? context.xup(body)

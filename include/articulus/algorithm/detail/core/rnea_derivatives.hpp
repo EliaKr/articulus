@@ -103,7 +103,7 @@ namespace articulus::detail::algorithm_core
         using T = typename Context::value_type;
         const int n = context.body_count();
 
-        exec.par_for(n, [&](int body) {
+        exec.par_for(n, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto& world = context.minv_world_transform(body);
             context.world_a(body) = world.apply_motion_to_parent(context.acceleration(body));
             context.force(body) = world.apply_force_to_parent(context.force(body));
@@ -143,7 +143,7 @@ namespace articulus::detail::algorithm_core
             });
         }
 
-        exec.par_for(n, [&](int body) {
+        exec.par_for(n, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             if (dimension == 0) {
                 return;

@@ -189,7 +189,7 @@ namespace articulus::detail::algorithm_core
         // for a batched (SIMD) context dtau_output is a raw per-coordinate
         // buffer, not a value_type array, so only the context's own
         // batch-layout-aware accessors may touch it.
-        exec.par_for(context.body_count(), [&](int body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.store_torque_tangent(body, column,

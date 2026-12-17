@@ -509,8 +509,11 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_vjp_shared_bytes_per_robot<T>(mv.njoints);
-            const int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
-                                                       : (mv.njoints <= 12 ? 16 : 44);
+            int mult = std::is_same_v<T, double> ? (mv.njoints <= 12 ? 4 : 8)
+                                                 : (mv.njoints <= 12 ? 16 : 44);
+            if (batch.workspace_view().has_contacts && mult > 24) {
+                mult = 24;
+            }
             const detail::LaunchRegime regime = detail::select_regime(
                 batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -619,9 +622,12 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot
                 = aba_vjp_shared_bytes_per_robot<T>(mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-            const int mult = std::is_same_v<T, double>
+            int mult = std::is_same_v<T, double>
                 ? (mv.njoints <= 12 ? 2 : 8)
                 : (mv.njoints <= 12 ? 4 : (mv.njoints <= 36 ? 24 : 44));
+            if (batch.workspace_view().has_contacts && mult > 24) {
+                mult = 24;
+            }
             const detail::LaunchRegime regime = detail::select_regime(
                 batch.batch_size(), mv.njoints, 0, smem_per_robot, mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
