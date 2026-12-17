@@ -3,23 +3,26 @@
 
 \begin{ataglance}
 \textbf{Purpose.} How one set of equations runs on a scalar, on a packed vector of independent robots (SIMD), and
-across three CUDA execution regimes (thread, warp, or block per robot), and where the backends deliberately differ.
+across multiple execution regimes on CUDA, and where the backends deliberately differ.
 
-\textbf{Picture.} Tree dependencies (parents before children, children before parents) are preserved by every backend:
-scalar and SIMD execute one robot per lane serially, while CUDA exposes both \emph{inter-robot} parallelism and,
-at small-to-medium batches, \emph{intra-robot} parallelism across independent branches and body pairs through a single
-compile-time \code{Exec} policy.
+\textbf{Picture.} Each core template in \code{algorithm/detail/core} is parameterized along two orthogonal compile-time
+axes: a \textbf{\code{Context}} (storage layout and scalar/packed/device value representation) and an
+\textbf{\code{Exec}} policy (loop and tree-sweep scheduling). Scalar and SIMD run \code{SerialExec} (one robot per
+lane), while backends with intra-robot parallelism—such as CUDA's cooperative warp and block kernels—plug in a
+parallel \code{Exec} without duplicating any equations.
 
 \textbf{Key rules.} A backend supplies storage, arithmetic, and scheduling, not new equations; a failed robot must not poison its
 neighbors; a backend may choose a different \emph{form} of an algorithm only when the result is the same and a
 measurement justifies it.
 \end{ataglance}
 
-\subsection{The core and its contexts}
+\subsection{The core, its contexts, and execution policies}
+\label{sec:core-contexts-exec}
 
 The internal \code{algorithm/detail/core} templates define each tree recursion once. Each template is parameterized by an
-internal context supplying direct accessors for model data and scratch values without virtual dispatch; these context
-types are not part of the user-facing API.
+internal context supplying direct accessors for model data and scratch values without virtual dispatch, and by an
+execution policy \code{Exec} (defaulting to \code{SerialExec}) that controls how body loops and tree sweeps execute;
+neither type is part of the user-facing API.
 
 \begin{center}
 \small
@@ -45,10 +48,74 @@ offsets and device/packed loads\\
 
 Each backend binds these accessors to its own representation: ordinary $T$ values on scalar,
 $\operatorname{Pack}(T,W)$ values on SIMD (so one core operation acts on $W$ independent robots), and
-device arrays indexed by environment on CUDA (so one thread executes the recursion for one robot). The public backend
-wrappers remain responsible for validation, packing, memory movement, synchronization, and scheduling. A correction to a
-transform, joint recursion, or ABA update is therefore made in the core and exercised by the parity tests of all
-three backends.
+device arrays indexed by environment on CUDA (either environment-fastest global scratch or per-robot shared memory).
+The public backend wrappers remain responsible for validation, packing, memory movement, synchronization, and kernel
+or thread scheduling. A correction to a transform, joint recursion, or ABA update is therefore made once in the core
+and exercised by the parity tests of all three backends.
+
+Orthogonal to storage, the \code{Exec} policy (\code{include/articulus/algorithm/detail/exec.hpp}) abstracts the four
+traversal patterns that appear across rigid-body algorithms:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.30\linewidth}p{0.33\linewidth}p{0.28\linewidth}@{}}
+\toprule
+\code{Exec} operation & Semantics & \code{SerialExec} lowering\\
+\midrule
+\code{par\_for(n, fn)} & independent iterations $0 \dots n{-}1$ & plain \code{for (int i = 0; i < n; ++i)}\\
+\code{dag\_fwd(ctx, fn)} & parents before children (levels $0 \dots D{-}1$) & forward body loop $0 \dots N_b{-}1$\\
+\code{dag\_bwd\_colored(ctx, self, parent)} & children before parents, conflict-free parent accumulation & reverse body loop $N_b{-}1 \dots 0$ calling \code{self(b)} then \code{parent(b)}\\
+\code{dag\_bwd\_levels}, \code{dag\_bwd\_checked} & reverse level sweep (with optional early-exit failure check) & reverse body loop with \code{if (!fn(b)) return false}\\
+\code{is\_serial}, \code{is\_leader}, \code{sync}, \code{any\_true} & compile-time serial flag, leader guard, barrier, collective predicate & \code{true}, \code{true}, no-op, identity\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Because \code{Exec} defaults to \code{SerialExec}, every scalar CPU, CPU SIMD, and single-thread-per-robot CUDA call
+site invokes a shared core entry point—for example, \code{algorithm\_core::rnea(context, root)}—with zero boilerplate,
+while a cooperative GPU kernel instantiates the exact same template with \code{WarpExec} or \code{BlockExec}
+(Section~\ref{sec:cuda-multi-regime}). Listing~\ref{lst:exec-rnea} shows how \code{algorithm\_core::rnea} combines
+\code{Context} and \code{Exec}.
+
+\begin{lstlisting}[caption={Single-source \code{algorithm\_core::rnea} parameterized on \code{Context} and \code{Exec} (\code{include/articulus/algorithm/detail/core/rnea.hpp}).},label={lst:exec-rnea}]
+template <class Context, class Exec = SerialExec>
+ARTICULUS_HD void rnea(Context& context,
+    const SpatialMotion<typename Context::value_type>& root_accel,
+    const Exec& exec = { })
+{
+    exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+        forward_velocity_of_body(context, body);
+        forward_acceleration_of_body(context, body, root_accel);
+    });
+    initialize_rnea_forces(context, exec);   // exec.par_for(njoints, ...)
+    exec.dag_bwd_colored(context,
+        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            rnea_project_tau(context, body); // independent per body
+        },
+        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            const int p = context.parent(body);
+            if (p >= 0) context.force(p) += context.xup(body).apply_force_to_parent(context.force(body));
+        });
+}
+\end{lstlisting}
+
+Two shared-core engineering rules keep this abstraction zero-cost on CPU and SIMD:
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{\code{ARTICULUS\_HOST\_LAMBDA\_INLINE} on \code{Exec} lambdas.}
+  GCC does not early-inline a lambda's \code{operator()(int)} merely because
+  \code{SerialExec::par\_for} is \code{always\_inline}. Marking \code{Exec} lambdas with
+  \code{ARTICULUS\_HOST\_LAMBDA\_INLINE} (\code{\_\_attribute\_\_((always\_inline))}
+  on GCC/Clang, empty under \code{\_\_CUDACC\_\_}) yields identical serial
+  codegen on CPU and SIMD without duplicating loops.
+  \item \textbf{Minimal \code{if constexpr (Exec::is\_serial)} branches.}
+  Branches on \code{Exec::is\_serial} are reserved strictly for genuine cache-locality
+  differences—for example, fusing \code{write\_body} and \code{accumulate\_parent} in
+  \code{coriolis\_matrix}, \code{rnea\_derivatives\_backward}, and
+  \code{joint\_torque\_regressor\_core} keeps the $2.5\text{ KB/body}$ SIMD
+  \code{f64$\times$4} scratch hot in L1d ($9$--$14\%$ faster on \code{g1}/\code{talos}),
+  whereas cooperative GPU kernels split them into \code{dag\_bwd\_colored} followed by
+  \code{par\_for} to parallelize all $n_b$ matrix writes across the warp or block.
+\end{itemize}
 
 \subsection{Backend correspondence}
 

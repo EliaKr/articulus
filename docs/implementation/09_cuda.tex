@@ -125,27 +125,29 @@ target frame download copies only the selected frame and, for a world result,
 the selected parent-body pose data needed for conversion. Downloading all
 frames is a separate operation with a correspondingly larger transfer cost.
 
-\subsection{Multi-regime execution (\code{Exec} policy)}
+\subsection{Multi-regime execution and kernel launches}
 \label{sec:cuda-multi-regime}
 
 A single-thread-per-robot kernel saturates the GPU only when the batch size $B$
 provides enough active threads to hide latency across all streaming
 multiprocessors (SMs). For $B=1$--$512$ (trajectory optimization, MPC, small-batch
 control), almost every SM sits idle while one thread walks a $30$--$50$ link
-tree serially. Articulus solves this without forking its math by parameterizing
-every shared core recursion on a compile-time execution policy \code{Exec}
-(\code{include/articulus/algorithm/detail/exec.hpp}):
+tree serially. Using the shared \code{Exec} policy abstraction introduced in
+Section~\ref{sec:core-contexts-exec}, CUDA instantiates the same
+\code{algorithm\_core} templates across three launch regimes
+(\code{src/cuda/detail/exec\_policy.hpp}):
 
 \begin{itemize}[leftmargin=2em]
-  \item \textbf{\code{SerialExec}} (default): runs plain serial loops with
-  \code{is\_serial = true}. Used by scalar CPU, CPU SIMD, and CUDA's large-batch
-  \code{ThreadPerItem} kernels.
-  \item \textbf{\code{WarpExec}} (\code{WarpPerItem}): assigns one $32$-thread
-  warp to each robot (packing $1$--$4$ warps per block) for smaller models
-  ($N_b \le 24$) while $B < S\cdot m$, carving per-robot scratch in shared memory
-  and synchronizing with \code{\_\_syncwarp()}.
-  \item \textbf{\code{BlockExec}} (\code{BlockPerItem}): assigns an entire thread
-  block ($64$ or $128$ threads) to one robot for larger models ($N_b > 24$) while
+  \item \textbf{\code{ThreadPerItem} (\code{SerialExec}):} one thread per robot
+  for large batches ($B \ge S\cdot m$, or whenever shared-memory capacity is
+  exceeded), operating over coalesced environment-fastest global scratch (and
+  \code{BlockScratch} for ABA).
+  \item \textbf{\code{WarpPerItem} (\code{WarpExec}):} one $32$-thread warp per
+  robot (packing $1$--$4$ warps per block) for smaller models ($N_b \le 24$)
+  while $B < S\cdot m$, carving per-robot scratch in shared memory and
+  synchronizing with \code{\_\_syncwarp()}.
+  \item \textbf{\code{BlockPerItem} (\code{BlockExec}):} one full thread block
+  ($64$ or $128$ threads) per robot for larger models ($N_b > 24$) while
   $B < S\cdot m$, synchronizing with \code{\_\_syncthreads()} to maximize
   intra-robot parallelism across bodies and dense matrix pairs.
 \end{itemize}
@@ -175,39 +177,47 @@ shared-memory capacity (overridable via \code{LaunchConfig::regime} or
 \label{fig:cuda-regimes}
 \end{figure}
 
-\subsubsection{Single-source \code{algorithm\_core} with \code{Exec}}
+\subsubsection{Kernel launch, grid geometry, and shared-memory carving}
 
-Listing~\ref{lst:exec-rnea} shows how an algorithm in
-\code{include/articulus/algorithm/detail/core/} is written once using
-\code{exec.dag\_fwd}, \code{exec.par\_for}, and \code{exec.dag\_bwd\_colored}.
-Because \code{Exec} defaults to \code{SerialExec}, every existing CPU, SIMD, and
-\code{ThreadPerItem} call site continues to call \code{rnea(context, root)} with
-zero boilerplate, while CUDA's cooperative kernel simply instantiates the same
-function with \code{WarpExec} or \code{BlockExec}.
+Each multi-regime operator in \code{src/cuda/*.cu} pairs a host dispatcher with
+a templated cooperative kernel. At launch time, the host queries
+\code{detail::regime\_tuning(op, is\_double, count, has\_contacts)} for the
+per-operator crossover multiplier $m$, computes \code{smem\_per\_robot} for the
+model's body count, queries the kernel's static shared memory via
+\code{kernel\_static\_smem(kernel)}, and calls \code{detail::select\_regime} to
+pick the regime and launch geometry:
 
-\begin{lstlisting}[caption={Single-source \code{algorithm\_core::rnea} parameterized on \code{Exec} and its cooperative CUDA kernel instantiation.},label={lst:exec-rnea}]
-// include/articulus/algorithm/detail/core/rnea.hpp (shared by CPU, SIMD, CUDA)
-template <class Context, class Exec = SerialExec>
-ARTICULUS_HD void rnea(Context& context,
-    const SpatialMotion<typename Context::value_type>& root_accel,
-    const Exec& exec = { })
-{
-    exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-        forward_velocity_of_body(context, body);
-        forward_acceleration_of_body(context, body, root_accel);
-    });
-    initialize_rnea_forces(context, exec);   // exec.par_for(njoints, ...)
-    exec.dag_bwd_colored(context,
-        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-            rnea_project_tau(context, body); // independent per body
-        },
-        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
-            const int p = context.parent(body);
-            if (p >= 0) context.force(p) += context.xup(body).apply_force_to_parent(context.force(body));
-        });
-}
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.19\linewidth}p{0.25\linewidth}p{0.22\linewidth}p{0.25\linewidth}@{}}
+\toprule
+Regime & Block size (\code{blockDim.x}) & Grid size (\code{gridDim.x}) & Dynamic shared memory\\
+\midrule
+\code{ThreadPerItem} & occupancy-guided (\code{auto\_block\_size}) & $\lceil B / \text{blockDim.x}\rceil$ & $0$ (or \code{BlockScratch} for ABA)\\
+\code{WarpPerItem} & $32 \cdot w$, $w \in \{1, 2, 4\}$ & $\lceil B / w \rceil$ & $w \cdot \text{smem\_per\_robot}$\\
+\code{BlockPerItem} & $64$ or $128$ threads & $B$ & $\text{smem\_per\_robot}$\\
+\bottomrule
+\end{tabular}
+\end{center}
 
-// src/cuda/rnea.cu (cooperative kernel: same equations, shared-memory scratch)
+For \code{WarpPerItem}, $w = \min\!\big(4,\, B,\, \lfloor(\text{max\_smem} - \text{static\_smem}) / \text{smem\_per\_robot}\rfloor\big)$
+packs up to four warps (four robots) per block so small models maintain high SM
+occupancy. Whenever the dynamic shared-memory request exceeds the default
+$48\text{ KB}$ opt-in threshold, \code{ensure\_dynamic\_smem\_limit} raises
+\code{cudaFuncAttributeMaxDynamicSharedMemorySize} once per \code{(device, kernel)}
+pair and caches both the static shared-memory size and the highest configured
+dynamic limit under a mutex. Device SM count and maximum opt-in shared memory
+are queried once per device via \code{std::once\_flag} in
+\code{device\_exec\_info()} (with a direct query fallback for
+\code{device >= 16}). Setting \code{LaunchConfig::block\_scratch = false} under
+\code{Regime::automatic} disables cooperative shared-memory launches and falls
+back cleanly to \code{ThreadPerItem}.
+
+Listing~\ref{lst:cuda-rnea-launch} shows the CUDA kernel wrapper and host
+dispatcher that connect \code{algorithm\_core::rnea} (Listing~\ref{lst:exec-rnea})
+to shared-memory carving and grid configuration.
+
+\begin{lstlisting}[caption={Cooperative CUDA kernel instantiation and multi-regime host launch in \code{src/cuda/rnea.cu}.},label={lst:cuda-rnea-launch}]
 template <class T, class Exec>
 __global__ void rnea_multi_regime_kernel(ModelView<T> model,
     BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a,
@@ -225,6 +235,27 @@ __global__ void rnea_multi_regime_kernel(ModelView<T> model,
     ctx.scratch = scratch;
     algorithm_core::rnea(ctx, detail::root_acceleration(model, env), exec);
 }
+
+// Host dispatcher (simplified from src/cuda/rnea.cu)
+const std::size_t smem_per_robot = rnea_shared_bytes<T>(model.num_bodies());
+const int mult = detail::regime_tuning(detail::RegimeOp::rnea, std::is_same_v<T, double>,
+    model.num_bodies(), ws.has_contacts);
+const auto regime = detail::select_regime(batch.launch_config(), B, model.num_bodies(),
+    smem_per_robot, mult);
+if (regime == detail::ExecRegime::WarpPerItem) {
+    const int w = detail::warps_per_block(B, smem_per_robot);
+    const std::size_t smem = static_cast<std::size_t>(w) * smem_per_robot;
+    detail::ensure_dynamic_smem_limit(rnea_multi_regime_kernel<T, detail::WarpExec>, smem);
+    rnea_multi_regime_kernel<T, detail::WarpExec>
+        <<<(B + w - 1) / w, 32 * w, smem, stream>>>(mv, ws, q, v, a, ext, tau);
+} else if (regime == detail::ExecRegime::BlockPerItem) {
+    detail::ensure_dynamic_smem_limit(rnea_multi_regime_kernel<T, detail::BlockExec>, smem_per_robot);
+    rnea_multi_regime_kernel<T, detail::BlockExec>
+        <<<B, 64, smem_per_robot, stream>>>(mv, ws, q, v, a, ext, tau);
+} else {
+    // ThreadPerItem: occupancy-guided block size over coalesced global scratch
+    rnea_kernel<T><<<grid_for(B, block), block, 0, stream>>>(mv, ws, q, v, a, ext, tau);
+}
 \end{lstlisting}
 
 \subsubsection{Static \code{TreeSchedule} and race-free colored reductions}
@@ -241,12 +272,16 @@ two data dependencies must be respected without expensive atomics:
   \code{force(p) += ...} would race. At \code{DeviceModel} construction,
   \code{TreeSchedule} assigns each child of a given parent a distinct color
   $c \in \{0, \dots, C_\ell-1\}$ (typically $C_\ell \le 2$--$4$ on humanoids and
-  quadrupeds, and $C_\ell = 1$ on single chains). Executing one color batch per
-  sync guarantees completely race-free, deterministic accumulation in shared
-  memory with zero atomic operations (Listing~\ref{lst:tree-schedule}).
+  quadrupeds, and $C_\ell = 1$ on single chains). Emitting \code{level\_nodes}
+  in color order within every level makes color $0$ an exact prefix of
+  \code{level\_nodes[off[$\ell$]..)}, so each lane runs \code{self\_fn} and
+  color-$0$ \code{parent\_fn} on the exact same bodies with no barrier between
+  them; one \code{sync()} per color batch then guarantees completely race-free,
+  deterministic accumulation in shared memory with zero atomics
+  (Listing~\ref{lst:tree-schedule}).
 \end{enumerate}
 
-\begin{lstlisting}[style=pseudocode,caption={Cooperative tree sweeps in \code{src/cuda/detail/exec\_policy.hpp} and launch-regime selection.},label={lst:tree-schedule}]
+\begin{lstlisting}[style=pseudocode,caption={Cooperative tree sweeps in \code{src/cuda/detail/exec\_policy.hpp} and host-side regime selection.},label={lst:tree-schedule}]
 # Forward tree sweep (WarpExec / BlockExec)
 dag_fwd(ctx, fn):
     # Hoist only the 3 needed schedule fields into local const registers
@@ -283,10 +318,11 @@ select_regime(cfg, B, num_bodies, smem_per_robot, mult, static_smem):
     return WarpPerItem if num_bodies <= 24 else BlockPerItem
 \end{lstlisting}
 
-\subsubsection{Engineering invariants for zero host/SIMD regression}
+\subsubsection{CUDA-specific multi-regime invariants}
 
-Sharing the exact same \code{algorithm\_core} headers across CPU, SIMD, and
-multi-regime CUDA requires four subtle invariants verified by A/B benchmarking:
+In addition to the shared-core host/SIMD invariants of
+Section~\ref{sec:core-contexts-exec}, two CUDA-specific design choices keep
+multi-regime dispatch free of overhead across all batch sizes:
 \begin{itemize}[leftmargin=2em]
   \item \textbf{Keep \code{TreeScheduleView} out of \code{ModelView<T>}.}
   \code{Model<T>::view()} is constructed by value on every host/SIMD call and
@@ -296,21 +332,6 @@ multi-regime CUDA requires four subtle invariants verified by A/B benchmarking:
   frames. Keeping a single 8-byte device pointer \code{BatchWorkspaceView::tree\_schedule}
   (and hoisting only the 3 fields needed per sweep into local \code{const}
   registers) eliminates both overheads.
-  \item \textbf{\code{ARTICULUS\_HOST\_LAMBDA\_INLINE} on \code{Exec} lambdas.}
-  GCC does not early-inline a lambda's \code{operator()(int)} merely because
-  \code{SerialExec::par\_for} is \code{always\_inline}. Marking lambdas with
-  \code{ARTICULUS\_HOST\_LAMBDA\_INLINE} (\code{\_\_attribute\_\_((always\_inline))}
-  on GCC/Clang, empty under \code{\_\_CUDACC\_\_}) yields identical serial
-  codegen on CPU/SIMD without duplicating loops under \code{Exec::is\_serial}.
-  \item \textbf{Minimal \code{if constexpr (Exec::is\_serial)} branches.}
-  Branches on \code{Exec::is\_serial} are reserved strictly for genuine
-  algorithmic or cache-locality differences—for example, fusing
-  \code{write\_body} and \code{accumulate\_parent} in \code{coriolis\_matrix},
-  \code{rnea\_derivatives\_backward}, and \code{joint\_torque\_regressor\_core}
-  keeps the $2.5\text{ KB/body}$ SIMD \code{f64$\times$4} scratch hot in L1d
-  ($9$--$14\%$ faster on \code{g1}/\code{talos}), whereas CUDA must split them
-  into \code{dag\_bwd\_colored} followed by \code{par\_for} to parallelize all
-  $n_b$ matrix writes across the warp/block.
   \item \textbf{Contact-aware crossover cap.} When contacts are attached to a
   batch (\code{workspace\_view().has\_contacts}), contact wrench/tangent/cotangent
   hooks run leader-only over global memory. Capping the cooperative multiplier
