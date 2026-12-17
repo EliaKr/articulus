@@ -21,7 +21,7 @@ The documentation has four parts, all built from sources in the repository:
 | Part | Sources | Tool |
 |---|---|---|
 | the site: tutorials, guides, concepts, differentiation, mathematics, examples, benchmarks, FAQ | `docs/**/*.md`, `zensical.toml` | [Zensical](https://zensical.org) |
-| the Python API reference | nanobind `.pyi` stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`), `python/articulus/torch/`, `scripts/prepare_python_docs.py` | [mkdocstrings](https://mkdocstrings.github.io/) (Griffe) |
+| the Python API reference | nanobind `.pyi` stubs (`_core_stub`, `_viz_stub`, `_cuda_stub`), `python/articulus/{torch,jax}/`, `scripts/prepare_python_docs.py` | [mkdocstrings](https://mkdocstrings.github.io/) (Griffe) |
 | the C++ API reference | the public headers' comments, `docs/Doxyfile`, `scripts/doxygen/` | Doxygen XML + `cpp_reference.py` |
 | the mathematics and implementation guides | `docs/math/`, `docs/implementation/` | LaTeX |
 

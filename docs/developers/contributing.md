@@ -11,8 +11,8 @@ Open an issue on [GitHub](https://github.com/upatras-lar/articulus/issues) with:
 - what you ran: the smallest program or script that shows the problem, and the robot model (a URDF from
   `assets/`, or your own);
 - what you expected and what happened, with the exact error or the numbers that differ;
-- the backend (scalar, SIMD, CUDA, Python, PyTorch), the precision, and your platform: OS, compiler, CUDA
-  version and GPU, Python and PyTorch versions.
+- the backend (scalar, SIMD, CUDA, Python, PyTorch, JAX), the precision, and your platform: OS, compiler, CUDA
+  version and GPU, Python, PyTorch, and JAX versions.
 
 For a numerical discrepancy, say what you compared against (another library, finite differences, a
 closed form).
@@ -21,8 +21,8 @@ closed form).
 
 For a new algorithm, joint type or backend, or a change to a public API, open an issue first to agree on the
 scope and the interface. The developer guide's sections on [adding a joint](extending.md#adding-a-new-joint), [a
-scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.md#adding-simd-support) and
-[CUDA](extending.md#adding-cuda-support) support say what such a change involves on each backend.
+scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.md#adding-simd-support),
+[CUDA](extending.md#adding-cuda-support), and [Python/PyTorch/JAX bindings](extending.md#adding-python-pytorch-and-jax-bindings) say what such a change involves on each backend.
 
 ## Making the change
 
@@ -43,7 +43,7 @@ scalar algorithm](extending.md#adding-a-new-scalar-algorithm), [SIMD](extending.
     ```
 
 2. **Test what you change.** A fix comes with a test that fails without it. New behavior is tested on every
-   backend it reaches (scalar, SIMD, CUDA, Python, PyTorch), against finite differences, an identity or a
+   backend it reaches (scalar, SIMD, CUDA, Python, PyTorch, JAX), against finite differences, an identity or a
    closed form, and against Pinocchio where it computes the same quantity. [Testing](testing.md) describes the
    suites and how a test family is added.
 

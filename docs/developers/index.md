@@ -41,7 +41,7 @@ the same robot model is evaluated repeatedly:
 
 * a control loop evaluating one robot on the CPU;
 * a small-to-medium set of independent robots evaluated with CPU SIMD; or
-* a large set of independent robots evaluated on a CUDA device.
+* any batch size—from single-robot MPC ($B = 1$) to massively parallel RL ($B \ge 2048$)—evaluated on a CUDA device across thread, warp, and block regimes.
 
 The central performance assumptions are therefore:
 

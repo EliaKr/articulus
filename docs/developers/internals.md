@@ -49,7 +49,7 @@ rate. `centroidal_dynamics_derivatives` uses the same arrays, plus RNEA's, in on
 derivatives of `C`, `A_G` and `dA_G` (`algorithm_core::dense_jvp` and `dense_vjp`) share `coriolis_matrix`'s forward pass
 (`dense_world_forward`) and its world-frame scratch, which also holds the tangents of each body's inertia and `B` for the
 JVPs; the VJPs keep their adjoints in the composites' slots. A mimic model runs them on its tree layout, with the
-cotangents lifted and the results projected. The derivations are in the implementation guide.
+cotangents lifted and the results projected. The derivations are in [articulus_implementation.pdf](../articulus_implementation.pdf).
 
 A workspace built with an `ExternalThreadTeam` runs these jobs on someone else's threads and starts none of its own.
 The team's `parallel` has the signature of OpenMP's `GOMP_parallel`, which is how `articulus.torch` shares PyTorch's
@@ -60,7 +60,7 @@ start them again; threads beyond the workspace's count take no job, since they h
 ## Multi-regime CUDA scheduling
 
 See [CUDA — Launch configuration](../guides/cuda.md#launch-configuration) for the user-facing
-controls (`ARTICULUS_CUDA_REGIME`) and [Architecture](architecture.md#rationale-behind-each-specialization)
+controls (`LaunchConfig::regime` and `ARTICULUS_CUDA_REGIME`) and [Architecture](architecture.md#rationale-behind-each-specialization)
 for the high-level design.
 
 - **Single-source `Exec` abstraction.** Every multi-regime algorithm in
@@ -148,14 +148,14 @@ See [Python bindings](../guides/python.md) for the conventions.
 
 `python/src/` holds the nanobind sources of three extension modules. `_core` is defined in `module.cpp` (the enums and
 settings types) and built from `common.hpp` (the model wrapper, array helpers and `out=` handling), `model.cpp`
-(joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for both
-precisions by one template), `simd.cpp` (`articulus.batch`) and `manifold.cpp` (`articulus.manifold`, the model-free
-SE(3) pose algebra behind `articulus.torch`). The optional `_cuda` extension is defined in `cuda_batch.cpp` (the
-`DeviceModel` and `Batch` types) and built from `cuda_common.hpp` (the shared CUDA array and launch helpers),
-`cuda_dynamics.cpp`, `cuda_contacts.cpp`, `cuda_kinematics.cpp` (kinematics and configuration operations) and
-`cuda_manifold.cpp`. `viz.cpp` is the optional viewer module `_viz`. To expose a new algorithm, add it to
-`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and to the
-`bind_cuda_*_precision<T>` of the matching `cuda_*.cpp` when the algorithm has a CUDA backend), then add a test that
+(joints, inertia, `Model`, `Workspace`), `urdf.cpp` (URDF/MJCF loaders), `scalar.cpp` (the scalar algorithms, instantiated for both
+precisions by one template), `simd.cpp` (`articulus.batch`), `manifold.cpp` (`articulus.manifold`, the model-free
+SE(3) pose algebra behind `articulus.torch`), and `jax_ffi_cpu*.cpp` (CPU XLA FFI capsules for `articulus.jax`). The optional `_cuda` extension is defined in `cuda_batch.cpp` (the
+`DeviceModel` and `Batch` types, including `regime`) and built from `cuda_common.hpp` (the shared CUDA array and launch helpers),
+`cuda_dynamics.cpp`, `cuda_contacts.cpp`, `cuda_kinematics.cpp` (kinematics and configuration operations),
+`cuda_manifold.cpp`, and `jax_ffi_cuda*.cpp` (CUDA XLA FFI capsules for `articulus.jax`). `viz.cpp` is the optional viewer module `_viz`. To expose a new algorithm, add it to
+`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, to the
+`bind_cuda_*_precision<T>` of the matching `cuda_*.cpp` when the algorithm has a CUDA backend, and to the PyTorch/JAX wrappers under `python/articulus/{torch,jax}/` and `jax_ffi_*.cpp` where applicable), then add a test that
 checks an identity or a finite difference in `python/tests`. Type stubs are generated recursively at build time via
 `nanobind_add_stub` into the `_core/` stub package (`_core/__init__.pyi`, `_core/batch.pyi`,
 `_core/manifold.pyi`), plus `_viz.pyi` and `_cuda.pyi` when those extensions are built.
