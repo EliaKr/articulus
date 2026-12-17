@@ -26,13 +26,14 @@ namespace articulus::cuda
      * uploaded via `Batch::upload_dq`/`upload_dv`/`upload_da`
      * (`Batch::upload_external_force_tangent` optionally).
      *
-     * Reads uploaded `q`, `v`, `a` (and `dq`/`dv`/`da`), writes the primal `tau` to
-     * `Batch::tau_data` and the tangent to `Batch::rnea_jvp_dtau_device`.
+     * Reads uploaded `q`, `v`, `a` (and `dq`/`dv`/`da`), **overwrites** `Batch::tau_data` with
+     * the primal `tau`, and writes the tangent to `Batch::rnea_jvp_dtau_device`. Re-upload `tau`
+     * before calling `aba` on the same batch if you need the previous torque vector.
      *
      * @layout Robot-major, like `rnea`.
-     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
-     * supported (projected onto the independent coordinates in the same local-frame pass,
-     * no tree expansion).
+     * @impl Multi-regime (`WarpPerItem`/`BlockPerItem`/`ThreadPerItem`), asynchronous on the batch
+     * stream; mimic joints are supported (projected onto the independent coordinates in the same
+     * local-frame pass, no tree expansion).
      * @see articulus::rnea_jvp
      */
     // clang-format on

@@ -93,7 +93,7 @@ namespace articulus_py::jax_ffi
                     }
                     dev = entry->get_or_create_device(device_ordinal);
                     slot = &dev->get_or_create_slot(static_cast<int>(batch));
-                    std::lock_guard<std::mutex> lock(slot->mutex);
+                    const CudaSlotLock<T> lock(*slot, stream);
                     const DeviceGuard guard(dev->device_id);
                     slot->ensure_ext_storage(need_ext, need_dext);
                     if ((slot->warmed_ops & op_bit) == 0) {
@@ -106,7 +106,7 @@ namespace articulus_py::jax_ffi
                 }
 
                 const DeviceGuard guard(dev->device_id);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 exec_fn(dev->device_model, slot->batch, binder, stream);
                 binder.flush_deferred_outputs();

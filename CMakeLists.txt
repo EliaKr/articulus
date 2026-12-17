@@ -887,6 +887,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/allocation_tests.cpp
             tests/core/error_tests.cpp
             tests/core/parameter_derivatives_tests.cpp
+            tests/core/all_joints_tests.cpp
         LINK_LIBRARIES articulus
         LABELS "cpu")
 
@@ -1021,6 +1022,14 @@ if(ARTICULUS_BUILD_TESTS)
             LINK_LIBRARIES articulus::cuda
             SKIP_RETURN_CODE 77
             LABELS "cuda;structural")
+
+        articulus_configure_test(articulus_cuda_prod_smoke_tests
+            NO_VALIDATION
+            CUDA
+            SOURCES tests/cuda/prod_smoke_tests.cu
+            LINK_LIBRARIES articulus::cuda
+            SKIP_RETURN_CODE 77
+            LABELS "cuda;smoke")
     endif()
 
     # Installs this build tree to a temporary prefix and builds a separate project against it.

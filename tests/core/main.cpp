@@ -96,6 +96,10 @@ namespace articulus_test::parameter_derivatives
 {
     TestCases cases();
 }
+namespace articulus_test::scalar_all_joints
+{
+    TestCases cases();
+}
 
 // Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
 int main(int argc, char** argv)
@@ -126,6 +130,7 @@ int main(int argc, char** argv)
             { "allocation", &articulus_test::scalar_allocations::cases },
             { "error", &articulus_test::scalar_errors::cases },
             { "parameter_derivatives", &articulus_test::parameter_derivatives::cases },
+            { "all_joints", &articulus_test::scalar_all_joints::cases },
         },
         argc, argv);
 }

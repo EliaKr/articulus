@@ -1503,11 +1503,9 @@ namespace articulus::cuda
     template <class T> void Batch<T>::upload_external_forces(const std::vector<T>& forces)
     {
         const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (forces.size() != count) {
             throw std::invalid_argument("CUDA external-force input has an incorrect size");
         }
-#endif
         ensure_external_force_storage();
         detail::copy_to_device(external_forces_, forces.data(), count);
         has_external_forces_ = count != 0;
@@ -1593,11 +1591,9 @@ namespace articulus::cuda
     template <class T> void Batch<T>::upload_external_force_tangent(const std::vector<T>& forces)
     {
         const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (forces.size() != count) {
             throw std::invalid_argument("CUDA external-force-tangent input has an incorrect size");
         }
-#endif
         ensure_external_force_tangent_storage();
         detail::copy_to_device(external_force_tangent_, forces.data(), count);
         has_external_force_tangent_ = count != 0;
@@ -1892,11 +1888,7 @@ namespace articulus::cuda
     template <class T> void Batch<T>::download_body_poses(std::vector<SE3<T>>& poses) const
     {
         const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (poses.size() != count) {
-            throw std::invalid_argument("Body pose output has an incorrect size");
-        }
-#endif
+        poses.resize(count);
         if (count == 0) {
             return;
         }
@@ -1914,11 +1906,7 @@ namespace articulus::cuda
     template <class T> void Batch<T>::download_frame_poses(std::vector<SE3<T>>& poses) const
     {
         const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (poses.size() != count) {
-            throw std::invalid_argument("Frame pose output has an incorrect size");
-        }
-#endif
+        poses.resize(count);
         if (count == 0) {
             return;
         }
@@ -1935,11 +1923,7 @@ namespace articulus::cuda
 
     template <class T> void Batch<T>::download_jacobian(std::vector<T>& output) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(6) * model_.nv * batch_size_) {
-            throw std::invalid_argument("Jacobian output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(6) * model_.nv * batch_size_);
         download_jacobian(output.data());
     }
 
@@ -1960,11 +1944,7 @@ namespace articulus::cuda
 
     template <class T> void Batch<T>::download_mass_matrix(std::vector<T>& output) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_) {
-            throw std::invalid_argument("Mass matrix output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
         download_mass_matrix(output.data());
     }
 
@@ -1987,11 +1967,7 @@ namespace articulus::cuda
     void Batch<T>::download_matrix(
         std::vector<T>& output, const T* source, bool valid, const char* label) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != matrix_count()) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(matrix_count());
         download_matrix(output.data(), source, valid, label);
     }
 
@@ -2496,15 +2472,10 @@ namespace articulus::cuda
     template <class T>
     void Batch<T>::require_coordinate_values(const std::vector<T>& values, const char* what) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (values.size() != static_cast<std::size_t>(model_.nv) * batch_size_) {
             throw std::invalid_argument(
                 std::string("CUDA ") + what + " input has an incorrect size");
         }
-#else
-        (void)values;
-        (void)what;
-#endif
     }
 
     template <class T>
@@ -2513,14 +2484,10 @@ namespace articulus::cuda
         if (contact_count_ == 0) {
             throw std::logic_error(std::string("CUDA ") + what + ": no contact set attached");
         }
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (values.size() != static_cast<std::size_t>(contact_dimension_) * batch_size_) {
             throw std::invalid_argument(
                 std::string("CUDA ") + what + " input has an incorrect size");
         }
-#else
-        (void)values;
-#endif
     }
 
     template <class T> void Batch<T>::ensure_external_force_storage()
@@ -3092,11 +3059,7 @@ namespace articulus::cuda
     void Batch<T>::download_center_of_mass_buffer(const T* source, int per_environment, bool valid,
         std::vector<T>& output, const char* label) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(per_environment) * batch_size_) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(per_environment) * batch_size_);
         download_center_of_mass_buffer(source, per_environment, valid, output.data(), label);
     }
 
@@ -3144,11 +3107,7 @@ namespace articulus::cuda
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(count);
         if (count == 0) {
             return;
         }
@@ -3196,11 +3155,7 @@ namespace articulus::cuda
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(count);
         if (count == 0) {
             return;
         }
@@ -3253,10 +3208,8 @@ namespace articulus::cuda
             ? ReferenceFrame::Local
             : (acceleration ? frame_acceleration_target_reference_
                             : frame_velocity_target_reference_);
+        output.resize(count);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
         const bool all_valid = acceleration ? frame_accelerations_valid_ : frame_velocities_valid_;
         const bool target_valid = acceleration
             ? frame_acceleration_target_valid_ && frame_acceleration_target_ == frame

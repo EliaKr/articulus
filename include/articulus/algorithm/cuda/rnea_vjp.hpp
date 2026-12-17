@@ -24,15 +24,16 @@ namespace articulus::cuda
      * @brief Compute @f$(\bar q,\bar v,\bar a)@f$ for every environment in `batch`, given a
      * cotangent uploaded via `Batch::upload_tau_bar`.
      *
-     * Reads uploaded `q`, `v`, `a` (and `tau_bar`), writes the primal `tau` to
-     * `Batch::tau_data` and the cotangents to `Batch::rnea_vjp_q_bar_device`/
-     * `rnea_vjp_v_bar_device`/`rnea_vjp_a_bar_device`.
+     * Reads uploaded `q`, `v`, `a` (and `tau_bar`), **overwrites** `Batch::tau_data` with the
+     * primal `tau`, and writes the cotangents to `Batch::rnea_vjp_q_bar_device`/
+     * `rnea_vjp_v_bar_device`/`rnea_vjp_a_bar_device`. Re-upload `tau` before calling `aba` on
+     * the same batch if you need the previous torque vector.
      *
      * @layout Robot-major, like `rnea`.
-     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
-     * supported (the torque-cotangent expansion/coordinate-cotangent reduction duality
-     * mirrors `rnea_jvp`'s own mimic projection, in the same local-frame pass, no tree
-     * expansion).
+     * @impl Multi-regime (`WarpPerItem`/`BlockPerItem`/`ThreadPerItem`), asynchronous on the batch
+     * stream; mimic joints are supported (the torque-cotangent expansion/coordinate-cotangent
+     * reduction duality mirrors `rnea_jvp`'s own mimic projection, in the same local-frame pass,
+     * no tree expansion).
      * @see articulus::rnea_vjp
      */
     // clang-format on

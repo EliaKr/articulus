@@ -154,7 +154,7 @@ namespace articulus::detail::algorithm_core
                 context.add_com_column(output, context.velocity_index(body) + column,
                     s.linear * mass + s.angular.cross(moment));
             }
-            if constexpr (context_supports_mimic<Context>::value) {
+            if constexpr (Exec::is_serial && context_supports_mimic<Context>::value) {
                 if (context.body_is_mimic(body)) {
                     const auto s = world_column(context, body, 0);
                     context.add_com_column(output, context.mimic_source_velocity_index(body),
@@ -164,6 +164,21 @@ namespace articulus::detail::algorithm_core
             }
         });
         exec.sync();
+        if constexpr (!Exec::is_serial && context_supports_mimic<Context>::value) {
+            if (exec.is_leader()) {
+                for (int body = 1; body < count; ++body) {
+                    if (context.body_is_mimic(body)) {
+                        const value_type mass = context.subtree_mass(body) * inverse;
+                        const auto moment = context.subtree_moment(body) * inverse;
+                        const auto s = world_column(context, body, 0);
+                        context.add_com_column(output, context.mimic_source_velocity_index(body),
+                            (s.linear * mass + s.angular.cross(moment))
+                                * context.mimic_multiplier(body));
+                    }
+                }
+            }
+            exec.sync();
+        }
     }
 
     // Time derivative of the COM Jacobian. A world column moves as d s/dt = V_j x s with V_j the
@@ -186,7 +201,7 @@ namespace articulus::detail::algorithm_core
             const int body = idx + 1;
             const int dimension = context.joint_dimension(body);
             bool mimic = false;
-            if constexpr (context_supports_mimic<Context>::value) {
+            if constexpr (Exec::is_serial && context_supports_mimic<Context>::value) {
                 mimic = context.body_is_mimic(body);
             }
             if (dimension == 0 && !mimic) {
@@ -205,7 +220,7 @@ namespace articulus::detail::algorithm_core
                 context.add_com_column(output, context.velocity_index(body) + column,
                     rate.linear * mass + rate.angular.cross(moment) + s.angular.cross(moment_rate));
             }
-            if constexpr (context_supports_mimic<Context>::value) {
+            if constexpr (Exec::is_serial && context_supports_mimic<Context>::value) {
                 if (mimic) {
                     const auto s = world_column(context, body, 0);
                     const auto rate = world_column_rate(context, body, 0, s, velocity);
@@ -217,6 +232,28 @@ namespace articulus::detail::algorithm_core
             }
         });
         exec.sync();
+        if constexpr (!Exec::is_serial && context_supports_mimic<Context>::value) {
+            if (exec.is_leader()) {
+                for (int body = 1; body < count; ++body) {
+                    if (context.body_is_mimic(body)) {
+                        const value_type mass = context.subtree_mass(body) * inverse;
+                        const auto moment = context.subtree_moment(body) * inverse;
+                        const auto moment_rate = context.subtree_moment_rate(body) * inverse;
+                        typename Context::motion_type velocity { };
+                        if (!context.has_jacobian_rates()) {
+                            velocity = world_body_velocity(context, body);
+                        }
+                        const auto s = world_column(context, body, 0);
+                        const auto rate = world_column_rate(context, body, 0, s, velocity);
+                        context.add_com_column(output, context.mimic_source_velocity_index(body),
+                            (rate.linear * mass + rate.angular.cross(moment)
+                                + s.angular.cross(moment_rate))
+                                * context.mimic_multiplier(body));
+                    }
+                }
+            }
+            exec.sync();
+        }
     }
 
     // The center of mass, and optionally its tangent along dq, of one pass. A body's first moment

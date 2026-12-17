@@ -107,7 +107,7 @@ namespace articulus_py::jax_ffi
                     }
                     slot = &per_dev->get_or_create_slot(batch_size);
                 }
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 const DeviceGuard guard(device_id);
                 run_fn(per_dev->device_model, *slot);
             });

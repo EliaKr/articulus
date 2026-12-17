@@ -269,6 +269,8 @@ namespace articulus_py::jax_ffi
     template <class T> struct CudaBatchSlot
     {
         std::mutex mutex;
+        cudaEvent_t done_event { nullptr };
+        cudaStream_t last_stream { nullptr };
         cu::Batch<T> batch;
         std::uint64_t warmed_ops { 0 };
         std::uint64_t warmed_ops_hi { 0 };
@@ -289,6 +291,11 @@ namespace articulus_py::jax_ffi
         CudaBatchSlot(const cu::DeviceModel<T>& device_model, int batch_size) :
             batch(device_model, batch_size, cu::LaunchConfig::automatic_config())
         {
+            const cudaError_t ev_err = cudaEventCreateWithFlags(&done_event, cudaEventDisableTiming);
+            if (ev_err != cudaSuccess) {
+                throw std::runtime_error(
+                    std::string("cudaEventCreateWithFlags failed: ") + cudaGetErrorString(ev_err));
+            }
             const articulus::BatchState<T> initial(device_model.host_model(), batch_size);
             batch.upload_state(initial);
             batch.upload_tau(initial);
@@ -296,6 +303,10 @@ namespace articulus_py::jax_ffi
 
         ~CudaBatchSlot()
         {
+            if (done_event != nullptr) {
+                cudaEventDestroy(done_event);
+                done_event = nullptr;
+            }
             for (auto& s : scratch) {
                 if (s.ptr != nullptr) {
                     cudaFree(s.ptr);
@@ -625,6 +636,39 @@ namespace articulus_py::jax_ffi
         }
         return status != cudaStreamCaptureStatusNone;
     }
+
+    // Serializes access to a shared CudaBatchSlot on the host AND orders its
+    // internal device scratch across distinct CUDA streams via a non-timing event.
+    // On single-stream XLA execution (the common case), last_stream == stream so
+    // cudaStreamWaitEvent is skipped.
+    template <class T> class CudaSlotLock
+    {
+    public:
+        CudaSlotLock(CudaBatchSlot<T>& slot, cudaStream_t stream) :
+            lock_(slot.mutex), slot_(slot), stream_(stream)
+        {
+            if (stream_ != nullptr && slot_.done_event != nullptr && slot_.last_stream != nullptr
+                && slot_.last_stream != stream_ && !is_stream_capturing(stream_)) {
+                cudaStreamWaitEvent(stream_, slot_.done_event, 0);
+            }
+        }
+
+        ~CudaSlotLock()
+        {
+            if (stream_ != nullptr && slot_.done_event != nullptr && !is_stream_capturing(stream_)) {
+                cudaEventRecord(slot_.done_event, stream_);
+                slot_.last_stream = stream_;
+            }
+        }
+
+        CudaSlotLock(const CudaSlotLock&) = delete;
+        CudaSlotLock& operator=(const CudaSlotLock&) = delete;
+
+    private:
+        std::lock_guard<std::mutex> lock_;
+        CudaBatchSlot<T>& slot_;
+        cudaStream_t stream_;
+    };
 
     template <class T> inline const T* opt_cuda_ptr(const ffi::Buffer<ffi_dtype_v<T>>& buf)
     {

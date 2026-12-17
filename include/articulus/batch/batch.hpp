@@ -91,7 +91,6 @@ namespace articulus
         template <class Vector>
         T* robot_of(Vector& values, int env, int dimension, const char* name)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (env < 0 || env >= batch_size) {
                 throw std::out_of_range(
                     std::string("BatchState ") + name + " environment is out of range");
@@ -100,16 +99,12 @@ namespace articulus
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
-#else
-            (void)name;
-#endif
             return values.data() + static_cast<std::size_t>(env) * dimension;
         }
 
         template <class Vector>
         const T* robot_of(const Vector& values, int env, int dimension, const char* name) const
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (env < 0 || env >= batch_size) {
                 throw std::out_of_range(
                     std::string("BatchState ") + name + " environment is out of range");
@@ -118,9 +113,6 @@ namespace articulus
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
-#else
-            (void)name;
-#endif
             return values.data() + static_cast<std::size_t>(env) * dimension;
         }
 

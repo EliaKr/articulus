@@ -165,7 +165,11 @@ namespace articulus
      * @param frame_count Number of frames.
      * @param pose Output or `nullptr`: `pose[index * 12 + entry]`, the rotation row-major and then the translation.
      * @param velocity Output or `nullptr`: `velocity[index * 6 + component]`, angular first.
-     * @param acceleration Output or `nullptr`: same layout, without gravity.
+     * @param acceleration Output or `nullptr`: same layout, without gravity. Note that for
+     * `LocalWorldAligned` and `World` this is the **spatial** acceleration expressed in the
+     * requested frame (not the time derivative of the returned velocity, whose linear part
+     * differs by @f$\omega\times v@f$; for the classical acceleration use
+     * @f$J a + \dot J v@f$ via `frame_jacobian_time_derivative` or `center_of_mass`).
      * @param reference The motions' frame: `Local` (the frame's axes), `LocalWorldAligned` or
      * `World` (see `express_motion`).
      * @throws std::out_of_range When validation is on and a frame is not in the model.

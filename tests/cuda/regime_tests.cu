@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "../support/all_joints_model.hpp"
 #include "../support/assertions.hpp"
 #include "../support/test_runner.hpp"
 
@@ -424,6 +425,12 @@ namespace
         check_all_regimes_parity<T>(model, "wide_tree", true);
     }
 
+    template <class T> void test_all_joints_regimes()
+    {
+        const auto model = articulus_test::make_all_joints_model<T>();
+        check_all_regimes_parity<T>(model, "all_joints", true);
+    }
+
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
     template <class T> void test_humanoid_asset_regimes()
     {
@@ -440,6 +447,8 @@ articulus_test::TestCases cuda_regime_cases()
     articulus_test::TestCases cases = {
         { "wide_tree<float>", [] { test_wide_tree_regimes<float>(); } },
         { "wide_tree<double>", [] { test_wide_tree_regimes<double>(); } },
+        { "all_joints<float>", [] { test_all_joints_regimes<float>(); } },
+        { "all_joints<double>", [] { test_all_joints_regimes<double>(); } },
         { "mimic_rnea<float>", [] { test_mimic_rnea_regimes<float>(); } },
         { "mimic_rnea<double>", [] { test_mimic_rnea_regimes<double>(); } },
     };

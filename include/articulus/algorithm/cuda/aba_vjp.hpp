@@ -30,14 +30,15 @@ namespace articulus::cuda
      * @brief Compute @f$(\bar\tau,\bar q,\bar v)@f$ for every environment in `batch`, given a
      * cotangent uploaded via `Batch::upload_a_bar`.
      *
-     * Reads uploaded `q`, `v`, `tau` (and `a_bar`), writes the primal `a` to
-     * `Batch::a_data` and the cotangents to `Batch::aba_vjp_tau_bar_device`/
-     * `aba_vjp_q_bar_device`/`aba_vjp_v_bar_device`.
+     * Reads uploaded `q`, `v`, `tau` (and `a_bar`), **overwrites** `Batch::a_data` with the
+     * primal `a`, and writes the cotangents to `Batch::aba_vjp_tau_bar_device`/
+     * `aba_vjp_q_bar_device`/`aba_vjp_v_bar_device`. Re-upload `a` before calling `rnea` on the
+     * same batch if you need the previous acceleration vector.
      *
      * @layout Robot-major, like `aba`.
-     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
-     * supported via the same constraint-embedding cluster recursion `aba_jvp` reuses for its
-     * own matrix-free solve.
+     * @impl Multi-regime (`WarpPerItem`/`BlockPerItem`/`ThreadPerItem`), asynchronous on the batch
+     * stream; mimic joints are supported via the same constraint-embedding cluster recursion
+     * `aba_jvp` reuses for its own matrix-free solve.
      * @see articulus::aba_vjp
      */
     // clang-format on

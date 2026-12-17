@@ -77,7 +77,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t bm = static_cast<std::size_t>(B)
                     * static_cast<std::size_t>(contacts->force_dimension());
@@ -102,7 +102,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -129,7 +129,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t bm = static_cast<std::size_t>(B)
                     * static_cast<std::size_t>(contacts->force_dimension());
@@ -174,7 +174,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -217,7 +217,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t bm = static_cast<std::size_t>(B)
                     * static_cast<std::size_t>(contacts->force_dimension());
@@ -245,7 +245,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -280,7 +280,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 T* y_tmp = slot->ensure_scratch(0,
                     static_cast<std::size_t>(B)
@@ -306,7 +306,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -333,7 +333,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t nv
                     = static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -376,7 +376,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -414,7 +414,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t bnv = static_cast<std::size_t>(B)
                     * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -442,7 +442,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -477,7 +477,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedAbaDir : kOp3ConstrainedAbaRec;
@@ -511,7 +511,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -550,7 +550,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(
                     *slot, *contacts, ext.element_count() > 0, dext.element_count() > 0);
                 const std::size_t nv
@@ -607,7 +607,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -681,7 +681,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -740,7 +740,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedAbaVjpDir : kOp3ConstrainedAbaVjpRec;
@@ -781,7 +781,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -823,7 +823,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedAbaKeepDir : kOp3ConstrainedAbaKeepRec;
@@ -858,7 +858,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -898,7 +898,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedAbaVjpKeptDir : kOp3ConstrainedAbaVjpKeptRec;
@@ -943,7 +943,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -981,7 +981,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit = solver == 1 ? kOp3ImpulseDir : kOp3ImpulseRec;
                 if (!(slot->warmed_ops_3 & bit)) {
@@ -1014,7 +1014,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1046,7 +1046,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::size_t bnv = static_cast<std::size_t>(B)
                     * static_cast<std::size_t>(pdm->device_model.host_model().nv());
@@ -1101,7 +1101,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1149,7 +1149,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit = solver == 1 ? kOp3ImpulseVjpDir : kOp3ImpulseVjpRec;
                 const std::size_t bnv = static_cast<std::size_t>(B)
@@ -1186,7 +1186,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1224,7 +1224,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedStepDir : kOp3ConstrainedStepRec;
@@ -1262,7 +1262,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1302,7 +1302,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(
                     *slot, *contacts, ext.element_count() > 0, dext.element_count() > 0);
                 const std::size_t bnq = static_cast<std::size_t>(B)
@@ -1367,7 +1367,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1436,7 +1436,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp3ConstrainedStepVjpDir : kOp3ConstrainedStepVjpRec;
@@ -1478,7 +1478,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1519,7 +1519,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit
                     = group_count > 1 ? kOp3ContactAccJvpGroup : kOp3ContactAccJvp;
@@ -1563,7 +1563,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1603,7 +1603,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit
                     = group_count > 1 ? kOp3ContactJtMvJvpGroup : kOp3ContactJtMvJvp;
@@ -1648,7 +1648,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1686,7 +1686,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit = group_count > 1
                     ? (solver == 1 ? kOp3ImpulseJvpGroupDir : kOp3ImpulseJvpGroupRec)
@@ -1739,7 +1739,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1783,7 +1783,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp4ImpulseKeepDir : kOp4ImpulseKeepRec;
@@ -1818,7 +1818,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1851,7 +1851,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp4ImpulseVjpKeptDir : kOp4ImpulseVjpKeptRec;
@@ -1893,7 +1893,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1926,7 +1926,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(
                     *slot, *contacts, ext.element_count() > 0, dext.element_count() > 0);
                 const std::uint64_t bit = group_count > 1
@@ -1989,7 +1989,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2054,7 +2054,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp4ConstrainedStepKeepDir : kOp4ConstrainedStepKeepRec;
@@ -2094,7 +2094,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2134,7 +2134,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, ext.element_count() > 0, false);
                 const std::uint64_t bit
                     = solver == 1 ? kOp4ConstrainedStepVjpKeptDir : kOp4ConstrainedStepVjpKeptRec;
@@ -2184,7 +2184,7 @@ namespace articulus_py::jax_ffi
                 CudaBatchSlot<T>* slot = nullptr;
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_contact_slot_and_dm<T>(model_h, contacts_h, dev, B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }

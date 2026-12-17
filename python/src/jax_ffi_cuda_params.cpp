@@ -145,7 +145,7 @@ namespace articulus_py::jax_ffi
                 if (slot == nullptr) {
                     slot = &pdm->get_or_create_slot(B, 0, 0);
                 }
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 auto* dst_ci = out_ci->element_count() > 0
                     ? reinterpret_cast<articulus::CompactInertia<T>*>(out_ci->typed_data())
                     : nullptr;
@@ -228,7 +228,7 @@ namespace articulus_py::jax_ffi
                 if (slot == nullptr) {
                     slot = &pdm->get_or_create_slot(B, 0, 0);
                 }
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -291,7 +291,7 @@ namespace articulus_py::jax_ffi
                 if (slot == nullptr) {
                     slot = &pdm->get_or_create_slot(B, 0, 0);
                 }
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 cu::rnea_gravity_jacobian(pdm->device_model, slot->batch, G->typed_data(), stream);
@@ -343,7 +343,7 @@ namespace articulus_py::jax_ffi
                 if (slot == nullptr) {
                     slot = &pdm->get_or_create_slot(B, 0, 0);
                 }
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
                 binder.bind_input(cu::BatchArray::a, a.typed_data());
@@ -369,7 +369,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -399,7 +399,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -435,7 +435,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -484,7 +484,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -545,7 +545,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -593,7 +593,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -626,7 +626,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -671,7 +671,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -698,7 +698,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -736,7 +736,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, dext.element_count() > 0);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -783,7 +783,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -856,7 +856,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -917,7 +917,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -951,7 +951,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -997,7 +997,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1024,7 +1024,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1062,7 +1062,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, dext.element_count() > 0);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1109,7 +1109,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1182,7 +1182,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1243,7 +1243,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1277,7 +1277,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1323,7 +1323,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1356,7 +1356,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1393,7 +1393,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, dext.element_count() > 0);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1450,7 +1450,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1530,7 +1530,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1591,7 +1591,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -1635,7 +1635,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, 0, static_cast<std::uint32_t>(param_mask), dev, B, pdm,
                     slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 FfiParamBinder<T> param_guard(slot->batch);
                 bind_cuda_params<T>(
                     slot->batch, p_ci, p_xtree, p_tol, p_grav, p_arm, p_damp, p_fric, p_fvel);
@@ -1680,7 +1680,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
@@ -1720,7 +1720,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1765,7 +1765,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, dext.element_count() > 0);
                 slot->ensure_params_warmed(
@@ -1829,7 +1829,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1919,7 +1919,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -1988,7 +1988,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
@@ -2041,7 +2041,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2097,7 +2097,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -2135,7 +2135,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2174,7 +2174,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -2236,7 +2236,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2311,7 +2311,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2365,7 +2365,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_params_warmed(
                     pdm->device_model.host_model(), static_cast<std::uint32_t>(param_mask));
@@ -2413,7 +2413,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2459,7 +2459,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
@@ -2503,7 +2503,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2550,7 +2550,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, dext.element_count() > 0);
                 slot->ensure_params_warmed(
@@ -2623,7 +2623,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2721,7 +2721,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
@@ -2797,7 +2797,7 @@ namespace articulus_py::jax_ffi
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, true);
                 const DeviceGuard guard(dev);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 slot->ensure_contacts_attached(*contacts);
                 slot->ensure_ext_storage(ext.element_count() > 0, false);
                 slot->ensure_params_warmed(
@@ -2852,7 +2852,7 @@ namespace articulus_py::jax_ffi
                 std::shared_ptr<const articulus::ContactSet<T>> contacts;
                 get_param_slot<T>(model_h, contacts_h, static_cast<std::uint32_t>(param_mask), dev,
                     B, pdm, slot, contacts, false);
-                std::lock_guard<std::mutex> lock(slot->mutex);
+                const CudaSlotLock<T> lock(*slot, stream);
                 if (!slot->contacts_attached) {
                     slot->ensure_contacts_attached(*contacts);
                 }
