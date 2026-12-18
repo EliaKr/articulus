@@ -233,8 +233,9 @@ namespace articulus::cuda::detail
             break;
         case RegimeOp::aba_jvp:
         case RegimeOp::aba_vjp:
-            mult = is_double ? (count <= 12 ? 2 : 8)
-                             : (count <= 12 ? 4 : (count <= 36 ? 24 : 44));
+            mult = is_double
+                ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
+                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 44)));
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
@@ -251,12 +252,15 @@ namespace articulus::cuda::detail
             mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 48);
             break;
         case RegimeOp::inverse_mass_matvec:
-        case RegimeOp::constrained_recursive:
             mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 8 : 24);
             break;
+        case RegimeOp::constrained_recursive:
+            mult = is_double ? (count <= 12 ? 4 : 6) : (count <= 12 ? 8 : 12);
+            break;
         case RegimeOp::inverse_mass_matvec_vjp:
-            mult = is_double ? (count <= 12 ? 2 : 8)
-                             : (count <= 12 ? 4 : (count <= 36 ? 24 : 44));
+            mult = is_double
+                ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
+                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 44)));
             break;
         case RegimeOp::coriolis_matrix:
             mult = is_double ? (count <= 16 ? 8 : 16) : (count <= 12 ? 16 : 48);

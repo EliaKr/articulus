@@ -8,8 +8,8 @@ compute-bound. This page records reproducible GPU VRAM and wall-clock measuremen
 
 ## Snapshot
 
-- Date: 2026-12-15
-- Articulus revision: `491d465`
+- Date: 2026-12-18
+- Articulus revision: `e1d8baa`
 - GPU: NVIDIA GeForce RTX 5070 (12 GB VRAM)
 - Precision: `float32` (`JAX_DEFAULT_MATMUL_PRECISION=float32`)
 - Comparison library: `frax` 0.2.0 (`jax` 0.12.1), run in an isolated subprocess per `(robot, batch)` with `XLA_PYTHON_CLIENT_PREALLOCATE=false` and `XLA_PYTHON_CLIENT_MEM_FRACTION=0.95`

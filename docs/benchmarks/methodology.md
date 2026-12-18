@@ -372,9 +372,10 @@ snapshot on **Intel Core i7-10700K (8C/16T) + NVIDIA GeForce RTX 3080 (`sm_86`, 
 760 GB/s)** (`2026-12-01`, GCC 16.2.1, CUDA 13.4.92, GRiD 0.7.1) is archived in
 `docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-01.csv` alongside the primary
 **Intel Core Ultra 9 285K (8P+16E) + NVIDIA GeForce RTX 5070 (`sm_120`, 48 SMs, 48 MB L2,
-672 GB/s)** (`2026-12-03`, GCC 14.2.0, CUDA 13.3.73, GRiD 0.7.3) snapshot (the `2026-12-15`
-Articulus + `articulus.jax` refresh on i7-10700K + RTX 3080 is archived in
-`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-15.csv`).
+672 GB/s)** (`2026-12-03`, GCC 14.2.0, CUDA 13.3.73, GRiD 0.7.3) snapshot (subsequent
+i7-10700K + RTX 3080 refreshes are archived in
+`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-15.csv` and
+`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-18.csv`).
 
 | Comparison (compute, >1× = Articulus faster) | i7-10700K + RTX 3080 (`2026-12-01`) | Core Ultra 9 285K + RTX 5070 (`2026-12-03`) |
 |---|---:|---:|
