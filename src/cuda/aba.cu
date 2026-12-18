@@ -128,7 +128,8 @@ namespace articulus::cuda
             const detail::BlockScratch<T> layout { };
             const std::size_t smem_per_robot = layout.bytes_for_block(mv, 1);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::aba,
-                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
+                multi_dof);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);

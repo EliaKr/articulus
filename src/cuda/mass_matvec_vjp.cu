@@ -726,8 +726,8 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = mass_vjp_shared_bytes_per_robot<T>(mv.njoints);
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::mass_matvec_vjp, std::is_same_v<T, double>, mv.njoints);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::mass_matvec_vjp,
+                std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -786,8 +786,8 @@ namespace articulus::cuda
             const bool multi_dof = mv.multi_dof_d_factor_size > 0;
             const std::size_t smem_per_robot = inv_mass_diff_shared_bytes_per_robot<T>(
                 mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::inverse_mass_matvec_vjp, std::is_same_v<T, double>, mv.njoints);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::inverse_mass_matvec_vjp,
+                std::is_same_v<T, double>, mv.njoints, false, multi_dof);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -921,8 +921,8 @@ namespace articulus::cuda
             if (!mimic) {
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot = mass_vjp_shared_bytes_per_robot<T>(mv.njoints);
-                const auto tuning = regime_tuning(
-                    RegimeOp::mass_matvec_vjp, std::is_same_v<T, double>, mv.njoints);
+                const auto tuning = regime_tuning(RegimeOp::mass_matvec_vjp,
+                    std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {
@@ -973,8 +973,8 @@ namespace articulus::cuda
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = inv_mass_diff_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const auto tuning = regime_tuning(
-                    RegimeOp::inverse_mass_matvec_vjp, std::is_same_v<T, double>, mv.njoints);
+                const auto tuning = regime_tuning(RegimeOp::inverse_mass_matvec_vjp,
+                    std::is_same_v<T, double>, mv.njoints, false, multi_dof);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {

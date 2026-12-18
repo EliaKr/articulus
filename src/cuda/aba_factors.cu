@@ -397,8 +397,8 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = aba_keep_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-                const auto tuning
-                    = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>, mv.njoints);
+                const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
+                    mv.njoints, false, multi_dof);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {
@@ -501,8 +501,8 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = aba_vjp_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-                const auto tuning
-                    = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>, mv.njoints);
+                const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
+                    mv.njoints, false, multi_dof);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {

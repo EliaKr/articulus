@@ -919,8 +919,9 @@ namespace articulus::cuda
 
         const std::size_t smem_per_robot
             = rnea_deriv_shared_bytes_per_robot<T, false>(full_model.njoints, full_model.nv);
-        const auto tuning = detail::regime_tuning(
-            detail::RegimeOp::rnea_derivatives, std::is_same_v<T, double>, full_model.njoints);
+        const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea_derivatives,
+            std::is_same_v<T, double>, full_model.njoints, false,
+            full_model.multi_dof_d_factor_size > 0);
         const detail::LaunchRegime regime = full_ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(batch.launch_config(), total, full_model.njoints,
@@ -1051,8 +1052,9 @@ namespace articulus::cuda
             const T* ext_base = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             const std::size_t smem_per_robot
                 = rnea_deriv_shared_bytes_per_robot<T, true>(full_model.njoints, full_model.nv);
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::rnea_derivatives, std::is_same_v<T, double>, full_model.njoints);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea_derivatives,
+                std::is_same_v<T, double>, full_model.njoints, false,
+                full_model.multi_dof_d_factor_size > 0);
             const detail::LaunchRegime regime = full_ws.has_contacts
                 ? detail::LaunchRegime::ThreadPerItem
                 : detail::select_regime(batch.launch_config(), total, full_model.njoints,
@@ -1128,8 +1130,8 @@ namespace articulus::cuda
         const int fcrb_slots = 2 * model.tree_schedule_max_level_width();
         const std::size_t smem_per_robot = minv_shared_bytes_per_robot<T>(
             mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots);
-        const auto tuning
-            = detail::regime_tuning(detail::RegimeOp::minv, std::is_same_v<T, double>, mv.njoints);
+        const auto tuning = detail::regime_tuning(detail::RegimeOp::minv,
+            std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
         const detail::LaunchRegime regime = mimic
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
@@ -1217,8 +1219,8 @@ namespace articulus::cuda
             ? smem_staged
             : aba_deriv_shared_bytes_per_robot<T>(
                   mv.njoints, mv.nv, mv.multi_dof_d_factor_size, subtree_total, fcrb_slots, false);
-        const auto tuning = detail::regime_tuning(
-            detail::RegimeOp::aba_derivatives, std::is_same_v<T, double>, mv.njoints);
+        const auto tuning = detail::regime_tuning(detail::RegimeOp::aba_derivatives,
+            std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
         const detail::LaunchRegime regime = ws.has_contacts
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,

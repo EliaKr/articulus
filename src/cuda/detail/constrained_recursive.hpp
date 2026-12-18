@@ -532,8 +532,8 @@ namespace articulus::cuda::detail
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const auto tuning = regime_tuning(
-                    RegimeOp::constrained_recursive, std::is_same_v<T, double>, mv.njoints);
+                const auto tuning = regime_tuning(RegimeOp::constrained_recursive,
+                    std::is_same_v<T, double>, mv.njoints, false, multi_dof);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, smem_per_robot, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {

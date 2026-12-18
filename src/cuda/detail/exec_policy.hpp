@@ -220,6 +220,7 @@ namespace articulus::cuda::detail
         case RegimeOp::rnea_state:
         case RegimeOp::mass_matvec_vjp:
         case RegimeOp::inverse_mass_matvec:
+        case RegimeOp::inverse_mass_matvec_vjp:
         case RegimeOp::kinematics:
         case RegimeOp::jacobians:
         case RegimeOp::frame_kinematics:
@@ -232,7 +233,6 @@ namespace articulus::cuda::detail
         case RegimeOp::aba_jvp:
         case RegimeOp::aba_vjp:
         case RegimeOp::aba_factors:
-        case RegimeOp::inverse_mass_matvec_vjp:
             return RegimeTier::aba_and_heavy_ad;
         case RegimeOp::constrained_recursive:
             return RegimeTier::constrained;
@@ -267,12 +267,14 @@ namespace articulus::cuda::detail
         int block_threads { 64 };
     };
 
-    inline RegimeTuning regime_tuning(
-        RegimeOp op, bool is_double, int count, bool has_contacts = false)
+    inline RegimeTuning regime_tuning(RegimeOp op, bool is_double, int count,
+        bool has_contacts = false, bool has_multi_dof = false)
     {
         // Consumer GPUs have 1:32..1:64 FP64:FP32 throughput so FP64 saturates
         // ThreadPerItem at much smaller batches; datacenter GPUs (ratio <= 4,
         // e.g. A100/H100) keep the wider FP32 cooperative range in FP64 too.
+        // Multi-DoF (floating-base) models instantiate heavier 6x6 root kernels
+        // whose cooperative crossover happens earlier than fixed-base models.
         const bool slow_fp64 = is_double && (device_exec_info().fp32_to_fp64_ratio > 4);
         const RegimeTier tier = classify_regime_op(op);
 
@@ -280,7 +282,16 @@ namespace articulus::cuda::detail
         int block_threads = count > 64 ? 128 : 64;
         switch (tier) {
         case RegimeTier::dense_matrix:
-            mult = slow_fp64 ? (count <= 16 ? 10 : 16) : 128;
+            if (slow_fp64) {
+                mult = count <= 16 ? 10 : 16;
+            } else if (op == RegimeOp::crba && count <= 12) {
+                mult = 24;
+            } else if (op == RegimeOp::minv && count > 32) {
+                mult = 48;
+            } else {
+                mult = (has_multi_dof && count <= 24 && op != RegimeOp::rnea_derivatives) ? 64
+                                                                                          : 128;
+            }
             block_threads = count > 32 ? 128 : 64;
             break;
         case RegimeTier::primal:
@@ -291,18 +302,38 @@ namespace articulus::cuda::detail
             }
             break;
         case RegimeTier::kinematics_and_light_ad:
-            mult = slow_fp64 ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 24);
+            mult = slow_fp64
+                ? (count <= 12 ? 4 : 8)
+                : (count <= 12 ? 12 : (!has_multi_dof && count > 36 ? 44 : 24));
+            if (!slow_fp64 && (op == RegimeOp::rnea_jvp || op == RegimeOp::rnea_vjp)
+                && count > 12) {
+                mult = has_contacts ? 24 : 44;
+            } else if (!slow_fp64 && op == RegimeOp::inverse_mass_matvec_vjp
+                && has_multi_dof && count > 12 && count <= 24) {
+                mult = 16;
+            }
             break;
         case RegimeTier::aba_and_heavy_ad:
-            mult = slow_fp64
-                ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
-                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 80)));
+            if (slow_fp64) {
+                mult = count <= 12 ? 2 : (count <= 24 ? 6 : 8);
+            } else if (has_multi_dof) {
+                mult = count <= 12
+                    ? 4
+                    : (count <= 24 ? 7 : (count <= 36 ? 6 : (op == RegimeOp::aba ? 80 : 28)));
+            } else {
+                mult = count <= 12
+                    ? 4
+                    : (count <= 36 ? (op == RegimeOp::aba ? 12 : 24)
+                                   : (op == RegimeOp::aba ? 80 : 44));
+            }
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
             break;
         case RegimeTier::constrained:
-            mult = slow_fp64 ? (count <= 12 ? 4 : 6) : (count <= 12 ? 8 : 12);
+            mult = slow_fp64
+                ? (count <= 12 ? 4 : (has_multi_dof ? 6 : 8))
+                : (count <= 12 ? 8 : (has_multi_dof ? 12 : 24));
             break;
         }
         return { mult, block_threads };

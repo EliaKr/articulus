@@ -707,7 +707,8 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_jvp_shared_bytes_per_robot<T>(mv.njoints);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea_jvp,
-                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
+                mv.multi_dof_d_factor_size > 0);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -844,7 +845,8 @@ namespace articulus::cuda
             const std::size_t smem_per_robot
                 = aba_jvp_shared_bytes_per_robot<T>(mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::aba_jvp,
-                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
+                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
+                multi_dof);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -973,8 +975,8 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = inverse_mass_matvec_shared_bytes_per_robot<T>(
                 mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::inverse_mass_matvec, std::is_same_v<T, double>, mv.njoints);
+            const auto tuning = detail::regime_tuning(detail::RegimeOp::inverse_mass_matvec,
+                std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
                 batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
             if (regime == detail::LaunchRegime::WarpPerItem) {
