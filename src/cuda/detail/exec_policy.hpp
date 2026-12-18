@@ -322,8 +322,7 @@ namespace articulus::cuda::detail
             block_threads = count > 32 ? 128 : 64;
             break;
         case RegimeTier::primal:
-            mult = slow_fp64 ? (count <= 16 ? 6 : 14)
-                             : (count <= 12 ? 20 : (count <= 36 ? 48 : 80));
+            mult = slow_fp64 ? (count <= 16 ? 6 : 14) : (count <= 12 ? 20 : 80);
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
