@@ -259,9 +259,10 @@ and $w = \min(4, \text{cap})$ when $B > 2S$, clamped to $w \le B$. Whenever the
 dynamic shared-memory request exceeds the default $48\text{ KB}$ opt-in
 threshold, \code{ensure\_dynamic\_smem\_limit} raises
 \code{cudaFuncAttributeMaxDynamicSharedMemorySize} once per \code{(device, kernel)}
-pair and caches both the static shared-memory size and the highest configured
-dynamic limit under a mutex. Device SM count $S$ and maximum opt-in shared
-memory are queried once per device via \code{std::once\_flag} in
+pair and caches both \code{KernelExecAttrs} (active warps per SM, local-memory
+stack bytes, static shared memory) and the highest configured dynamic limit
+under a mutex. Device SM count $S$, FP32-to-FP64 throughput ratio, and maximum
+opt-in shared memory are queried once per device via \code{std::once\_flag} in
 \code{device\_exec\_info()} (with a direct query fallback for
 \code{device >= 16}). Setting \code{LaunchConfig::block\_scratch = false} under
 \code{Regime::automatic} disables cooperative shared-memory launches and falls
