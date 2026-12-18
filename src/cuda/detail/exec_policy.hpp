@@ -204,13 +204,13 @@ namespace articulus::cuda::detail
     inline constexpr RegimeTier classify_regime_op(RegimeOp op) noexcept
     {
         switch (op) {
+        case RegimeOp::crba:
         case RegimeOp::minv:
+        case RegimeOp::coriolis_matrix:
         case RegimeOp::rnea_derivatives:
         case RegimeOp::aba_derivatives:
             return RegimeTier::dense_matrix;
         case RegimeOp::rnea:
-        case RegimeOp::crba:
-        case RegimeOp::coriolis_matrix:
         case RegimeOp::nonlinear_effects:
         case RegimeOp::centroidal_map:
         case RegimeOp::mass_matvec:
@@ -284,10 +284,8 @@ namespace articulus::cuda::detail
             block_threads = count > 32 ? 128 : 64;
             break;
         case RegimeTier::primal:
-            mult = slow_fp64 ? (count <= 16 ? 6 : 14) : (count <= 12 ? 20 : 48);
-            if (op == RegimeOp::crba && count > 32) {
-                block_threads = 128;
-            }
+            mult = slow_fp64 ? (count <= 16 ? 6 : 14)
+                             : (count <= 12 ? 20 : (count <= 36 ? 48 : 80));
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
@@ -298,7 +296,7 @@ namespace articulus::cuda::detail
         case RegimeTier::aba_and_heavy_ad:
             mult = slow_fp64
                 ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
-                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 44)));
+                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 80)));
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
