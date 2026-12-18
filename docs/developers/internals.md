@@ -97,18 +97,27 @@ for the high-level design.
   `rnea_derivatives_backward` / `joint_torque_regressor_core` keeps `inertia6`/`coriolis6` hot
   in CPU/SIMD L1d (~9–14% faster on `talos`/`g1` SIMD `RNEA-deriv`), whereas GPU must split
   them (`dag_bwd_colored` then `par_for`) so all `njoints` matrix writes run in parallel.
-- **Regime selection, tuning table, and contact rules.** Per-algorithm crossover multipliers and
-  block sizes are centralized in `detail::regime_tuning` (`src/cuda/detail/exec_policy.hpp`).
-  `detail::select_regime` honors `LaunchConfig::regime` first (then `ARTICULUS_CUDA_REGIME` when
-  `automatic`, with `block_scratch = false` opting out of cooperative regimes). In automatic mode,
-  it selects `WarpPerItem` for `num_bodies <= 24` and `BlockPerItem` for `num_bodies > 24` while
-  `batch_size < sm_count * mult` and `smem_per_robot + static_smem <= max_smem_per_block`, and
-  `ThreadPerItem` otherwise. Per-device attributes use `std::once_flag` and kernel shared-memory
-  attributes (`cudaFuncGetAttributes` / `cudaFuncSetAttribute`) are cached per `(device, kernel)`.
-  When contacts are attached (`has_contacts`), RNEA/ABA and their JVP/VJP cap `mult <= 24`
-  (leader-only contact hooks over global memory), while RNEA/ABA derivatives force `ThreadPerItem`.
-  RNEA also supports multi-regime execution for mimic models (with leader-only `project_mimic_torques`),
-  while other mimic kernels stay on `ThreadPerItem`.
+- **Regime selection, 5-tier tuning, and contact rules.** Crossover multipliers and block sizes
+  are organized into 5 semantic tiers (`RegimeTier`: `dense_matrix`, `primal`,
+  `kinematics_and_light_ad`, `aba_and_heavy_ad`, `constrained`) in `detail::regime_tuning`
+  (`src/cuda/detail/exec_policy.hpp`). `DeviceExecInfo` also queries
+  `cudaDevAttrSingleToDoublePrecisionPerfRatio` so datacenter GPUs (ratio `<= 4`, e.g. A100/H100)
+  keep the wider `float32` cooperative range in `float64`, while consumer GPUs (ratio `>= 16`)
+  switch `float64` to `ThreadPerItem` earlier. `detail::select_regime` honors per-`Batch`
+  `LaunchConfig` (`regime`, `cooperative_batch_limit`, `cooperative_block_threads`) first, then the
+  process-wide atomic `default_regime_config()` (exposed via `articulus::cuda::set_default_regime_config`,
+  `articulus.cuda.set_regime_config`, `articulus.torch.set_cuda_regime`, and
+  `articulus.jax.set_cuda_regime`), then `ARTICULUS_CUDA_REGIME`, with `block_scratch = false`
+  opting out of cooperative regimes. In automatic mode, it selects `WarpPerItem` for
+  `num_bodies <= 24` and `BlockPerItem` for `num_bodies > 24` while
+  `batch_size < batch_limit` (`sm_count * mult` by default) and
+  `smem_per_robot + static_smem <= max_smem_per_block`, and `ThreadPerItem` otherwise. Per-device
+  attributes use `std::once_flag` and kernel shared-memory attributes (`cudaFuncGetAttributes` /
+  `cudaFuncSetAttribute`) are cached per `(device, kernel)`. When contacts are attached
+  (`has_contacts`), RNEA/ABA and their JVP/VJP cap `mult <= 24` (leader-only contact hooks over
+  global memory), while RNEA/ABA derivatives force `ThreadPerItem`. RNEA also supports multi-regime
+  execution for mimic models (with leader-only `project_mimic_torques`), while other mimic kernels
+  stay on `ThreadPerItem`.
 
 ## Mimic joints on the backends
 

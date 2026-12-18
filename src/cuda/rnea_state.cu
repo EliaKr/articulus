@@ -524,7 +524,7 @@ namespace articulus::cuda
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                         rnea_keep_state_multi_regime_kernel<T, BlockExec>, stream,
                         "kept-state rnea block kernel launch", mv, batch.workspace_view(),
                         rnea_state_layout(batch), kept, batch.q_data(), batch.v_data(),
@@ -585,7 +585,7 @@ namespace articulus::cuda
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                         rnea_vjp_from_state_multi_regime_kernel<T, BlockExec>, stream,
                         "kept-state rnea-VJP block kernel launch", mv, batch.workspace_view(),
                         rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),

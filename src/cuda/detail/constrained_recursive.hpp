@@ -548,7 +548,7 @@ namespace articulus::cuda::detail
                     const auto kernel = multi_dof
                         ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
                         : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
-                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                         kernel, stream, name, mv, batch.workspace_view(), batch.q_data(), v,
                         arguments);
                     return;

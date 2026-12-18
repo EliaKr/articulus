@@ -313,21 +313,29 @@ namespace articulus_py
                 }
             }
 
-            static cu::LaunchConfig make_launch_config(
-                int threads_per_block, cu::LaunchConfig::Regime regime)
+            static cu::LaunchConfig make_launch_config(int threads_per_block,
+                cu::LaunchConfig::Regime regime, int cooperative_batch_limit = 0,
+                int cooperative_block_threads = 0)
             {
                 cu::LaunchConfig cfg;
                 cfg.threads_per_block = threads_per_block;
                 cfg.regime = regime;
+                cfg.cooperative_batch_limit
+                    = cooperative_batch_limit > 0 ? cooperative_batch_limit : 0;
+                cfg.cooperative_block_threads
+                    = cooperative_block_threads > 0 ? cooperative_block_threads : 0;
                 return cfg;
             }
 
             PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
                 const PyModel<T>* host,
-                cu::LaunchConfig::Regime regime = cu::LaunchConfig::Regime::automatic) :
+                cu::LaunchConfig::Regime regime = cu::LaunchConfig::Regime::automatic,
+                int cooperative_batch_limit = 0, int cooperative_block_threads = 0) :
                 model(device_model),
                 batch_size(size),
-                batch(selected(device_model), size, make_launch_config(threads_per_block, regime)),
+                batch(selected(device_model), size,
+                    make_launch_config(threads_per_block, regime, cooperative_batch_limit,
+                        cooperative_block_threads)),
                 host_handle(host)
             {
                 // The device state starts at q neutral and v, a, tau zero, so that an upload of

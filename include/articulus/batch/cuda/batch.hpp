@@ -90,9 +90,35 @@ namespace articulus::cuda
         MatrixStaging matrix_staging { MatrixStaging::automatic };
         // Execution regime of multi-regime kernels (see Regime).
         Regime regime { Regime::automatic };
+        // Cooperative-regime batch-size crossover (0 = automatic heuristic).
+        // When > 0 and `regime == Regime::automatic`, cooperative execution
+        // (`WarpPerItem` / `BlockPerItem`) is used while
+        // `batch_size < cooperative_batch_limit` and `ThreadPerItem` once
+        // `batch_size >= cooperative_batch_limit`.
+        int cooperative_batch_limit { 0 };
+        // Threads per block when `BlockPerItem` is selected (0 = automatic
+        // heuristic, typically 64 or 128). Rounded up to a warp multiple (32)
+        // and clamped to [32, 1024].
+        int cooperative_block_threads { 0 };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
+
+    // Process-wide default regime policy consulted whenever a `Batch`'s
+    // `LaunchConfig` leaves `regime == automatic`, `cooperative_batch_limit == 0`,
+    // or `cooperative_block_threads == 0`. Takes effect immediately on the fly
+    // across C++, Python (`articulus.cuda`), PyTorch (`articulus.torch`), and
+    // JAX (`articulus.jax`).
+    struct DefaultRegimeConfig
+    {
+        LaunchConfig::Regime regime { LaunchConfig::Regime::automatic };
+        int cooperative_batch_limit { 0 };
+        int cooperative_block_threads { 0 };
+    };
+
+    void set_default_regime_config(const DefaultRegimeConfig& config) noexcept;
+    DefaultRegimeConfig default_regime_config() noexcept;
+    void reset_default_regime_config() noexcept;
 
     // clang-format off
     /**

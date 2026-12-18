@@ -468,7 +468,7 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
                     com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "center_of_mass_jacobian block kernel launch", mv, batch.workspace_view(),
                     batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false,
@@ -531,7 +531,7 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
                     com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "center_of_mass_jacobian_time_derivative block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,

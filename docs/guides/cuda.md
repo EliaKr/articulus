@@ -343,9 +343,16 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
   `contacts` kinematics, `dense_derivatives`, `constrained_derivatives`, direct constrained solvers and their
   VJPs, recursive constrained VJPs, and mimic models on algorithms other than RNEA.
 
-  Override regime selection programmatically via `LaunchConfig::regime` (`Regime::automatic`, `thread`,
-  `warp`, `block`; in Python, `Batch(..., regime="auto"|"thread"|"warp"|"block")` or `batch.regime`), or
-  process-wide via `ARTICULUS_CUDA_REGIME={auto,thread,warp,block}` when `regime` is `automatic`.
+  Override regime selection on the fly per batch via `LaunchConfig::regime` (`Regime::automatic`,
+  `thread`, `warp`, `block`), `LaunchConfig::cooperative_batch_limit` (`0` = automatic crossover;
+  `> 0` = use cooperative execution while `batch_size < limit`), and
+  `LaunchConfig::cooperative_block_threads` (`0` = automatic `64`/`128`; `> 0` = threads per block
+  for `BlockPerItem`), or process-wide via `articulus::cuda::set_default_regime_config(...)` /
+  `reset_default_regime_config()` (or `ARTICULUS_CUDA_REGIME={auto,thread,warp,block}`). In Python,
+  pass `regime`, `cooperative_batch_limit`, and `cooperative_block_threads` to `Batch(...)` or set
+  them as properties on an existing `Batch`, or configure the process-wide default on the fly via
+  `articulus.cuda.set_regime_config(...)`, `articulus.torch.set_cuda_regime(...)`, or
+  `articulus.jax.set_cuda_regime(...)` (each with matching `get_*` and `reset_*` helpers).
 - **ThreadPerItem options (`threads_per_block`, `block_scratch`).** `threads_per_block` and `block_scratch`
   apply to `ThreadPerItem` launches (where ABA and its JVP/VJP stage per-body scratch in shared memory).
   Setting `block_scratch = false` with `regime = Regime::automatic` also opts out of shared-memory

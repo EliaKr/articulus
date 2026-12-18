@@ -28,6 +28,7 @@ namespace articulus::cuda::detail
     struct DeviceExecInfo
     {
         int sm_count { 0 };
+        int fp32_to_fp64_ratio { 32 };
         std::size_t default_smem_per_block { 48 * 1024 };
         std::size_t max_smem_per_block { 48 * 1024 };
     };
@@ -38,6 +39,7 @@ namespace articulus::cuda::detail
         int sm_count = 0;
         int default_smem = 0;
         int optin_smem = 0;
+        int fp_ratio = 32;
         check(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device),
             "cudaDeviceGetAttribute SM count");
         check(cudaDeviceGetAttribute(&default_smem, cudaDevAttrMaxSharedMemoryPerBlock, device),
@@ -47,7 +49,13 @@ namespace articulus::cuda::detail
             cudaGetLastError();
             optin_smem = default_smem;
         }
+        if (cudaDeviceGetAttribute(&fp_ratio, cudaDevAttrSingleToDoublePrecisionPerfRatio, device)
+            != cudaSuccess) {
+            cudaGetLastError();
+            fp_ratio = 32;
+        }
         info.sm_count = std::max(1, sm_count);
+        info.fp32_to_fp64_ratio = std::max(1, fp_ratio);
         info.default_smem_per_block = static_cast<std::size_t>(std::max(0, default_smem));
         info.max_smem_per_block = static_cast<std::size_t>(std::max(default_smem, optin_smem));
         return info;
@@ -184,6 +192,75 @@ namespace articulus::cuda::detail
         step,
     };
 
+    enum class RegimeTier
+    {
+        dense_matrix,
+        primal,
+        kinematics_and_light_ad,
+        aba_and_heavy_ad,
+        constrained,
+    };
+
+    inline constexpr RegimeTier classify_regime_op(RegimeOp op) noexcept
+    {
+        switch (op) {
+        case RegimeOp::minv:
+        case RegimeOp::rnea_derivatives:
+        case RegimeOp::aba_derivatives:
+            return RegimeTier::dense_matrix;
+        case RegimeOp::rnea:
+        case RegimeOp::crba:
+        case RegimeOp::coriolis_matrix:
+        case RegimeOp::nonlinear_effects:
+        case RegimeOp::centroidal_map:
+        case RegimeOp::mass_matvec:
+            return RegimeTier::primal;
+        case RegimeOp::rnea_jvp:
+        case RegimeOp::rnea_vjp:
+        case RegimeOp::rnea_state:
+        case RegimeOp::mass_matvec_vjp:
+        case RegimeOp::inverse_mass_matvec:
+        case RegimeOp::kinematics:
+        case RegimeOp::jacobians:
+        case RegimeOp::frame_kinematics:
+        case RegimeOp::center_of_mass:
+        case RegimeOp::jacobian_time_derivative:
+        case RegimeOp::parameter_regressor:
+        case RegimeOp::step:
+            return RegimeTier::kinematics_and_light_ad;
+        case RegimeOp::aba:
+        case RegimeOp::aba_jvp:
+        case RegimeOp::aba_vjp:
+        case RegimeOp::aba_factors:
+        case RegimeOp::inverse_mass_matvec_vjp:
+            return RegimeTier::aba_and_heavy_ad;
+        case RegimeOp::constrained_recursive:
+            return RegimeTier::constrained;
+        }
+        return RegimeTier::kinematics_and_light_ad;
+    }
+
+    inline int sanitize_cooperative_block_threads(int n) noexcept
+    {
+        if (n <= 0) {
+            return 0;
+        }
+        const int rounded = ((n + warp_size - 1) / warp_size) * warp_size;
+        return std::min(1024, std::max(warp_size, rounded));
+    }
+
+    inline int effective_block_threads(const LaunchConfig& config, int default_threads) noexcept
+    {
+        if (config.cooperative_block_threads > 0) {
+            return sanitize_cooperative_block_threads(config.cooperative_block_threads);
+        }
+        const int global_threads = default_regime_config().cooperative_block_threads;
+        if (global_threads > 0) {
+            return sanitize_cooperative_block_threads(global_threads);
+        }
+        return sanitize_cooperative_block_threads(default_threads);
+    }
+
     struct RegimeTuning
     {
         int mult { 16 };
@@ -193,105 +270,54 @@ namespace articulus::cuda::detail
     inline RegimeTuning regime_tuning(
         RegimeOp op, bool is_double, int count, bool has_contacts = false)
     {
+        // Consumer GPUs have 1:32..1:64 FP64:FP32 throughput so FP64 saturates
+        // ThreadPerItem at much smaller batches; datacenter GPUs (ratio <= 4,
+        // e.g. A100/H100) keep the wider FP32 cooperative range in FP64 too.
+        const bool slow_fp64 = is_double && (device_exec_info().fp32_to_fp64_ratio > 4);
+        const RegimeTier tier = classify_regime_op(op);
+
         int mult = 16;
         int block_threads = count > 64 ? 128 : 64;
-        switch (op) {
-        case RegimeOp::rnea:
-            mult = is_double ? (count <= 16 ? 6 : 12) : (count <= 12 ? 24 : 80);
+        switch (tier) {
+        case RegimeTier::dense_matrix:
+            mult = slow_fp64 ? (count <= 16 ? 10 : 16) : 128;
+            block_threads = count > 32 ? 128 : 64;
+            break;
+        case RegimeTier::primal:
+            mult = slow_fp64 ? (count <= 16 ? 6 : 14) : (count <= 12 ? 20 : 48);
+            if (op == RegimeOp::crba && count > 32) {
+                block_threads = 128;
+            }
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
             break;
-        case RegimeOp::aba:
-            mult = is_double ? (count <= 16 ? 1 : 8) : (count <= 32 ? 10 : 80);
-            if (has_contacts && mult > 24) {
-                mult = 24;
-            }
+        case RegimeTier::kinematics_and_light_ad:
+            mult = slow_fp64 ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 24);
             break;
-        case RegimeOp::crba:
-            mult = is_double ? (count <= 16 ? 6 : 20) : (count <= 12 ? 24 : 80);
-            block_threads = count > 32 ? 128 : 64;
-            break;
-        case RegimeOp::minv:
-            mult = is_double ? (count <= 16 ? 8 : 12) : (count <= 32 ? 128 : 48);
-            block_threads = count > 32 ? 128 : 64;
-            break;
-        case RegimeOp::rnea_derivatives:
-            mult = is_double ? (count <= 16 ? 10 : 14) : 128;
-            block_threads = count > 32 ? 128 : 64;
-            break;
-        case RegimeOp::aba_derivatives:
-            mult = is_double ? (count <= 16 ? 10 : 24) : 128;
-            block_threads = count > 32 ? 128 : 64;
-            break;
-        case RegimeOp::rnea_jvp:
-        case RegimeOp::rnea_vjp:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 44);
-            if (has_contacts && mult > 24) {
-                mult = 24;
-            }
-            break;
-        case RegimeOp::aba_jvp:
-        case RegimeOp::aba_vjp:
-            mult = is_double
+        case RegimeTier::aba_and_heavy_ad:
+            mult = slow_fp64
                 ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
                 : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 44)));
             if (has_contacts && mult > 24) {
                 mult = 24;
             }
             break;
-        case RegimeOp::rnea_state:
-        case RegimeOp::mass_matvec_vjp:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 24);
-            break;
-        case RegimeOp::aba_factors:
-            mult = is_double ? (count <= 12 ? 2 : 8)
-                             : (count <= 12 ? 4 : (count <= 36 ? 12 : 24));
-            break;
-        case RegimeOp::mass_matvec:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 48);
-            break;
-        case RegimeOp::inverse_mass_matvec:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 8 : 24);
-            break;
-        case RegimeOp::constrained_recursive:
-            mult = is_double ? (count <= 12 ? 4 : 6) : (count <= 12 ? 8 : 12);
-            break;
-        case RegimeOp::inverse_mass_matvec_vjp:
-            mult = is_double
-                ? (count <= 12 ? 2 : (count <= 24 ? 6 : 8))
-                : (count <= 12 ? 4 : (count <= 24 ? 7 : (count <= 36 ? 6 : 44)));
-            break;
-        case RegimeOp::coriolis_matrix:
-            mult = is_double ? (count <= 16 ? 8 : 16) : (count <= 12 ? 16 : 48);
-            break;
-        case RegimeOp::nonlinear_effects:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 16 : 48);
-            break;
-        case RegimeOp::centroidal_map:
-            mult = is_double ? (count <= 12 ? 4 : 12) : (count <= 12 ? 16 : 48);
-            break;
-        case RegimeOp::kinematics:
-        case RegimeOp::jacobians:
-        case RegimeOp::frame_kinematics:
-        case RegimeOp::center_of_mass:
-        case RegimeOp::jacobian_time_derivative:
-            mult = is_double ? (count <= 12 ? 4 : 12) : (count <= 12 ? 8 : 16);
-            break;
-        case RegimeOp::parameter_regressor:
-            mult = is_double ? (count <= 12 ? 4 : 8) : (count <= 12 ? 12 : 24);
-            break;
-        case RegimeOp::step:
-            mult = is_double ? 8 : 24;
+        case RegimeTier::constrained:
+            mult = slow_fp64 ? (count <= 12 ? 4 : 6) : (count <= 12 ? 8 : 12);
             break;
         }
         return { mult, block_threads };
     }
 
     // Select execution regime in O(1).
-    // Honors explicit `config.regime` first, then `ARTICULUS_CUDA_REGIME` when
-    // `config.regime == automatic` (and treats `block_scratch == false` under
-    // `automatic` as opting out of shared-memory cooperative regimes).
+    // Precedence:
+    //   1. Explicit per-Batch `config.regime` (thread/warp/block)
+    //   2. Process-wide `default_regime_config().regime`
+    //   3. `ARTICULUS_CUDA_REGIME` environment variable
+    //   4. `block_scratch == false` -> ThreadPerItem
+    //   5. Cooperative crossover: `config.cooperative_batch_limit` ->
+    //      `default_regime_config().cooperative_batch_limit` -> `sm_count * mult`
     inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size, int num_bodies,
         std::size_t smem_per_robot, int thread_regime_batch_multiplier = 16,
         std::size_t static_smem = 0)
@@ -299,35 +325,49 @@ namespace articulus::cuda::detail
         const auto info = device_exec_info();
         const bool smem_fits = (smem_per_robot + static_smem) <= info.max_smem_per_block;
 
-        if (config.regime == LaunchConfig::Regime::thread) {
+        const auto resolve_explicit = [&](LaunchConfig::Regime r) -> int {
+            if (r == LaunchConfig::Regime::thread) {
+                return 1;
+            }
+            if (r == LaunchConfig::Regime::warp) {
+                return 2;
+            }
+            if (r == LaunchConfig::Regime::block) {
+                return 3;
+            }
+            return 0;
+        };
+
+        const DefaultRegimeConfig global_cfg = default_regime_config();
+        int forced = resolve_explicit(config.regime);
+        if (forced == 0) {
+            forced = resolve_explicit(global_cfg.regime);
+        }
+        if (forced == 0 && !config.block_scratch) {
             return LaunchRegime::ThreadPerItem;
         }
-        if (config.regime == LaunchConfig::Regime::warp) {
+        if (forced == 0) {
+            forced = regime_override_mode();
+        }
+        if (forced == 1) {
+            return LaunchRegime::ThreadPerItem;
+        }
+        if (forced == 2) {
             return smem_fits ? LaunchRegime::WarpPerItem : LaunchRegime::ThreadPerItem;
         }
-        if (config.regime == LaunchConfig::Regime::block) {
-            return smem_fits ? LaunchRegime::BlockPerItem : LaunchRegime::ThreadPerItem;
-        }
-
-        if (!config.block_scratch) {
-            return LaunchRegime::ThreadPerItem;
-        }
-
-        const int ov = regime_override_mode();
-        if (ov == 1) {
-            return LaunchRegime::ThreadPerItem;
-        }
-        if (ov == 2) {
-            return smem_fits ? LaunchRegime::WarpPerItem : LaunchRegime::ThreadPerItem;
-        }
-        if (ov == 3) {
+        if (forced == 3) {
             return smem_fits ? LaunchRegime::BlockPerItem : LaunchRegime::ThreadPerItem;
         }
 
         if (batch_size <= 0 || num_bodies < 4 || !smem_fits) {
             return LaunchRegime::ThreadPerItem;
         }
-        if (batch_size >= info.sm_count * thread_regime_batch_multiplier) {
+        const int batch_limit = config.cooperative_batch_limit > 0
+            ? config.cooperative_batch_limit
+            : (global_cfg.cooperative_batch_limit > 0
+                      ? global_cfg.cooperative_batch_limit
+                      : info.sm_count * thread_regime_batch_multiplier);
+        if (batch_size >= batch_limit) {
             return LaunchRegime::ThreadPerItem;
         }
         if (num_bodies <= 24) {
@@ -397,6 +437,7 @@ namespace articulus::cuda::detail
         if (batch_size <= 0) {
             return;
         }
+        threads_per_block = sanitize_cooperative_block_threads(threads_per_block);
         ensure_dynamic_smem_limit(kernel, smem_per_robot);
         kernel<<<batch_size, threads_per_block, smem_per_robot, stream>>>(
             std::forward<Args>(args)...);

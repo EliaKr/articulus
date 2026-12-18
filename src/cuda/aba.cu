@@ -151,7 +151,7 @@ namespace articulus::cuda
                               : aba_multi_regime_kernel<T, false, true, detail::BlockExec>)
                     : (shared ? aba_multi_regime_kernel<T, true, false, detail::BlockExec>
                               : aba_multi_regime_kernel<T, false, false, detail::BlockExec>);
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, kernel, stream, "ABA block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(), ext,
                     batch.a_data());

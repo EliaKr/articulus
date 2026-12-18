@@ -272,7 +272,7 @@ namespace articulus::cuda
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
                     static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, 0,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
                     step_update_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "step update block kernel launch", mv, batch.batch_size(),
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),

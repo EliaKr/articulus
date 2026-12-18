@@ -3,6 +3,7 @@
 
 #include "detail/launch.hpp"
 
+#include <atomic>
 #include <limits>
 
 namespace articulus::cuda
@@ -3250,6 +3251,40 @@ namespace articulus::cuda
             }
             output[environment] = articulus::express_motion(local_motion, frame_pose, reference);
         }
+    }
+
+    namespace
+    {
+        std::atomic<int> g_default_regime { static_cast<int>(LaunchConfig::Regime::automatic) };
+        std::atomic<int> g_default_coop_batch_limit { 0 };
+        std::atomic<int> g_default_coop_block_threads { 0 };
+    } // namespace
+
+    void set_default_regime_config(const DefaultRegimeConfig& config) noexcept
+    {
+        g_default_regime.store(static_cast<int>(config.regime), std::memory_order_relaxed);
+        g_default_coop_batch_limit.store(
+            config.cooperative_batch_limit > 0 ? config.cooperative_batch_limit : 0,
+            std::memory_order_relaxed);
+        g_default_coop_block_threads.store(
+            config.cooperative_block_threads > 0 ? config.cooperative_block_threads : 0,
+            std::memory_order_relaxed);
+    }
+
+    DefaultRegimeConfig default_regime_config() noexcept
+    {
+        DefaultRegimeConfig cfg;
+        cfg.regime
+            = static_cast<LaunchConfig::Regime>(g_default_regime.load(std::memory_order_relaxed));
+        cfg.cooperative_batch_limit = g_default_coop_batch_limit.load(std::memory_order_relaxed);
+        cfg.cooperative_block_threads
+            = g_default_coop_block_threads.load(std::memory_order_relaxed);
+        return cfg;
+    }
+
+    void reset_default_regime_config() noexcept
+    {
+        set_default_regime_config(DefaultRegimeConfig { });
     }
 
     template class DeviceModel<float>;

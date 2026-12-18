@@ -187,7 +187,37 @@ __all__ = [
     "interpolate", "joint_torque_regressor", "rnea_gravity_jacobian", "rnea_joint_dynamics_jacobian",
     "log_cholesky_to_inertial_params", "inertial_params_to_log_cholesky",
     "tangent_group", "cuda_graph", "CudaGraph",
+    "set_cuda_regime", "get_cuda_regime", "reset_cuda_regime",
 ]
+
+
+def _require_cuda_module():
+    if _cuda is None:
+        raise RuntimeError("Articulus was built without CUDA support")
+    return _cuda
+
+
+def set_cuda_regime(
+    regime: str = "auto",
+    cooperative_batch_limit: int = 0,
+    cooperative_block_threads: int = 0,
+) -> None:
+    """Configure the default CUDA multi-regime policy for PyTorch CUDA ops on the fly."""
+    _require_cuda_module().set_regime_config(
+        regime=regime,
+        cooperative_batch_limit=cooperative_batch_limit,
+        cooperative_block_threads=cooperative_block_threads,
+    )
+
+
+def get_cuda_regime() -> dict[str, object]:
+    """Return the active default CUDA multi-regime policy."""
+    return _require_cuda_module().get_regime_config()
+
+
+def reset_cuda_regime() -> None:
+    """Reset the default CUDA multi-regime policy to automatic."""
+    _require_cuda_module().reset_regime_config()
 
 
 _SUBMODULES = (_caches, _manifold_mod, _params, _contacts, _dynamics, _kinematics, _cuda_graph)
@@ -240,7 +270,8 @@ _WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_
                 "upload_friction", "joint_torque_regressor", "rnea_gravity_jacobian",
                 "rnea_joint_dynamics_jacobian", "log_cholesky_to_inertial_params",
                 "inertial_params_to_log_cholesky", "cuda_graph", "CudaGraph",
-                "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache"}
+                "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache",
+                "set_cuda_regime", "get_cuda_regime", "reset_cuda_regime"}
 for _name in __all__:
     if _name not in _WITHOUT_OUT and callable(globals()[_name]):
         globals()[_name] = _with_out(globals()[_name])
@@ -248,7 +279,8 @@ for _name in __all__:
 for _name in [name for name in __all__ if name not in {
         "SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias", "upload_placements", "upload_gravity",
         "upload_armature", "upload_damping", "upload_friction", "cuda_graph", "CudaGraph",
-        "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache"}]:
+        "tangent_group", "clear_parameter_overrides", "clear_traced_objects_cache",
+        "set_cuda_regime", "get_cuda_regime", "reset_cuda_regime"}]:
     globals()[_name] = _one_device(globals()[_name])
 for _class in (SE3, SO3, SE2):
     for _name in ("compose", "integrate", "act"):

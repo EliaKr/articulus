@@ -42,17 +42,25 @@ namespace articulus_py
             cls.def(
                    "__init__",
                    [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block,
-                       const std::string& regime) {
+                       const std::string& regime, int cooperative_batch_limit,
+                       int cooperative_block_threads) {
                        const DeviceGuard device_guard(model.device_id);
                        new (self) B(model, batch_size, threads_per_block, &host,
-                           B::parse_regime(regime));
+                           B::parse_regime(regime), cooperative_batch_limit,
+                           cooperative_block_threads);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
-                   "regime"_a = "auto", nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>(),
+                   "regime"_a = "auto", "cooperative_batch_limit"_a = 0,
+                   "cooperative_block_threads"_a = 0, nb::keep_alive<1, 2>(),
+                   nb::keep_alive<1, 3>(),
                    "`model` is the host Model the DeviceModel was made from (for the state "
                    "dimensions). "
                    "threads_per_block: 0 = choose by occupancy. "
-                   "regime: 'auto', 'thread', 'warp', or 'block'.")
+                   "regime: 'auto', 'thread', 'warp', or 'block'. "
+                   "cooperative_batch_limit: 0 = automatic crossover; >0 = use cooperative "
+                   "execution while batch_size < limit. "
+                   "cooperative_block_threads: 0 = automatic (64/128); >0 = threads per block "
+                   "in BlockPerItem.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
                 .def_prop_rw(
                     "regime",
@@ -63,6 +71,28 @@ namespace articulus_py
                         self.batch.set_launch_config(cfg);
                     },
                     "Execution regime for multi-regime kernels ('auto', 'thread', 'warp', 'block').")
+                .def_prop_rw(
+                    "cooperative_batch_limit",
+                    [](const B& self) { return self.batch.launch_config().cooperative_batch_limit; },
+                    [](B& self, int limit) {
+                        require(limit >= 0, "cooperative_batch_limit must be >= 0");
+                        auto cfg = self.batch.launch_config();
+                        cfg.cooperative_batch_limit = limit;
+                        self.batch.set_launch_config(cfg);
+                    },
+                    "Cooperative-regime batch-size crossover (0 = automatic).")
+                .def_prop_rw(
+                    "cooperative_block_threads",
+                    [](const B& self) {
+                        return self.batch.launch_config().cooperative_block_threads;
+                    },
+                    [](B& self, int threads) {
+                        require(threads >= 0, "cooperative_block_threads must be >= 0");
+                        auto cfg = self.batch.launch_config();
+                        cfg.cooperative_block_threads = threads;
+                        self.batch.set_launch_config(cfg);
+                    },
+                    "Threads per block when BlockPerItem is selected (0 = automatic).")
                 .def(
                     "bind",
                     [](B& b, nb::kwargs arrays) {
@@ -1013,6 +1043,37 @@ namespace articulus_py
             },
             nb::kw_only(), "release_gil"_a = true,
             "Wait for every launched kernel to finish (the GIL is released meanwhile).");
+
+        m.def(
+            "set_regime_config",
+            [](const std::string& regime, int cooperative_batch_limit,
+                int cooperative_block_threads) {
+                require(cooperative_batch_limit >= 0, "cooperative_batch_limit must be >= 0");
+                require(cooperative_block_threads >= 0, "cooperative_block_threads must be >= 0");
+                cu::DefaultRegimeConfig cfg;
+                cfg.regime = PyCudaBatch<double>::parse_regime(regime);
+                cfg.cooperative_batch_limit = cooperative_batch_limit;
+                cfg.cooperative_block_threads = cooperative_block_threads;
+                cu::set_default_regime_config(cfg);
+            },
+            "regime"_a = "auto", "cooperative_batch_limit"_a = 0,
+            "cooperative_block_threads"_a = 0,
+            "Set the process-wide default CUDA multi-regime policy used whenever a Batch (or "
+            "PyTorch / JAX CUDA op) leaves its fields at automatic defaults.");
+        m.def(
+            "get_regime_config",
+            []() {
+                const cu::DefaultRegimeConfig cfg = cu::default_regime_config();
+                nb::dict d;
+                d["regime"] = PyCudaBatch<double>::regime_name(cfg.regime);
+                d["cooperative_batch_limit"] = cfg.cooperative_batch_limit;
+                d["cooperative_block_threads"] = cfg.cooperative_block_threads;
+                return d;
+            },
+            "Return the process-wide default CUDA multi-regime policy as a dict.");
+        m.def(
+            "reset_regime_config", []() { cu::reset_default_regime_config(); },
+            "Reset the process-wide default CUDA multi-regime policy to automatic.");
 
         bind_cuda_batch_precision<double>(m, "");
         bind_cuda_batch_precision<float>(m, "32");

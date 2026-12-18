@@ -123,6 +123,62 @@ namespace
             articulus_test::expect(jcom.size() == static_cast<std::size_t>(B) * 3 * nv,
                 "prod CUDA download_center_of_mass_jacobian size");
         }
+
+        // Exercise per-Batch LaunchConfig crossover/block-thread overrides and
+        // process-wide DefaultRegimeConfig on the fly.
+        {
+            cu::LaunchConfig cfg = cu::LaunchConfig::automatic_config();
+            cfg.cooperative_batch_limit = 1; // forces ThreadPerItem for B = 5
+            cu::Batch<T> batch(device_model, B, cfg);
+            batch.upload_state(state);
+            batch.upload_tau(state);
+            cu::rnea(device_model, batch);
+            std::vector<T> tau(static_cast<std::size_t>(B) * nv);
+            batch.download_tau(tau.data());
+            for (int i = 0; i < nv; ++i) {
+                articulus_test::expect_near(
+                    tau[i], ref_tau[i], tol, "prod CUDA cooperative_batch_limit=1 RNEA");
+            }
+
+            // Flip on the fly to cooperative BlockPerItem with custom block_threads
+            cfg.regime = cu::LaunchConfig::Regime::block;
+            cfg.cooperative_batch_limit = 4096;
+            cfg.cooperative_block_threads = 128;
+            batch.set_launch_config(cfg);
+            cu::rnea(device_model, batch);
+            batch.download_tau(tau.data());
+            for (int i = 0; i < nv; ++i) {
+                articulus_test::expect_near(
+                    tau[i], ref_tau[i], tol, "prod CUDA cooperative_block_threads=128 RNEA");
+            }
+
+            // Process-wide DefaultRegimeConfig round-trip + automatic Batch pickup
+            cu::DefaultRegimeConfig global_cfg;
+            global_cfg.regime = cu::LaunchConfig::Regime::warp;
+            global_cfg.cooperative_batch_limit = 256;
+            global_cfg.cooperative_block_threads = 96;
+            cu::set_default_regime_config(global_cfg);
+            const auto got = cu::default_regime_config();
+            articulus_test::expect(got.regime == cu::LaunchConfig::Regime::warp
+                    && got.cooperative_batch_limit == 256 && got.cooperative_block_threads == 96,
+                "default_regime_config round-trip");
+
+            cu::Batch<T> auto_batch(device_model, B, cu::LaunchConfig::automatic_config());
+            auto_batch.upload_state(state);
+            auto_batch.upload_tau(state);
+            cu::rnea(device_model, auto_batch);
+            auto_batch.download_tau(tau.data());
+            for (int i = 0; i < nv; ++i) {
+                articulus_test::expect_near(
+                    tau[i], ref_tau[i], tol, "prod CUDA global DefaultRegimeConfig RNEA");
+            }
+            cu::reset_default_regime_config();
+            const auto reset_got = cu::default_regime_config();
+            articulus_test::expect(reset_got.regime == cu::LaunchConfig::Regime::automatic
+                    && reset_got.cooperative_batch_limit == 0
+                    && reset_got.cooperative_block_threads == 0,
+                "reset_default_regime_config");
+        }
     }
     articulus_test::TestCases prod_cases()
     {

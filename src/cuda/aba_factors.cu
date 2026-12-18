@@ -419,7 +419,7 @@ namespace articulus::cuda
                     const auto kernel = multi_dof
                         ? aba_keep_factors_multi_regime_kernel<T, BlockExec, true>
                         : aba_keep_factors_multi_regime_kernel<T, BlockExec, false>;
-                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                         kernel, stream, "kept-factor ABA block kernel launch", mv,
                         batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                         batch.v_data(), batch.tau_data(),
@@ -522,7 +522,7 @@ namespace articulus::cuda
                     const auto kernel = multi_dof
                         ? aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, true>
                         : aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, false>;
-                    launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                         kernel, stream, "kept-factor ABA-VJP block kernel launch", mv,
                         batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                         batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),

@@ -524,7 +524,7 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "RNEA-VJP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.v_data(), batch.a_data(), batch.vjp_tau_bar_data(),
@@ -640,7 +640,7 @@ namespace articulus::cuda
                 const auto kernel = multi_dof
                     ? aba_vjp_multi_regime_kernel<T, detail::BlockExec, true>
                     : aba_vjp_multi_regime_kernel<T, detail::BlockExec, false>;
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, kernel, stream, "ABA-VJP block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
                     batch.vjp_a_bar_data(),

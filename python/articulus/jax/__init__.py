@@ -130,6 +130,40 @@ __all__ = [
     "log_cholesky_to_inertial_params",
     "inertial_params_to_log_cholesky",
     "clear_traced_objects_cache",
+    "set_cuda_regime",
+    "get_cuda_regime",
+    "reset_cuda_regime",
 ]
+
+
+def _require_cuda_module():
+    from .. import cuda as _cuda
+
+    if _cuda is None:
+        raise RuntimeError("Articulus was built without CUDA support")
+    return _cuda
+
+
+def set_cuda_regime(
+    regime: str = "auto",
+    cooperative_batch_limit: int = 0,
+    cooperative_block_threads: int = 0,
+) -> None:
+    """Configure the default CUDA multi-regime policy for JAX CUDA ops on the fly."""
+    _require_cuda_module().set_regime_config(
+        regime=regime,
+        cooperative_batch_limit=cooperative_batch_limit,
+        cooperative_block_threads=cooperative_block_threads,
+    )
+
+
+def get_cuda_regime() -> dict[str, object]:
+    """Return the active default CUDA multi-regime policy."""
+    return _require_cuda_module().get_regime_config()
+
+
+def reset_cuda_regime() -> None:
+    """Reset the default CUDA multi-regime policy to automatic."""
+    _require_cuda_module().reset_regime_config()
 
 del annotations

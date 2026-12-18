@@ -143,7 +143,7 @@ namespace articulus::cuda
         } else if (regime == detail::LaunchRegime::BlockPerItem) {
             const auto kernel = mimic ? rnea_multi_regime_kernel<T, true, detail::BlockExec>
                                       : rnea_multi_regime_kernel<T, false, detail::BlockExec>;
-            detail::launch_block_per_item(batch.batch_size(), tuning.block_threads, smem_per_robot,
+            detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
                 kernel, stream, "rnea block kernel launch", mv, batch.workspace_view(),
                 batch.q_data(), batch.v_data(), batch.a_data(), ext, batch.tau_data());
         } else {

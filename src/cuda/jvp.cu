@@ -723,7 +723,7 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, rnea_jvp_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "RNEA-JVP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(),
@@ -806,7 +806,7 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, mass_matvec_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "mass-matvec block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.da_data(), batch.mass_matvec_Mx_device());
@@ -866,7 +866,7 @@ namespace articulus::cuda
                 const auto kernel = multi_dof
                     ? aba_jvp_multi_regime_kernel<T, detail::BlockExec, true>
                     : aba_jvp_multi_regime_kernel<T, detail::BlockExec, false>;
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, kernel, stream, "ABA-JVP block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
                     batch.dq_data(), batch.dv_data(), batch.dtau_data(),
@@ -991,7 +991,7 @@ namespace articulus::cuda
                 const auto kernel = multi_dof
                     ? inverse_mass_matvec_multi_regime_kernel<T, detail::BlockExec, true>
                     : inverse_mass_matvec_multi_regime_kernel<T, detail::BlockExec, false>;
-                detail::launch_block_per_item(batch.batch_size(), tuning.block_threads,
+                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
                     smem_per_robot, kernel, stream, "inverse-mass-matvec block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.dtau_data(),
                     batch.inverse_mass_matvec_z_device());
