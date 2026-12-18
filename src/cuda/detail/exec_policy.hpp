@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <type_traits>
 #include <unordered_map>
 
 namespace articulus::cuda::detail
@@ -185,87 +186,16 @@ namespace articulus::cuda::detail
         return mode;
     }
 
-    // Centralized cooperative-regime tuning table:
-    //   mult:          switch to ThreadPerItem once batch_size >= sm_count * mult
-    //   block_threads: threads per block when BlockPerItem is selected
-    enum class RegimeOp
+    // Algorithmic parallelism work class for hardware-derived regime selection:
+    //   tree_sweep:     O(n) sequential tree sweeps (ABA, ABA-jvp/vjp/factors, Constrained-ABA)
+    //   parallel_sweep: O(n) parallel/shallow sweeps (RNEA*, M/Minv-matvec*, kinematics, CMM, ...)
+    //   dense_matrix:   O(n^2) matrix/derivative ops (CRBA, Minv, Coriolis, RNEA/ABA derivatives)
+    enum class WorkClass
     {
-        rnea,
-        aba,
-        crba,
-        minv,
-        rnea_derivatives,
-        aba_derivatives,
-        rnea_jvp,
-        aba_jvp,
-        rnea_vjp,
-        aba_vjp,
-        rnea_state,
-        aba_factors,
-        mass_matvec,
-        inverse_mass_matvec,
-        mass_matvec_vjp,
-        inverse_mass_matvec_vjp,
-        coriolis_matrix,
-        nonlinear_effects,
-        centroidal_map,
-        kinematics,
-        jacobians,
-        frame_kinematics,
-        center_of_mass,
-        jacobian_time_derivative,
-        constrained_recursive,
-        parameter_regressor,
-        step,
-    };
-
-    enum class RegimeTier
-    {
+        tree_sweep,
+        parallel_sweep,
         dense_matrix,
-        primal,
-        kinematics_and_light_ad,
-        aba_and_heavy_ad,
-        constrained,
     };
-
-    inline constexpr RegimeTier classify_regime_op(RegimeOp op) noexcept
-    {
-        switch (op) {
-        case RegimeOp::crba:
-        case RegimeOp::minv:
-        case RegimeOp::coriolis_matrix:
-        case RegimeOp::rnea_derivatives:
-        case RegimeOp::aba_derivatives:
-            return RegimeTier::dense_matrix;
-        case RegimeOp::rnea:
-        case RegimeOp::nonlinear_effects:
-        case RegimeOp::centroidal_map:
-        case RegimeOp::mass_matvec:
-            return RegimeTier::primal;
-        case RegimeOp::rnea_jvp:
-        case RegimeOp::rnea_vjp:
-        case RegimeOp::rnea_state:
-        case RegimeOp::mass_matvec_vjp:
-        case RegimeOp::inverse_mass_matvec:
-        case RegimeOp::inverse_mass_matvec_vjp:
-        case RegimeOp::kinematics:
-        case RegimeOp::jacobians:
-        case RegimeOp::frame_kinematics:
-        case RegimeOp::center_of_mass:
-        case RegimeOp::jacobian_time_derivative:
-        case RegimeOp::parameter_regressor:
-        case RegimeOp::step:
-            return RegimeTier::kinematics_and_light_ad;
-        case RegimeOp::aba:
-        case RegimeOp::aba_jvp:
-        case RegimeOp::aba_vjp:
-        case RegimeOp::aba_factors:
-            return RegimeTier::aba_and_heavy_ad;
-        case RegimeOp::constrained_recursive:
-            return RegimeTier::constrained;
-        }
-        return RegimeTier::kinematics_and_light_ad;
-    }
 
     inline int sanitize_cooperative_block_threads(int n) noexcept
     {
@@ -274,6 +204,12 @@ namespace articulus::cuda::detail
         }
         const int rounded = ((n + warp_size - 1) / warp_size) * warp_size;
         return std::min(1024, std::max(warp_size, rounded));
+    }
+
+    inline constexpr int default_block_threads(WorkClass work_class, int count) noexcept
+    {
+        return (work_class == WorkClass::dense_matrix) ? (count > 32 ? 128 : 64)
+                                                       : (count > 64 ? 128 : 64);
     }
 
     inline int effective_block_threads(const LaunchConfig& config, int default_threads) noexcept
@@ -288,84 +224,13 @@ namespace articulus::cuda::detail
         return sanitize_cooperative_block_threads(default_threads);
     }
 
-    struct RegimeTuning
+    inline int effective_block_threads(
+        const LaunchConfig& config, WorkClass work_class, int count) noexcept
     {
-        int mult { 16 };
-        int block_threads { 64 };
-    };
-
-    inline RegimeTuning regime_tuning(RegimeOp op, bool is_double, int count,
-        bool has_contacts = false, bool has_multi_dof = false)
-    {
-        // Consumer GPUs have 1:32..1:64 FP64:FP32 throughput so FP64 saturates
-        // ThreadPerItem at much smaller batches; datacenter GPUs (ratio <= 4,
-        // e.g. A100/H100) keep the wider FP32 cooperative range in FP64 too.
-        // Multi-DoF (floating-base) models instantiate heavier 6x6 root kernels
-        // whose cooperative crossover happens earlier than fixed-base models.
-        const bool slow_fp64 = is_double && (device_exec_info().fp32_to_fp64_ratio > 4);
-        const RegimeTier tier = classify_regime_op(op);
-
-        int mult = 16;
-        int block_threads = count > 64 ? 128 : 64;
-        switch (tier) {
-        case RegimeTier::dense_matrix:
-            if (slow_fp64) {
-                mult = count <= 16 ? 10 : 16;
-            } else if (op == RegimeOp::crba && count <= 12) {
-                mult = 24;
-            } else if (op == RegimeOp::minv && count > 32) {
-                mult = 48;
-            } else {
-                mult = (has_multi_dof && count <= 24 && op != RegimeOp::rnea_derivatives) ? 64
-                                                                                          : 128;
-            }
-            block_threads = count > 32 ? 128 : 64;
-            break;
-        case RegimeTier::primal:
-            mult = slow_fp64 ? (count <= 16 ? 6 : 14) : (count <= 12 ? 20 : 80);
-            if (has_contacts && mult > 24) {
-                mult = 24;
-            }
-            break;
-        case RegimeTier::kinematics_and_light_ad:
-            mult = slow_fp64
-                ? (count <= 12 ? 4 : 8)
-                : (count <= 12 ? 12 : (!has_multi_dof && count > 36 ? 44 : 24));
-            if (!slow_fp64 && (op == RegimeOp::rnea_jvp || op == RegimeOp::rnea_vjp)
-                && count > 12) {
-                mult = has_contacts ? 24 : 44;
-            } else if (!slow_fp64 && op == RegimeOp::inverse_mass_matvec_vjp
-                && has_multi_dof && count > 12 && count <= 24) {
-                mult = 16;
-            }
-            break;
-        case RegimeTier::aba_and_heavy_ad:
-            if (slow_fp64) {
-                mult = count <= 12 ? 2 : (count <= 24 ? 6 : 8);
-            } else if (has_multi_dof) {
-                mult = count <= 12
-                    ? 4
-                    : (count <= 24 ? 7 : (count <= 36 ? 6 : (op == RegimeOp::aba ? 80 : 28)));
-            } else {
-                mult = count <= 12
-                    ? 4
-                    : (count <= 36 ? (op == RegimeOp::aba ? 12 : 24)
-                                   : (op == RegimeOp::aba ? 80 : 44));
-            }
-            if (has_contacts && mult > 24) {
-                mult = 24;
-            }
-            break;
-        case RegimeTier::constrained:
-            mult = slow_fp64
-                ? (count <= 12 ? 4 : (has_multi_dof ? 6 : 8))
-                : (count <= 12 ? 8 : (has_multi_dof ? 12 : 24));
-            break;
-        }
-        return { mult, block_threads };
+        return effective_block_threads(config, default_block_threads(work_class, count));
     }
 
-    // Select execution regime in O(1).
+    // Select execution regime in O(1) given a cooperative-to-thread batch multiplier.
     // Precedence:
     //   1. Explicit per-Batch `config.regime` (thread/warp/block)
     //   2. Process-wide `default_regime_config().regime`
@@ -373,8 +238,8 @@ namespace articulus::cuda::detail
     //   4. `block_scratch == false` -> ThreadPerItem
     //   5. Cooperative crossover: `config.cooperative_batch_limit` ->
     //      `default_regime_config().cooperative_batch_limit` -> `sm_count * mult`
-    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size, int num_bodies,
-        std::size_t smem_per_robot, int thread_regime_batch_multiplier = 16,
+    inline LaunchRegime select_regime_with_multiplier(const LaunchConfig& config, int batch_size,
+        int num_bodies, std::size_t smem_per_robot, int thread_regime_batch_multiplier = 16,
         std::size_t static_smem = 0)
     {
         const auto info = device_exec_info();
@@ -431,126 +296,109 @@ namespace articulus::cuda::detail
         return LaunchRegime::BlockPerItem;
     }
 
-    // Algorithmic parallelism work class for hardware-derived adaptive regime selection:
-    //   tree_sweep:     O(n) sequential tree sweeps (ABA, ABA-jvp/vjp/factors, Constrained-ABA)
-    //   parallel_sweep: O(n) parallel/shallow sweeps (RNEA*, M/Minv-matvec*, kinematics, CMM, ...)
-    //   dense_matrix:   O(n^2) matrix/derivative ops (CRBA, Minv, Coriolis, RNEA/ABA derivatives)
-    enum class WorkClass
-    {
-        tree_sweep,
-        parallel_sweep,
-        dense_matrix,
-    };
-
-    inline constexpr WorkClass classify_work_class(RegimeOp op) noexcept
-    {
-        switch (classify_regime_op(op)) {
-        case RegimeTier::dense_matrix:
-            return WorkClass::dense_matrix;
-        case RegimeTier::primal:
-        case RegimeTier::kinematics_and_light_ad:
-            return WorkClass::parallel_sweep;
-        case RegimeTier::aba_and_heavy_ad:
-        case RegimeTier::constrained:
-            return WorkClass::tree_sweep;
-        }
-        return WorkClass::parallel_sweep;
-    }
-
-    // Optional toggle via ARTICULUS_CUDA_REGIME_MODEL={table,adaptive} (default: table).
-    inline bool use_adaptive_regime_model()
-    {
-        static const bool adaptive = []() -> bool {
-            const char* env = std::getenv("ARTICULUS_CUDA_REGIME_MODEL");
-            return env != nullptr && std::strcmp(env, "adaptive") == 0;
-        }();
-        return adaptive;
-    }
-
     // Hardware-derived cooperative crossover multiplier using cached kernel attributes
-    // (active cooperative robots/SM + relative local-memory stack spills) and device FP64 ratio:
-    //   mult = robots_per_sm * base[work_class] * s_intra(count) * spill(c_loc, t_loc) * fp64
+    // (relative register occupancy + local-memory stack spills), kinematic tree width
+    // (n / tree_num_levels), and device FP64 ratio:
+    //   mult = base[work_class] * occ(c_warps, t_warps) * par(n, tree_width) * spill(c_loc, t_loc) * fp64
     inline int adaptive_regime_multiplier(WorkClass work_class, bool is_double, int count,
-        const KernelExecAttrs& coop_attrs, std::size_t thread_local_bytes, int block_threads,
+        int tree_num_levels, const KernelExecAttrs& coop_attrs,
+        const KernelExecAttrs& thread_attrs, bool is_constrained = false,
         bool has_contacts = false)
     {
         const auto info = device_exec_info();
         const double elem_bytes = is_double ? 8.0 : 4.0;
         const double c_words = static_cast<double>(coop_attrs.local_bytes) / elem_bytes;
-        const double t_words = static_cast<double>(thread_local_bytes) / elem_bytes;
+        const double t_words = static_cast<double>(thread_attrs.local_bytes) / elem_bytes;
 
-        const int warps_per_robot = (count <= 24) ? 1 : std::max(1, block_threads / warp_size);
-        const double robots_per_sm
-            = std::max(1.0, static_cast<double>(coop_attrs.active_warps_per_sm)
-                                / static_cast<double>(warps_per_robot));
+        const double c_warps = static_cast<double>(std::max(1, coop_attrs.active_warps_per_sm));
+        const double t_warps = static_cast<double>(std::max(4, thread_attrs.active_warps_per_sm));
+        const double occ = (c_warps / 24.0) * std::pow(24.0 / t_warps, 0.35);
 
-        const double max_s = (work_class == WorkClass::dense_matrix) ? 3.6 : 2.2;
-        const double s_intra = std::min(
-            max_s, std::pow(std::max(1.0, static_cast<double>(count) - 6.0) / 11.0, 0.78));
+        const double levels = static_cast<double>(std::max(1, tree_num_levels));
+        const double tree_width = std::max(1.0, static_cast<double>(count) / levels);
+        double par_factor = 1.0;
+        if (work_class == WorkClass::dense_matrix) {
+            par_factor = std::pow(static_cast<double>(count) / 16.0, 0.72)
+                * std::pow(tree_width / 2.5, 0.45);
+        } else if (work_class == WorkClass::tree_sweep) {
+            const double block_eff = (count <= 24) ? 1.0 : 0.85;
+            par_factor = block_eff * std::pow(tree_width / 2.5, 1.15)
+                * std::pow(static_cast<double>(count) / 16.0, 0.55);
+        } else {
+            const double block_eff = (count <= 24) ? 1.0 : 0.62;
+            par_factor = block_eff * std::pow(tree_width / 2.5, 1.15)
+                * std::pow(static_cast<double>(count) / 16.0, 0.38);
+        }
 
-        const double spill = std::pow(1.0 + t_words / 160.0, 0.35) / (1.0 + c_words / 70.0);
+        const double spill_denom = (work_class == WorkClass::tree_sweep) ? 45.0 : 65.0;
+        const double spill = std::pow(1.0 + t_words / 140.0, 0.40) / (1.0 + c_words / spill_denom);
 
-        double base = 2.50;
+        double base = 48.0;
         switch (work_class) {
         case WorkClass::tree_sweep:
-            base = 1.40;
+            base = 29.0;
             break;
         case WorkClass::parallel_sweep:
-            base = 2.50;
+            base = 48.0;
             break;
         case WorkClass::dense_matrix:
-            base = 8.20;
+            base = 175.0;
             break;
         }
 
         const double fp64 = is_double
-            ? std::pow(std::max(1.0, static_cast<double>(info.fp32_to_fp64_ratio) / 2.0), -0.45)
+            ? std::pow(std::max(1.0, static_cast<double>(info.fp32_to_fp64_ratio) / 2.0), -0.40)
             : 1.0;
 
-        int mult = static_cast<int>(std::lround(robots_per_sm * base * s_intra * spill * fp64));
+        int mult = static_cast<int>(std::lround(base * occ * par_factor * spill * fp64));
+        if (is_constrained) {
+            mult = std::min(mult, c_words < 64.0 ? 24 : 12);
+            if (!is_double && tree_width >= 2.0) {
+                mult = std::max(mult, 12);
+            }
+        }
         if (is_double && info.fp32_to_fp64_ratio > 4) {
-            const int fp64_cap = (work_class == WorkClass::dense_matrix) ? 16 : 12;
+            const int fp64_cap = (tree_width < 1.5)
+                ? (work_class == WorkClass::dense_matrix ? 6 : 2)
+                : (work_class == WorkClass::dense_matrix ? 16 : 12);
             mult = std::min(mult, fp64_cap);
         }
         if (has_contacts && mult > 24) {
             mult = 24;
         }
-        const int floor_mult = (count > 12) ? 3 : 2;
+        const int floor_mult
+            = (tree_width >= 2.0 && is_double) ? 5 : (tree_width >= 2.0 ? 3 : 2);
         return std::max(floor_mult, mult);
     }
 
-    template <class WarpKernel, class BlockKernel, class ThreadKernel>
-    inline LaunchRegime select_regime_adaptive(const LaunchConfig& config, int batch_size,
-        int num_bodies, std::size_t smem_per_robot, RegimeOp op, bool is_double,
-        WarpKernel warp_kernel, BlockKernel block_kernel, ThreadKernel thread_kernel,
-        bool has_contacts = false, int table_mult = 16, int default_block_threads = 64)
+    template <class WarpKernel, class BlockKernel, class ThreadKernel,
+        std::enable_if_t<!std::is_same_v<std::decay_t<ThreadKernel>, bool>, int> = 0>
+    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size,
+        int num_bodies, int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class,
+        bool is_double, WarpKernel warp_kernel, BlockKernel block_kernel,
+        ThreadKernel thread_kernel, bool has_contacts = false, bool is_constrained = false)
     {
         const KernelExecAttrs coop_attrs = (num_bodies <= 24) ? kernel_exec_attrs(warp_kernel)
                                                               : kernel_exec_attrs(block_kernel);
-        const std::size_t thread_local_bytes = kernel_exec_attrs(thread_kernel).local_bytes;
-        const int block_threads = effective_block_threads(config, default_block_threads);
-        const int mult = use_adaptive_regime_model()
-            ? adaptive_regime_multiplier(classify_work_class(op), is_double, num_bodies,
-                  coop_attrs, thread_local_bytes, block_threads, has_contacts)
-            : table_mult;
-        return select_regime(config, batch_size, num_bodies, smem_per_robot, mult,
+        const KernelExecAttrs thread_attrs = kernel_exec_attrs(thread_kernel);
+        const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
+            tree_num_levels, coop_attrs, thread_attrs, is_constrained, has_contacts);
+        return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
             coop_attrs.static_smem);
     }
 
     template <class WarpKernel, class BlockKernel>
-    inline LaunchRegime select_regime_adaptive(const LaunchConfig& config, int batch_size,
-        int num_bodies, std::size_t smem_per_robot, RegimeOp op, bool is_double,
-        WarpKernel warp_kernel, BlockKernel block_kernel, bool has_contacts = false,
-        int table_mult = 16, int default_block_threads = 64)
+    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size,
+        int num_bodies, int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class,
+        bool is_double, WarpKernel warp_kernel, BlockKernel block_kernel,
+        bool has_contacts = false, bool is_constrained = false)
     {
         const KernelExecAttrs coop_attrs = (num_bodies <= 24) ? kernel_exec_attrs(warp_kernel)
                                                               : kernel_exec_attrs(block_kernel);
-        const int block_threads = effective_block_threads(config, default_block_threads);
-        const int mult = use_adaptive_regime_model()
-            ? adaptive_regime_multiplier(classify_work_class(op), is_double, num_bodies,
-                  coop_attrs, 0, block_threads, has_contacts)
-            : table_mult;
-        return select_regime(config, batch_size, num_bodies, smem_per_robot, mult,
+        const KernelExecAttrs default_thread_attrs { };
+        const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
+            tree_num_levels, coop_attrs, default_thread_attrs, is_constrained, has_contacts);
+        return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
             coop_attrs.static_smem);
     }
 

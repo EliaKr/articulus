@@ -128,17 +128,14 @@ namespace articulus::cuda
         const ModelView<T> mv = batch.model_view();
         const bool mimic = mv.nmimic > 0;
         const std::size_t smem_per_robot = rnea_shared_bytes_per_robot<T>(mv.njoints);
-        const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea,
-            std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts);
         const auto warp_kernel = mimic ? rnea_multi_regime_kernel<T, true, detail::WarpExec>
                                        : rnea_multi_regime_kernel<T, false, detail::WarpExec>;
         const auto block_kernel = mimic ? rnea_multi_regime_kernel<T, true, detail::BlockExec>
                                         : rnea_multi_regime_kernel<T, false, detail::BlockExec>;
-        const detail::LaunchRegime regime = detail::select_regime_adaptive(batch.launch_config(),
-            batch.batch_size(), mv.njoints, smem_per_robot, detail::RegimeOp::rnea,
-            std::is_same_v<T, double>, warp_kernel, block_kernel,
-            mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>, batch.workspace_view().has_contacts,
-            tuning.mult, tuning.block_threads);
+        const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+            batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+            detail::WorkClass::parallel_sweep, std::is_same_v<T, double>, warp_kernel, block_kernel,
+            mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>, batch.workspace_view().has_contacts);
         const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
 
         if (regime == detail::LaunchRegime::WarpPerItem) {
@@ -146,9 +143,12 @@ namespace articulus::cuda
                 "rnea warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
                 batch.v_data(), batch.a_data(), ext, batch.tau_data());
         } else if (regime == detail::LaunchRegime::BlockPerItem) {
-            detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
-                block_kernel, stream, "rnea block kernel launch", mv, batch.workspace_view(),
-                batch.q_data(), batch.v_data(), batch.a_data(), ext, batch.tau_data());
+            detail::launch_block_per_item(batch.batch_size(),
+                detail::effective_block_threads(
+                    batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                smem_per_robot, block_kernel, stream, "rnea block kernel launch", mv,
+                batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), ext,
+                batch.tau_data());
         } else {
             const auto kernel = mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>;
             detail::launch_kernel(batch, kernel,

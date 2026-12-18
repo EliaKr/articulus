@@ -573,6 +573,7 @@ namespace articulus::cuda
                 sched_view.crba_pair_col = upload_extra(schedule.crba_pair_col);
             }
             tree_schedule_max_level_width_ = schedule.max_level_width;
+            view_.tree_num_levels = std::max(1, schedule.num_levels);
             tree_schedule_device_
                 = upload_extra(std::vector<articulus::detail::TreeScheduleView> { sched_view });
         }

@@ -532,27 +532,27 @@ namespace articulus::cuda::detail
                 const bool multi_dof = mv.multi_dof_d_factor_size > 0;
                 const std::size_t smem_per_robot = constrained_recursive_shared_bytes_per_robot<T>(
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
-                const auto tuning = regime_tuning(RegimeOp::constrained_recursive,
-                    std::is_same_v<T, double>, mv.njoints, false, multi_dof);
                 const auto warp_kernel = multi_dof
                     ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>
                     : constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, false>;
                 const auto block_kernel = multi_dof
                     ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
                     : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
-                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
-                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::constrained_recursive,
+                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
+                    mv.njoints, mv.tree_num_levels, smem_per_robot, WorkClass::tree_sweep,
                     std::is_same_v<T, double>, warp_kernel, block_kernel,
-                    recursive_kernel<T, false, Kind>, false, tuning.mult, tuning.block_threads);
+                    recursive_kernel<T, false, Kind>, false, true);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
                         name, mv, batch.workspace_view(), batch.q_data(), v, arguments);
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
-                        block_kernel, stream, name, mv, batch.workspace_view(), batch.q_data(), v,
-                        arguments);
+                    launch_block_per_item(batch.batch_size(),
+                        effective_block_threads(
+                            batch.launch_config(), WorkClass::tree_sweep, mv.njoints),
+                        smem_per_robot, block_kernel, stream, name, mv, batch.workspace_view(),
+                        batch.q_data(), v, arguments);
                     return;
                 }
             }

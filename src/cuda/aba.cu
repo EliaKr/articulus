@@ -127,9 +127,6 @@ namespace articulus::cuda
             const ModelView<T> mv = batch.model_view();
             const detail::BlockScratch<T> layout { };
             const std::size_t smem_per_robot = layout.bytes_for_block(mv, 1);
-            const auto tuning = detail::regime_tuning(detail::RegimeOp::aba,
-                std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
-                multi_dof);
             const auto warp_kernel = multi_dof
                 ? (shared ? aba_multi_regime_kernel<T, true, true, detail::WarpExec>
                           : aba_multi_regime_kernel<T, false, true, detail::WarpExec>)
@@ -143,11 +140,10 @@ namespace articulus::cuda
             const auto thread_kernel = multi_dof
                 ? (shared ? aba_kernel<T, true, true, true> : aba_kernel<T, false, true, true>)
                 : (shared ? aba_kernel<T, true, true, false> : aba_kernel<T, false, true, false>);
-            const detail::LaunchRegime regime = detail::select_regime_adaptive(
-                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
-                detail::RegimeOp::aba, std::is_same_v<T, double>, warp_kernel, block_kernel,
-                thread_kernel, batch.workspace_view().has_contacts, tuning.mult,
-                tuning.block_threads);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::tree_sweep, std::is_same_v<T, double>, warp_kernel, block_kernel,
+                thread_kernel, batch.workspace_view().has_contacts);
             const T* ext = articulus::cuda::detail::BatchAccess::external_forces_device(batch);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel,
@@ -158,7 +154,9 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::tree_sweep, mv.njoints),
                     smem_per_robot, block_kernel, stream, "ABA block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(), ext,
                     batch.a_data());

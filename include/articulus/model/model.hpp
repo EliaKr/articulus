@@ -272,6 +272,9 @@ namespace articulus
         // multi-DoF bodies. Filled by DeviceModel for compact shared-memory scratch.
         const std::int32_t* multi_dof_d_factor_offset { };
         int multi_dof_d_factor_size { };
+        // Number of topological tree levels (max root-to-leaf path length + 1),
+        // filled by DeviceModel from TreeSchedule for cooperative regime selection.
+        int tree_num_levels { 1 };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {

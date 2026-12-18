@@ -397,8 +397,6 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = aba_keep_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-                const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
-                    mv.njoints, false, multi_dof);
                 const auto warp_kernel = multi_dof
                     ? aba_keep_factors_multi_regime_kernel<T, WarpExec, true>
                     : aba_keep_factors_multi_regime_kernel<T, WarpExec, false>;
@@ -410,10 +408,9 @@ namespace articulus::cuda
                               : aba_keep_factors_kernel<T, false, false, true, true>)
                     : (shared ? aba_keep_factors_kernel<T, false, true, true, false>
                               : aba_keep_factors_kernel<T, false, false, true, false>);
-                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
-                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::aba_factors,
-                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel, false,
-                    tuning.mult, tuning.block_threads);
+                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
+                    mv.njoints, mv.tree_num_levels, smem_per_robot, WorkClass::tree_sweep,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
                         "kept-factor ABA warp kernel launch", mv, batch.workspace_view(),
@@ -426,12 +423,11 @@ namespace articulus::cuda
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    const auto kernel = multi_dof
-                        ? aba_keep_factors_multi_regime_kernel<T, BlockExec, true>
-                        : aba_keep_factors_multi_regime_kernel<T, BlockExec, false>;
-                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
-                        kernel, stream, "kept-factor ABA block kernel launch", mv,
-                        batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
+                    launch_block_per_item(batch.batch_size(),
+                        effective_block_threads(
+                            batch.launch_config(), WorkClass::tree_sweep, mv.njoints),
+                        smem_per_robot, block_kernel, stream, "kept-factor ABA block kernel launch",
+                        mv, batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
                         batch.v_data(), batch.tau_data(),
                         articulus::cuda::detail::BatchAccess::external_forces_device(batch),
                         batch.a_data());
@@ -511,8 +507,6 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = aba_vjp_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-                const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
-                    mv.njoints, false, multi_dof);
                 const auto warp_kernel = multi_dof
                     ? aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, true>
                     : aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, false>;
@@ -524,10 +518,9 @@ namespace articulus::cuda
                               : aba_vjp_from_factors_kernel<T, false, false, true, true>)
                     : (shared ? aba_vjp_from_factors_kernel<T, false, true, true, false>
                               : aba_vjp_from_factors_kernel<T, false, false, true, false>);
-                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
-                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::aba_factors,
-                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel, false,
-                    tuning.mult, tuning.block_threads);
+                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
+                    mv.njoints, mv.tree_num_levels, smem_per_robot, WorkClass::tree_sweep,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
                         "kept-factor ABA-VJP warp kernel launch", mv, batch.workspace_view(),
@@ -539,13 +532,13 @@ namespace articulus::cuda
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    const auto kernel = multi_dof
-                        ? aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, true>
-                        : aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, false>;
-                    launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
-                        kernel, stream, "kept-factor ABA-VJP block kernel launch", mv,
-                        batch.workspace_view(), aba_factor_layout(batch), kept, batch.q_data(),
-                        batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
+                    launch_block_per_item(batch.batch_size(),
+                        effective_block_threads(
+                            batch.launch_config(), WorkClass::tree_sweep, mv.njoints),
+                        smem_per_robot, block_kernel, stream,
+                        "kept-factor ABA-VJP block kernel launch", mv, batch.workspace_view(),
+                        aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(),
+                        batch.tau_data(), batch.vjp_a_bar_data(),
                         articulus::cuda::detail::BatchAccess::external_forces_device(batch),
                         batch.aba_vjp_tau_bar_device(), q_bar, v_bar, batch.vjp_discard_device());
                     articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);

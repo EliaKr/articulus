@@ -133,10 +133,12 @@ namespace articulus::cuda
                 const ModelView<T> mv = batch.model_view();
                 const std::size_t smem_per_robot
                     = centroidal_map_shared_bytes_per_robot<T>(mv.njoints);
-                const auto tuning = detail::regime_tuning(
-                    detail::RegimeOp::centroidal_map, std::is_same_v<T, double>, mv.njoints);
                 const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                    batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+                    batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                    detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                    centroidal_map_world_multi_regime_kernel<T, detail::WarpExec>,
+                    centroidal_map_world_multi_regime_kernel<T, detail::BlockExec>,
+                    centroidal_map_columns_kernel<T, false>);
                 if (regime == detail::LaunchRegime::WarpPerItem) {
                     detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         centroidal_map_world_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -145,7 +147,9 @@ namespace articulus::cuda
                     return;
                 }
                 if (regime == detail::LaunchRegime::BlockPerItem) {
-                    detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
+                    detail::launch_block_per_item(batch.batch_size(),
+                        detail::effective_block_threads(
+                            batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
                         smem_per_robot,
                         centroidal_map_world_multi_regime_kernel<T, detail::BlockExec>, stream,
                         "centroidal map block kernel launch", mv, batch.workspace_view(),

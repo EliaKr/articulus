@@ -261,10 +261,11 @@ namespace articulus::cuda
             cudaStream_t stream)
         {
             const ModelView<T> mv = model.view();
-            const auto tuning
-                = detail::regime_tuning(detail::RegimeOp::step, std::is_same_v<T, double>, mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                step_update_multi_regime_kernel<T, detail::WarpExec>,
+                step_update_multi_regime_kernel<T, detail::BlockExec>, step_update_kernel<T>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     step_update_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -272,8 +273,10 @@ namespace articulus::cuda
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
                     static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
-                    step_update_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    0, step_update_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "step update block kernel launch", mv, batch.batch_size(),
                     static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
                     static_cast<const T*>(batch.a_data()), dt, q_next, v_next);

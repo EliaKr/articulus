@@ -714,10 +714,12 @@ namespace articulus::cuda
         const bool mimic = batch.model_view().nmimic > 0;
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::frame_kinematics, std::is_same_v<T, double>, mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                frame_kinematics_multi_regime_kernel<T, detail::WarpExec>,
+                frame_kinematics_multi_regime_kernel<T, detail::BlockExec>,
+                frame_kinematics_kernel<T, false>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     frame_kinematics_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -728,8 +730,10 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
-                    frame_kinematics_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    0, frame_kinematics_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "frame kinematics block kernel launch", mv, batch.workspace_view(),
                     batch.q_data(), batch.v_data(), batch.a_data(), list, count, list + count,
                     batch.frame_support_count(), pose, velocity, acceleration, reference);

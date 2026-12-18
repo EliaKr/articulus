@@ -144,21 +144,20 @@ namespace articulus::cuda
         } else {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = crba_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-            const auto tuning = detail::regime_tuning(detail::RegimeOp::crba,
-                std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
-            const detail::LaunchRegime regime = detail::select_regime_adaptive(
-                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
-                detail::RegimeOp::crba, std::is_same_v<T, double>,
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::dense_matrix, std::is_same_v<T, double>,
                 crba_multi_regime_kernel<T, detail::WarpExec>,
-                crba_multi_regime_kernel<T, detail::BlockExec>, crba_kernel<T, true>, false,
-                tuning.mult, tuning.block_threads);
+                crba_multi_regime_kernel<T, detail::BlockExec>, crba_kernel<T, true>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     crba_multi_regime_kernel<T, detail::WarpExec>, stream,
                     "CRBA warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.mass_matrix_device(), only_if);
             } else if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::dense_matrix, mv.njoints),
                     smem_per_robot, crba_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "CRBA block kernel launch", mv, batch.workspace_view(), batch.q_data(),
                     batch.mass_matrix_device(), only_if);

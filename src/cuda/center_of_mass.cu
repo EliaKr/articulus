@@ -451,10 +451,12 @@ namespace articulus::cuda
         const bool mimic = batch.model_view().nmimic > 0;
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::center_of_mass, std::is_same_v<T, double>, mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                com_jacobian_multi_regime_kernel<T, detail::WarpExec>,
+                com_jacobian_multi_regime_kernel<T, detail::BlockExec>,
+                com_jacobian_kernel<T, false>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     com_jacobian_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -468,8 +470,10 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
-                    com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    0, com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "center_of_mass_jacobian block kernel launch", mv, batch.workspace_view(),
                     batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false,
                     false, articulus::cuda::detail::BatchAccess::com_jacobian_(batch).get());
@@ -513,10 +517,12 @@ namespace articulus::cuda
         const bool mimic = batch.model_view().nmimic > 0;
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
-            const auto tuning = detail::regime_tuning(
-                detail::RegimeOp::center_of_mass, std::is_same_v<T, double>, mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(
-                batch.launch_config(), batch.batch_size(), mv.njoints, 0, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                com_jacobian_multi_regime_kernel<T, detail::WarpExec>,
+                com_jacobian_multi_regime_kernel<T, detail::BlockExec>,
+                com_jacobian_kernel<T, false>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     com_jacobian_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -531,8 +537,10 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads), 0,
-                    com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    0, com_jacobian_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "center_of_mass_jacobian_time_derivative block kernel launch", mv,
                     batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
                     batch.has_jacobians(), batch.has_jacobian_rates(), true,

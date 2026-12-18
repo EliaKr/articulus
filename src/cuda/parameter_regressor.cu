@@ -384,10 +384,12 @@ namespace articulus::cuda
             }
             const std::size_t smem_per_robot
                 = regressor_shared_bytes_per_robot<T>(public_mv.njoints, public_mv.nv);
-            const auto tuning = detail::regime_tuning(detail::RegimeOp::parameter_regressor,
-                std::is_same_v<T, double>, public_mv.njoints);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), public_mv.njoints, smem_per_robot, tuning.mult);
+                batch.batch_size(), public_mv.njoints, public_mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                joint_torque_regressor_multi_regime_kernel<T, detail::WarpExec>,
+                joint_torque_regressor_multi_regime_kernel<T, detail::BlockExec>,
+                joint_torque_regressor_kernel<T, false>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     joint_torque_regressor_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -398,7 +400,9 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
                     smem_per_robot,
                     joint_torque_regressor_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "CUDA joint_torque_regressor block launch", public_mv, batch.workspace_view(),
@@ -455,10 +459,12 @@ namespace articulus::cuda
             detail::BatchAccess::ensure_world_transform_storage(batch);
             const std::size_t smem_per_robot
                 = regressor_shared_bytes_per_robot<T>(public_mv.njoints, public_mv.nv);
-            const auto tuning = detail::regime_tuning(detail::RegimeOp::parameter_regressor,
-                std::is_same_v<T, double>, public_mv.njoints);
             const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), public_mv.njoints, smem_per_robot, tuning.mult);
+                batch.batch_size(), public_mv.njoints, public_mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                rnea_gravity_jacobian_multi_regime_kernel<T, detail::WarpExec>,
+                rnea_gravity_jacobian_multi_regime_kernel<T, detail::BlockExec>,
+                rnea_gravity_jacobian_kernel<T, false>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_gravity_jacobian_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -468,7 +474,9 @@ namespace articulus::cuda
                 return;
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
-                detail::launch_block_per_item(batch.batch_size(), detail::effective_block_threads(batch.launch_config(), tuning.block_threads),
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
                     smem_per_robot, rnea_gravity_jacobian_multi_regime_kernel<T, detail::BlockExec>,
                     stream, "CUDA rnea_gravity_jacobian block launch", public_mv,
                     batch.workspace_view(),
