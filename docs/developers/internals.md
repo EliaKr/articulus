@@ -97,23 +97,37 @@ for the high-level design.
   `rnea_derivatives_backward` / `joint_torque_regressor_core` keeps `inertia6`/`coriolis6` hot
   in CPU/SIMD L1d (~9–14% faster on `talos`/`g1` SIMD `RNEA-deriv`), whereas GPU must split
   them (`dag_bwd_colored` then `par_for`) so all `njoints` matrix writes run in parallel.
-- **Regime selection, 5-tier tuning, and contact rules.** Crossover multipliers and block sizes
-  are organized into 5 semantic tiers (`RegimeTier`: `dense_matrix`, `primal`,
-  `kinematics_and_light_ad`, `aba_and_heavy_ad`, `constrained`) in `detail::regime_tuning`
-  (`src/cuda/detail/exec_policy.hpp`). `DeviceExecInfo` also queries
-  `cudaDevAttrSingleToDoublePrecisionPerfRatio` so datacenter GPUs (ratio `<= 4`, e.g. A100/H100)
-  keep the wider `float32` cooperative range in `float64`, while consumer GPUs (ratio `>= 16`)
-  switch `float64` to `ThreadPerItem` earlier. `detail::select_regime` honors per-`Batch`
-  `LaunchConfig` (`regime`, `cooperative_batch_limit`, `cooperative_block_threads`) first, then the
-  process-wide atomic `default_regime_config()` (exposed via `articulus::cuda::set_default_regime_config`,
+- **Hardware- and topology-driven regime selection and contact rules.** Instead of a
+  hand-tuned per-operator lookup table, `detail::select_regime`
+  (`src/cuda/detail/exec_policy.hpp`) computes the cooperative-to-thread crossover multiplier
+  `mult` via `detail::adaptive_regime_multiplier` from three algorithmic work classes
+  (`WorkClass`: `tree_sweep`, `parallel_sweep`, `dense_matrix`) and cached hardware/topology
+  properties:
+  1. *Cached kernel attributes (`KernelExecAttrs`):* queried once per `(device, kernel)` via
+     `cudaFuncGetAttributes` and `cudaOccupancyMaxActiveBlocksPerMultiprocessor` — measuring
+     each cooperative and `ThreadPerItem` kernel's active warps per SM, static shared memory,
+     and local-memory stack spills (`localSizeBytes`, which automatically captures heavy
+     floating-base `HasMultiDof` register/stack pressure without any manual flag).
+  2. *Kinematic tree width:* `tree_width = count / tree_num_levels` (using the single integer
+     `ModelView::tree_num_levels` populated from `TreeSchedule::num_levels`), separating
+     serial chains (`tree_width ≈ 1`) from wide branched trees (`tree_width ≈ 2.8–3.8`).
+  3. *Device FP64 ratio:* `DeviceExecInfo` queries
+     `cudaDevAttrSingleToDoublePrecisionPerfRatio` so datacenter GPUs (ratio `<= 4`, e.g.
+     A100/H100) keep the wider `float32` cooperative range in `float64`, while consumer GPUs
+     (ratio `>= 16`) switch `float64` to `ThreadPerItem` earlier.
+  `detail::effective_block_threads` picks `64` or `128` threads for `BlockPerItem` from
+  `WorkClass` and `count` (`count > 32` for `dense_matrix`, `count > 64` otherwise) unless
+  overridden. `detail::select_regime` honors per-`Batch` `LaunchConfig` (`regime`,
+  `cooperative_batch_limit`, `cooperative_block_threads`) first, then the process-wide atomic
+  `default_regime_config()` (exposed via `articulus::cuda::set_default_regime_config`,
   `articulus.cuda.set_regime_config`, `articulus.torch.set_cuda_regime`, and
   `articulus.jax.set_cuda_regime`), then `ARTICULUS_CUDA_REGIME`, with `block_scratch = false`
   opting out of cooperative regimes. In automatic mode, it selects `WarpPerItem` for
   `num_bodies <= 24` and `BlockPerItem` for `num_bodies > 24` while
   `batch_size < batch_limit` (`sm_count * mult` by default) and
   `smem_per_robot + static_smem <= max_smem_per_block`, and `ThreadPerItem` otherwise. Per-device
-  attributes use `std::once_flag` and kernel shared-memory attributes (`cudaFuncGetAttributes` /
-  `cudaFuncSetAttribute`) are cached per `(device, kernel)`. When contacts are attached
+  attributes use `std::once_flag` and kernel attributes / dynamic shared-memory limits
+  (`cudaFuncSetAttribute`) are cached per `(device, kernel)`. When contacts are attached
   (`has_contacts`), RNEA/ABA and their JVP/VJP cap `mult <= 24` (leader-only contact hooks over
   global memory), while RNEA/ABA derivatives force `ThreadPerItem`. RNEA also supports multi-regime
   execution for mimic models (with leader-only `project_mimic_torques`), while other mimic kernels

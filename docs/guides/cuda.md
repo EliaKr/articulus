@@ -323,7 +323,8 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
   `LaunchConfig::automatic_config()` chooses the block size by occupancy, cached per kernel family. In Python,
   `Batch(..., threads_per_block=0)` is automatic and is the default.
 - **Multi-regime execution.** CUDA kernels automatically choose between three execution regimes per launch
-  based on batch size, body count, GPU SM count, and per-robot shared memory:
+  based on batch size, body count, kinematic tree width, GPU SM count and FP64 throughput, cached kernel
+  occupancy/stack attributes, and per-robot shared memory:
   - **`WarpPerItem`** (one 32-thread warp per robot, 1–4 robots per block) for smaller models (`num_bodies <= 24`)
     while `batch_size < sm_count * mult`, keeping per-robot scratch in shared memory with warp-level barriers.
   - **`BlockPerItem`** (one 64- or 128-thread block per robot) for larger models (`num_bodies > 24`) while
