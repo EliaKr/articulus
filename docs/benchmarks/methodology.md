@@ -292,29 +292,29 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 432 | 3.7% | 9.0% | 17.3% |
-| CPU-16T | compute | 5 | 2944 | 2.8% | 11.5% | 377.0% |
-| CPU-8T | compute | 5 | 2944 | 2.1% | 6.4% | 281.0% |
-| CUDA-f32 | compute | 2 | 3312 | 0.3% | 0.6% | 2.9% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.5% | 36.1% |
-| CUDA-f64 | compute | 2 | 3312 | 0.3% | 0.5% | 1.3% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.3% | 1.1% | 17.3% |
-| Pinocchio | compute | 10 | 190 | 1.1% | 3.1% | 8.1% |
-| Pinocchio-16T | compute | 5 | 1520 | 1.4% | 8.9% | 181.5% |
-| Pinocchio-8T | compute | 5 | 1520 | 1.0% | 3.4% | 281.6% |
-| Python-CPU | compute | 5 | 184 | 3.3% | 7.9% | 14.1% |
-| Python-CUDA-f32 | compute | 5 | 224 | 0.4% | 1.3% | 3.7% |
-| Python-CUDA-f64 | compute | 5 | 224 | 0.2% | 0.5% | 1.3% |
-| Python-SIMD | compute | 5 | 224 | 2.2% | 6.8% | 19.7% |
-| SIMD | compute | 5 | 3888 | 2.6% | 7.0% | 44.5% |
-| SIMD-16T | compute | 5 | 3888 | 5.7% | 19.1% | 614.6% |
-| SIMD-8T | compute | 5 | 3888 | 3.9% | 11.5% | 197.5% |
-| jax-CPU | compute | 5 | 160 | 3.5% | 7.9% | 24.2% |
-| jax-CUDA-f32 | compute | 5 | 160 | 2.2% | 7.0% | 12.7% |
-| jax-CUDA-f64 | compute | 5 | 160 | 2.2% | 6.9% | 13.4% |
-| torch-CPU | compute | 5 | 160 | 5.0% | 10.3% | 56.2% |
-| torch-CUDA-f32 | compute | 5 | 160 | 0.3% | 1.5% | 3.5% |
-| torch-CUDA-f64 | compute | 5 | 160 | 0.1% | 0.4% | 1.5% |
+| CPU | compute | 10 | 432 | 3.1% | 9.1% | 18.8% |
+| CPU-16T | compute | 5 | 2944 | 2.8% | 11.7% | 328.0% |
+| CPU-8T | compute | 5 | 2944 | 2.1% | 6.6% | 325.7% |
+| CUDA-f32 | compute | 2 | 3312 | 0.3% | 0.6% | 3.9% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.2% | 18.2% |
+| CUDA-f64 | compute | 2 | 3312 | 0.3% | 0.5% | 1.9% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.2% | 0.9% | 12.2% |
+| Pinocchio | compute | 10 | 190 | 1.2% | 3.4% | 11.1% |
+| Pinocchio-16T | compute | 5 | 1520 | 1.1% | 10.1% | 188.1% |
+| Pinocchio-8T | compute | 5 | 1520 | 0.9% | 3.1% | 134.5% |
+| Python-CPU | compute | 5 | 184 | 2.5% | 6.7% | 14.1% |
+| Python-CUDA-f32 | compute | 5 | 224 | 0.3% | 1.1% | 3.3% |
+| Python-CUDA-f64 | compute | 5 | 224 | 0.2% | 0.4% | 1.1% |
+| Python-SIMD | compute | 5 | 224 | 2.4% | 5.9% | 12.7% |
+| SIMD | compute | 5 | 3888 | 2.7% | 7.0% | 57.3% |
+| SIMD-16T | compute | 5 | 3888 | 5.8% | 19.4% | 525.1% |
+| SIMD-8T | compute | 5 | 3888 | 4.0% | 11.1% | 294.5% |
+| jax-CPU | compute | 5 | 160 | 2.4% | 6.2% | 20.2% |
+| jax-CUDA-f32 | compute | 5 | 160 | 1.8% | 6.4% | 15.8% |
+| jax-CUDA-f64 | compute | 5 | 160 | 2.5% | 6.5% | 16.5% |
+| torch-CPU | compute | 5 | 160 | 4.1% | 9.2% | 17.2% |
+| torch-CUDA-f32 | compute | 5 | 160 | 0.2% | 1.0% | 3.7% |
+| torch-CUDA-f64 | compute | 5 | 160 | 0.1% | 0.5% | 1.1% |
 <!-- bench:end variability -->
 
 - Differences between two cells smaller than their spread are not meaningful.
