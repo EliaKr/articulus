@@ -164,8 +164,12 @@ namespace articulus::cuda
                 = coriolis_matrix_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::coriolis_matrix,
                 std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime_adaptive(
+                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
+                detail::RegimeOp::coriolis_matrix, std::is_same_v<T, double>,
+                coriolis_matrix_multi_regime_kernel<T, detail::WarpExec>,
+                coriolis_matrix_multi_regime_kernel<T, detail::BlockExec>,
+                coriolis_matrix_kernel<T>, false, tuning.mult, tuning.block_threads);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     coriolis_matrix_multi_regime_kernel<T, detail::WarpExec>, stream,

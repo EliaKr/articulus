@@ -399,13 +399,23 @@ namespace articulus::cuda
                     = aba_keep_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
                 const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
                     mv.njoints, false, multi_dof);
-                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
-                    mv.njoints, smem_per_robot, tuning.mult);
+                const auto warp_kernel = multi_dof
+                    ? aba_keep_factors_multi_regime_kernel<T, WarpExec, true>
+                    : aba_keep_factors_multi_regime_kernel<T, WarpExec, false>;
+                const auto block_kernel = multi_dof
+                    ? aba_keep_factors_multi_regime_kernel<T, BlockExec, true>
+                    : aba_keep_factors_multi_regime_kernel<T, BlockExec, false>;
+                const auto thread_kernel = multi_dof
+                    ? (shared ? aba_keep_factors_kernel<T, false, true, true, true>
+                              : aba_keep_factors_kernel<T, false, false, true, true>)
+                    : (shared ? aba_keep_factors_kernel<T, false, true, true, false>
+                              : aba_keep_factors_kernel<T, false, false, true, false>);
+                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::aba_factors,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel, false,
+                    tuning.mult, tuning.block_threads);
                 if (regime == LaunchRegime::WarpPerItem) {
-                    const auto kernel = multi_dof
-                        ? aba_keep_factors_multi_regime_kernel<T, WarpExec, true>
-                        : aba_keep_factors_multi_regime_kernel<T, WarpExec, false>;
-                    launch_warp_per_item(batch.batch_size(), smem_per_robot, kernel, stream,
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
                         "kept-factor ABA warp kernel launch", mv, batch.workspace_view(),
                         aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(),
                         batch.tau_data(),
@@ -503,13 +513,23 @@ namespace articulus::cuda
                     = aba_vjp_factors_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
                 const auto tuning = regime_tuning(RegimeOp::aba_factors, std::is_same_v<T, double>,
                     mv.njoints, false, multi_dof);
-                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
-                    mv.njoints, smem_per_robot, tuning.mult);
+                const auto warp_kernel = multi_dof
+                    ? aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, true>
+                    : aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, false>;
+                const auto block_kernel = multi_dof
+                    ? aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, true>
+                    : aba_vjp_from_factors_multi_regime_kernel<T, BlockExec, false>;
+                const auto thread_kernel = multi_dof
+                    ? (shared ? aba_vjp_from_factors_kernel<T, false, true, true, true>
+                              : aba_vjp_from_factors_kernel<T, false, false, true, true>)
+                    : (shared ? aba_vjp_from_factors_kernel<T, false, true, true, false>
+                              : aba_vjp_from_factors_kernel<T, false, false, true, false>);
+                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::aba_factors,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel, false,
+                    tuning.mult, tuning.block_threads);
                 if (regime == LaunchRegime::WarpPerItem) {
-                    const auto kernel = multi_dof
-                        ? aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, true>
-                        : aba_vjp_from_factors_multi_regime_kernel<T, WarpExec, false>;
-                    launch_warp_per_item(batch.batch_size(), smem_per_robot, kernel, stream,
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
                         "kept-factor ABA-VJP warp kernel launch", mv, batch.workspace_view(),
                         aba_factor_layout(batch), kept, batch.q_data(), batch.v_data(),
                         batch.tau_data(), batch.vjp_a_bar_data(),

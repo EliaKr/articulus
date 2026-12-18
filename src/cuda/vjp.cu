@@ -512,8 +512,12 @@ namespace articulus::cuda
             const auto tuning = detail::regime_tuning(detail::RegimeOp::rnea_vjp,
                 std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
                 mv.multi_dof_d_factor_size > 0);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime_adaptive(
+                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
+                detail::RegimeOp::rnea_vjp, std::is_same_v<T, double>,
+                rnea_vjp_multi_regime_kernel<T, detail::WarpExec>,
+                rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, rnea_vjp_kernel<T>,
+                batch.workspace_view().has_contacts, tuning.mult, tuning.block_threads);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_vjp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -622,8 +626,19 @@ namespace articulus::cuda
             const auto tuning = detail::regime_tuning(detail::RegimeOp::aba_vjp,
                 std::is_same_v<T, double>, mv.njoints, batch.workspace_view().has_contacts,
                 multi_dof);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+            const auto warp_kernel = multi_dof
+                ? aba_vjp_multi_regime_kernel<T, detail::WarpExec, true>
+                : aba_vjp_multi_regime_kernel<T, detail::WarpExec, false>;
+            const auto block_kernel = multi_dof
+                ? aba_vjp_multi_regime_kernel<T, detail::BlockExec, true>
+                : aba_vjp_multi_regime_kernel<T, detail::BlockExec, false>;
+            const auto thread_kernel
+                = multi_dof ? aba_vjp_kernel<T, true, true> : aba_vjp_kernel<T, true, false>;
+            const detail::LaunchRegime regime = detail::select_regime_adaptive(
+                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
+                detail::RegimeOp::aba_vjp, std::is_same_v<T, double>, warp_kernel, block_kernel,
+                thread_kernel, batch.workspace_view().has_contacts, tuning.mult,
+                tuning.block_threads);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? aba_vjp_multi_regime_kernel<T, detail::WarpExec, true>

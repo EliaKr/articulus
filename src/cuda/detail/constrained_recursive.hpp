@@ -534,22 +534,24 @@ namespace articulus::cuda::detail
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
                 const auto tuning = regime_tuning(RegimeOp::constrained_recursive,
                     std::is_same_v<T, double>, mv.njoints, false, multi_dof);
-                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
-                    mv.njoints, smem_per_robot, tuning.mult);
+                const auto warp_kernel = multi_dof
+                    ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>
+                    : constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, false>;
+                const auto block_kernel = multi_dof
+                    ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
+                    : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
+                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::constrained_recursive,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel,
+                    recursive_kernel<T, false, Kind>, false, tuning.mult, tuning.block_threads);
                 if (regime == LaunchRegime::WarpPerItem) {
-                    const auto kernel = multi_dof
-                        ? constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, true>
-                        : constrained_recursive_multi_regime_kernel<T, WarpExec, Kind, false>;
-                    launch_warp_per_item(batch.batch_size(), smem_per_robot, kernel, stream, name,
-                        mv, batch.workspace_view(), batch.q_data(), v, arguments);
+                    launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel, stream,
+                        name, mv, batch.workspace_view(), batch.q_data(), v, arguments);
                     return;
                 }
                 if (regime == LaunchRegime::BlockPerItem) {
-                    const auto kernel = multi_dof
-                        ? constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, true>
-                        : constrained_recursive_multi_regime_kernel<T, BlockExec, Kind, false>;
                     launch_block_per_item(batch.batch_size(), effective_block_threads(batch.launch_config(), tuning.block_threads), smem_per_robot,
-                        kernel, stream, name, mv, batch.workspace_view(), batch.q_data(), v,
+                        block_kernel, stream, name, mv, batch.workspace_view(), batch.q_data(), v,
                         arguments);
                     return;
                 }

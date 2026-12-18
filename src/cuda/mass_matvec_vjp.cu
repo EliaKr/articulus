@@ -728,8 +728,12 @@ namespace articulus::cuda
             const std::size_t smem_per_robot = mass_vjp_shared_bytes_per_robot<T>(mv.njoints);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::mass_matvec_vjp,
                 std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+            const detail::LaunchRegime regime = detail::select_regime_adaptive(
+                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
+                detail::RegimeOp::mass_matvec_vjp, std::is_same_v<T, double>,
+                mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec>,
+                mass_matvec_vjp_multi_regime_kernel<T, detail::BlockExec>,
+                mass_matvec_vjp_kernel<T>, false, tuning.mult, tuning.block_threads);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -788,8 +792,17 @@ namespace articulus::cuda
                 mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
             const auto tuning = detail::regime_tuning(detail::RegimeOp::inverse_mass_matvec_vjp,
                 std::is_same_v<T, double>, mv.njoints, false, multi_dof);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, smem_per_robot, tuning.mult);
+            const auto warp_kernel = multi_dof
+                ? inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec, true>
+                : inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec, false>;
+            const auto block_kernel = multi_dof
+                ? inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::BlockExec, true>
+                : inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::BlockExec, false>;
+            const detail::LaunchRegime regime = detail::select_regime_adaptive(
+                batch.launch_config(), batch.batch_size(), mv.njoints, smem_per_robot,
+                detail::RegimeOp::inverse_mass_matvec_vjp, std::is_same_v<T, double>, warp_kernel,
+                block_kernel, inverse_mass_matvec_vjp_kernel<T>, false, tuning.mult,
+                tuning.block_threads);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 const auto kernel = multi_dof
                     ? inverse_mass_matvec_vjp_multi_regime_kernel<T, detail::WarpExec, true>
@@ -923,8 +936,10 @@ namespace articulus::cuda
                 const std::size_t smem_per_robot = mass_vjp_shared_bytes_per_robot<T>(mv.njoints);
                 const auto tuning = regime_tuning(RegimeOp::mass_matvec_vjp,
                     std::is_same_v<T, double>, mv.njoints, false, mv.multi_dof_d_factor_size > 0);
-                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
-                    mv.njoints, smem_per_robot, tuning.mult);
+                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, smem_per_robot, RegimeOp::mass_matvec_vjp,
+                    std::is_same_v<T, double>, mass_matvec_jvp_multi_regime_kernel<T, WarpExec>,
+                    mass_matvec_jvp_multi_regime_kernel<T, BlockExec>, false, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     launch_warp_per_item(batch.batch_size(), smem_per_robot,
                         mass_matvec_jvp_multi_regime_kernel<T, WarpExec>, stream,
@@ -975,8 +990,16 @@ namespace articulus::cuda
                     mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
                 const auto tuning = regime_tuning(RegimeOp::inverse_mass_matvec_vjp,
                     std::is_same_v<T, double>, mv.njoints, false, multi_dof);
-                const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
-                    mv.njoints, smem_per_robot, tuning.mult);
+                const auto warp_kernel = multi_dof
+                    ? inverse_mass_matvec_jvp_multi_regime_kernel<T, WarpExec, true>
+                    : inverse_mass_matvec_jvp_multi_regime_kernel<T, WarpExec, false>;
+                const auto block_kernel = multi_dof
+                    ? inverse_mass_matvec_jvp_multi_regime_kernel<T, BlockExec, true>
+                    : inverse_mass_matvec_jvp_multi_regime_kernel<T, BlockExec, false>;
+                const LaunchRegime regime = select_regime_adaptive(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, smem_per_robot,
+                    RegimeOp::inverse_mass_matvec_vjp, std::is_same_v<T, double>, warp_kernel,
+                    block_kernel, false, tuning.mult);
                 if (regime == LaunchRegime::WarpPerItem) {
                     const auto kernel = multi_dof
                         ? inverse_mass_matvec_jvp_multi_regime_kernel<T, WarpExec, true>

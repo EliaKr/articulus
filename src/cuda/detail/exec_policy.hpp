@@ -7,6 +7,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -76,12 +77,20 @@ namespace articulus::cuda::detail
         return cache[device];
     }
 
-    // Per-(device, kernel) shared-memory attribute cache: avoids calling
-    // cudaFuncSetAttribute on every B=1 launch and accounts for static __shared__.
+    struct KernelExecAttrs
+    {
+        std::size_t static_smem { 0 };
+        std::size_t local_bytes { 0 };
+        int num_regs { 0 };
+        int active_warps_per_sm { 24 };
+    };
+
+    // Per-(device, kernel) attribute & occupancy cache: avoids repeated CUDA runtime
+    // queries and accounts for static __shared__, local stack spills, and register occupancy.
     struct KernelSmemCacheEntry
     {
-        bool has_static_smem { false };
-        std::size_t static_smem { 0 };
+        bool has_attrs { false };
+        KernelExecAttrs attrs { };
         std::size_t max_dynamic_set { 0 };
     };
 
@@ -119,20 +128,38 @@ namespace articulus::cuda::detail
         return map;
     }
 
-    template <class Kernel> inline std::size_t kernel_static_smem(Kernel kernel)
+    template <class Kernel> inline KernelExecAttrs kernel_exec_attrs(Kernel kernel)
     {
         int device = 0;
         check(cudaGetDevice(&device), "cudaGetDevice");
         const KernelCacheKey key { device, reinterpret_cast<const void*>(kernel) };
         std::lock_guard<std::mutex> lock(kernel_smem_cache_mutex());
         auto& entry = kernel_smem_cache()[key];
-        if (!entry.has_static_smem) {
+        if (!entry.has_attrs) {
             cudaFuncAttributes attrs { };
             check(cudaFuncGetAttributes(&attrs, kernel), "cudaFuncGetAttributes");
-            entry.static_smem = attrs.sharedSizeBytes;
-            entry.has_static_smem = true;
+            entry.attrs.static_smem = attrs.sharedSizeBytes;
+            entry.attrs.local_bytes = attrs.localSizeBytes;
+            entry.attrs.num_regs = attrs.numRegs;
+            // Query register-limited occupancy at 128 threads/block (4 warps) so we never
+            // hit the per-SM max-blocks cap on Ampere/Blackwell/Hopper.
+            int active_blocks = 0;
+            if (cudaOccupancyMaxActiveBlocksPerMultiprocessor(&active_blocks, kernel, 128, 0)
+                    == cudaSuccess
+                && active_blocks > 0) {
+                entry.attrs.active_warps_per_sm = active_blocks * 4;
+            } else {
+                cudaGetLastError();
+                entry.attrs.active_warps_per_sm = 24;
+            }
+            entry.has_attrs = true;
         }
-        return entry.static_smem;
+        return entry.attrs;
+    }
+
+    template <class Kernel> inline std::size_t kernel_static_smem(Kernel kernel)
+    {
+        return kernel_exec_attrs(kernel).static_smem;
     }
 
     // Optional runtime override via ARTICULUS_CUDA_REGIME={auto,thread,warp,block}
@@ -403,6 +430,129 @@ namespace articulus::cuda::detail
             return LaunchRegime::WarpPerItem;
         }
         return LaunchRegime::BlockPerItem;
+    }
+
+    // Algorithmic parallelism work class for hardware-derived adaptive regime selection:
+    //   tree_sweep:     O(n) sequential tree sweeps (ABA, ABA-jvp/vjp/factors, Constrained-ABA)
+    //   parallel_sweep: O(n) parallel/shallow sweeps (RNEA*, M/Minv-matvec*, kinematics, CMM, ...)
+    //   dense_matrix:   O(n^2) matrix/derivative ops (CRBA, Minv, Coriolis, RNEA/ABA derivatives)
+    enum class WorkClass
+    {
+        tree_sweep,
+        parallel_sweep,
+        dense_matrix,
+    };
+
+    inline constexpr WorkClass classify_work_class(RegimeOp op) noexcept
+    {
+        switch (classify_regime_op(op)) {
+        case RegimeTier::dense_matrix:
+            return WorkClass::dense_matrix;
+        case RegimeTier::primal:
+        case RegimeTier::kinematics_and_light_ad:
+            return WorkClass::parallel_sweep;
+        case RegimeTier::aba_and_heavy_ad:
+        case RegimeTier::constrained:
+            return WorkClass::tree_sweep;
+        }
+        return WorkClass::parallel_sweep;
+    }
+
+    // Optional toggle via ARTICULUS_CUDA_REGIME_MODEL={table,adaptive} (default: table).
+    inline bool use_adaptive_regime_model()
+    {
+        static const bool adaptive = []() -> bool {
+            const char* env = std::getenv("ARTICULUS_CUDA_REGIME_MODEL");
+            return env != nullptr && std::strcmp(env, "adaptive") == 0;
+        }();
+        return adaptive;
+    }
+
+    // Hardware-derived cooperative crossover multiplier using cached kernel attributes
+    // (active cooperative robots/SM + relative local-memory stack spills) and device FP64 ratio:
+    //   mult = robots_per_sm * base[work_class] * s_intra(count) * spill(c_loc, t_loc) * fp64
+    inline int adaptive_regime_multiplier(WorkClass work_class, bool is_double, int count,
+        const KernelExecAttrs& coop_attrs, std::size_t thread_local_bytes, int block_threads,
+        bool has_contacts = false)
+    {
+        const auto info = device_exec_info();
+        const double elem_bytes = is_double ? 8.0 : 4.0;
+        const double c_words = static_cast<double>(coop_attrs.local_bytes) / elem_bytes;
+        const double t_words = static_cast<double>(thread_local_bytes) / elem_bytes;
+
+        const int warps_per_robot = (count <= 24) ? 1 : std::max(1, block_threads / warp_size);
+        const double robots_per_sm
+            = std::max(1.0, static_cast<double>(coop_attrs.active_warps_per_sm)
+                                / static_cast<double>(warps_per_robot));
+
+        const double max_s = (work_class == WorkClass::dense_matrix) ? 3.6 : 2.2;
+        const double s_intra = std::min(
+            max_s, std::pow(std::max(1.0, static_cast<double>(count) - 6.0) / 11.0, 0.78));
+
+        const double spill = std::pow(1.0 + t_words / 160.0, 0.35) / (1.0 + c_words / 70.0);
+
+        double base = 2.50;
+        switch (work_class) {
+        case WorkClass::tree_sweep:
+            base = 1.40;
+            break;
+        case WorkClass::parallel_sweep:
+            base = 2.50;
+            break;
+        case WorkClass::dense_matrix:
+            base = 8.20;
+            break;
+        }
+
+        const double fp64 = is_double
+            ? std::pow(std::max(1.0, static_cast<double>(info.fp32_to_fp64_ratio) / 2.0), -0.45)
+            : 1.0;
+
+        int mult = static_cast<int>(std::lround(robots_per_sm * base * s_intra * spill * fp64));
+        if (is_double && info.fp32_to_fp64_ratio > 4) {
+            const int fp64_cap = (work_class == WorkClass::dense_matrix) ? 16 : 12;
+            mult = std::min(mult, fp64_cap);
+        }
+        if (has_contacts && mult > 24) {
+            mult = 24;
+        }
+        const int floor_mult = (count > 12) ? 3 : 2;
+        return std::max(floor_mult, mult);
+    }
+
+    template <class WarpKernel, class BlockKernel, class ThreadKernel>
+    inline LaunchRegime select_regime_adaptive(const LaunchConfig& config, int batch_size,
+        int num_bodies, std::size_t smem_per_robot, RegimeOp op, bool is_double,
+        WarpKernel warp_kernel, BlockKernel block_kernel, ThreadKernel thread_kernel,
+        bool has_contacts = false, int table_mult = 16, int default_block_threads = 64)
+    {
+        const KernelExecAttrs coop_attrs = (num_bodies <= 24) ? kernel_exec_attrs(warp_kernel)
+                                                              : kernel_exec_attrs(block_kernel);
+        const std::size_t thread_local_bytes = kernel_exec_attrs(thread_kernel).local_bytes;
+        const int block_threads = effective_block_threads(config, default_block_threads);
+        const int mult = use_adaptive_regime_model()
+            ? adaptive_regime_multiplier(classify_work_class(op), is_double, num_bodies,
+                  coop_attrs, thread_local_bytes, block_threads, has_contacts)
+            : table_mult;
+        return select_regime(config, batch_size, num_bodies, smem_per_robot, mult,
+            coop_attrs.static_smem);
+    }
+
+    template <class WarpKernel, class BlockKernel>
+    inline LaunchRegime select_regime_adaptive(const LaunchConfig& config, int batch_size,
+        int num_bodies, std::size_t smem_per_robot, RegimeOp op, bool is_double,
+        WarpKernel warp_kernel, BlockKernel block_kernel, bool has_contacts = false,
+        int table_mult = 16, int default_block_threads = 64)
+    {
+        const KernelExecAttrs coop_attrs = (num_bodies <= 24) ? kernel_exec_attrs(warp_kernel)
+                                                              : kernel_exec_attrs(block_kernel);
+        const int block_threads = effective_block_threads(config, default_block_threads);
+        const int mult = use_adaptive_regime_model()
+            ? adaptive_regime_multiplier(classify_work_class(op), is_double, num_bodies,
+                  coop_attrs, 0, block_threads, has_contacts)
+            : table_mult;
+        return select_regime(config, batch_size, num_bodies, smem_per_robot, mult,
+            coop_attrs.static_smem);
     }
 
     template <class Kernel>
