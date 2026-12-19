@@ -122,10 +122,14 @@ for the high-level design.
   `default_regime_config()` (exposed via `articulus::cuda::set_default_regime_config`,
   `articulus.cuda.set_regime_config`, `articulus.torch.set_cuda_regime`, and
   `articulus.jax.set_cuda_regime`), then `ARTICULUS_CUDA_REGIME`, with `block_scratch = false`
-  opting out of cooperative regimes. In automatic mode, it selects `WarpPerItem` for
-  `num_bodies <= 24` and `BlockPerItem` for `num_bodies > 24` while
+  opting out of cooperative regimes. In automatic mode, `detail::prefer_warp_cooperative` chooses
+  between `WarpPerItem` and `BlockPerItem` purely from measured hardware occupancy
+  (`active_warps_per_sm`, `max_smem_per_sm`, `max_blocks_per_sm`, `smem_per_robot`), `WorkClass`,
+  and tree dimensions (`num_bodies`, `tree_num_levels`)—optimizing single-robot latency for
+  `batch_size <= 2 * sm_count` and SM robot throughput (`warp_robots_per_sm >= block_robots_per_sm * speedup_1r`)
+  once throughput-bound—and dispatches that cooperative regime while
   `batch_size < batch_limit` (`sm_count * mult` by default) and
-  `smem_per_robot + static_smem <= max_smem_per_block`, and `ThreadPerItem` otherwise. Per-device
+  `smem_per_robot + static_smem <= max_smem_per_block`, falling back to `ThreadPerItem` otherwise. Per-device
   attributes use `std::once_flag` and kernel attributes / dynamic shared-memory limits
   (`cudaFuncSetAttribute`) are cached per `(device, kernel)`. When contacts are attached
   (`has_contacts`), RNEA/ABA and their JVP/VJP cap `mult <= 24` (leader-only contact hooks over
