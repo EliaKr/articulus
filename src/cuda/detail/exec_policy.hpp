@@ -415,8 +415,11 @@ namespace articulus::cuda::detail
         const double tree_width = std::max(1.0, static_cast<double>(count) / levels);
         double par_factor = 1.0;
         if (work_class == WorkClass::dense_matrix) {
-            par_factor = std::pow(static_cast<double>(count) / 16.0, 0.72)
-                * std::pow(tree_width / 2.5, 0.45);
+            // Dense nv x nv operators (Minv, CRBA, RNEA/ABA derivatives) expose O(n^2)
+            // parallelism and eliminate global staging transposes regardless of tree width,
+            // so their crossover scales gently with tree_width compared to tree sweeps.
+            par_factor = std::pow(static_cast<double>(count) / 16.0, 0.55)
+                * std::pow(tree_width / 2.5, 0.15);
         } else if (work_class == WorkClass::tree_sweep) {
             const double block_eff = use_warp ? 1.0 : 0.85;
             par_factor = block_eff * std::pow(tree_width / 2.5, 1.15)

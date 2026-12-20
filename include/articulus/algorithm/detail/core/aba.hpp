@@ -93,33 +93,71 @@ namespace articulus::detail::algorithm_core
         auto assemble_and_factor = [&](auto dim_tag) -> bool {
             constexpr int N = decltype(dim_tag)::value;
             const int dim = N > 0 ? N : dimension;
-            // Typed products: a free-flyer's or a spherical joint's columns are angular or linear.
-            for (int column = 0; column < dim; ++column) {
-                const auto U = [&]() {
-                    if constexpr (context_compact_articulated_scratch<Context>::value) {
-                        return inertia_mul_typed(context.subspace_kind(body, column),
-                            reduced_inertia, context.joint_subspace(body, column));
-                    } else {
-                        return inertia_mul_typed(context.subspace_kind(body, column),
-                            context.articulated_inertia(body),
-                            context.joint_subspace(body, column));
+            if constexpr (N == 6 && !context_compact_articulated_scratch<Context>::value) {
+                // Factor the 21-entry packed lower triangle in registers/L1 when
+                // articulated_D_factor lives in strided global memory (CUDA ThreadPerItem) or
+                // host workspace, cutting ~154 strided global accesses down to 21 writes while
+                // keeping compile-time-indexed scalarization (no 6x6 local stack spills).
+                value_type packed[21];
+                const auto tri = [](int r, int c) { return (r * (r + 1)) / 2 + c; };
+                for (int column = 0; column < 6; ++column) {
+                    const auto U = inertia_mul_typed(context.subspace_kind(body, column),
+                        context.articulated_inertia(body), context.joint_subspace(body, column));
+                    context.set_articulated_U(body, column, U);
+                    for (int row = column; row < 6; ++row) {
+                        value_type entry = motion_force_dot_typed(
+                            context.subspace_kind(body, row), context.joint_subspace(body, row), U);
+                        if (row == column) {
+                            entry += context.joint_armature(body, column);
+                        }
+                        packed[tri(row, column)] = entry;
                     }
-                }();
-                context.set_articulated_U(body, column, U);
-                for (int row = column; row < dim; ++row) {
-                    value_type entry = motion_force_dot_typed(
-                        context.subspace_kind(body, row), context.joint_subspace(body, row), U);
-                    if (row == column) {
-                        entry += context.joint_armature(body, column);
-                    }
-                    context.set_articulated_D_factor(body, row, column, entry);
                 }
+                const auto get_p = [&](int r, int c) { return packed[tri(r, c)]; };
+                const auto set_p = [&](int r, int c, value_type v) {
+                    if (r >= c) {
+                        packed[tri(r, c)] = v;
+                    }
+                };
+                if (!context.template factor_joint_matrix_in_place<6>(body, 6, get_p, set_p)) {
+                    context.handle_aba_failure(body);
+                    return false;
+                }
+                for (int column = 0; column < 6; ++column) {
+                    for (int row = column; row < 6; ++row) {
+                        context.set_articulated_D_factor(body, row, column, packed[tri(row, column)]);
+                    }
+                }
+                return true;
+            } else {
+                // Typed products: a free-flyer's or a spherical joint's columns are angular or linear.
+                for (int column = 0; column < dim; ++column) {
+                    const auto U = [&]() {
+                        if constexpr (context_compact_articulated_scratch<Context>::value) {
+                            return inertia_mul_typed(context.subspace_kind(body, column),
+                                reduced_inertia, context.joint_subspace(body, column));
+                        } else {
+                            return inertia_mul_typed(context.subspace_kind(body, column),
+                                context.articulated_inertia(body),
+                                context.joint_subspace(body, column));
+                        }
+                    }();
+                    context.set_articulated_U(body, column, U);
+                    for (int row = column; row < dim; ++row) {
+                        value_type entry = motion_force_dot_typed(
+                            context.subspace_kind(body, row), context.joint_subspace(body, row), U);
+                        if (row == column) {
+                            entry += context.joint_armature(body, column);
+                        }
+                        context.set_articulated_D_factor(body, row, column, entry);
+                    }
+                }
+                if (!context.template factor_joint_matrix_in_place<N>(body, dim, get_d, set_d)) {
+                    context.handle_aba_failure(body);
+                    return false;
+                }
+                return true;
             }
-            if (!context.template factor_joint_matrix_in_place<N>(body, dim, get_d, set_d)) {
-                context.handle_aba_failure(body);
-                return false;
-            }
-            return true;
         };
 
         if (!detail::with_multi_dof_dimension(dimension, assemble_and_factor)) {
@@ -329,9 +367,21 @@ namespace articulus::detail::algorithm_core
                     - motion_force_dot(
                         context.acceleration(body), context.articulated_U(body, column));
             }
-            detail::cholesky_solve_in_place<N>(
-                dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
-                solved);
+            if constexpr (N == 6 && !context_compact_articulated_scratch<Context>::value) {
+                value_type packed[21];
+                const auto tri = [](int r, int c) { return (r * (r + 1)) / 2 + c; };
+                for (int column = 0; column < 6; ++column) {
+                    for (int row = column; row < 6; ++row) {
+                        packed[tri(row, column)] = context.articulated_D_factor(body, row, column);
+                    }
+                }
+                detail::cholesky_solve_in_place<6>(
+                    6, [&](int r, int c) { return packed[tri(r, c)]; }, solved);
+            } else {
+                detail::cholesky_solve_in_place<N>(
+                    dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
+                    solved);
+            }
             for (int column = 0; column < dim; ++column) {
                 context.store_acceleration(body, column, solved[column]);
                 context.acceleration(body)
