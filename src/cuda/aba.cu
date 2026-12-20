@@ -51,10 +51,10 @@ namespace articulus::cuda
         // BlockScratch: the per-body scratch in shared memory
         // (detail/block_scratch.hpp).
         template <class T, bool PrecomputedInertia, bool BlockScratch, bool HasMultiDof = true>
-        __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
-            const T* v, const T* tau, const T* external_forces, T* a)
+        __device__ __forceinline__ void aba_kernel_body(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* tau,
+            const T* external_forces, T* a, unsigned char* block_scratch)
         {
-            extern __shared__ __align__(16) unsigned char block_scratch[];
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
                 return;
@@ -81,6 +81,24 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba(
                 dynamics_context, detail::root_acceleration(model, env));
+        }
+
+        template <class T, bool PrecomputedInertia, bool BlockScratch, bool HasMultiDof = true>
+        __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
+            const T* v, const T* tau, const T* external_forces, T* a)
+        {
+            extern __shared__ __align__(16) unsigned char block_scratch[];
+            aba_kernel_body<T, PrecomputedInertia, BlockScratch, HasMultiDof>(
+                model, workspace, q, v, tau, external_forces, a, block_scratch);
+        }
+
+        template <class T, bool PrecomputedInertia, bool HasMultiDof = true>
+        __global__ void __launch_bounds__(256, 1) aba_high_reg_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* tau,
+            const T* external_forces, T* a)
+        {
+            aba_kernel_body<T, PrecomputedInertia, false, HasMultiDof>(
+                model, workspace, q, v, tau, external_forces, a, nullptr);
         }
 
         // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp); separate so
@@ -188,18 +206,30 @@ namespace articulus::cuda
                 return;
             }
         }
-        const auto kernel = mimic ? aba_mimic_kernel<T>
-                                  : (multi_dof ? (shared ? aba_kernel<T, true, false, true>
-                                                         : aba_kernel<T, false, false, true>)
-                                               : (shared ? aba_kernel<T, true, false, false>
-                                                         : aba_kernel<T, false, false, false>));
-        detail::launch_kernel(batch, kernel,
-            !mimic && shared
-                ? articulus::cuda::detail::BatchAccess::automatic_aba_shared_threads_(batch)
-                : articulus::cuda::detail::BatchAccess::automatic_aba_threads_(batch),
-            stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-            batch.v_data(), batch.tau_data(),
-            articulus::cuda::detail::BatchAccess::external_forces_device(batch), batch.a_data());
+        const auto launch_thread_aba = [&](auto kernel) {
+            detail::launch_kernel(batch, kernel,
+                !mimic && shared
+                    ? articulus::cuda::detail::BatchAccess::automatic_aba_shared_threads_(batch)
+                    : articulus::cuda::detail::BatchAccess::automatic_aba_threads_(batch),
+                stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(),
+                batch.q_data(), batch.v_data(), batch.tau_data(),
+                articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                batch.a_data());
+        };
+        if (mimic) {
+            launch_thread_aba(aba_mimic_kernel<T>);
+        } else if (multi_dof) {
+            if constexpr (std::is_same_v<T, double>) {
+                launch_thread_aba(
+                    shared ? aba_high_reg_kernel<T, true, true> : aba_high_reg_kernel<T, false, true>);
+            } else {
+                launch_thread_aba(
+                    shared ? aba_kernel<T, true, false, true> : aba_kernel<T, false, false, true>);
+            }
+        } else {
+            launch_thread_aba(
+                shared ? aba_kernel<T, true, false, false> : aba_kernel<T, false, false, false>);
+        }
         articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
     }
