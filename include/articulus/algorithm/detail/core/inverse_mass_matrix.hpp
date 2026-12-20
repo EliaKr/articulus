@@ -290,32 +290,51 @@ namespace articulus::detail::algorithm_core
                         constexpr int N = decltype(dim_tag)::value;
                         constexpr int cap = N > 0 ? N : 6;
                         const int dim = N > 0 ? N : joint_dimension;
-                        for (int column_index = column_begin + dim; column_index < column_end;
-                            ++column_index) {
-                            const int global_column = context.crba_subtree_column(column_index);
-                            const int local = column_index - column_begin;
-                            const auto fcrb_from_children
-                                = context.crba_subtree_force(body, local);
-                            T s_dot_f[cap];
-                            for (int col = 0; col < dim; ++col) {
-                                s_dot_f[col] = motion_force_dot(
-                                    context.world_subspace(vi + col), fcrb_from_children);
-                            }
-                            SpatialForce<T> update { };
+                        if (!propagate) {
+                            // Root multi-DoF (floating base): compute one world-space
+                            // S * Dinv column at a time in registers (no 6-motion stack array,
+                            // reads the dim x dim diagonal block once, and writes Minv rows
+                            // contiguously without aliasing reloads).
                             for (int row = 0; row < dim; ++row) {
-                                T dot_sum = T(0);
+                                SpatialMotion<T> sdinv_row { };
                                 for (int col = 0; col < dim; ++col) {
-                                    dot_sum += s_dot_f[col]
+                                    sdinv_row += context.world_subspace(vi + col)
                                         * context.minv_entry(Minv, vi + col, vi + row);
                                 }
-                                const T value = -dot_sum;
-                                context.minv_entry(Minv, vi + row, global_column) = value;
-                                if (propagate) {
+                                for (int column_index = column_begin + dim;
+                                    column_index < column_end; ++column_index) {
+                                    const int global_column
+                                        = context.crba_subtree_column(column_index);
+                                    const int local = column_index - column_begin;
+                                    const T value = -motion_force_dot(
+                                        sdinv_row, context.crba_subtree_force(body, local));
+                                    context.minv_entry(Minv, vi + row, global_column) = value;
+                                }
+                            }
+                        } else {
+                            for (int column_index = column_begin + dim; column_index < column_end;
+                                ++column_index) {
+                                const int global_column = context.crba_subtree_column(column_index);
+                                const int local = column_index - column_begin;
+                                const auto fcrb_from_children
+                                    = context.crba_subtree_force(body, local);
+                                T s_dot_f[cap];
+                                for (int col = 0; col < dim; ++col) {
+                                    s_dot_f[col] = motion_force_dot(
+                                        context.world_subspace(vi + col), fcrb_from_children);
+                                }
+                                SpatialForce<T> update { };
+                                for (int row = 0; row < dim; ++row) {
+                                    T dot_sum = T(0);
+                                    for (int col = 0; col < dim; ++col) {
+                                        dot_sum += s_dot_f[col]
+                                            * context.minv_entry(Minv, vi + col, vi + row);
+                                    }
+                                    const T value = -dot_sum;
+                                    context.minv_entry(Minv, vi + row, global_column) = value;
                                     add_scaled_force(
                                         update, context.minv_world_u(vi + row), value);
                                 }
-                            }
-                            if (propagate) {
                                 context.crba_subtree_force(body, local) += update;
                             }
                         }

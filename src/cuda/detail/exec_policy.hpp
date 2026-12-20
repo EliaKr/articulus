@@ -401,9 +401,12 @@ namespace articulus::cuda::detail
             : 64.0;
         const double eff_c_warps = std::min(c_warps, smem_warps);
         // Dense-matrix kernels (Minv, CRBA, ABA/RNEA derivatives) allocate large per-robot
-        // shared-memory tiles (11-36 KB), so shared-memory occupancy limits throughput at
-        // large batches; small-smem tree/parallel sweeps stay governed by register occupancy.
-        const double smem_occ = (work_class == WorkClass::dense_matrix)
+        // shared-memory tiles, so shared-memory occupancy below 12 active warps/SM limits
+        // throughput at large batches. Kernels that still fit >= 12 active warps/SM (e.g.
+        // small-n RNEA/ABA derivatives) already hide latency and take no smem penalty.
+        constexpr double smem_sat_warps = 12.0;
+        const double smem_occ
+            = (work_class == WorkClass::dense_matrix && eff_c_warps < smem_sat_warps)
             ? std::pow(eff_c_warps / c_warps, 0.55)
             : 1.0;
         const double occ = (c_warps / 24.0) * smem_occ * std::pow(24.0 / t_warps, 0.35);

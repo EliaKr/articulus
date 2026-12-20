@@ -314,6 +314,32 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_aba_multi_dof(
+        Context& context, int body, int dimension)
+    {
+        using value_type = typename Context::value_type;
+        detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
+            constexpr int N = decltype(dim_tag)::value;
+            constexpr int cap = N > 0 ? N : 6;
+            const int dim = N > 0 ? N : dimension;
+            value_type solved[cap];
+            for (int column = 0; column < dim; ++column) {
+                solved[column] = context.articulated_u(body, column)
+                    - motion_force_dot(
+                        context.acceleration(body), context.articulated_U(body, column));
+            }
+            detail::cholesky_solve_in_place<N>(
+                dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
+                solved);
+            for (int column = 0; column < dim; ++column) {
+                context.store_acceleration(body, column, solved[column]);
+                context.acceleration(body)
+                    += context.joint_subspace(body, column) * solved[column];
+            }
+        });
+    }
+
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void forward_aba(Context& context,
         const SpatialMotion<typename Context::value_type>& root_acceleration,
@@ -345,25 +371,7 @@ namespace articulus::detail::algorithm_core
                 context.store_acceleration(body, 0, solved);
                 context.acceleration(body) += context.joint_subspace(body, 0) * solved;
             } else {
-                detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
-                    constexpr int N = decltype(dim_tag)::value;
-                    constexpr int cap = N > 0 ? N : 6;
-                    const int dim = N > 0 ? N : dimension;
-                    value_type solved[cap];
-                    for (int column = 0; column < dim; ++column) {
-                        solved[column] = context.articulated_u(body, column)
-                            - motion_force_dot(
-                                context.acceleration(body), context.articulated_U(body, column));
-                    }
-                    detail::cholesky_solve_in_place<N>(
-                        dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
-                        solved);
-                    for (int column = 0; column < dim; ++column) {
-                        context.store_acceleration(body, column, solved[column]);
-                        context.acceleration(body)
-                            += context.joint_subspace(body, column) * solved[column];
-                    }
-                });
+                forward_aba_multi_dof(context, body, dimension);
             }
         });
     }

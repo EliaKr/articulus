@@ -273,8 +273,12 @@ namespace articulus::detail
                 for (int k = row + 1; k < dimension; ++k) {
                     sum -= get_factor(k, row) * z[k];
                 }
-                const T val = sum * inverse_diagonal[row];
-                z[row] = val;
+                z[row] = sum * inverse_diagonal[row];
+            }
+            // Write outputs after the backward solve so writes through set_inv cannot alias
+            // get_factor reads inside the triangular solve loops.
+            for (int row = column; row < dimension; ++row) {
+                const T val = z[row];
                 set_inv(row, column, val);
                 if (row != column) {
                     set_inv(column, row, val);
