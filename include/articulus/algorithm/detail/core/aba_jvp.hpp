@@ -63,25 +63,28 @@ namespace articulus::detail::algorithm_core
                     add_scaled_force(reduced_p, context.articulated_U(body, 0), y);
                 } else if (dimension > 1) {
                     if constexpr (detail::context_has_multi_dof<Context>::value) {
-                        T rhs[6] { };
-                        for (int column = 0; column < dimension; ++column) {
-                            rhs[column] = context.residual_component(body, column)
-                                - motion_force_dot(context.joint_subspace(body, column), reduced_p);
-                            context.set_articulated_u(body, column, rhs[column]);
-                        }
-                        T factor[36] { };
-                        for (int row = 0; row < dimension; ++row) {
-                            for (int column = 0; column < dimension; ++column) {
-                                factor[row * 6 + column]
-                                    = context.articulated_D_factor(body, row, column);
+                        detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
+                            constexpr int N = decltype(dim_tag)::value;
+                            constexpr int cap = N > 0 ? N : 6;
+                            const int dim = N > 0 ? N : dimension;
+                            T rhs[cap];
+                            for (int column = 0; column < dim; ++column) {
+                                rhs[column] = context.residual_component(body, column)
+                                    - motion_force_dot(
+                                        context.joint_subspace(body, column), reduced_p);
+                                context.set_articulated_u(body, column, rhs[column]);
                             }
-                        }
-                        T y[6] { };
-                        detail::cholesky_solve(factor, dimension, rhs, y);
-                        for (int column = 0; column < dimension; ++column) {
-                            add_scaled_force(
-                                reduced_p, context.articulated_U(body, column), y[column]);
-                        }
+                            detail::cholesky_solve_in_place<N>(
+                                dim,
+                                [&](int r, int c) {
+                                    return context.articulated_D_factor(body, r, c);
+                                },
+                                rhs);
+                            for (int column = 0; column < dim; ++column) {
+                                add_scaled_force(
+                                    reduced_p, context.articulated_U(body, column), rhs[column]);
+                            }
+                        });
                     }
                 }
 
@@ -118,34 +121,33 @@ namespace articulus::detail::algorithm_core
                 const T solved = context.articulated_D_inverse_scalar(body) * rhs;
                 context.store_ddq(body, 0, solved);
                 context.tangent_acceleration(body) += context.joint_subspace(body, 0) * solved;
+            } else if (dimension == 1) {
+                const T rhs = context.articulated_u(body, 0)
+                    - motion_force_dot(
+                        context.tangent_acceleration(body), context.articulated_U(body, 0));
+                const T solved = context.articulated_D_inverse_scalar(body) * rhs;
+                context.store_ddq(body, 0, solved);
+                context.tangent_acceleration(body) += context.joint_subspace(body, 0) * solved;
             } else {
-                T solved[6] { };
-                if (dimension == 1) {
-                    const T rhs = context.articulated_u(body, 0)
-                        - motion_force_dot(
-                            context.tangent_acceleration(body), context.articulated_U(body, 0));
-                    solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
-                } else {
-                    T rhs[6] { };
-                    for (int column = 0; column < dimension; ++column) {
-                        rhs[column] = context.articulated_u(body, column)
+                detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
+                    constexpr int N = decltype(dim_tag)::value;
+                    constexpr int cap = N > 0 ? N : 6;
+                    const int dim = N > 0 ? N : dimension;
+                    T solved[cap];
+                    for (int column = 0; column < dim; ++column) {
+                        solved[column] = context.articulated_u(body, column)
                             - motion_force_dot(context.tangent_acceleration(body),
                                 context.articulated_U(body, column));
                     }
-                    T factor[36] { };
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            factor[row * 6 + column]
-                                = context.articulated_D_factor(body, row, column);
-                        }
+                    detail::cholesky_solve_in_place<N>(
+                        dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
+                        solved);
+                    for (int column = 0; column < dim; ++column) {
+                        context.store_ddq(body, column, solved[column]);
+                        context.tangent_acceleration(body)
+                            += context.joint_subspace(body, column) * solved[column];
                     }
-                    detail::cholesky_solve(factor, dimension, rhs, solved);
-                }
-                for (int column = 0; column < dimension; ++column) {
-                    context.store_ddq(body, column, solved[column]);
-                    context.tangent_acceleration(body)
-                        += context.joint_subspace(body, column) * solved[column];
-                }
+                });
             }
         });
     }

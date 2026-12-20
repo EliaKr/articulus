@@ -49,6 +49,38 @@ namespace articulus::detail::algorithm_core
             [tolerance](T value) { return value > tolerance; });
     }
 
+    template <class T, int N = 0, class Get, class Set>
+    ARTICULUS_HD inline bool unchecked_factor_joint_matrix_in_place(
+        int dimension, Get&& get, Set&& set)
+    {
+        return articulus::detail::cholesky_factor_in_place<N, T>(
+            dimension, get, set, [](T value) { return math::sqrt(value); }, [](T) { return true; });
+    }
+
+    // In-place checked Cholesky matching checked_factor_joint_matrix (lower triangle of symmetric D
+    // is already stored at `get(row, col)` for `col <= row`).
+    template <class T, int N = 0, class Get, class Set>
+    ARTICULUS_HD inline bool checked_factor_joint_matrix_in_place(
+        int runtime_dimension, Get&& get, Set&& set, T subtree_tolerance)
+    {
+        const int dimension = N > 0 ? N : runtime_dimension;
+        T scale = T(0);
+        for (int row = 0; row < dimension; ++row) {
+            for (int column = 0; column <= row; ++column) {
+                const T entry = get(row, column);
+                const T magnitude = entry < T(0) ? -entry : entry;
+                if (magnitude > scale) {
+                    scale = magnitude;
+                }
+            }
+        }
+        const T relative = math::constants<T>::epsilon * scale * T(128);
+        const T tolerance = relative > subtree_tolerance ? relative : subtree_tolerance;
+        return articulus::detail::cholesky_factor_in_place<N, T>(
+            dimension, get, set, [](T value) { return math::sqrt(value); },
+            [tolerance](T value) { return value > tolerance; });
+    }
+
     template <class T> ARTICULUS_HD inline bool cluster_pivot_positive(T value)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

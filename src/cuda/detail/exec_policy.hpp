@@ -378,13 +378,13 @@ namespace articulus::cuda::detail
     }
 
     // Hardware-derived cooperative crossover multiplier using cached kernel attributes
-    // (effective robots/SM occupancy + local-memory stack spills), kinematic tree width
+    // (register + shared-memory occupancy and local-memory stack spills), kinematic tree width
     // (n / tree_num_levels), and device FP64 ratio:
     //   mult = base[work_class] * occ * par(n, tree_width) * spill(c_loc, t_loc) * fp64
     inline int adaptive_regime_multiplier(WorkClass work_class, bool is_double, int count,
         int tree_num_levels, const KernelExecAttrs& coop_attrs,
         const KernelExecAttrs& thread_attrs, bool use_warp, bool is_constrained = false,
-        bool has_contacts = false)
+        bool has_contacts = false, std::size_t smem_per_robot = 0, int block_threads = warp_size)
     {
         const auto info = device_exec_info();
         const double elem_bytes = is_double ? 8.0 : 4.0;
@@ -393,7 +393,20 @@ namespace articulus::cuda::detail
 
         const double c_warps = static_cast<double>(std::max(1, coop_attrs.active_warps_per_sm));
         const double t_warps = static_cast<double>(std::max(4, thread_attrs.active_warps_per_sm));
-        const double occ = (c_warps / 24.0) * std::pow(24.0 / t_warps, 0.35);
+        const int warps_per_robot = use_warp ? 1 : std::max(1, block_threads / warp_size);
+        const std::size_t c_smem_robot = smem_per_robot + coop_attrs.static_smem;
+        const double smem_warps = (c_smem_robot > 0)
+            ? std::max(1.0, static_cast<double>(info.max_smem_per_sm / c_smem_robot))
+                * static_cast<double>(warps_per_robot)
+            : 64.0;
+        const double eff_c_warps = std::min(c_warps, smem_warps);
+        // Dense-matrix kernels (Minv, CRBA, ABA/RNEA derivatives) allocate large per-robot
+        // shared-memory tiles (11-36 KB), so shared-memory occupancy limits throughput at
+        // large batches; small-smem tree/parallel sweeps stay governed by register occupancy.
+        const double smem_occ = (work_class == WorkClass::dense_matrix)
+            ? std::pow(eff_c_warps / c_warps, 0.55)
+            : 1.0;
+        const double occ = (c_warps / 24.0) * smem_occ * std::pow(24.0 / t_warps, 0.35);
 
         const double levels = static_cast<double>(std::max(1, tree_num_levels));
         const double tree_width = std::max(1.0, static_cast<double>(count) / levels);
@@ -466,8 +479,10 @@ namespace articulus::cuda::detail
             tree_num_levels, batch_size, smem_per_robot, warp_attrs, block_attrs);
         const KernelExecAttrs& coop_attrs = use_warp ? warp_attrs : block_attrs;
         const KernelExecAttrs thread_attrs = kernel_exec_attrs(thread_kernel);
+        const int block_threads = effective_block_threads(config, work_class, num_bodies);
         const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
-            tree_num_levels, coop_attrs, thread_attrs, use_warp, is_constrained, has_contacts);
+            tree_num_levels, coop_attrs, thread_attrs, use_warp, is_constrained, has_contacts,
+            smem_per_robot, block_threads);
         return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
             coop_attrs.static_smem, use_warp);
     }
@@ -484,9 +499,10 @@ namespace articulus::cuda::detail
             tree_num_levels, batch_size, smem_per_robot, warp_attrs, block_attrs);
         const KernelExecAttrs& coop_attrs = use_warp ? warp_attrs : block_attrs;
         const KernelExecAttrs default_thread_attrs { };
+        const int block_threads = effective_block_threads(config, work_class, num_bodies);
         const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
             tree_num_levels, coop_attrs, default_thread_attrs, use_warp, is_constrained,
-            has_contacts);
+            has_contacts, smem_per_robot, block_threads);
         return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
             coop_attrs.static_smem, use_warp);
     }

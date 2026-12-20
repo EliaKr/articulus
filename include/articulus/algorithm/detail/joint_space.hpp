@@ -51,6 +51,19 @@ namespace articulus::detail
         }
     }
 
+    // Dispatches a multi-DoF (dimension > 1) block to compile-time N = 6 (floating base,
+    // allowing small 6-element vectors to scalarize in registers) or runtime N = 0 (2..5 DoF).
+    // Never duplicates the 1-DoF fast path.
+    template <class Function>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE decltype(auto) with_multi_dof_dimension(
+        int dimension, Function&& function)
+    {
+        if (dimension == 6) {
+            return function(std::integral_constant<int, 6> { });
+        }
+        return function(std::integral_constant<int, 0> { });
+    }
+
     // Joint-space inertia blocks are symmetric positive definite for valid
     // articulated-body models.  Keep the arithmetic in one fixed-size
     // implementation so scalar, packed, and device ABA paths all use the
@@ -148,6 +161,124 @@ namespace articulus::detail
                 }
                 inverse[row][column] = value;
                 inverse[column][row] = value;
+            }
+        }
+    }
+
+    // In-place column-oriented lower-triangular Cholesky directly on an accessor pair
+    // `(get(row, col), set(row, col, val))` (e.g. shared-memory or workspace `articulated_D_factor`).
+    // Avoids all 6x6 local stack buffers (`joint_inertia[36]`, `factor[36]`, `inverse_diagonal[6]`)
+    // on CUDA while performing one division per diagonal entry and clearing the strict upper triangle.
+    template <int N = 0, class T, class Get, class Set, class Sqrt, class Positive>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE bool cholesky_factor_in_place(
+        int runtime_dimension, Get&& get, Set&& set, Sqrt&& sqrt_function, Positive&& positive)
+    {
+        const int dimension = N > 0 ? N : runtime_dimension;
+        for (int column = 0; column < dimension; ++column) {
+            T diag = get(column, column);
+            for (int k = 0; k < column; ++k) {
+                const T l = get(column, k);
+                diag -= l * l;
+            }
+            if (!positive(diag)) {
+                return false;
+            }
+            const T l_cc = sqrt_function(diag);
+            set(column, column, l_cc);
+            if (column + 1 < dimension) {
+                const T inv_diag = T(1) / l_cc;
+                for (int row = column + 1; row < dimension; ++row) {
+                    T value = get(row, column);
+                    for (int k = 0; k < column; ++k) {
+                        value -= get(row, k) * get(column, k);
+                    }
+                    set(row, column, value * inv_diag);
+                    set(column, row, T(0));
+                }
+            }
+        }
+        return true;
+    }
+
+    // In-place forward substitution L x = b (`vec` enters as `b` and exits as `x`), given
+    // precomputed `inverse_diagonal[row] = 1 / L(row, row)`.
+    template <int N = 0, class T, class GetFactor>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void cholesky_forward_solve_in_place(
+        int runtime_dimension, GetFactor&& get_factor, const T* inverse_diagonal, T* vec)
+    {
+        const int dimension = N > 0 ? N : runtime_dimension;
+        for (int row = 0; row < dimension; ++row) {
+            T value = vec[row];
+            for (int column = 0; column < row; ++column) {
+                value -= get_factor(row, column) * vec[column];
+            }
+            vec[row] = value * inverse_diagonal[row];
+        }
+    }
+
+    // In-place solve of L L^T x = b (`vec` enters as `b` and exits as `x`), reading L(row, col)
+    // directly from `get_factor`. Uses zero local 6x6 arrays and one division per diagonal entry.
+    // When N > 0 (e.g. N == 6 for a floating base), loops have compile-time bounds so `vec` and
+    // `inverse_diagonal` scalarize in registers across CPU, SIMD, and CUDA.
+    template <int N = 0, class T, class GetFactor>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void cholesky_solve_in_place(
+        int runtime_dimension, GetFactor&& get_factor, T* vec)
+    {
+        constexpr int cap = N > 0 ? N : 6;
+        const int dimension = N > 0 ? N : runtime_dimension;
+        T inverse_diagonal[cap];
+        for (int row = 0; row < dimension; ++row) {
+            inverse_diagonal[row] = T(1) / get_factor(row, row);
+        }
+        for (int row = 0; row < dimension; ++row) {
+            T value = vec[row];
+            for (int column = 0; column < row; ++column) {
+                value -= get_factor(row, column) * vec[column];
+            }
+            vec[row] = value * inverse_diagonal[row];
+        }
+        for (int row = dimension - 1; row >= 0; --row) {
+            T value = vec[row];
+            for (int column = row + 1; column < dimension; ++column) {
+                value -= get_factor(column, row) * vec[column];
+            }
+            vec[row] = value * inverse_diagonal[row];
+        }
+    }
+
+    // Compute (L L^T)^-1 column-by-column via L L^T z = e_col, writing symmetric entries directly
+    // through `set_inv(row, col, val)`. Uses zero 6x6 stack arrays and one division per diagonal.
+    template <int N = 0, class T, class GetFactor, class SetInv>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void cholesky_inverse_to_accessor(
+        int runtime_dimension, GetFactor&& get_factor, SetInv&& set_inv)
+    {
+        constexpr int cap = N > 0 ? N : 6;
+        const int dimension = N > 0 ? N : runtime_dimension;
+        T inverse_diagonal[cap];
+        for (int row = 0; row < dimension; ++row) {
+            inverse_diagonal[row] = T(1) / get_factor(row, row);
+        }
+        T z[cap];
+        for (int column = 0; column < dimension; ++column) {
+            z[column] = inverse_diagonal[column];
+            for (int row = column + 1; row < dimension; ++row) {
+                T sum { };
+                for (int k = column; k < row; ++k) {
+                    sum += get_factor(row, k) * z[k];
+                }
+                z[row] = -sum * inverse_diagonal[row];
+            }
+            for (int row = dimension - 1; row >= column; --row) {
+                T sum = z[row];
+                for (int k = row + 1; k < dimension; ++k) {
+                    sum -= get_factor(k, row) * z[k];
+                }
+                const T val = sum * inverse_diagonal[row];
+                z[row] = val;
+                set_inv(row, column, val);
+                if (row != column) {
+                    set_inv(column, row, val);
+                }
             }
         }
     }

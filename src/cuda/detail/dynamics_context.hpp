@@ -752,6 +752,21 @@ namespace articulus::cuda::detail
 #endif
         }
 
+        template <int N = 0, class Get, class Set>
+        __device__ bool factor_joint_matrix_in_place(
+            int body, int dimension, Get&& get, Set&& set) const
+        {
+#if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            (void)body;
+            return articulus::detail::algorithm_core::unchecked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set);
+#else
+            return articulus::detail::algorithm_core::checked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set,
+                model.joint_inertia_tolerance[model.tolerance_index(body, environment)]);
+#endif
+        }
+
         __device__ bool factor_joint_matrix(
             int body, const T* matrix, int dimension, T* factor) const
         {
