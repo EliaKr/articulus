@@ -417,9 +417,9 @@ namespace articulus::cuda::detail
         if (work_class == WorkClass::dense_matrix) {
             // Dense nv x nv operators (Minv, CRBA, RNEA/ABA derivatives) expose O(n^2)
             // parallelism and eliminate global staging transposes even on serial chains,
-            // so floor tree_width at 1.7 rather than penalizing serial chains down to 1.0.
+            // so floor tree_width at 2.1 rather than penalizing serial chains down to 1.0.
             par_factor = std::pow(static_cast<double>(count) / 16.0, 0.72)
-                * std::pow(std::max(tree_width, 1.7) / 2.5, 0.45);
+                * std::pow(std::max(tree_width, 2.1) / 2.5, 0.45);
         } else if (work_class == WorkClass::tree_sweep) {
             const double block_eff = use_warp ? 1.0 : 0.85;
             par_factor = block_eff * std::pow(tree_width / 2.5, 1.15)
