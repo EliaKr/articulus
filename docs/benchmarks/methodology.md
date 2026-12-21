@@ -295,26 +295,26 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 | CPU | compute | 10 | 432 | 3.1% | 9.1% | 18.8% |
 | CPU-16T | compute | 5 | 2944 | 2.8% | 11.7% | 328.0% |
 | CPU-8T | compute | 5 | 2944 | 2.1% | 6.6% | 325.7% |
-| CUDA-f32 | compute | 2 | 3312 | 0.3% | 0.6% | 3.9% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.2% | 18.2% |
-| CUDA-f64 | compute | 2 | 3312 | 0.3% | 0.5% | 1.9% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.2% | 0.9% | 12.2% |
+| CUDA-f32 | compute | 2 | 3312 | 0.4% | 0.7% | 2.9% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.4% | 2.0% | 37.1% |
+| CUDA-f64 | compute | 2 | 3312 | 0.4% | 0.6% | 1.6% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.4% | 1.9% | 19.7% |
 | Pinocchio | compute | 10 | 190 | 1.2% | 3.4% | 11.1% |
 | Pinocchio-16T | compute | 5 | 1520 | 1.1% | 10.1% | 188.1% |
 | Pinocchio-8T | compute | 5 | 1520 | 0.9% | 3.1% | 134.5% |
 | Python-CPU | compute | 5 | 184 | 2.5% | 6.7% | 14.1% |
-| Python-CUDA-f32 | compute | 5 | 224 | 0.3% | 1.1% | 3.3% |
-| Python-CUDA-f64 | compute | 5 | 224 | 0.2% | 0.4% | 1.1% |
+| Python-CUDA-f32 | compute | 5 | 224 | 0.7% | 1.8% | 4.2% |
+| Python-CUDA-f64 | compute | 5 | 224 | 0.5% | 0.7% | 1.4% |
 | Python-SIMD | compute | 5 | 224 | 2.4% | 5.9% | 12.7% |
 | SIMD | compute | 5 | 3888 | 2.7% | 7.0% | 57.3% |
 | SIMD-16T | compute | 5 | 3888 | 5.8% | 19.4% | 525.1% |
 | SIMD-8T | compute | 5 | 3888 | 4.0% | 11.1% | 294.5% |
 | jax-CPU | compute | 5 | 160 | 2.4% | 6.2% | 20.2% |
-| jax-CUDA-f32 | compute | 5 | 160 | 1.8% | 6.4% | 15.8% |
-| jax-CUDA-f64 | compute | 5 | 160 | 2.5% | 6.5% | 16.5% |
+| jax-CUDA-f32 | compute | 5 | 160 | 2.2% | 6.9% | 13.9% |
+| jax-CUDA-f64 | compute | 5 | 160 | 2.4% | 6.4% | 11.3% |
 | torch-CPU | compute | 5 | 160 | 4.1% | 9.2% | 17.2% |
-| torch-CUDA-f32 | compute | 5 | 160 | 0.2% | 1.0% | 3.7% |
-| torch-CUDA-f64 | compute | 5 | 160 | 0.1% | 0.5% | 1.1% |
+| torch-CUDA-f32 | compute | 5 | 160 | 0.6% | 2.0% | 4.7% |
+| torch-CUDA-f64 | compute | 5 | 160 | 0.5% | 1.0% | 1.5% |
 <!-- bench:end variability -->
 
 - Differences between two cells smaller than their spread are not meaningful.
