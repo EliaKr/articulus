@@ -1,5 +1,7 @@
+import hashlib
 import os
 import pathlib
+import random
 
 # Prevent JAX from pre-allocating 75% of GPU VRAM on import so PyTorch CUDA tests and child
 # subprocesses can coexist cleanly in the same pytest session on a single GPU.
@@ -11,6 +13,22 @@ import pytest
 import articulus as arti
 
 ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
+
+
+@pytest.fixture(autouse=True)
+def _seed_rngs(request):
+    """Deterministically seed Python, NumPy, and PyTorch RNGs from each test's node ID."""
+    seed = int.from_bytes(hashlib.sha256(request.node.nodeid.encode("utf-8")).digest()[:4], "little")
+    random.seed(seed)
+    np.random.seed(seed)
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+    except ImportError:
+        pass
 
 
 @pytest.fixture(scope="session")
