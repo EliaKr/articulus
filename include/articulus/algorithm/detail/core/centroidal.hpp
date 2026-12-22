@@ -63,6 +63,9 @@ namespace articulus::detail::algorithm_core
         Context& context, const typename Context::scalar_type* direction)
     {
         using value_type = typename Context::value_type;
+        if (context.body_count() == 0) {
+            return { value_type { }, Vec3<value_type> { }, Vec3<value_type> { } };
+        }
         if (direction != nullptr) {
             for (int body = 0; body < context.body_count(); ++body) {
                 const int parent = context.parent(body);

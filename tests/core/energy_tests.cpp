@@ -166,6 +166,21 @@ namespace articulus_test::scalar_energy
             v_bar, Vector { 2.0, 3.0, 0.0, 0.0, 0.0, 0.0 }, tight, "T10 dT/dv = I v");
     }
 
+    // Empty model (0 bodies): potential_energy, kinetic_energy, and generalized_gravity must
+    // succeed cleanly without dereferencing body 0.
+    void test_empty_model()
+    {
+        const Model<double> empty;
+        Workspace<double> ws(empty);
+        const double V = articulus::potential_energy(empty, ws, static_cast<const double*>(nullptr));
+        expect_near(V, 0.0, tight, "empty model potential_energy is 0");
+        const double T = articulus::kinetic_energy(
+            empty, ws, static_cast<const double*>(nullptr), static_cast<const double*>(nullptr));
+        expect_near(T, 0.0, tight, "empty model kinetic_energy is 0");
+        articulus::generalized_gravity(
+            empty, ws, static_cast<const double*>(nullptr), static_cast<double*>(nullptr));
+    }
+
     TestCases cases()
     {
         return {
@@ -185,6 +200,7 @@ namespace articulus_test::scalar_energy
             { "joint_dynamics", [] { test_joint_dynamics(); } },
             { "anisotropic_free_body_kinetic_gradient",
                 [] { test_anisotropic_free_body_kinetic_gradient(); } },
+            { "empty_model", [] { test_empty_model(); } },
         };
     }
 
