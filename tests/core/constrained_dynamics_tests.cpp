@@ -1740,13 +1740,8 @@ namespace articulus_test::scalar_constrained
             dadv_ref.data(), dadtau_ref.data(), dldq_ref.data(), dldv_ref.data(),
             dldtau_ref.data());
 
-        const auto max_err = [](const Vector& x, const Vector& y) {
-            double e = 0.0;
-            for (std::size_t i = 0; i < x.size(); ++i) {
-                e = std::max(e, std::abs(x[i] - y[i]));
-            }
-            return e;
-        };
+        const auto max_err
+            = [](const Vector& x, const Vector& y) { return max_abs_error(x, y); };
 
         const double tolerances[] = { 1e-2, 1e-5, 1e-8, 1e-11 };
         double prev_jvp = 1e30, prev_vjp = 1e30, prev_dense = 1e30;

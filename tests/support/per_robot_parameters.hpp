@@ -351,15 +351,8 @@ namespace articulus_test::per_robot
     void expect_all_near(
         const std::vector<T>& actual, const std::vector<T>& expected, const char* message)
     {
-        expect(actual.size() == expected.size(), message);
-        T scale = T(1);
-        for (const T value : expected) {
-            scale = std::max(scale, std::abs(value));
-        }
-        const T tolerance = scale * (std::is_same_v<T, float> ? T(5e-3) : T(1e-9));
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect_near(actual[i], expected[i], tolerance, message);
-        }
+        const double tolerance = std::is_same_v<T, float> ? 5e-3 : 1e-9;
+        expect_all_near_relative(actual, expected, tolerance, message);
     }
 
     template <class T>

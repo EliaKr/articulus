@@ -294,12 +294,7 @@ namespace articulus_test::simd_constrained
         const T accuracy = sizeof(T) == 8 ? T(1e-7) : T(5e-2);
         const auto close
             = [&](const std::vector<T>& got, const std::vector<T>& want, const char* what) {
-                  T scale(1), error(0);
-                  for (std::size_t i = 0; i < want.size(); ++i) {
-                      scale = std::max(scale, std::abs(want[i]));
-                      error = std::max(error, std::abs(got[i] - want[i]));
-                  }
-                  expect(error <= accuracy * scale, what);
+                  expect_all_near_relative(got, want, static_cast<double>(accuracy), what);
               };
         {
             const auto &q = in.base.q, &v = in.base.v, &tau = in.tau, &noise = in.r_bar;

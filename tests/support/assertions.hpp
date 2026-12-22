@@ -159,4 +159,44 @@ namespace articulus_test
         }
     }
 
+    // NaN-propagating maximum elementwise absolute difference.
+    template <class Actual, class Expected>
+    double max_abs_error(const Actual& actual, const Expected& expected)
+    {
+        expect(actual.size() == expected.size(), "max_abs_error: sizes differ");
+        double result = 0.0;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            const double diff
+                = std::abs(static_cast<double>(actual[i]) - static_cast<double>(expected[i]));
+            if (std::isnan(diff)) {
+                return diff;
+            }
+            if (diff > result) {
+                result = diff;
+            }
+        }
+        return result;
+    }
+
+    // Elementwise |actual[i] - expected[i]| <= tolerance * max(1, max_j |expected[j]|);
+    // fails on size mismatch or any NaN/Inf in either input.
+    template <class Actual, class Expected>
+    void expect_all_near_relative(const Actual& actual, const Expected& expected, double tolerance,
+        const std::string& message)
+    {
+        expect(actual.size() == expected.size(), message + ": sizes differ");
+        double scale = 1.0;
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            const double value = static_cast<double>(expected[i]);
+            expect(
+                std::isfinite(value), message + ": non-finite expected[" + std::to_string(i) + "]");
+            scale = std::max(scale, std::abs(value));
+        }
+        const double bound = tolerance * scale;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            expect_near(static_cast<double>(actual[i]), static_cast<double>(expected[i]), bound,
+                message + "[" + std::to_string(i) + "]");
+        }
+    }
+
 } // namespace articulus_test

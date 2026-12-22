@@ -676,15 +676,7 @@ namespace articulus_test::scalar_derivatives
     void expect_relative_near(const std::vector<T>& reference, const std::vector<T>& actual,
         double tolerance, const char* label)
     {
-        double max_diff = 0.0;
-        double max_ref = 0.0;
-        for (std::size_t i = 0; i < reference.size(); ++i) {
-            max_diff = std::max(max_diff, std::abs(double(reference[i]) - double(actual[i])));
-            max_ref = std::max(max_ref, std::abs(double(reference[i])));
-        }
-        const double scale = max_ref > 1.0 ? max_ref : 1.0;
-        expect(max_diff <= tolerance * scale,
-            std::string(label) + ": relative error " + std::to_string(max_diff / scale));
+        expect_all_near_relative(actual, reference, tolerance, label);
     }
 
     template <class T> void test_far_from_origin_invariance(bool fixed_root_prefix)

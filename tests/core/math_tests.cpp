@@ -336,6 +336,20 @@ namespace articulus_test::scalar_math
             "expect_pose_near rejects NaN rotation");
         expect_throws([&] { expect_pose_near(inf_rot_pose, id_pose, 1e-3, "inf pose"); },
             "expect_pose_near rejects Inf rotation");
+
+        const std::vector<double> ok_v { 1.0, 2.0, 3.0 };
+        const std::vector<double> nan_v { 1.0, nan, 3.0 };
+        const std::vector<double> inf_v { 1.0, inf, 3.0 };
+        expect_all_near_relative(ok_v, ok_v, 1e-12, "identical vectors");
+        expect_throws([&] { expect_all_near_relative(nan_v, ok_v, 1e-3, "nan actual"); },
+            "expect_all_near_relative rejects NaN actual");
+        expect_throws([&] { expect_all_near_relative(ok_v, nan_v, 1e-3, "nan expected"); },
+            "expect_all_near_relative rejects NaN expected");
+        expect_throws([&] { expect_all_near_relative(inf_v, ok_v, 1e-3, "inf actual"); },
+            "expect_all_near_relative rejects Inf actual");
+        expect_throws([&] { expect_all_near_relative(ok_v, inf_v, 1e-3, "inf expected"); },
+            "expect_all_near_relative rejects Inf expected");
+        expect(std::isnan(max_abs_error(nan_v, ok_v)), "max_abs_error propagates NaN");
     }
 
     TestCases cases()

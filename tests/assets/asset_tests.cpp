@@ -67,14 +67,8 @@ namespace articulus_test::scalar_asset
             throw std::runtime_error(name + " float ABA rejected a valid model: " + error.what());
         }
 
-        double largest = 0.0;
-        for (const double value : reference) {
-            largest = std::max(largest, std::abs(value));
-        }
-        for (std::size_t i = 0; i < result.size(); ++i) {
-            expect_near(static_cast<double>(result[i]), reference[i], 1e-3 * (1.0 + largest),
-                name + " float ABA disagrees with double");
-        }
+        expect_all_near_relative(
+            result, reference, 1e-3, name + " float ABA disagrees with double");
     }
 
     // Merging fixed joints only folds massless-frame links into their parent

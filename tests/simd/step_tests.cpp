@@ -32,16 +32,7 @@ namespace articulus_test::simd_step
     void expect_close(const std::string& name, const std::vector<T>& actual,
         const std::vector<T>& expected, T tolerance)
     {
-        expect(actual.size() == expected.size(), name + ": sizes differ");
-        T scale = T(1);
-        for (const T value : expected) {
-            scale = std::max(scale, std::abs(value));
-        }
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect(std::abs(actual[i] - expected[i]) <= tolerance * scale,
-                name + " differs at entry " + std::to_string(i) + ": " + std::to_string(actual[i])
-                    + " against " + std::to_string(expected[i]));
-        }
+        expect_all_near_relative(actual, expected, static_cast<double>(tolerance), name);
     }
 
     template <class T> T dot(const std::vector<T>& a, const std::vector<T>& b)
