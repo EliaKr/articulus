@@ -1,9 +1,14 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/configuration_derivatives.hpp>
+#include <articulus/algorithm/configuration_jvp.hpp>
+#include <articulus/algorithm/configuration_vjp.hpp>
 #include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
@@ -12,6 +17,9 @@
 #include <articulus/algorithm/coriolis_vjp.hpp>
 #include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/algorithm/energy_vjp.hpp>
+#include <articulus/algorithm/frame_kinematics_derivatives.hpp>
+#include <articulus/algorithm/frame_kinematics_jvp.hpp>
+#include <articulus/algorithm/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
@@ -21,6 +29,9 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 // Replaces the global allocation functions for this executable; keep this the
@@ -54,12 +65,21 @@ namespace articulus_test::scalar_allocations
         std::vector<T> q_to(static_cast<std::size_t>(nq));
         std::vector<T> q_out(static_cast<std::size_t>(nq));
         std::vector<T> v(static_cast<std::size_t>(nv));
+        std::vector<T> v_out(static_cast<std::size_t>(nv));
         std::vector<T> a(static_cast<std::size_t>(nv));
         std::vector<T> tau(static_cast<std::size_t>(nv));
         std::vector<T> tangent(static_cast<std::size_t>(nv));
         std::vector<T> jacobian(static_cast<std::size_t>(6) * nv);
         std::vector<T> mass_matrix(static_cast<std::size_t>(nv) * nv);
         std::vector<T> com_derivative(static_cast<std::size_t>(3) * nv);
+        std::vector<T> cfg_mat0(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> cfg_mat1(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> cfg_vec0(static_cast<std::size_t>(nv));
+        std::vector<T> cfg_vec1(static_cast<std::size_t>(nv));
+        const int frame_list[2] = { 0, last_frame };
+        std::vector<T> fk_pose(static_cast<std::size_t>(2) * 12);
+        std::vector<T> fk_vel(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_acc(static_cast<std::size_t>(2) * 6);
         std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(bodies));
         std::vector<articulus::SE3<T>> frame_poses(static_cast<std::size_t>(frames));
         std::vector<articulus::SpatialMotion<T>> body_motion(static_cast<std::size_t>(bodies));
@@ -78,6 +98,7 @@ namespace articulus_test::scalar_allocations
         using articulus::ReferenceFrame;
         allocation::Report report;
         int sink = 0;
+        T alpha_bar = T(0);
         for (int iteration = 0; iteration < 3; ++iteration) {
             // Poses.
             report.check("forward_kinematics", [&] {
@@ -90,9 +111,13 @@ namespace articulus_test::scalar_allocations
                     model, workspace, q.data(), body_poses.data(), frame_poses.data());
             });
 
-            // Velocities and accelerations, in both reference frames.
-            for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
+            // Velocities, accelerations, and multi-frame kinematics in all three reference frames.
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+                report.check("frame_kinematics", [&] {
+                    articulus::frame_kinematics(model, workspace, q.data(), v.data(), a.data(),
+                        frame_list, 2, fk_pose.data(), fk_vel.data(), fk_acc.data(), reference);
+                });
                 report.check("forward_velocities", [&] {
                     articulus::forward_velocities(
                         model, workspace, q.data(), v.data(), body_motion.data(), reference);
@@ -142,6 +167,15 @@ namespace articulus_test::scalar_allocations
                 articulus::aba(
                     model, workspace, q.data(), v.data(), tau.data(), external.data(), a.data());
             });
+            report.check("step", [&] {
+                articulus::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                    q_out.data(), v_out.data());
+            });
+            report.check("step with external forces", [&] {
+                articulus::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                    external.data(), static_cast<const articulus::ContactForces<T>*>(nullptr),
+                    q_out.data(), v_out.data());
+            });
             report.check(
                 "crba", [&] { articulus::crba(model, workspace, q.data(), mass_matrix.data()); });
 
@@ -169,8 +203,8 @@ namespace articulus_test::scalar_allocations
             }
 
             // Jacobians, recomputed from q and from cached poses.
-            for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
                 // The cached variants need the full set of body poses, which a
                 // Jacobian computed from q (support path only) does not leave.
                 report.check("compute_jacobians from q",
@@ -221,7 +255,7 @@ namespace articulus_test::scalar_allocations
                 });
             }
 
-            // Configuration-space operations.
+            // Configuration-space operations and their derivatives, JVPs, and VJPs.
             report.check("zero", [&] { articulus::zero(model, q_out.data()); });
             report.check("neutral", [&] { articulus::neutral(model, q_out.data()); });
             report.check("integrate",
@@ -237,24 +271,104 @@ namespace articulus_test::scalar_allocations
                 [&] { articulus::random_configuration(model, generator, q_out.data()); });
             report.check("is_configuration_valid",
                 [&] { sink += articulus::is_configuration_valid(model, q.data()) ? 1 : 0; });
+            report.check("integrate_derivatives", [&] {
+                articulus::integrate_derivatives(
+                    model, q.data(), v.data(), T(0.01), cfg_mat0.data(), cfg_mat1.data());
+            });
+            report.check("difference_derivatives", [&] {
+                articulus::difference_derivatives(
+                    model, q.data(), q_to.data(), cfg_mat0.data(), cfg_mat1.data());
+            });
+            report.check("interpolate_derivatives", [&] {
+                articulus::interpolate_derivatives(model, q.data(), q_to.data(), T(0.25),
+                    cfg_mat0.data(), cfg_mat1.data(), cfg_vec0.data());
+            });
+            report.check("integrate_jvp", [&] {
+                articulus::integrate_jvp(model, q.data(), v.data(), T(0.01), a.data(), tau.data(),
+                    q_out.data(), cfg_vec0.data());
+            });
+            report.check("difference_jvp", [&] {
+                articulus::difference_jvp(model, q.data(), q_to.data(), a.data(), tau.data(),
+                    tangent.data(), cfg_vec0.data());
+            });
+            report.check("interpolate_jvp", [&] {
+                articulus::interpolate_jvp(model, q.data(), q_to.data(), T(0.25), a.data(),
+                    tau.data(), T(0.1), q_out.data(), cfg_vec0.data());
+            });
+            report.check("integrate_vjp", [&] {
+                articulus::integrate_vjp(
+                    model, q.data(), v.data(), T(0.01), a.data(), cfg_vec0.data(), cfg_vec1.data());
+            });
+            report.check("difference_vjp", [&] {
+                articulus::difference_vjp(
+                    model, q.data(), q_to.data(), a.data(), cfg_vec0.data(), cfg_vec1.data());
+            });
+            report.check("interpolate_vjp", [&] {
+                articulus::interpolate_vjp(model, q.data(), q_to.data(), T(0.25), a.data(),
+                    cfg_vec0.data(), cfg_vec1.data(), alpha_bar);
+            });
         }
         (void)sink;
+        (void)alpha_bar;
         report.require_none("scalar algorithm calls");
     }
 
     // The inverse mass matrix, the derivatives and the products, on a model with and without
     // mimic joints. Their workspaces are built before the first probe.
-    template <class T> void check_derivative_calls_do_not_allocate(const articulus::Model<T>& model)
+    template <class T>
+    void check_derivative_calls_do_not_allocate(const articulus::Model<T>& base_model)
     {
+        const articulus::Model<T> model = base_model.with_friction(
+            std::vector<T>(static_cast<std::size_t>(base_model.nv()), T(0.1)), T(0.5));
         articulus::Workspace<T> workspace(model);
         articulus::DerivativeWorkspace<T> derivatives(model);
         articulus::JvpWorkspace<T> jvp(model);
         articulus::VjpWorkspace<T> vjp(model);
+        articulus::AbaFactors<T> aba_factors(workspace);
 
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        std::vector<T> q(static_cast<std::size_t>(model.nq()));
-        std::vector<T> v(nv), a(nv), tau(nv), x(nv), dq(nv), out0(nv), out1(nv), out2(nv), out3(nv);
+        const std::size_t nb = static_cast<std::size_t>(model.num_bodies());
+        const int last_body = model.num_bodies() - 1;
+        const int last_frame = model.num_frames() - 1;
+        const int frame_list[2] = { 0, last_frame };
+        const int body_list[2] = { 0, last_body };
+
+        std::vector<T> q(nq), q_next(nq);
+        std::vector<T> v(nv), v_next(nv), a(nv), tau(nv), x(nv), dq(nv);
+        std::vector<T> out0(nv), out1(nv), out2(nv), out3(nv);
         std::vector<T> matrix0(nv * nv), matrix1(nv * nv), matrix2(nv * nv);
+        std::vector<T> matrix3(nv * nv), matrix4(nv * nv), matrix5(nv * nv);
+        std::vector<T> six0(6), six1(6), columns0(nv * 6), columns1(nv * 6);
+        std::vector<T> fk_pose(static_cast<std::size_t>(2) * 12);
+        std::vector<T> fk_vel(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_acc(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_dpose(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_dvel(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_dacc(static_cast<std::size_t>(2) * 6);
+        std::vector<T> fk_pose_bar(static_cast<std::size_t>(2) * 6, T(0.1));
+        std::vector<T> fk_vel_bar(static_cast<std::size_t>(2) * 6, T(0.2));
+        std::vector<T> fk_acc_bar(static_cast<std::size_t>(2) * 6, T(0.3));
+        std::vector<T> fk_mat0(static_cast<std::size_t>(2) * nv * 6);
+        std::vector<T> fk_mat1(static_cast<std::size_t>(2) * nv * 6);
+        std::vector<T> fk_mat2(static_cast<std::size_t>(2) * nv * 6);
+        std::vector<T> com_jac0(static_cast<std::size_t>(3) * nv);
+        std::vector<T> com_jac1(static_cast<std::size_t>(3) * nv);
+        std::vector<T> reg_inertial(nv * 10 * nb);
+        std::vector<T> reg_placements(nv * 6 * nb);
+        std::vector<T> reg_gravity(nv * 3);
+        const T com_bar[3] = { T(0.1), T(-0.2), T(0.3) };
+        const T vcom_bar[3] = { T(-0.1), T(0.2), T(0.4) };
+        const T acom_bar[3] = { T(0.2), T(0.1), T(-0.3) };
+        articulus::Vec3<T> com, vcom, acom, dcom, dvcom, dacom;
+        articulus::ParameterRegressorOutputs<T> reg_out;
+        reg_out.inertial_params = reg_inertial.data();
+        reg_out.placements = reg_placements.data();
+        reg_out.gravity = reg_gravity.data();
+        reg_out.armature = out0.data();
+        reg_out.damping = out1.data();
+        reg_out.friction = out2.data();
+
         std::mt19937_64 generator(13);
         articulus::random_configuration(model, generator, q.data());
         for (std::size_t i = 0; i < nv; ++i) {
@@ -265,6 +379,12 @@ namespace articulus_test::scalar_allocations
             dq[i] = T(0.04) * T(int(i % 3) - 1);
         }
 
+        // Multi-target Jacobian JVP/VJP sizes workspace.frame_chains lazily to the largest target
+        // count seen; warm it up once for 2 targets.
+        articulus::frame_jacobian_jvp(
+            model, workspace, q.data(), dq.data(), frame_list, 2, fk_mat0.data(), fk_mat1.data());
+
+        using articulus::ReferenceFrame;
         const articulus::SpatialForce<T>* const none = nullptr;
         allocation::Report report;
         for (int iteration = 0; iteration < 3; ++iteration) {
@@ -283,14 +403,38 @@ namespace articulus_test::scalar_allocations
                 articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
                     tau.data(), none, matrix0.data(), matrix1.data(), matrix2.data());
             });
-            std::vector<T> six0(6), six1(6), columns0(nv * 6), columns1(nv * 6);
-            articulus::DerivativeWorkspace<T> coriolis_derivatives(model);
+            report.check("step", [&] {
+                articulus::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                    q_next.data(), v_next.data());
+            });
+            report.check("step_derivatives", [&] {
+                articulus::step_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau.data(), T(0.01), q_next.data(), v_next.data(), matrix0.data(),
+                    matrix1.data(), matrix2.data(), matrix3.data(), matrix4.data(), matrix5.data());
+            });
+            report.check("step_jvp", [&] {
+                articulus::step_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(),
+                    dq.data(), x.data(), x.data(), T(0.01), q_next.data(), v_next.data(),
+                    out0.data(), out1.data());
+            });
+            report.check("step_vjp", [&] {
+                articulus::step_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), T(0.01),
+                    v_next.data(), dq.data(), x.data(), out0.data(), out1.data(), out2.data());
+            });
+            report.check("aba_keep_factors", [&] {
+                articulus::aba_keep_factors(
+                    model, workspace, aba_factors, q.data(), v.data(), tau.data(), out0.data());
+            });
+            report.check("aba_vjp_from_factors", [&] {
+                articulus::aba_vjp_from_factors(model, workspace, vjp, aba_factors, q.data(),
+                    v.data(), tau.data(), x.data(), out1.data(), out2.data(), out3.data());
+            });
             report.check("nonlinear_effects", [&] {
                 articulus::nonlinear_effects(model, workspace, q.data(), v.data(), out0.data());
             });
             report.check("coriolis_matrix", [&] {
                 articulus::coriolis_matrix(
-                    model, workspace, coriolis_derivatives, q.data(), v.data(), matrix0.data());
+                    model, workspace, derivatives, q.data(), v.data(), matrix0.data());
             });
             report.check("coriolis_matvec_jvp", [&] {
                 articulus::coriolis_matvec_jvp(model, workspace, jvp, q.data(), v.data(), a.data(),
@@ -327,23 +471,23 @@ namespace articulus_test::scalar_allocations
                     a.data(), columns0.data(), columns1.data(), columns0.data(), columns1.data());
             });
             report.check("coriolis_matrix_jvp", [&] {
-                articulus::coriolis_matrix_jvp(model, workspace, coriolis_derivatives, q.data(),
-                    v.data(), dq.data(), x.data(), matrix0.data(), matrix1.data());
+                articulus::coriolis_matrix_jvp(model, workspace, derivatives, q.data(), v.data(),
+                    dq.data(), x.data(), matrix0.data(), matrix1.data());
             });
             report.check("coriolis_matrix_vjp", [&] {
-                articulus::coriolis_matrix_vjp(model, workspace, coriolis_derivatives, q.data(),
-                    v.data(), matrix2.data(), out0.data(), out1.data());
+                articulus::coriolis_matrix_vjp(model, workspace, derivatives, q.data(), v.data(),
+                    matrix2.data(), out0.data(), out1.data());
             });
             report.check("centroidal_map_vjp", [&] {
                 articulus::centroidal_map_vjp(
-                    model, workspace, coriolis_derivatives, q.data(), columns0.data(), out0.data());
+                    model, workspace, derivatives, q.data(), columns0.data(), out0.data());
             });
             report.check("centroidal_map_time_variation_jvp", [&] {
-                articulus::centroidal_map_time_variation_jvp(model, workspace, coriolis_derivatives,
+                articulus::centroidal_map_time_variation_jvp(model, workspace, derivatives,
                     q.data(), v.data(), dq.data(), x.data(), columns0.data(), columns1.data());
             });
             report.check("centroidal_map_time_variation_vjp", [&] {
-                articulus::centroidal_map_time_variation_vjp(model, workspace, coriolis_derivatives,
+                articulus::centroidal_map_time_variation_vjp(model, workspace, derivatives,
                     q.data(), v.data(), columns0.data(), out0.data(), out1.data());
             });
             report.check("centroidal_map_time_variation_matvec_jvp", [&] {
@@ -381,6 +525,113 @@ namespace articulus_test::scalar_allocations
                 articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(),
                     dq.data(), out0.data(), out1.data(), out2.data());
             });
+
+            // Frame kinematics derivatives, JVPs, and VJPs across all three reference frames.
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+                report.check("frame_kinematics", [&] {
+                    articulus::frame_kinematics(model, workspace, q.data(), v.data(), a.data(),
+                        frame_list, 2, fk_pose.data(), fk_vel.data(), fk_acc.data(), reference);
+                });
+                report.check("frame_velocity_derivatives", [&] {
+                    articulus::frame_velocity_derivatives(model, workspace, q.data(), v.data(),
+                        frame_list, 2, fk_mat0.data(), fk_mat1.data(), fk_vel.data(), reference);
+                });
+                report.check("frame_acceleration_derivatives", [&] {
+                    articulus::frame_acceleration_derivatives(model, workspace, q.data(), v.data(),
+                        a.data(), frame_list, 2, fk_mat0.data(), fk_mat1.data(), fk_mat2.data(),
+                        fk_acc.data(), reference);
+                });
+                report.check("frame_kinematics_jvp", [&] {
+                    articulus::frame_kinematics_jvp(model, workspace, jvp, q.data(), v.data(),
+                        a.data(), dq.data(), x.data(), x.data(), frame_list, 2, fk_dpose.data(),
+                        fk_dvel.data(), fk_dacc.data(), fk_pose.data(), fk_vel.data(),
+                        fk_acc.data(), reference);
+                });
+                report.check("frame_kinematics_vjp", [&] {
+                    articulus::frame_kinematics_vjp(model, workspace, vjp, q.data(), v.data(),
+                        a.data(), frame_list, 2, fk_pose_bar.data(), fk_vel_bar.data(),
+                        fk_acc_bar.data(), out0.data(), out1.data(), out2.data(), reference);
+                });
+                report.check("frame_jacobian_jvp single", [&] {
+                    articulus::frame_jacobian_jvp(model, workspace, q.data(), dq.data(), last_frame,
+                        fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                report.check("frame_jacobian_jvp multi", [&] {
+                    articulus::frame_jacobian_jvp(model, workspace, q.data(), dq.data(), frame_list,
+                        2, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                report.check("frame_jacobian_vjp single", [&] {
+                    articulus::frame_jacobian_vjp(model, workspace, q.data(), last_frame,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                report.check("frame_jacobian_vjp multi", [&] {
+                    articulus::frame_jacobian_vjp(model, workspace, q.data(), frame_list, 2,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                report.check("body_jacobian_jvp single", [&] {
+                    articulus::body_jacobian_jvp(model, workspace, q.data(), dq.data(), last_body,
+                        fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                report.check("body_jacobian_jvp multi", [&] {
+                    articulus::body_jacobian_jvp(model, workspace, q.data(), dq.data(), body_list,
+                        2, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                report.check("body_jacobian_vjp single", [&] {
+                    articulus::body_jacobian_vjp(model, workspace, q.data(), last_body,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                report.check("body_jacobian_vjp multi", [&] {
+                    articulus::body_jacobian_vjp(model, workspace, q.data(), body_list, 2,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+            }
+
+            // Center of mass JVPs and VJPs.
+            report.check("center_of_mass_jacobian_jvp", [&] {
+                articulus::center_of_mass_jacobian_jvp(
+                    model, workspace, q.data(), dq.data(), com_jac0.data(), com_jac1.data());
+            });
+            report.check("center_of_mass_jvp velocity", [&] {
+                articulus::center_of_mass_jvp(model, workspace, jvp, q.data(), v.data(), dq.data(),
+                    x.data(), com, vcom, dcom, dvcom);
+            });
+            report.check("center_of_mass_jvp acceleration", [&] {
+                articulus::center_of_mass_jvp(model, workspace, jvp, q.data(), v.data(), a.data(),
+                    dq.data(), x.data(), x.data(), com, vcom, acom, dcom, dvcom, dacom);
+            });
+            report.check("center_of_mass_vjp position", [&] {
+                articulus::center_of_mass_vjp(model, workspace, q.data(), com_bar, out0.data());
+            });
+            report.check("center_of_mass_vjp velocity", [&] {
+                articulus::center_of_mass_vjp(model, workspace, q.data(), v.data(), com_bar,
+                    vcom_bar, out0.data(), out1.data());
+            });
+            report.check("center_of_mass_vjp acceleration", [&] {
+                articulus::center_of_mass_vjp(model, workspace, vjp, q.data(), v.data(), a.data(),
+                    com_bar, vcom_bar, acom_bar, out0.data(), out1.data(), out2.data());
+            });
+            report.check("center_of_mass_jacobian_vjp", [&] {
+                articulus::center_of_mass_jacobian_vjp(
+                    model, workspace, q.data(), com_jac0.data(), out0.data());
+            });
+
+            // Parameter regressors and Jacobians.
+            report.check("joint_torque_regressor inertial", [&] {
+                articulus::joint_torque_regressor(
+                    model, workspace, q.data(), v.data(), a.data(), reg_inertial.data());
+            });
+            report.check("joint_torque_regressor full", [&] {
+                articulus::joint_torque_regressor(
+                    model, workspace, derivatives, q.data(), v.data(), a.data(), reg_out);
+            });
+            report.check("rnea_gravity_jacobian", [&] {
+                articulus::rnea_gravity_jacobian(model, workspace, q.data(), reg_gravity.data());
+            });
+            report.check("rnea_joint_dynamics_jacobian", [&] {
+                articulus::rnea_joint_dynamics_jacobian(
+                    model, v.data(), a.data(), out0.data(), out1.data(), out2.data());
+            });
         }
         report.require_none("scalar derivative and product calls");
     }
@@ -402,8 +653,10 @@ namespace articulus_test::scalar_allocations
             = model.add_body("first", 0, JointModel<T>::revolute(axis), place(T(0)), link);
         const int second
             = model.add_body("second", first, JointModel<T>::revolute(axis), place(T(0.3)), link);
-        model.add_mimic_body("finger", second, JointModel<T>::revolute(axis), place(T(0.2)), second,
-            T(-1), T(0), link);
+        const int finger = model.add_mimic_body("finger", second, JointModel<T>::revolute(axis),
+            place(T(0.2)), second, T(-1), T(0), link);
+        model.add_frame("root_marker", 0, place(T(0.05)));
+        model.add_frame("tool", finger, place(T(0.1)));
         return model;
     }
 
@@ -432,10 +685,14 @@ namespace articulus_test::scalar_allocations
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const std::size_t dimension = static_cast<std::size_t>(set.force_dimension());
         std::vector<T> q(static_cast<std::size_t>(model.nq()));
-        std::vector<T> v(nv), a(nv), tau(nv), dq(nv), out0(nv), out1(nv), out2(nv), out3(nv);
-        std::vector<T> matrix0(nv * nv), matrix1(nv * nv), matrix2(nv * nv);
-        std::vector<T> lambda(dimension), dlambda(dimension), lambda_bar(dimension), r(dimension),
-            dr(dimension), Jc(dimension * nv);
+        std::vector<T> q_next(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(nv), v_next(nv), a(nv), tau(nv), dq(nv), out0(nv), out1(nv), out2(nv),
+            out3(nv);
+        std::vector<T> matrix0(nv * nv), matrix1(nv * nv), matrix2(nv * nv), matrix3(nv * nv),
+            matrix4(nv * nv), matrix5(nv * nv);
+        std::vector<T> lambda(dimension), lambda_out(dimension), dlambda(dimension),
+            dlambda_out(dimension), lambda_bar(dimension), r(dimension), dr(dimension),
+            Jc(dimension * nv);
         std::mt19937_64 generator(17);
         articulus::random_configuration(model, generator, q.data());
         for (std::size_t i = 0; i < nv; ++i) {
@@ -527,6 +784,26 @@ namespace articulus_test::scalar_allocations
                     tau.data(), none, forces, matrix0.data(), matrix1.data(), matrix2.data(),
                     out0.data());
             });
+            report.check("step with contacts", [&] {
+                articulus::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01), forces,
+                    q_next.data(), v_next.data());
+            });
+            report.check("step_derivatives with contacts", [&] {
+                articulus::step_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau.data(), T(0.01), none, &forces, q_next.data(), v_next.data(),
+                    matrix0.data(), matrix1.data(), matrix2.data(), matrix3.data(), matrix4.data(),
+                    matrix5.data());
+            });
+            report.check("step_jvp with contacts", [&] {
+                articulus::step_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(),
+                    dq.data(), dq.data(), dq.data(), T(0.01), with_tangents, q_next.data(),
+                    v_next.data(), out0.data(), out1.data());
+            });
+            report.check("step_vjp with contacts", [&] {
+                articulus::step_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), T(0.01),
+                    v_next.data(), dq.data(), a.data(), with_cotangents, out0.data(), out1.data(),
+                    out2.data());
+            });
             report.check("nonlinear_effects with contacts", [&] {
                 articulus::nonlinear_effects(
                     model, workspace, q.data(), v.data(), none, forces, out0.data());
@@ -585,6 +862,31 @@ namespace articulus_test::scalar_allocations
                     matrix0.data(), matrix1.data(), matrix2.data(), constrained0.data(),
                     constrained1.data(), constrained2.data(), references.data());
             });
+            report.check("constrained_step", [&] {
+                articulus::constrained_step(model, workspace, set, q.data(), v_zero.data(),
+                    tau.data(), T(0.01), settings, q_next.data(), v_next.data(), lambda_out.data(),
+                    references.data(), &forces);
+            });
+            report.check("constrained_step_jvp", [&] {
+                articulus::constrained_step_jvp(model, workspace, jvp, set, q.data(), v_zero.data(),
+                    tau.data(), dq.data(), v.data(), a.data(), T(0.01), settings, q_next.data(),
+                    v_next.data(), lambda_out.data(), out0.data(), out1.data(), dlambda_out.data(),
+                    references.data(), &with_tangents);
+            });
+            report.check("constrained_step_vjp", [&] {
+                articulus::constrained_step_vjp(model, workspace, vjp, set, q.data(), v_zero.data(),
+                    tau.data(), T(0.01), v_next.data(), dq.data(), a.data(), dlambda.data(),
+                    settings, lambda_out.data(), out0.data(), out1.data(), out2.data(),
+                    references.data(), &with_cotangents);
+            });
+            report.check("constrained_step_derivatives", [&] {
+                articulus::constrained_step_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), v_zero.data(), tau.data(), T(0.01), settings, q_next.data(),
+                    v_next.data(), lambda_out.data(), matrix0.data(), matrix1.data(),
+                    matrix2.data(), matrix3.data(), matrix4.data(), matrix5.data(),
+                    constrained0.data(), constrained1.data(), constrained2.data(),
+                    references.data());
+            });
             report.check("impulse_dynamics", [&] {
                 articulus::impulse_dynamics(model, workspace, set, q.data(), v.data(), T(0.2),
                     settings, out0.data(), lambda.data());
@@ -624,6 +926,31 @@ namespace articulus_test::scalar_allocations
                 articulus::impulse_dynamics_vjp(model, workspace, vjp, set, q.data(), v.data(),
                     T(0.2), a.data(), dlambda.data(), direct, out0.data(), lambda.data(),
                     out1.data(), out2.data());
+            });
+            report.check("constrained_step direct", [&] {
+                articulus::constrained_step(model, workspace, set, q.data(), v_zero.data(),
+                    tau.data(), T(0.01), direct, q_next.data(), v_next.data(), lambda_out.data(),
+                    references.data(), &forces);
+            });
+            report.check("constrained_step_jvp direct", [&] {
+                articulus::constrained_step_jvp(model, workspace, jvp, set, q.data(), v_zero.data(),
+                    tau.data(), dq.data(), v.data(), a.data(), T(0.01), direct, q_next.data(),
+                    v_next.data(), lambda_out.data(), out0.data(), out1.data(), dlambda_out.data(),
+                    references.data(), &with_tangents);
+            });
+            report.check("constrained_step_vjp direct", [&] {
+                articulus::constrained_step_vjp(model, workspace, vjp, set, q.data(), v_zero.data(),
+                    tau.data(), T(0.01), v_next.data(), dq.data(), a.data(), dlambda.data(), direct,
+                    lambda_out.data(), out0.data(), out1.data(), out2.data(), references.data(),
+                    &with_cotangents);
+            });
+            report.check("constrained_step_derivatives direct", [&] {
+                articulus::constrained_step_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), v_zero.data(), tau.data(), T(0.01), direct, q_next.data(),
+                    v_next.data(), lambda_out.data(), matrix0.data(), matrix1.data(),
+                    matrix2.data(), matrix3.data(), matrix4.data(), matrix5.data(),
+                    constrained0.data(), constrained1.data(), constrained2.data(),
+                    references.data());
             });
         }
         report.require_none("contact calls");

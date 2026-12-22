@@ -502,14 +502,15 @@ namespace articulus::simd::detail
         }
         const std::size_t dense_size = articulus::detail::constraint_dense_size<T>(nv, m, count);
         const std::size_t stride = dense_size + 2 * N + 2 * K;
-        T* scalar_scratch
-            = workspace
-                  .constraint_dense(static_cast<std::size_t>(workspace.thread_count()) * stride)
-                  .data();
+        const std::size_t workers_size
+            = static_cast<std::size_t>(workspace.thread_count()) * stride;
+        T* scalar_scratch = workspace.constraint_dense(workers_size + B * N + B * K).data();
+        T* u_buf = scalar_scratch + workers_size;
+        T* eta_buf = u_buf + B * N;
+        std::fill_n(u_buf, B * N, T(0));
+        std::fill_n(eta_buf, B * K, T(0));
         const ModelView<T> mview = model.view();
         const ContactSetView<T> cview = set.view();
-        std::vector<T> u_buf(B * N, T(0));
-        std::vector<T> eta_buf(B * K, T(0));
         std::atomic<bool> any_eta { false };
         workspace.parallel_for_dynamic(kept.groups, [&](int pack, int worker) {
             const T* flag_scalars = reinterpret_cast<const T*>(kept.active_group(pack));
@@ -535,13 +536,13 @@ namespace articulus::simd::detail
                 any_eta.store(true, std::memory_order_relaxed);
                 gather(lambda, K, robot, bar);
                 articulus::detail::direct_multiplier_lift(direct, bar, u);
-                scatter(u_buf.data(), N, robot, u);
-                scatter(eta_buf.data(), K, robot, eta);
+                scatter(u_buf, N, robot, u);
+                scatter(eta_buf, K, robot, eta);
             }
         });
         if (any_eta.load(std::memory_order_relaxed)) {
             add_redundant_vjp_pass(
-                model, workspace, set, settings, q, u_buf.data(), lambda, eta_buf.data(), q_bar);
+                model, workspace, set, settings, q, u_buf, lambda, eta_buf, q_bar);
         }
     }
 

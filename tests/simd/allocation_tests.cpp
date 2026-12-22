@@ -68,14 +68,24 @@ namespace articulus_test::simd_allocations
 
         // Every output the calls below write to is allocated up front.
         const std::size_t q_count = static_cast<std::size_t>(model.nq()) * robots;
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
         std::vector<T> q_from(q_count);
         std::vector<T> q_to(q_count);
         std::vector<T> q_out(q_count);
-        std::vector<T> tangent(static_cast<std::size_t>(model.nv()) * robots);
+        std::vector<T> tangent(nv * robots);
+        std::vector<T> cfg_mat0(nv * nv * robots);
+        std::vector<T> cfg_mat1(nv * nv * robots);
+        std::vector<T> cfg_vec0(nv * robots);
+        std::vector<T> cfg_vec1(nv * robots);
+        std::vector<T> alpha_bar(robots);
+        const int frame_list[2] = { 0, last_frame };
+        std::vector<T> fk_pose(robots * 2 * 12);
+        std::vector<T> fk_vel(robots * 2 * 6);
+        std::vector<T> fk_acc(robots * 2 * 6);
         std::vector<T> distances(robots);
         std::vector<std::uint8_t> valid(robots);
-        std::vector<T> jacobian(static_cast<std::size_t>(6) * model.nv() * robots);
-        std::vector<T> mass_matrix(static_cast<std::size_t>(model.nv()) * model.nv() * robots);
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * nv * robots);
+        std::vector<T> mass_matrix(nv * nv * robots);
         std::vector<SE3<T>> body_poses(bodies * robots);
         std::vector<SE3<T>> frame_poses(frames * robots);
         std::vector<SpatialMotion<T>> body_motion(bodies * robots);
@@ -151,9 +161,14 @@ namespace articulus_test::simd_allocations
                 });
             }
 
-            // Velocities and accelerations, in both reference frames.
-            for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
+            // Velocities, accelerations, and multi-frame kinematics in all three reference frames.
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+                report.check("frame_kinematics", [&] {
+                    articulus::simd::frame_kinematics(model, batch.workspace(), batch.q_data(),
+                        batch.v_data(), batch.a_data(), frame_list, 2, fk_pose.data(),
+                        fk_vel.data(), fk_acc.data(), reference);
+                });
                 report.check("forward_velocities", [&] {
                     articulus::simd::forward_velocities(
                         model, batch, body_motion.data(), reference);
@@ -238,8 +253,8 @@ namespace articulus_test::simd_allocations
             });
             report.check(
                 "view compute_jacobians", [&] { articulus::simd::compute_jacobians(model, view); });
-            for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
                 report.check("forward_kinematics for cached Jacobians",
                     [&] { articulus::simd::forward_kinematics(model, batch); });
                 report.check("body_jacobian cached", [&] {
@@ -290,6 +305,45 @@ namespace articulus_test::simd_allocations
             report.check("is_configuration_valid", [&] {
                 articulus::simd::is_configuration_valid(model, batch, batch.q_data(), valid.data());
             });
+            report.check("integrate_derivatives", [&] {
+                articulus::simd::integrate_derivatives(model, batch.workspace(), q_from.data(),
+                    tangent.data(), T(0.01), cfg_mat0.data(), cfg_mat1.data());
+            });
+            report.check("difference_derivatives", [&] {
+                articulus::simd::difference_derivatives(model, batch.workspace(), q_from.data(),
+                    q_to.data(), cfg_mat0.data(), cfg_mat1.data());
+            });
+            report.check("interpolate_derivatives", [&] {
+                articulus::simd::interpolate_derivatives(model, batch.workspace(), q_from.data(),
+                    q_to.data(), T(0.25), cfg_mat0.data(), cfg_mat1.data(), cfg_vec0.data());
+            });
+            report.check("integrate_jvp", [&] {
+                articulus::simd::integrate_jvp(model, batch.workspace(), q_from.data(),
+                    tangent.data(), T(0.01), tangent.data(), tangent.data(), q_out.data(),
+                    cfg_vec0.data());
+            });
+            report.check("difference_jvp", [&] {
+                articulus::simd::difference_jvp(model, batch.workspace(), q_from.data(),
+                    q_to.data(), tangent.data(), tangent.data(), cfg_vec0.data(), cfg_vec1.data());
+            });
+            report.check("interpolate_jvp", [&] {
+                articulus::simd::interpolate_jvp(model, batch.workspace(), q_from.data(),
+                    q_to.data(), T(0.25), tangent.data(), tangent.data(), T(0.1), q_out.data(),
+                    cfg_vec0.data());
+            });
+            report.check("integrate_vjp", [&] {
+                articulus::simd::integrate_vjp(model, batch.workspace(), q_from.data(),
+                    tangent.data(), T(0.01), tangent.data(), cfg_vec0.data(), cfg_vec1.data());
+            });
+            report.check("difference_vjp", [&] {
+                articulus::simd::difference_vjp(model, batch.workspace(), q_from.data(),
+                    q_to.data(), tangent.data(), cfg_vec0.data(), cfg_vec1.data());
+            });
+            report.check("interpolate_vjp", [&] {
+                articulus::simd::interpolate_vjp(model, batch.workspace(), q_from.data(),
+                    q_to.data(), T(0.25), tangent.data(), cfg_vec0.data(), cfg_vec1.data(),
+                    alpha_bar.data());
+            });
         }
 
         report.require_none("SIMD algorithm calls with " + std::to_string(threads)
@@ -302,17 +356,51 @@ namespace articulus_test::simd_allocations
     template <class T> void check_derivative_calls_do_not_allocate(int threads, int batch_size)
     {
         constexpr int width = articulus::simd::native_width_v<T>;
-        const articulus::Model<T> model = make_mixed_joint_model<T>();
+        const articulus::Model<T> base_model = make_mixed_joint_model<T>();
+        const articulus::Model<T> model = base_model.with_friction(
+            std::vector<T>(static_cast<std::size_t>(base_model.nv()), T(0.1)), T(0.5));
         articulus::simd::Workspace<T, width> workspace(model, batch_size, threads);
+        articulus::simd::AbaFactors<T, width> aba_factors(model, workspace);
 
         const std::size_t robots = static_cast<std::size_t>(batch_size);
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
         const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t nb = static_cast<std::size_t>(model.num_bodies());
         const std::size_t flat = nv * robots;
-        std::vector<T> q(static_cast<std::size_t>(model.nq()) * robots);
-        std::vector<T> v(flat), a(flat), tau(flat), x(flat), dq(flat);
+        const int last_body = model.num_bodies() - 1;
+        const int last_frame = model.num_frames() - 1;
+        const int frame_list[2] = { 0, last_frame };
+        const int body_list[2] = { 0, last_body };
+
+        std::vector<T> q(nq * robots), q_next(nq * robots);
+        std::vector<T> v(flat), v_next(flat), a(flat), tau(flat), x(flat), dq(flat);
         std::vector<T> out0(flat), out1(flat), out2(flat), out3(flat);
         std::vector<T> matrix0(nv * flat), matrix1(nv * flat), matrix2(nv * flat);
+        std::vector<T> matrix3(nv * flat), matrix4(nv * flat), matrix5(nv * flat);
         std::vector<T> columns0(6 * flat), columns1(6 * flat);
+        std::vector<T> fk_pose(robots * 2 * 12), fk_vel(robots * 2 * 6), fk_acc(robots * 2 * 6);
+        std::vector<T> fk_dpose(robots * 2 * 6), fk_dvel(robots * 2 * 6), fk_dacc(robots * 2 * 6);
+        std::vector<T> fk_pose_bar(robots * 2 * 6, T(0.1));
+        std::vector<T> fk_vel_bar(robots * 2 * 6, T(0.2));
+        std::vector<T> fk_acc_bar(robots * 2 * 6, T(0.3));
+        std::vector<T> fk_mat0(robots * 2 * nv * 6), fk_mat1(robots * 2 * nv * 6),
+            fk_mat2(robots * 2 * nv * 6);
+        std::vector<T> com(3 * robots), vcom(3 * robots), acom(3 * robots);
+        std::vector<T> dcom(3 * robots), dvcom(3 * robots), dacom(3 * robots);
+        std::vector<T> com_bar(3 * robots, T(0.1)), vcom_bar(3 * robots, T(0.2)),
+            acom_bar(3 * robots, T(0.3));
+        std::vector<T> com_jac0(3 * flat), com_jac1(3 * flat);
+        std::vector<T> reg_inertial(flat * 10 * nb);
+        std::vector<T> reg_placements(flat * 6 * nb);
+        std::vector<T> reg_gravity(flat * 3);
+        articulus::ParameterRegressorOutputs<T> reg_out;
+        reg_out.inertial_params = reg_inertial.data();
+        reg_out.placements = reg_placements.data();
+        reg_out.gravity = reg_gravity.data();
+        reg_out.armature = out0.data();
+        reg_out.damping = out1.data();
+        reg_out.friction = out2.data();
+
         std::mt19937_64 generator(17);
         articulus::simd::Batch<T, width> batch(model, batch_size, threads);
         articulus::simd::random_configuration(model, batch, generator, q.data());
@@ -324,6 +412,7 @@ namespace articulus_test::simd_allocations
             dq[i] = T(0.04) * T(int(i % 3) - 1);
         }
 
+        using articulus::ReferenceFrame;
         allocation::Report report;
         const auto check = [&](const char* name, auto&& call) {
             call();
@@ -340,6 +429,49 @@ namespace articulus_test::simd_allocations
             check("aba_derivatives", [&] {
                 articulus::simd::aba_derivatives(model, workspace, q.data(), v.data(), tau.data(),
                     matrix0.data(), matrix1.data(), matrix2.data(), out0.data());
+            });
+            check("step", [&] {
+                articulus::simd::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                    q_next.data(), v_next.data());
+            });
+            check("step_derivatives", [&] {
+                articulus::simd::step_derivatives(model, workspace, q.data(), v.data(), tau.data(),
+                    T(0.01), q_next.data(), v_next.data(), matrix0.data(), matrix1.data(),
+                    matrix2.data(), matrix3.data(), matrix4.data(), matrix5.data());
+            });
+            check("step_jvp", [&] {
+                articulus::simd::step_jvp(model, workspace, q.data(), v.data(), tau.data(),
+                    dq.data(), x.data(), x.data(), T(0.01), q_next.data(), v_next.data(),
+                    out0.data(), out1.data());
+            });
+            check("step_vjp", [&] {
+                articulus::simd::step_vjp(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                    v_next.data(), dq.data(), x.data(), out0.data(), out1.data(), out2.data());
+            });
+            check("aba_keep_factors", [&] {
+                articulus::simd::aba_keep_factors(
+                    model, workspace, aba_factors, q.data(), v.data(), tau.data(), out0.data());
+            });
+            check("aba_vjp_from_factors", [&] {
+                articulus::simd::aba_vjp_from_factors(model, workspace, aba_factors, q.data(),
+                    v.data(), tau.data(), x.data(), out1.data(), out2.data(), out3.data());
+            });
+            check("inverse_mass_matvec_keep_factors", [&] {
+                articulus::simd::inverse_mass_matvec_keep_factors(
+                    model, workspace, aba_factors, q.data(), x.data(), out0.data());
+            });
+            check("inverse_mass_matvec_vjp_from_factors", [&] {
+                articulus::simd::inverse_mass_matvec_vjp_from_factors(
+                    model, workspace, aba_factors, q.data(), dq.data(), out1.data(), out2.data());
+            });
+            check("step_keep_factors", [&] {
+                articulus::simd::step_keep_factors(model, workspace, aba_factors, q.data(),
+                    v.data(), tau.data(), T(0.01), q_next.data(), v_next.data());
+            });
+            check("step_vjp_from_factors", [&] {
+                articulus::simd::step_vjp_from_factors(model, workspace, aba_factors, q.data(),
+                    v.data(), tau.data(), T(0.01), v_next.data(), dq.data(), x.data(), out0.data(),
+                    out1.data(), out2.data());
             });
             check("rnea_jvp", [&] {
                 articulus::simd::rnea_jvp(model, workspace, q.data(), v.data(), a.data(), dq.data(),
@@ -405,6 +537,116 @@ namespace articulus_test::simd_allocations
                 articulus::simd::centroidal_map_time_variation_vjp(model, workspace, q.data(),
                     v.data(), columns0.data(), out0.data(), out1.data());
             });
+
+            // Frame kinematics derivatives, JVPs, and VJPs across all three reference frames.
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+                check("frame_velocity_derivatives", [&] {
+                    articulus::simd::frame_velocity_derivatives(model, workspace, q.data(),
+                        v.data(), frame_list, 2, fk_mat0.data(), fk_mat1.data(), fk_vel.data(),
+                        reference);
+                });
+                check("frame_acceleration_derivatives", [&] {
+                    articulus::simd::frame_acceleration_derivatives(model, workspace, q.data(),
+                        v.data(), a.data(), frame_list, 2, fk_mat0.data(), fk_mat1.data(),
+                        fk_mat2.data(), fk_acc.data(), reference);
+                });
+                check("frame_kinematics_jvp", [&] {
+                    articulus::simd::frame_kinematics_jvp(model, workspace, q.data(), v.data(),
+                        a.data(), dq.data(), x.data(), x.data(), frame_list, 2, fk_dpose.data(),
+                        fk_dvel.data(), fk_dacc.data(), fk_pose.data(), fk_vel.data(),
+                        fk_acc.data(), reference);
+                });
+                check("frame_kinematics_vjp", [&] {
+                    articulus::simd::frame_kinematics_vjp(model, workspace, q.data(), v.data(),
+                        a.data(), frame_list, 2, fk_pose_bar.data(), fk_vel_bar.data(),
+                        fk_acc_bar.data(), out0.data(), out1.data(), out2.data(), reference);
+                });
+                check("frame_jacobian_jvp single", [&] {
+                    articulus::simd::frame_jacobian_jvp(model, workspace, q.data(), dq.data(),
+                        last_frame, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                check("frame_jacobian_jvp multi", [&] {
+                    articulus::simd::frame_jacobian_jvp(model, workspace, q.data(), dq.data(),
+                        frame_list, 2, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                check("frame_jacobian_vjp single", [&] {
+                    articulus::simd::frame_jacobian_vjp(model, workspace, q.data(), last_frame,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                check("frame_jacobian_vjp multi", [&] {
+                    articulus::simd::frame_jacobian_vjp(model, workspace, q.data(), frame_list, 2,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                check("body_jacobian_jvp single", [&] {
+                    articulus::simd::body_jacobian_jvp(model, workspace, q.data(), dq.data(),
+                        last_body, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                check("body_jacobian_jvp multi", [&] {
+                    articulus::simd::body_jacobian_jvp(model, workspace, q.data(), dq.data(),
+                        body_list, 2, fk_mat0.data(), fk_mat1.data(), reference);
+                });
+                check("body_jacobian_vjp single", [&] {
+                    articulus::simd::body_jacobian_vjp(model, workspace, q.data(), last_body,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+                check("body_jacobian_vjp multi", [&] {
+                    articulus::simd::body_jacobian_vjp(model, workspace, q.data(), body_list, 2,
+                        fk_mat0.data(), out0.data(), reference);
+                });
+            }
+
+            // Center of mass JVPs and VJPs.
+            check("center_of_mass_jvp velocity", [&] {
+                articulus::simd::center_of_mass_jvp(model, workspace, q.data(), v.data(),
+                    static_cast<const T*>(nullptr), dq.data(), x.data(),
+                    static_cast<const T*>(nullptr), com.data(), dcom.data(), vcom.data(),
+                    dvcom.data(), static_cast<T*>(nullptr), static_cast<T*>(nullptr));
+            });
+            check("center_of_mass_jvp acceleration", [&] {
+                articulus::simd::center_of_mass_jvp(model, workspace, q.data(), v.data(), a.data(),
+                    dq.data(), x.data(), x.data(), com.data(), dcom.data(), vcom.data(),
+                    dvcom.data(), acom.data(), dacom.data());
+            });
+            check("center_of_mass_jacobian_jvp", [&] {
+                articulus::simd::center_of_mass_jacobian_jvp(
+                    model, workspace, q.data(), dq.data(), com_jac0.data(), com_jac1.data());
+            });
+            check("center_of_mass_vjp position", [&] {
+                articulus::simd::center_of_mass_vjp(
+                    model, workspace, q.data(), com_bar.data(), out0.data());
+            });
+            check("center_of_mass_vjp velocity", [&] {
+                articulus::simd::center_of_mass_vjp(model, workspace, q.data(), v.data(),
+                    com_bar.data(), vcom_bar.data(), out0.data(), out1.data());
+            });
+            check("center_of_mass_vjp acceleration", [&] {
+                articulus::simd::center_of_mass_vjp(model, workspace, q.data(), v.data(), a.data(),
+                    com_bar.data(), vcom_bar.data(), acom_bar.data(), out0.data(), out1.data(),
+                    out2.data());
+            });
+            check("center_of_mass_jacobian_vjp", [&] {
+                articulus::simd::center_of_mass_jacobian_vjp(
+                    model, workspace, q.data(), com_jac0.data(), out0.data());
+            });
+
+            // Parameter regressors and Jacobians.
+            check("joint_torque_regressor inertial", [&] {
+                articulus::simd::joint_torque_regressor(
+                    model, workspace, q.data(), v.data(), a.data(), reg_inertial.data());
+            });
+            check("joint_torque_regressor full", [&] {
+                articulus::simd::joint_torque_regressor(
+                    model, workspace, q.data(), v.data(), a.data(), reg_out);
+            });
+            check("rnea_gravity_jacobian", [&] {
+                articulus::simd::rnea_gravity_jacobian(
+                    model, workspace, q.data(), reg_gravity.data());
+            });
+            check("rnea_joint_dynamics_jacobian", [&] {
+                articulus::simd::rnea_joint_dynamics_jacobian(
+                    model, workspace, v.data(), a.data(), out0.data(), out1.data(), out2.data());
+            });
         }
         report.require_none("SIMD derivative and product calls");
     }
@@ -432,6 +674,7 @@ namespace articulus_test::simd_allocations
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const std::size_t dimension = static_cast<std::size_t>(set.force_dimension());
         std::vector<T> q(static_cast<std::size_t>(model.nq()) * robots);
+        std::vector<T> q_next(static_cast<std::size_t>(model.nq()) * robots);
         std::mt19937_64 generator(11);
         for (std::size_t robot = 0; robot < robots; ++robot) {
             std::vector<T> one(static_cast<std::size_t>(model.nq()));
@@ -440,8 +683,10 @@ namespace articulus_test::simd_allocations
                 q[robot * one.size() + i] = one[i];
             }
         }
-        std::vector<T> x(nv * robots, T(0.1)), o0(nv * robots), o1(nv * robots), o2(nv * robots),
-            o3(nv * robots), m0(nv * nv * robots), m1(nv * nv * robots), m2(nv * nv * robots);
+        std::vector<T> x(nv * robots, T(0.1)), v_next(nv * robots, T(0.1)), o0(nv * robots),
+            o1(nv * robots), o2(nv * robots), o3(nv * robots), m0(nv * nv * robots),
+            m1(nv * nv * robots), m2(nv * nv * robots), m3(nv * nv * robots), m4(nv * nv * robots),
+            m5(nv * nv * robots);
         std::vector<T> lambda(dimension * robots, T(0.3)), dlambda(dimension * robots, T(0.1)),
             lambda_bar(dimension * robots), r(dimension * robots), dr(dimension * robots),
             Jc(dimension * nv * robots);
@@ -466,6 +711,10 @@ namespace articulus_test::simd_allocations
         std::vector<T> lambda_out(dimension * robots), c0(dimension * nv * robots),
             c1(dimension * nv * robots), c2(dimension * nv * robots),
             G(dimension * dimension * robots);
+        simd::ConstrainedAbaFactors<T, width> rec_factors(
+            model, set, ws, articulus::ConstraintSolver::Recursive);
+        simd::ConstrainedAbaFactors<T, width> dir_factors(
+            model, set, ws, articulus::ConstraintSolver::Direct);
 
         allocation::Report report;
         // The first call of each sizes the lazily built JVP, VJP and derivative scratch.
@@ -500,6 +749,22 @@ namespace articulus_test::simd_allocations
             check("aba_derivatives with contacts", [&] {
                 simd::aba_derivatives(model, ws, qd, xd, xd, none, forces, m0.data(), m1.data(),
                     m2.data(), o0.data());
+            });
+            check("step with contacts", [&] {
+                simd::step(model, ws, qd, xd, xd, T(0.01), forces, q_next.data(), v_next.data());
+            });
+            check("step_derivatives with contacts", [&] {
+                simd::step_derivatives(model, ws, qd, xd, xd, T(0.01), none, &forces, q_next.data(),
+                    v_next.data(), m0.data(), m1.data(), m2.data(), m3.data(), m4.data(),
+                    m5.data());
+            });
+            check("step_jvp with contacts", [&] {
+                simd::step_jvp(model, ws, qd, xd, xd, xd, xd, xd, T(0.01), tangents, q_next.data(),
+                    v_next.data(), o0.data(), o1.data());
+            });
+            check("step_vjp with contacts", [&] {
+                simd::step_vjp(model, ws, qd, xd, xd, T(0.01), v_next.data(), xd, xd, cotangents,
+                    o0.data(), o1.data(), o2.data());
             });
             check("nonlinear_effects_vjp with contacts", [&] {
                 simd::nonlinear_effects_vjp(
@@ -573,6 +838,98 @@ namespace articulus_test::simd_allocations
             check("impulse_dynamics_jvp", [&] {
                 simd::impulse_dynamics_jvp(model, ws, set, qd, xd, T(0.2), xd, xd, settings,
                     o0.data(), lambda_out.data(), o1.data(), r.data());
+            });
+            check("constrained_step", [&] {
+                simd::constrained_step(model, ws, set, qd, xd, xd, T(0.01), settings, q_next.data(),
+                    v_next.data(), lambda_out.data(), references.data(), &forces);
+            });
+            check("constrained_step_jvp", [&] {
+                simd::constrained_step_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, T(0.01),
+                    settings, q_next.data(), v_next.data(), lambda_out.data(), o0.data(), o1.data(),
+                    r.data(), references.data(), &tangents);
+            });
+            check("constrained_step_vjp", [&] {
+                simd::constrained_step_vjp(model, ws, set, qd, xd, xd, T(0.01), v_next.data(), xd,
+                    xd, lambda.data(), settings, lambda_out.data(), o0.data(), o1.data(), o2.data(),
+                    references.data(), &cotangents);
+            });
+            check("constrained_step_derivatives", [&] {
+                simd::constrained_step_derivatives(model, ws, set, qd, xd, xd, T(0.01), settings,
+                    q_next.data(), v_next.data(), lambda_out.data(), m0.data(), m1.data(),
+                    m2.data(), m3.data(), m4.data(), m5.data(), c0.data(), c1.data(), c2.data(),
+                    references.data());
+            });
+            check("constrained_step direct", [&] {
+                simd::constrained_step(model, ws, set, qd, xd, xd, T(0.01), direct, q_next.data(),
+                    v_next.data(), lambda_out.data(), references.data(), &forces);
+            });
+            check("constrained_step_jvp direct", [&] {
+                simd::constrained_step_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, T(0.01), direct,
+                    q_next.data(), v_next.data(), lambda_out.data(), o0.data(), o1.data(), r.data(),
+                    references.data(), &tangents);
+            });
+            check("constrained_step_vjp direct", [&] {
+                simd::constrained_step_vjp(model, ws, set, qd, xd, xd, T(0.01), v_next.data(), xd,
+                    xd, lambda.data(), direct, lambda_out.data(), o0.data(), o1.data(), o2.data(),
+                    references.data(), &cotangents);
+            });
+            check("constrained_step_derivatives direct", [&] {
+                simd::constrained_step_derivatives(model, ws, set, qd, xd, xd, T(0.01), direct,
+                    q_next.data(), v_next.data(), lambda_out.data(), m0.data(), m1.data(),
+                    m2.data(), m3.data(), m4.data(), m5.data(), c0.data(), c1.data(), c2.data(),
+                    references.data());
+            });
+            check("constrained_aba_keep_factors", [&] {
+                simd::constrained_aba_keep_factors(model, ws, set, rec_factors, qd, xd, xd,
+                    settings, o0.data(), lambda_out.data(), references.data());
+            });
+            check("constrained_aba_vjp_from_factors", [&] {
+                simd::constrained_aba_vjp_from_factors(model, ws, set, rec_factors, qd, xd, xd,
+                    lambda.data(), settings, o0.data(), o1.data(), o2.data(), references.data());
+            });
+            check("constrained_step_keep_factors", [&] {
+                simd::constrained_step_keep_factors(model, ws, set, rec_factors, qd, xd, xd,
+                    T(0.01), settings, q_next.data(), v_next.data(), lambda_out.data(),
+                    references.data(), &forces);
+            });
+            check("constrained_step_vjp_from_factors", [&] {
+                simd::constrained_step_vjp_from_factors(model, ws, set, rec_factors, qd, xd,
+                    T(0.01), v_next.data(), xd, xd, lambda.data(), settings, o0.data(), o1.data(),
+                    o2.data(), references.data(), &cotangents);
+            });
+            check("impulse_dynamics_keep_factors", [&] {
+                simd::impulse_dynamics_keep_factors(model, ws, set, rec_factors, qd, xd, T(0.2),
+                    settings, o0.data(), lambda_out.data());
+            });
+            check("impulse_dynamics_vjp_from_factors", [&] {
+                simd::impulse_dynamics_vjp_from_factors(model, ws, set, rec_factors, qd, xd, T(0.2),
+                    xd, lambda.data(), settings, o0.data(), o1.data());
+            });
+            check("constrained_aba_keep_factors direct", [&] {
+                simd::constrained_aba_keep_factors(model, ws, set, dir_factors, qd, xd, xd, direct,
+                    o0.data(), lambda_out.data(), references.data());
+            });
+            check("constrained_aba_vjp_from_factors direct", [&] {
+                simd::constrained_aba_vjp_from_factors(model, ws, set, dir_factors, qd, xd, xd,
+                    lambda.data(), direct, o0.data(), o1.data(), o2.data(), references.data());
+            });
+            check("constrained_step_keep_factors direct", [&] {
+                simd::constrained_step_keep_factors(model, ws, set, dir_factors, qd, xd, xd,
+                    T(0.01), direct, q_next.data(), v_next.data(), lambda_out.data(),
+                    references.data(), &forces);
+            });
+            check("constrained_step_vjp_from_factors direct", [&] {
+                simd::constrained_step_vjp_from_factors(model, ws, set, dir_factors, qd, xd,
+                    T(0.01), v_next.data(), xd, xd, lambda.data(), direct, o0.data(), o1.data(),
+                    o2.data(), references.data(), &cotangents);
+            });
+            check("impulse_dynamics_keep_factors direct", [&] {
+                simd::impulse_dynamics_keep_factors(model, ws, set, dir_factors, qd, xd, T(0.2),
+                    direct, o0.data(), lambda_out.data());
+            });
+            check("impulse_dynamics_vjp_from_factors direct", [&] {
+                simd::impulse_dynamics_vjp_from_factors(model, ws, set, dir_factors, qd, xd, T(0.2),
+                    xd, lambda.data(), direct, o0.data(), o1.data());
             });
         }
         report.require_none(
