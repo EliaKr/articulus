@@ -13,24 +13,12 @@
 #include <string>
 #include <vector>
 
+#include "pinocchio_common.hpp"
+
 namespace articulus_test::pinocchio_chain
 {
 
-    inline Eigen::Matrix3d to_eigen(const articulus::Mat3<double>& matrix)
-    {
-        Eigen::Matrix3d result;
-        for (int row = 0; row < 3; ++row) {
-            for (int column = 0; column < 3; ++column) {
-                result(row, column) = matrix(row, column);
-            }
-        }
-        return result;
-    }
-
-    inline Eigen::Vector3d to_eigen(const articulus::Vec3<double>& vector)
-    {
-        return { vector.x, vector.y, vector.z };
-    }
+    using pinocchio_common::to_eigen;
 
     struct RandomChain
     {

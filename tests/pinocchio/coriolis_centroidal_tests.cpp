@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/pinocchio_common.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_coriolis_centroidal
@@ -35,8 +36,7 @@ namespace articulus_test::pinocchio_coriolis_centroidal
 
         Eigen::VectorXd to_vector(const std::vector<double>& values)
         {
-            return Eigen::Map<const Eigen::VectorXd>(
-                values.data(), static_cast<Eigen::Index>(values.size()));
+            return pinocchio_common::to_eigen(values);
         }
 
         // Pinocchio stores linear first; every 6-vector here is angular first.

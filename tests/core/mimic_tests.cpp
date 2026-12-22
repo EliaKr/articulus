@@ -103,17 +103,6 @@ namespace articulus_test::scalar_mimic
             return full;
         }
 
-        void expect_motion_near(const articulus::SpatialMotion<T>& x,
-            const articulus::SpatialMotion<T>& y, T tolerance, const char* message)
-        {
-            expect_near(x.angular.x, y.angular.x, tolerance, message);
-            expect_near(x.angular.y, y.angular.y, tolerance, message);
-            expect_near(x.angular.z, y.angular.z, tolerance, message);
-            expect_near(x.linear.x, y.linear.x, tolerance, message);
-            expect_near(x.linear.y, y.linear.y, tolerance, message);
-            expect_near(x.linear.z, y.linear.z, tolerance, message);
-        }
-
     } // namespace
 
     void test_dimensions_and_resolution()

@@ -31,16 +31,6 @@ namespace articulus_test::scalar_coriolis
     namespace
     {
 
-        template <class T> constexpr T tight_tol()
-        {
-            return std::is_same_v<T, float> ? T(5e-4) : T(1e-10);
-        }
-
-        template <class T> T scaled_tol(T expected, T base = tight_tol<T>())
-        {
-            return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
-        }
-
         template <class T>
         VectorT<T> nonlinear(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q,
             const VectorT<T>& v)

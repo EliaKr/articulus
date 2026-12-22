@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/pinocchio_common.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_contacts
@@ -24,6 +25,7 @@ namespace articulus_test::pinocchio_contacts
     using articulus::Contact;
     using articulus::ContactKind;
     using articulus::ReferenceFrame;
+    using pinocchio_common::to_eigen;
     using Vector = std::vector<double>;
 
     // A contact in both models: the Articulus contact and its Pinocchio frame.
@@ -235,12 +237,6 @@ namespace articulus_test::pinocchio_contacts
             value = distribution(generator);
         }
         return lambda;
-    }
-
-    Eigen::VectorXd to_eigen(const Vector& values)
-    {
-        return Eigen::Map<const Eigen::VectorXd>(
-            values.data(), static_cast<Eigen::Index>(values.size()));
     }
 
     // Every kind and coordinates on the random chain, at the tip and on a middle body.

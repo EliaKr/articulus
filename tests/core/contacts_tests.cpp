@@ -47,7 +47,7 @@ namespace articulus_test::scalar_contacts
 
         template <class T> T scaled_tol(T expected, T base = tight_tol<T>())
         {
-            return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+            return dynamics_products::scaled_tol(expected, base);
         }
 
         template <class T> struct Fixture

@@ -31,6 +31,19 @@ namespace articulus_test
 
         ~DeviceArray() { cudaFree(data); }
 
+        void upload(const std::vector<T>& values)
+        {
+            if (size > 0) {
+                articulus::cuda::detail::copy_to_device(data, values.data(), size);
+            }
+        }
+
+        void fill_dirty(T value)
+        {
+            std::vector<T> dirty(size, value);
+            upload(dirty);
+        }
+
         std::vector<T> download() const
         {
             std::vector<T> values(size);

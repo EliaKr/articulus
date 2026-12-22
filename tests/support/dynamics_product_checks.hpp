@@ -59,6 +59,16 @@ namespace articulus_test::dynamics_products
 
     template <class T> using NonDeducedT = typename NonDeduced<T>::type;
 
+    template <class T> constexpr T tight_tol()
+    {
+        return std::is_same_v<T, float> ? T(5e-4) : T(1e-10);
+    }
+
+    template <class T> inline T scaled_tol(T expected, T base = tight_tol<T>())
+    {
+        return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+    }
+
     template <class T>
     inline void expect_vectors_near(const NonDeducedT<std::vector<T>>& actual,
         const NonDeducedT<std::vector<T>>& expected, T tolerance, const std::string& message)

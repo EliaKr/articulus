@@ -27,25 +27,12 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/pinocchio_common.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_kinematics
 {
-    Eigen::Matrix3d to_eigen(const articulus::Mat3<double>& matrix)
-    {
-        Eigen::Matrix3d result;
-        for (int row = 0; row < 3; ++row) {
-            for (int column = 0; column < 3; ++column) {
-                result(row, column) = matrix(row, column);
-            }
-        }
-        return result;
-    }
-
-    Eigen::Vector3d to_eigen(const articulus::Vec3<double>& vector)
-    {
-        return { vector.x, vector.y, vector.z };
-    }
+    using pinocchio_common::to_eigen;
 
     void expect_pose_near(const articulus::SE3<double>& actual, const pinocchio::SE3& expected,
         double tolerance, const char* message)

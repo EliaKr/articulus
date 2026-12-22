@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/pinocchio_common.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_constrained
@@ -24,6 +25,7 @@ namespace articulus_test::pinocchio_constrained
     using articulus::Contact;
     using articulus::ContactKind;
     using articulus::ReferenceFrame;
+    using pinocchio_common::to_eigen;
     using Vector = std::vector<double>;
     using ConstraintModels
         = PINOCCHIO_STD_VECTOR_WITH_EIGEN_ALLOCATOR(pinocchio::RigidConstraintModel);
@@ -280,12 +282,6 @@ namespace articulus_test::pinocchio_constrained
             }
             column_offset += dimension(column_pair.contact);
         }
-    }
-
-    Eigen::VectorXd to_eigen(const Vector& values)
-    {
-        return Eigen::Map<const Eigen::VectorXd>(
-            values.data(), static_cast<Eigen::Index>(values.size()));
     }
 
     // A wrench at the tip, then points at the tip and at a middle body, in the frames' axes and in
