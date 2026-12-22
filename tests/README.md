@@ -52,6 +52,10 @@ The backend directories use the same family names, so the same algorithm family 
 | `thread_team` | | ✓ | | | SIMD worker pool scheduling and concurrency |
 | `umbrella_header` | | ✓ | | | `<articulus/algorithm/simd.hpp>` umbrella header compilation |
 | `mimic` | ✓ | | | | mimic-joint semantics; SIMD and CUDA run each algorithm family on a mimic model (`mimic<...>` cases) |
+| `all_joints` | ✓ | ✓ | ✓ | | end-to-end coverage across all joint types (revolute through free/SE(3)) |
+| `physics` | ✓ | ✓ | ✓ | | physical conservation laws, Euler rigid-body dynamics, and contact impulse invariants |
+| `degenerate_models` | ✓ | ✓ | ✓ | | empty (0-body), single-fixed-body, zero-DoF, and massless-body edge cases |
+| `regime` | | | ✓ | | CUDA execution regimes (thread/warp/block), wide branching trees, and regime configuration |
 | `batch` | | ✓ | ✓ | | batch facade/views and batch-size boundaries |
 | `allocation` | ✓ | ✓ | | | algorithm calls do not allocate |
 | `error` | ✓ | ✓ | ✓ | | runtime input validation |
@@ -59,21 +63,28 @@ The backend directories use the same family names, so the same algorithm family 
 
 - `core/` contains the scalar CPU tests, the reference for every other backend.
 - `simd/` contains the SIMD batch tests, compared with the scalar results.
-- `support/` holds shared fixtures, including `models.hpp` (small hand-built models shared by
-  several families), `random_scalar_models.hpp` (seeded random scalar chains and trees),
-  `random_tree_model.hpp` (random trees with mixed joint families, floating bases and mimic
-  followers, built constrained and free), `simd_batch_state.hpp` / `cuda_batch_state.hpp` (random
-  batched states), `simd_mimic_model.hpp` / `cuda_mimic_batch.hpp` (the mimic model the SIMD and
-  CUDA families run on), `cuda_ball_free_chain.hpp` (the CUDA kinematics/dynamics fixture), and
-  the Pinocchio comparison helpers (`pinocchio_center_of_mass.hpp`, `pinocchio_go2.hpp`,
-  `pinocchio_manifold_joints.hpp`, ...).
-- `cuda/` contains the CUDA batch tests, compared with the scalar results.
+- `support/` holds shared fixtures and parity oracles, including `models.hpp` (small hand-built
+  models shared by several families), `all_joints_model.hpp` (all-joint-types model),
+  `no_dof_models.hpp` (empty/fixed/zero-DoF models), `random_scalar_models.hpp` (seeded random
+  scalar chains and trees), `random_tree_model.hpp` (random trees with mixed joint families,
+  floating bases and mimic followers, built constrained and free), `simd_batch_state.hpp` /
+  `cuda_batch_state.hpp` (random batched states), `simd_mimic_model.hpp` / `cuda_mimic_batch.hpp`
+  (the mimic model the SIMD and CUDA families run on), `cuda_ball_free_chain.hpp` (the CUDA
+  kinematics/dynamics fixture), `parity/` (shared SIMD/CUDA scalar oracles and verifiers for
+  `assets`, `branching_tree_batch`, `center_of_mass`, `derivatives`, `frame_kinematics`, `jvp_vjp`,
+  `parameters`, and `physics`), and the Pinocchio comparison helpers (`pinocchio_common.hpp`,
+  `pinocchio_center_of_mass.hpp`, `pinocchio_go2.hpp`, `pinocchio_manifold_joints.hpp`, ...).
+- `cuda/` contains the CUDA batch tests, compared with the scalar results, plus
+  `prod_smoke_tests.cu` (`articulus_cuda_prod_smoke_tests`, linking the production CUDA library
+  with runtime validation off).
 - `io/` contains the URDF and MJCF parser and model/metadata/frame tests.
 - `viz/` contains the optional browser viewer and WebSocket/HTTP server tests (`articulus_viz_tests`).
 - `assets/` contains the scalar tests on the project URDF assets (the SIMD, CUDA and
   Pinocchio asset tests are each backend's `asset` family).
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
-  finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA, validation and `float32`); see
+  finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA,
+  PyTorch/JAX autodiff and CUDA-graph capture in `test_torch_cuda_graph.py`, validation, and `float32`),
+  built on shared fixture/helper modules (`conftest.py`, `torch_helpers.py`, `jax_helpers.py`); see
   [docs/guides/python.md](../docs/guides/python.md).
 - `../examples/cpp/` and `../examples/python/` hold the guided examples ([docs/examples/index.md](../docs/examples/index.md)).
   They verify their own results, so each C++ example is a CTest test (`articulus_example_*`, when examples and

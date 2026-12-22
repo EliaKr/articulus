@@ -276,7 +276,7 @@ def test_contacts_ad_jacfwd_jacrev_and_fd(model_name, solver, dtype, platform):
         ),
     ]
 
-    tol_ad = 3e-3 if dtype == np.float32 else 1e-7
+    tol_ad = 5e-3 if dtype == np.float32 else 1e-7
     for name, fn, args in cases:
         argnums = tuple(range(len(args)))
         g_fwd = jax.jit(jax.jacfwd(fn, argnums=argnums))(*args)

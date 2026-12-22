@@ -1,5 +1,7 @@
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 import warnings
@@ -101,10 +103,6 @@ def test_release_gil_is_keyword_only():
 # ---- articulus.torch on PyTorch's own threads ---------------------------------------------------
 
 
-def _thread_count():
-    return len(os.listdir("/proc/self/task"))
-
-
 def _chain(count=6):
     model = arti.Model()
     model.add_root()
@@ -121,34 +119,49 @@ def _chain(count=6):
 def test_torch_default_runs_on_pytorchs_threads():
     torch = pytest.importorskip("torch")
     at = pytest.importorskip("articulus.torch")
-    previous = torch.get_num_threads()
-    torch.set_num_threads(4)
-    try:
-        if at._find_openmp_parallel(torch)[0] is None:
-            pytest.skip("this PyTorch cannot share its threads")
-        count = 64
-        model = _chain()
-        q = torch.rand(count, model.nv, dtype=torch.float64)
-        v = torch.rand(count, model.nv, dtype=torch.float64)
-        tau = torch.rand(count, model.nv, dtype=torch.float64)
-        expected = at.aba(model, q, v, tau, threads=1)
+    if at._find_openmp_parallel(torch)[0] is None:
+        pytest.skip("this PyTorch cannot share its threads")
+    # Run in a clean subprocess so unrelated background threads (e.g. JAX/CUDA pools from
+    # earlier tests in the same pytest session) cannot exit and perturb /proc/self/task.
+    script = """
+import os, numpy as np, torch, articulus as arti, articulus.torch as at
 
-        torch.ones(1 << 22).sum()  # PyTorch's team now exists
-        before = _thread_count()
-        workspace = at.make_workspace(model, count)
-        assert workspace.uses_external_team
-        torch.testing.assert_close(at.aba(model, q, v, tau, workspace=workspace), expected)
-        torch.testing.assert_close(at.aba(model, q, v, tau), expected)
-        torch.ones(1 << 22).sum()
-        assert _thread_count() == before
+def thread_count():
+    return len(os.listdir("/proc/self/task"))
 
-        # A pool of our own is the way out: it starts threads, which also shows the count works.
-        own = at.make_workspace(model, count, threads=3)
-        assert not own.uses_external_team
-        torch.testing.assert_close(at.aba(model, q, v, tau, workspace=own), expected)
-        assert _thread_count() > before
-    finally:
-        torch.set_num_threads(previous)
+torch.set_num_threads(4)
+model = arti.Model()
+model.add_root()
+inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+placement = np.eye(4)
+placement[:3, 3] = [0.1, 0.0, 0.1]
+for i in range(6):
+    axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+    model.add_body(f"link{i}", model.num_bodies - 1, arti.Joint.revolute(axis), placement, inertia)
+
+count = 64
+q = torch.rand(count, model.nv, dtype=torch.float64)
+v = torch.rand(count, model.nv, dtype=torch.float64)
+tau = torch.rand(count, model.nv, dtype=torch.float64)
+expected = at.aba(model, q, v, tau, threads=1)
+
+torch.ones(1 << 22).sum()  # PyTorch's team now exists
+before = thread_count()
+workspace = at.make_workspace(model, count)
+assert workspace.uses_external_team
+torch.testing.assert_close(at.aba(model, q, v, tau, workspace=workspace), expected)
+torch.testing.assert_close(at.aba(model, q, v, tau), expected)
+torch.ones(1 << 22).sum()
+assert thread_count() == before, (thread_count(), before)
+
+# A pool of our own is the way out: it starts threads, which also shows the count works.
+own = at.make_workspace(model, count, threads=3)
+assert not own.uses_external_team
+torch.testing.assert_close(at.aba(model, q, v, tau, workspace=own), expected)
+assert thread_count() > before, (thread_count(), before)
+"""
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 def test_torch_thread_count_follows_pytorch():

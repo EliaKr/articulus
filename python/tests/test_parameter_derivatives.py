@@ -80,7 +80,10 @@ def _build_model(floating: bool = False, mimic: bool = False):
         m = float(rng.uniform(0.6, 2.5))
         c = rng.uniform(-0.15, 0.15, size=3)
         A = rng.uniform(-0.2, 0.2, size=(3, 3))
-        Ic = A @ A.T + np.diag(rng.uniform(0.05, 0.25, size=3))
+        # Build from a strictly positive-definite second-moment tensor P so Ic = tr(P) I - P
+        # stays strictly inside the physical triangle-inequality cone under eps=0.05 perturbations.
+        P = A @ A.T + np.diag(rng.uniform(0.08, 0.2, size=3))
+        Ic = np.trace(P) * np.eye(3) - P
         return arti.Inertia(m, c, Ic)
 
     def rand_pose():

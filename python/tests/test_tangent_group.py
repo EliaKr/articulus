@@ -62,7 +62,8 @@ def _sample_per_robot_params(model, B: int, rng, dtype):
     inertia = np.zeros((B, nb, 3, 3), dtype=dtype)
     for b in range(B):
         for body in range(nb):
-            inertia[b, body] = np.diag(rng.uniform(0.01, 0.08, size=3)).astype(dtype)
+            s = rng.uniform(0.01, 0.04, size=3)
+            inertia[b, body] = np.diag([s[1] + s[2], s[2] + s[0], s[0] + s[1]]).astype(dtype)
     gravity = rng.uniform(-10.0, -8.0, size=(B, 3)).astype(dtype)
     gravity[:, :2] *= 0.05
     arm = rng.uniform(0.02, 0.15, size=(B, nv)).astype(dtype)

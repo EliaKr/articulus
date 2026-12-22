@@ -12,8 +12,8 @@ articulus_simd_tests --list kinematics
 ```
 
 Each test function starts with a comment stating what it checks; this document stays at the level
-of families so it does not go stale with every test. Shared models and fixtures live in
-[`support/`](support).
+of families so it does not go stale with every test. Shared models, fixtures, and cross-backend
+parity oracles live in [`support/`](support) (notably [`support/parity/`](support/parity)).
 
 ## Cross-backend parity matrix
 
@@ -66,13 +66,13 @@ equivalence between algorithms.
 | `constrained_dynamics` | Recursive proximal and direct constrained ABA, Baumgarte stabilization, impulse dynamics, and their dense derivatives, JVPs, and VJPs. |
 | `derivatives` | `rnea_derivatives` (chain, branching tree with a dirtied workspace and stale outputs, Euler homogeneity, external forces), `inverse_mass_matrix`, `aba_derivatives`, and `step_derivatives` / `constrained_step_derivatives` against finite differences and exact identities. |
 | `jvp` | `rnea_jvp`, `mass_matvec`, `aba_jvp` and `inverse_mass_matvec` against the dense analytical Jacobians, finite differences and exact identities, with and without mimic joints. |
-| `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp`, `inverse_mass_matvec_vjp`, and public `kept_factors.hpp` wrappers against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
+| `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp`, `inverse_mass_matvec_vjp`, `step_vjp`, `constrained_step_vjp`, and public `kept_factors.hpp` wrappers against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
 | `parameter_derivatives` | Analytical parameter JVPs/VJPs (`rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step`), dense RNEA parameter regressors (`joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian`), and Log-Cholesky conversions and derivatives against finite differences. |
 | `mimic` | Mimic-joint semantics: no public coordinates and resolved chains; kinematics, RNEA ($G^T\mathrm{RNEA}_{\mathrm{full}}$), Jacobians ($J_{\mathrm{full}}G$), ABA and $M^{-1}$ against the reduced dynamics of the independent-joint model; complex clusters and random trees through CRBA, the derivatives and the JVPs; casting keeps the mimic table. |
 | `all_joints` | End-to-end coverage across all joint types (revolute, prismatic, screw, cylindrical, planar, translation3, spherical/SO(3), free/SE(3)), including manifold central finite-difference checks for kinematics and dynamics derivatives. |
 | `physics` | Standalone physical laws and analytical invariants: simple-pendulum and double-pendulum energy conservation, free-body momentum and angular-momentum conservation, Euler's equations for torque-free asymmetric rigid bodies (Dzhanibekov/intermediate-axis), contact impulse momentum transfer and kinetic-energy bounds, Baumgarte drift damping, and exact Lagrange-multiplier consistency. |
 | `degenerate_models` | Empty (0-body), single-fixed-body, zero-DoF, and massless-body models across kinematics, centroidal, CRBA, RNEA, ABA, and step routines. |
-| `allocation` | No algorithm call allocates, in `float` and `double`, including the inverse mass matrix, the derivatives, the JVPs and VJPs, and the mass-matrix products, with and without mimic joints. |
+| `allocation` | No algorithm call allocates, in `float` and `double`, covering kinematics, frame kinematics, COM, energy, Coriolis, centroidal, RNEA, ABA, CRBA, inverse mass matrix, mass-matrix products, contacts, constrained dynamics, step, derivatives, JVPs/VJPs, and parameter derivatives, with and without mimic joints. |
 | `error` | Null and non-finite inputs, diagnostic message checks (`expect_throws_with`), workspace/state ownership and indices, predicates and model metadata, center-of-mass and derivative argument checks, and input-validation policies (`dt >= 0`, `e in [0, 1]`, finite state buffers, quaternion normalization), with runtime validation on. |
 
 ## SIMD batch backend (`articulus_simd_tests`, [`simd/`](simd))
@@ -98,8 +98,9 @@ threads, fixed and floating base).
 | `parameters` | Every dynamics algorithm with different inertias, gravity, armature, damping, and friction per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
 | `batch` / `thread_team` | The owning `Batch` facade, non-owning views, zero/short/exact-width/tail batch sizes, and `ExternalThreadTeam` dispatch. |
 | `umbrella_header` | Verifies that `<articulus/algorithm/simd.hpp>` compiles standalone and exposes the SIMD algorithm family. |
-| `allocation` | No call allocates, across thread counts. |
+| `allocation` | No algorithm call allocates across thread counts, covering kinematics, dynamics, COM, Coriolis, centroidal, contacts, constrained dynamics, step, derivatives, and JVPs/VJPs. |
 | `error` | Null buffers and invalid parameters with diagnostic message checks, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
+| `all_joints` | End-to-end SIMD-vs-scalar parity across all joint types (revolute through free/SE(3)) with tail-lane batch sizes for kinematics, Jacobians, dynamics, derivatives, JVPs, and VJPs. |
 | `physics` | Batched pendulum energy conservation, free-body momentum conservation, and contact impulse invariants across multiple lanes. |
 | `degenerate_models` | Empty (0-body) and zero-DoF batched models across kinematics, RNEA, ABA, CRBA, and step routines. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
@@ -123,14 +124,22 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on random trees. |
 | `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal kernel per robot against scalar: both layouts of the 6-vector arrays and both precisions, odd batches, mimic, floating base, massive root, per-robot parameters. |
 | `rnea` / `aba` / `crba` | RNEA with external forces and independence from the launch configuration; ABA paths (one- and multi-DoF, free-floating base), positive-definite edges, scale-aware tolerances, per-robot failure, external forces; the mass matrix. |
-| `contacts` / `constrained_dynamics` | Point/wrench contacts, contact Jacobians and accelerations, Delassus matrix, recursive and direct constrained ABA, impulse dynamics, and their derivatives/JVPs/VJPs against scalar. |
+| `contacts` / `constrained_dynamics` | Point/wrench contacts, contact Jacobians and accelerations, Delassus matrix, recursive and direct constrained ABA, impulse dynamics, `constrained_step`, and their derivatives/JVPs/VJPs (including `constrained_step_jvp`) against scalar. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
 | `parameters` | The same per-robot parameter checks as the SIMD family, on the device. |
 | `batch` | Zero, short and launch-boundary batch sizes. |
 | `error` | Buffers, parameters and the download lifecycle; center-of-mass argument checks. |
+| `regime` | Thread/warp/block execution regimes, wide branching trees exceeding warp width, and default/explicit regime configuration overrides against scalar. |
+| `all_joints` | End-to-end CUDA-vs-scalar parity across all joint types (revolute through free/SE(3)) with non-warp-aligned batches for kinematics, Jacobians, dynamics, `step`, dense derivatives, JVPs, and VJPs. |
 | `physics` | Batched pendulum energy conservation, free-body momentum conservation, and contact impulse invariants on the device. |
 | `degenerate_models` | Empty (0-body) and zero-DoF device models across `DeviceModel`, `Batch`, kinematics, RNEA, ABA, CRBA, and step routines. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
+
+In addition, `articulus_cuda_prod_smoke_tests` ([`cuda/prod_smoke_tests.cu`](cuda/prod_smoke_tests.cu))
+links directly against the production `articulus::cuda` library (built with
+`ARTICULUS_ENABLE_RUNTIME_VALIDATION=0`) to verify unchecked shipped paths: `std::vector` download
+resizing, unconditional upload size validation, all-env pose/dynamics/COM-Jacobian parity, and
+multi-regime execution.
 
 ## I/O: URDF and MJCF (`articulus_io_tests`, [`io/`](io))
 
@@ -224,6 +233,22 @@ Pinocchio's linear-then-angular layout, quaternion order and free-flyer tangent 
 | `dynamics` | RNEA and ABA on the random chain, the spherical/free model, and Go2 (with external forces). |
 | `contacts` / `constrained_dynamics` | Point/wrench contact Jacobians, accelerations, Delassus matrices, constrained forward dynamics, and impulse dynamics against Pinocchio. |
 | `asset` | The five repository robots, fixed and free-floating: FK, RNEA, ABA, COM quantities and Jacobian derivatives (mimic joints through the expanded model), and Pinocchio's DOF-folding mimic model on Panda and a synthetic branching topology. |
+
+## Shared test helpers and Python suite
+
+- **C++ cross-backend parity helpers ([`support/parity/`](support/parity)):** Shared scalar oracles
+  and verifiers reused by both the SIMD and CUDA suites — `assets.hpp`, `branching_tree_batch.hpp`,
+  `center_of_mass.hpp`, `derivatives.hpp`, `frame_kinematics.hpp`, `jvp_vjp.hpp`, `parameters.hpp`,
+  and `physics.hpp` — alongside degenerate model builders ([`support/no_dof_models.hpp`](support/no_dof_models.hpp))
+  and Pinocchio comparison utilities ([`support/pinocchio_common.hpp`](support/pinocchio_common.hpp)).
+- **Python / PyTorch / JAX pytest suite ([`../python/tests/`](../python/tests)):** Covers scalar
+  and batched NumPy/SIMD/CUDA bindings, autodiff (`articulus.torch` and `articulus.jax`), API
+  consistency, validation, and CUDA-graph capture/replay parity and lifecycle checks
+  ([`../python/tests/test_torch_cuda_graph.py`](../python/tests/test_torch_cuda_graph.py)). Common
+  model builders, deterministic leaf generators, and device/dtype fixtures are centralized in
+  [`../python/tests/conftest.py`](../python/tests/conftest.py),
+  [`../python/tests/torch_helpers.py`](../python/tests/torch_helpers.py), and
+  [`../python/tests/jax_helpers.py`](../python/tests/jax_helpers.py).
 
 ## Guided examples
 

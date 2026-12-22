@@ -9,6 +9,7 @@
 
 #include <articulus/spatial/inertia.hpp>
 
+#include <cmath>
 #include <type_traits>
 
 // Scalar-double transform_symmetric_to_parent() has an AVX2+FMA path (host
@@ -116,7 +117,25 @@ namespace articulus
                 column.force.y, column.force.z };
             for (int row = 0; row < 6; ++row) {
                 for (int column_index = 0; column_index < 6; ++column_index) {
-                    v[row * 6 + column_index] -= (values[row] * values[column_index]) * scale;
+                    const T prod = values[row] * values[column_index];
+#if defined(__CUDA_ARCH__)
+                    if constexpr (std::is_same_v<T, float>) {
+                        v[row * 6 + column_index] = ::fmaf(-prod, scale, v[row * 6 + column_index]);
+                    } else if constexpr (std::is_same_v<T, double>) {
+                        v[row * 6 + column_index] = ::fma(-prod, scale, v[row * 6 + column_index]);
+                    } else {
+                        v[row * 6 + column_index] -= prod * scale;
+                    }
+#elif defined(__FMA__) || defined(__ARM_FEATURE_FMA) || defined(FP_FAST_FMA)
+                    if constexpr (std::is_floating_point_v<T>) {
+                        v[row * 6 + column_index]
+                            = std::fma(-prod, scale, v[row * 6 + column_index]);
+                    } else {
+                        v[row * 6 + column_index] -= prod * scale;
+                    }
+#else
+                    v[row * 6 + column_index] -= prod * scale;
+#endif
                 }
             }
         }

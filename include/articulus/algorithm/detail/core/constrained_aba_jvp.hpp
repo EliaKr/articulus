@@ -393,7 +393,7 @@ namespace articulus::detail::algorithm_core
             ? scalar_type(1e-10)
             : scalar_type(1e-18);
         const scalar_type rel_pivot = math::constants<scalar_type>::epsilon > scalar_type(1e-12)
-            ? scalar_type(1e-3)
+            ? scalar_type(1e-5)
             : scalar_type(1e-6);
         value_type ld[max_m];
         if constexpr (std::is_same_v<value_type, scalar_type>) {
