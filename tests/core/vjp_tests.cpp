@@ -276,7 +276,8 @@ namespace articulus_test::scalar_vjp
                 lhs += y_bar[idx] * dy;
                 rhs += q_bar[idx] * dq[idx] + x_bar[idx] * dx[idx];
             }
-            expect_near(lhs, rhs, T(2e-4), "mass_matvec_vjp adjoint dot-product identity");
+            expect_near(lhs, rhs, T(1e-7) * std::max(T(1), std::abs(lhs)),
+                "mass_matvec_vjp adjoint dot-product identity");
 
             // inverse_mass_matvec_vjp vs finite difference of inverse_mass_matvec.
             std::vector<T> z(static_cast<std::size_t>(nv));
@@ -306,8 +307,8 @@ namespace articulus_test::scalar_vjp
                 lhs2 += y_bar[idx] * dz;
                 rhs2 += qz_bar[idx] * dq[idx] + xz_bar[idx] * dx[idx];
             }
-            expect_near(
-                lhs2, rhs2, T(2e-4), "inverse_mass_matvec_vjp adjoint dot-product identity");
+            expect_near(lhs2, rhs2, T(5e-6) * std::max(T(1), std::abs(lhs2)),
+                "inverse_mass_matvec_vjp adjoint dot-product identity");
         };
 
         check(make_scalar_chain());
