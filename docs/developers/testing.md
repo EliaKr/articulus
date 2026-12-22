@@ -39,8 +39,9 @@ The tests are split so core correctness never depends on an external reference:
 
 * `articulus_core_tests` provides direct smoke and API coverage, plus deterministic
   random states, group round-trips, finite-difference Jacobians, spatial duality,
-  gravity gradients, mass-matrix identities, invalid model operations, and edge
-  dimensions.
+  gravity gradients, mass-matrix identities, standalone physical-law checks
+  (`physics`), empty/zero-DoF/massless edge models (`degenerate_models`), invalid
+  model operations, and edge dimensions.
 * `articulus_io_tests` covers valid URDF and MJCF models (including official MuJoCo Menagerie fixtures) plus malformed XML and invalid graph
   and attribute cases.
 * `articulus_asset_tests` loads the repository's A1, G1, Go2, Panda, and Talos
@@ -50,6 +51,10 @@ The tests are split so core correctness never depends on an external reference:
   manifold joints, randomized scalar chains, FK, RNEA, and local/world-aligned/world Jacobians
   against a private static reference build; its `asset` family repeats FK, RNEA, and ABA
   comparisons for all five repository robot fixtures using joint-name mappings.
+
+The full per-family breakdown across scalar CPU, SIMD, CUDA, I/O, structural,
+and Pinocchio executables is maintained in
+[`tests/test_suites.md`](https://github.com/upatras-lar/articulus/blob/master/tests/test_suites.md).
 
 Run the dependency-free checks with:
 
@@ -77,13 +82,25 @@ ctest --test-dir build-dev --output-on-failure
 Useful test categories are:
 
 * identity and round-trip tests for math/manifold operations;
-* structural model tests for parent order, offsets, frames, and limits;
+* standalone physical invariants (`physics`: energy/momentum conservation, Euler's equations, contact impulses, Lagrange multipliers);
+* degenerate-model edge cases (`degenerate_models`: 0-body, fixed-only, zero-DoF, and massless-body models);
+* structural model tests for parent order, offsets, frames, physical inertias, and limits;
 * scalar numerical tests against hand values or a trusted reference;
 * finite-difference checks for derivatives;
 * allocation tests around the first call after workspace construction;
-* scalar/SIMD/CUDA agreement tests using the same model and state layout; and
+* scalar/SIMD/CUDA agreement tests using the same model and state layout (shared per-family oracles under `tests/support/parity/`); and
 * optional Pinocchio comparisons, remembering that fixed-joint merging and
   floating-base choices must match before numerical differences are meaningful.
+
+### Source-based coverage
+
+Clang source-based coverage is configured via the `dev-coverage` preset in
+`CMakePresets.json` and driven by `scripts/coverage.sh`:
+
+```sh
+./scripts/coverage.sh          # prints llvm-cov report summary
+./scripts/coverage.sh --html   # also writes build/dev-coverage/html/index.html
+```
 
 For changes to a hot loop, add or update a benchmark only after correctness
 tests pass. Benchmark changes belong with their methodology and should not be

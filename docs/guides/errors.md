@@ -108,14 +108,24 @@ With per-call checks on, when a robot's $\boldsymbol{D}$ is rejected:
 ## Values and predicates
 
 - **Finite parameters are required:** time steps, interpolation parameters, random ranges and tolerances.
-- **State is not scanned:** `q`, `v`, `a`, `tau` and external forces are not checked for finiteness. Use
-  `is_configuration_valid` for configurations.
-- **`is_configuration_valid`** returns `false` for a non-finite value or a non-unit quaternion. A null
-  configuration or an invalid tolerance throws `std::invalid_argument`.
-- **Parameter changes** (`with_gravity`, `with_inertia`, and the host per-robot uploads) reject a wrong size, a
-  non-finite value, a negative mass, an asymmetric inertia and an index out of range, in every build (CUDA
-  device-memory uploads skip value validation).
-- **URDF content errors** (malformed XML, unsupported joints, missing references, invalid limits or
+- **Step size and restitution:** with `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`, `step` and
+  `constrained_step` reject `dt < 0` (`dt == 0` preserves `(q, v)`), and `impulse_dynamics` rejects
+  non-finite `restitution` or values outside `[0, 1]`.
+- **State finiteness:** with `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`, `rnea`, `aba`, `crba`, `step`,
+  and `constrained_dynamics` reject non-finite (`NaN`/`Inf`) entries in `q`, `v`, `a`, and `tau`.
+  Without runtime validation, state buffers are not scanned on the hot path; use
+  `is_configuration_valid` to validate configurations explicitly.
+- **Quaternions:** `is_configuration_valid` returns `false` for a non-finite value or a non-unit
+  quaternion (a null configuration or an invalid tolerance throws `std::invalid_argument`). Dynamics
+  routines normalize non-unit quaternions on the fly (mapping a zero quaternion to identity).
+- **Physical inertias and parameter changes:** `add_body`, `add_mimic_body`, `add_free_floating_base`,
+  `set_body_inertia`, `with_gravity`, `with_inertia`, and host per-robot `upload_inertias` reject a
+  wrong size, a non-finite value, a negative mass, an asymmetric or non-PSD inertia tensor, a tensor
+  violating the principal-moment triangle inequality ($I_a + I_b \ge I_c$, within URDF/MJCF rounding
+  tolerance), and an index out of range, in every build. Callers that intentionally construct
+  non-physical test models may opt out with `validate_physical = false`; CUDA device-to-device
+  `upload_inertias_device` skips host validation for zero overhead.
+- **URDF/MJCF content errors** (malformed XML, unsupported joints, missing references, invalid limits or
   inertias) are `std::invalid_argument`. A file that cannot be opened is `std::runtime_error`.
 
 ## CUDA timing
