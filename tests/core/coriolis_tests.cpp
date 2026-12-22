@@ -457,22 +457,22 @@ namespace articulus_test::scalar_coriolis
         const Vector v(static_cast<std::size_t>(model.nv()));
         Vector y(v.size());
         const double* none = nullptr;
-        expect_throws(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::coriolis_matvec(model, workspace, none, v.data(), v.data(), y.data());
             },
-            "null q");
-        expect_throws(
+            "must not be null", "null q");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::coriolis_matvec(model, workspace, q.data(), v.data(), none, y.data());
             },
-            "null x");
-        expect_throws(
+            "must not be null", "null x");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::nonlinear_effects(
                     model, workspace, q.data(), v.data(), static_cast<double*>(nullptr));
             },
-            "null output");
+            "must not be null", "null output");
     }
 #endif
 

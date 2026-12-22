@@ -24,16 +24,50 @@ namespace articulus_test::scalar_all_joints
 {
     namespace
     {
-        template <class T> void test_all_joints_identities()
+        template <class T> std::vector<T> make_configuration_step(int nv, bool large_rotation)
+        {
+            std::vector<T> v_step(static_cast<std::size_t>(nv));
+            if (!large_rotation) {
+                for (int i = 0; i < nv; ++i) {
+                    v_step[static_cast<std::size_t>(i)] = T(0.18) * std::sin(T(i + 1) * T(0.41));
+                }
+                return v_step;
+            }
+            // Large-rotation configuration exercising manifold joints well away from neutral
+            // (angles in ~2.2-2.75 rad for SE3, Revolute, Screw, Cylindrical, ContinuousRotation,
+            // SE2, and SO3).
+            for (int i = 0; i < nv; ++i) {
+                v_step[static_cast<std::size_t>(i)] = T(0.45) * std::sin(T(i + 1) * T(0.41));
+            }
+            // SE3 angular (0..2): ||w|| ~= 2.39 rad
+            v_step[0] = T(1.4);
+            v_step[1] = T(-1.6);
+            v_step[2] = T(1.1);
+            // Revolute (6), Screw (7), Cylindrical angle (8), ContinuousRotation (10), SE2 angle
+            // (11)
+            v_step[6] = T(2.5);
+            v_step[7] = T(-2.2);
+            v_step[8] = T(2.6);
+            v_step[10] = T(-2.75);
+            v_step[11] = T(2.3);
+            // SO3 (17..19): ||w|| ~= 2.68 rad
+            v_step[17] = T(-1.5);
+            v_step[18] = T(1.8);
+            v_step[19] = T(-1.3);
+            return v_step;
+        }
+
+        template <class T> void test_all_joints_identities(bool large_rotation = false)
         {
             const auto model = make_all_joints_model<T>();
             const int nq = model.nq();
             const int nv = model.nv();
             const T tol = std::is_same_v<T, float> ? T(5e-3) : T(1e-9);
+            const T poison = T(-999);
 
             std::vector<T> q0(static_cast<std::size_t>(nq));
             std::vector<T> q(static_cast<std::size_t>(nq));
-            std::vector<T> v_step(static_cast<std::size_t>(nv));
+            const std::vector<T> v_step = make_configuration_step<T>(nv, large_rotation);
             std::vector<T> v(static_cast<std::size_t>(nv));
             std::vector<T> a(static_cast<std::size_t>(nv));
             std::vector<T> dq(static_cast<std::size_t>(nv));
@@ -45,7 +79,6 @@ namespace articulus_test::scalar_all_joints
             articulus::neutral(model, q0.data());
             for (int i = 0; i < nv; ++i) {
                 const T k = T(i + 1);
-                v_step[i] = T(0.18) * std::sin(k * T(0.41));
                 v[i] = T(0.11) * std::cos(k * T(0.31));
                 a[i] = T(0.09) * std::sin(k * T(0.53));
                 dq[i] = T(0.07) * std::cos(k * T(0.23));
@@ -109,16 +142,22 @@ namespace articulus_test::scalar_all_joints
             std::vector<T> da_dq(static_cast<std::size_t>(nv) * nv);
             std::vector<T> da_dv(static_cast<std::size_t>(nv) * nv);
             std::vector<T> da_dtau(static_cast<std::size_t>(nv) * nv);
+            std::fill(a_rec.begin(), a_rec.end(), poison);
             articulus::aba_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), da_dq.data(),
                 da_dv.data(), da_dtau.data(), a_rec.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(a_rec[i], a[i], tol, "all_joints aba_derivatives primal a");
+            }
             for (int i = 0; i < nv * nv; ++i) {
                 expect_near(da_dtau[i], Minv[i], tol, "all_joints da/dtau == Minv");
             }
 
             std::vector<T> rnea_dtau(static_cast<std::size_t>(nv));
+            std::fill(tau_a.begin(), tau_a.end(), poison);
             articulus::rnea_jvp(model, ws, jws, q.data(), v.data(), a.data(), dq.data(), dv.data(),
                 da.data(), tau_a.data(), rnea_dtau.data());
             for (int i = 0; i < nv; ++i) {
+                expect_near(tau_a[i], tau[i], tol, "all_joints rnea_jvp primal tau");
                 T ref = T(0);
                 for (int j = 0; j < nv; ++j) {
                     ref += dtau_dq[i * nv + j] * dq[j] + dtau_dv[i * nv + j] * dv[j]
@@ -128,9 +167,11 @@ namespace articulus_test::scalar_all_joints
             }
 
             std::vector<T> aba_da(static_cast<std::size_t>(nv));
+            std::fill(a_rec.begin(), a_rec.end(), poison);
             articulus::aba_jvp(model, ws, jws, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
                 dtau.data(), a_rec.data(), aba_da.data());
             for (int i = 0; i < nv; ++i) {
+                expect_near(a_rec[i], a[i], tol, "all_joints aba_jvp primal a");
                 T ref = T(0);
                 for (int j = 0; j < nv; ++j) {
                     ref += da_dq[i * nv + j] * dq[j] + da_dv[i * nv + j] * dv[j]
@@ -142,21 +183,25 @@ namespace articulus_test::scalar_all_joints
             std::vector<T> q_bar(static_cast<std::size_t>(nv));
             std::vector<T> v_bar(static_cast<std::size_t>(nv));
             std::vector<T> a_bar(static_cast<std::size_t>(nv));
+            std::fill(tau_a.begin(), tau_a.end(), poison);
             articulus::rnea_vjp(model, ws, vws, q.data(), v.data(), a.data(), bar.data(),
                 tau_a.data(), q_bar.data(), v_bar.data(), a_bar.data());
             T lhs = T(0), rhs = T(0);
             for (int i = 0; i < nv; ++i) {
+                expect_near(tau_a[i], tau[i], tol, "all_joints rnea_vjp primal tau");
                 lhs += bar[i] * rnea_dtau[i];
                 rhs += q_bar[i] * dq[i] + v_bar[i] * dv[i] + a_bar[i] * da[i];
             }
             expect_near(lhs, rhs, tol, "all_joints rnea_vjp duality");
 
             std::vector<T> tau_bar(static_cast<std::size_t>(nv));
+            std::fill(a_rec.begin(), a_rec.end(), poison);
             articulus::aba_vjp(model, ws, vws, q.data(), v.data(), tau.data(), bar.data(),
                 a_rec.data(), tau_bar.data(), q_bar.data(), v_bar.data());
             lhs = T(0);
             rhs = T(0);
             for (int i = 0; i < nv; ++i) {
+                expect_near(a_rec[i], a[i], tol, "all_joints aba_vjp primal a");
                 lhs += bar[i] * aba_da[i];
                 rhs += q_bar[i] * dq[i] + v_bar[i] * dv[i] + tau_bar[i] * dtau[i];
             }
@@ -179,7 +224,7 @@ namespace articulus_test::scalar_all_joints
         // Independent central finite-difference oracle on the manifold for every built-in joint
         // type (SE3, Revolute, ContinuousRotation, Prismatic, Fixed, Screw, Cylindrical, SE2,
         // Translation3, SO3).
-        void test_all_joints_finite_differences()
+        void test_all_joints_finite_differences(bool large_rotation = false)
         {
             const auto model = make_all_joints_model<double>();
             const int nq = model.nq(), nv = model.nv();
@@ -187,11 +232,11 @@ namespace articulus_test::scalar_all_joints
             const double eps = 1e-6;
             const double fd_tol = 2e-5;
 
-            std::vector<double> q0(Q), q(Q), v_step(N), v(N), a(N), tau(N);
+            std::vector<double> q0(Q), q(Q), v(N), a(N), tau(N);
+            const std::vector<double> v_step = make_configuration_step<double>(nv, large_rotation);
             articulus::neutral(model, q0.data());
             for (int i = 0; i < nv; ++i) {
                 const double k = static_cast<double>(i + 1);
-                v_step[i] = 0.18 * std::sin(k * 0.41);
                 v[i] = 0.14 * std::cos(k * 0.31);
                 a[i] = 0.11 * std::sin(k * 0.53);
             }
@@ -401,9 +446,14 @@ namespace articulus_test::scalar_all_joints
     TestCases cases()
     {
         return {
-            { "identities<float>", [] { test_all_joints_identities<float>(); } },
-            { "identities<double>", [] { test_all_joints_identities<double>(); } },
-            { "finite_differences<double>", test_all_joints_finite_differences },
+            { "identities<float>", [] { test_all_joints_identities<float>(false); } },
+            { "identities<double>", [] { test_all_joints_identities<double>(false); } },
+            { "identities_large_rotation<float>", [] { test_all_joints_identities<float>(true); } },
+            { "identities_large_rotation<double>",
+                [] { test_all_joints_identities<double>(true); } },
+            { "finite_differences<double>", [] { test_all_joints_finite_differences(false); } },
+            { "finite_differences_large_rotation<double>",
+                [] { test_all_joints_finite_differences(true); } },
         };
     }
 

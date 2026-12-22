@@ -55,7 +55,8 @@ namespace articulus_test::scalar_model
         expect_near(state.v[1 * state.nv + 1], -0.5, 0.0, "BatchState v layout");
         expect_near(state.a[2], 0.75, 0.0, "BatchState a layout");
         expect_near(state.tau[2 * state.nv + 3], -1.0, 0.0, "BatchState tau layout");
-        expect_throws([&] { articulus::BatchState<T> invalid(model, -1); },
+        expect_throws_with<std::invalid_argument>(
+            [&] { articulus::BatchState<T> invalid(model, -1); }, "negative",
             "negative BatchState size accepted");
     }
 
@@ -466,36 +467,42 @@ namespace articulus_test::scalar_model
             static_cast<T*>(nullptr));
 
         articulus::Model<T> model;
-        expect_throws(
+        expect_throws_as<std::out_of_range>(
             [&] {
                 model.add_body(
                     "invalid", 0, articulus::JointModel<T>::fixed(), articulus::SE3<T>::identity());
             },
             "body before root must fail");
         model.add_root("root");
-        expect_throws([&] { model.add_root("second"); }, "second root must fail");
+        expect_throws_as<std::logic_error>(
+            [&] { model.add_root("second"); }, "second root must fail");
         const int fixed_body = model.add_body("fixed", 0, articulus::JointModel<T>::fixed(),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { 1.0, 2.0, 3.0 } });
         expect(fixed_body == 1, "fixed body index");
-        expect_throws(
+        expect_throws_as<std::out_of_range>(
             [&] {
                 model.add_body("bad_parent", 99, articulus::JointModel<T>::fixed(),
                     articulus::SE3<T>::identity());
             },
             "out-of-range parent must fail");
-        expect_throws(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 model.add_body(
                     "fixed", 0, articulus::JointModel<T>::fixed(), articulus::SE3<T>::identity());
             },
-            "duplicate body must fail");
+            "Duplicate", "duplicate body must fail");
         const int frame = model.add_frame("sensor", fixed_body);
         expect(frame == 0 && model.frame_index("sensor") == 0, "frame index");
-        expect_throws([&] { model.add_frame("sensor", fixed_body); }, "duplicate frame must fail");
-        expect_throws([&] { model.add_frame("bad", 99); }, "invalid frame parent must fail");
-        expect_throws([&] { model.add_frame("fixed", fixed_body); }, "body/frame name collision");
-        expect_throws([&] { model.body_index("missing"); }, "missing body lookup must fail");
-        expect_throws([&] { model.frame_index("missing"); }, "missing frame lookup must fail");
+        expect_throws_with<std::invalid_argument>([&] { model.add_frame("sensor", fixed_body); },
+            "Duplicate", "duplicate frame must fail");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_frame("bad", 99); }, "invalid frame parent must fail");
+        expect_throws_with<std::invalid_argument>([&] { model.add_frame("fixed", fixed_body); },
+            "Duplicate", "body/frame name collision");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.body_index("missing"); }, "missing body lookup must fail");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.frame_index("missing"); }, "missing frame lookup must fail");
 
         articulus::Workspace<T> fixed_workspace(model);
         T fixed_q[1] { };

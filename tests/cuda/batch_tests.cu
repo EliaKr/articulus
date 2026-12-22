@@ -426,8 +426,8 @@ namespace
             "CUDA bound crba after an in-place write mismatch");
 
         // Overlapping another bound array is refused; unbinding restores the batch's own array.
-        articulus_test::expect_throws(
-            [&] { bound.bind(BatchArray::v, memory[BatchArray::q]->data + 1); },
+        articulus_test::expect_throws_with<std::invalid_argument>(
+            [&] { bound.bind(BatchArray::v, memory[BatchArray::q]->data + 1); }, "overlaps",
             "CUDA bind accepted an array overlapping a bound one");
         T* const caller_q = bound.q_data();
         bound.unbind(BatchArray::q);

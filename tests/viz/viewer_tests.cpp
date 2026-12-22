@@ -230,20 +230,21 @@ namespace articulus_test::viz_viewer
             viewer.apply(batch);
 
             // Invalid inputs rejected cleanly
-            expect_throws([&] { viewer.update_model(5, q.data()); }, "out-of-range model index");
-            expect_throws(
+            expect_throws_as<std::out_of_range>(
+                [&] { viewer.update_model(5, q.data()); }, "out-of-range model index");
+            expect_throws_as<std::out_of_range>(
                 [&] { viewer.update_object_pose(3, shifted); }, "out-of-range object index");
-            expect_throws(
+            expect_throws_with<std::invalid_argument>(
                 [&] { viewer.update_model_poses(0, std::vector<articulus::SE3<double>>(1)); },
-                "wrong body_poses count");
-            expect_throws(
+                "body pose count", "wrong body_poses count");
+            expect_throws_with<std::invalid_argument>(
                 [&] {
                     articulus::viz::Viewer::Update bad;
                     bad.model(0, std::vector<double>(1, 0.0));
                     viewer.apply(bad);
                 },
-                "wrong q size in Update::model");
-            expect_throws(
+                "configuration size", "wrong q size in Update::model");
+            expect_throws_as<std::out_of_range>(
                 [&] {
                     articulus::viz::Viewer::Update bad;
                     bad.model(9, q);
@@ -319,12 +320,14 @@ namespace articulus_test::viz_viewer
             {
                 articulus::viz::ViewerOptions bad_low;
                 bad_low.port = -1;
-                expect_throws(
-                    [&] { articulus::viz::Viewer v(scene, bad_low); }, "negative port rejected");
+                expect_throws_with<std::invalid_argument>(
+                    [&] { articulus::viz::Viewer v(scene, bad_low); }, "port",
+                    "negative port rejected");
                 articulus::viz::ViewerOptions bad_high;
                 bad_high.port = 70000;
-                expect_throws(
-                    [&] { articulus::viz::Viewer v(scene, bad_high); }, "port > 65535 rejected");
+                expect_throws_with<std::invalid_argument>(
+                    [&] { articulus::viz::Viewer v(scene, bad_high); }, "port",
+                    "port > 65535 rejected");
             }
 
             // Null configuration pointer and non-finite/negative timeout rejected
@@ -332,16 +335,18 @@ namespace articulus_test::viz_viewer
                 articulus::viz::ViewerOptions options;
                 options.port = 0;
                 articulus::viz::Viewer viewer(scene, options);
-                expect_throws([&] { viewer.update(nullptr); }, "null q pointer rejected in update");
-                expect_throws([&] { viewer.update_model(0, nullptr); },
-                    "null q pointer rejected in update_model");
-                expect_throws(
+                expect_throws_with<std::invalid_argument>([&] { viewer.update(nullptr); },
+                    "must not be null", "null q pointer rejected in update");
+                expect_throws_with<std::invalid_argument>([&] { viewer.update_model(0, nullptr); },
+                    "must not be null", "null q pointer rejected in update_model");
+                expect_throws_with<std::invalid_argument>(
                     [&] { viewer.wait_until_loaded(std::numeric_limits<double>::quiet_NaN()); },
-                    "NaN timeout rejected");
-                expect_throws(
+                    "timeout_seconds", "NaN timeout rejected");
+                expect_throws_with<std::invalid_argument>(
                     [&] { viewer.wait_until_loaded(std::numeric_limits<double>::infinity()); },
-                    "Inf timeout rejected");
-                expect_throws([&] { viewer.wait_until_loaded(-0.5); }, "negative timeout rejected");
+                    "timeout_seconds", "Inf timeout rejected");
+                expect_throws_with<std::invalid_argument>([&] { viewer.wait_until_loaded(-0.5); },
+                    "timeout_seconds", "negative timeout rejected");
             }
 
             // Symlinked mesh + sibling textures/ (.tga) served cleanly
@@ -403,11 +408,11 @@ namespace articulus_test::viz_viewer
                         out << R"(<?xml version="1.0"?><robot name="r"><link name="base_link"><visual><geometry>)"
                             << geom << R"(</geometry></visual></link></robot>)";
                     }
-                    expect_throws(
+                    expect_throws_with<std::invalid_argument>(
                         [&] {
                             articulus::viz::load_urdf_visual_geometry(urdf_file.string(), model);
                         },
-                        "rejected invalid geometry: " + name);
+                        "URDF <", "rejected invalid geometry: " + name);
                 };
                 check_bad_geom("bad_box", R"(<box size="1 0 1"/>)");
                 check_bad_geom("bad_cyl_r", R"(<cylinder radius="-0.1" length="0.5"/>)");

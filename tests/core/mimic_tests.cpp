@@ -142,19 +142,19 @@ namespace articulus_test::scalar_mimic
         expect_near(mv[1], k1 * k2 * v[0], 1e-14, "mimic velocity");
         expect_near(ma[0], k1 * a[0], 1e-14, "mimic acceleration");
 
-        expect_throws(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 Model<T> bad = build(true);
                 bad.add_mimic_body(
                     "x", 0, JointModel<T>::revolute({ 0, 0, 1 }), place(0, 0, 0), 0, 1.0, 0.0);
             },
-            "the universe is not a valid mimic source");
-        expect_throws(
+            "mimic source must be a scalar joint", "the universe is not a valid mimic source");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 Model<T> bad = build(true);
                 bad.add_mimic_body("x", 0, JointModel<T>::se3(), place(0, 0, 0), 1, 1.0, 0.0);
             },
-            "mimic joints must be scalar");
+            "mimic joints must be scalar joints", "mimic joints must be scalar");
     }
 
     void test_kinematics_match_unconstrained()

@@ -22,6 +22,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -130,20 +131,21 @@ namespace articulus_test::scalar_aba
         {
             articulus::Model<T> model;
             model.add_root();
-            expect_throws(
+            expect_throws_with<std::invalid_argument>(
                 [&] {
                     model.add_body("negative_translation", 0,
                         articulus::JointModel<T>::translation3(), articulus::SE3<T>::identity(),
                         articulus::SpatialInertia<T>::from_com(
                             T(-1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
                 },
-                "negative mass accepted by add_body");
+                "mass", "negative mass accepted by add_body");
             model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
                     articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
                 { }, false);
-            expect_throws([&] { run_aba(model); }, "indefinite rotational inertia accepted");
+            expect_throws_as<std::domain_error>(
+                [&] { run_aba(model); }, "indefinite rotational inertia accepted");
         }
 
         // Check the specialized one-DoF path as well; positivity, not merely
@@ -156,7 +158,8 @@ namespace articulus_test::scalar_aba
                 articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
                     articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
                 { }, false);
-            expect_throws([&] { run_aba(model); }, "negative one-DoF inertia accepted");
+            expect_throws_as<std::domain_error>(
+                [&] { run_aba(model); }, "negative one-DoF inertia accepted");
         }
 
         // The tolerance is relative to the size of the body's subtree, so an
@@ -190,7 +193,8 @@ namespace articulus_test::scalar_aba
                     articulus::Mat3<T>(
                         tiny_inertia, T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(2))),
                 { }, false);
-            expect_throws([&] { run_aba(model); }, "near-singular joint inertia accepted");
+            expect_throws_as<std::domain_error>(
+                [&] { run_aba(model); }, "near-singular joint inertia accepted");
         }
     }
 
@@ -260,7 +264,8 @@ namespace articulus_test::scalar_aba
             T a[1] = { T(0) };
             articulus::aba(model, workspace, q, v, tau, a);
             const T expected = tau[0] / izz;
-            expect_near(a[0], expected, std::abs(expected) * T(1e-4),
+            const T rel_tol = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
+            expect_near(a[0], expected, std::abs(expected) * rel_tol,
                 "light-link ABA acceleration mismatch");
         }
     }
@@ -292,7 +297,8 @@ namespace articulus_test::scalar_aba
                 const T v[2] = { T(0.5), T(-0.2) };
                 const T tau[2] = { T(0), T(0) };
                 T a[2] = { T(0), T(0) };
-                expect_throws([&] { articulus::aba(model, workspace, q, v, tau, a); },
+                expect_throws_as<std::domain_error>(
+                    [&] { articulus::aba(model, workspace, q, v, tau, a); },
                     "singular collinear-joint model accepted");
             }
         }
@@ -319,7 +325,15 @@ namespace articulus_test::scalar_aba
         const T tau[2] = { T(0), T(1e-6) };
         T a[2] = { T(0), T(0) };
         articulus::aba(model, workspace, q, v, tau, a);
-        expect(std::isfinite(a[0]) && std::isfinite(a[1]), "light child of heavy trunk rejected");
+        const T rel_tol = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
+        expect_near(a[0], T(0), rel_tol, "heavy trunk acceleration mismatch");
+        expect_near(a[1], tau[1] / izz, std::abs(tau[1] / izz) * rel_tol,
+            "light child acceleration mismatch");
+        T tau_rec[2] = { T(0), T(0) };
+        articulus::rnea(model, workspace, q, v, a, tau_rec);
+        expect_near(tau_rec[0], tau[0], rel_tol, "light child RNEA(ABA) trunk torque mismatch");
+        expect_near(tau_rec[1], tau[1], std::abs(tau[1]) * rel_tol,
+            "light child RNEA(ABA) finger torque mismatch");
         expect(model.joint_inertia_tolerance()[2] < model.joint_inertia_tolerance()[1],
             "finger tolerance should be far below the trunk tolerance");
     }
@@ -343,12 +357,13 @@ namespace articulus_test::scalar_aba
         const T tau[] = { T(0) };
 
         T minv[] = { T(7) };
-        expect_throws([&] { articulus::inverse_mass_matrix(model, workspace, q, minv); },
+        expect_throws_as<std::domain_error>(
+            [&] { articulus::inverse_mass_matrix(model, workspace, q, minv); },
             "Minv accepted a non-positive joint-space inertia");
         expect(std::isnan(minv[0]), "Minv left a stale value after failing");
 
         T ddq_dq[] = { T(7) }, ddq_dv[] = { T(7) }, ddq_dtau[] = { T(7) }, a[] = { T(7) };
-        expect_throws(
+        expect_throws_as<std::domain_error>(
             [&] {
                 articulus::aba_derivatives(
                     model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, a);

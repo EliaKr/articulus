@@ -354,8 +354,9 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA light-link ABA");
         device_batch.download_accelerations(state);
         const T expected = T(1e-3) / izz;
+        const T rel_tol = std::is_same_v<T, float> ? T(1e-4) : T(1e-12);
         for (int robot = 0; robot < batch_size; ++robot) {
-            expect_near(state.a_of(robot)[0], expected, std::abs(expected) * T(1e-4),
+            expect_near(state.a_of(robot)[0], expected, std::abs(expected) * rel_tol,
                 "CUDA light-link ABA acceleration mismatch");
         }
     }
