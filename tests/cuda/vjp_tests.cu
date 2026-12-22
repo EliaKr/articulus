@@ -21,6 +21,7 @@
 #include "../support/assertions.hpp"
 #include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
+#include "../support/parity/jvp_vjp.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect;
 using articulus_test::expect_near;
@@ -37,95 +38,20 @@ namespace
 // not a multiple of a block size, to exercise a partial trailing block.
 template <class T> void test_cuda_vjp_match_scalar()
 {
-    const articulus::Model<T> model = articulus_test::models::branching_tree<T>();
     constexpr int batch_size = 37;
-    const int nq = model.nq();
-    const int nv = model.nv();
-
-    articulus::BatchState<T> state(model, batch_size);
-    articulus::Workspace<T> workspace(model);
-    articulus::VjpWorkspace<T> vjp(model);
-    std::vector<T> tau_bar(static_cast<std::size_t>(nv) * batch_size), a_bar(tau_bar);
-    std::vector<T> e_tau(tau_bar), e_q_bar(tau_bar), e_v_bar(tau_bar), e_a_bar(tau_bar),
-        e_a(tau_bar), e_tau_bar_out(tau_bar), e_q_bar2(tau_bar), e_v_bar2(tau_bar);
-
-    for (int environment = 0; environment < batch_size; ++environment) {
-        const T scale = T(environment % 9 + 1);
-        std::vector<T> q(static_cast<std::size_t>(nq));
-        articulus::neutral(model, q.data());
-        const auto ball_rotation
-            = articulus::Quaternion<T>::exp({ T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
-        const auto free_rotation
-            = articulus::Quaternion<T>::exp({ T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
-        q[0] = T(0.1) * scale;
-        q[1] = ball_rotation.w;
-        q[2] = ball_rotation.x;
-        q[3] = ball_rotation.y;
-        q[4] = ball_rotation.z;
-        q[5] = free_rotation.w;
-        q[6] = free_rotation.x;
-        q[7] = free_rotation.y;
-        q[8] = free_rotation.z;
-        q[9] = T(0.03) * scale;
-        q[10] = T(-0.02) * scale;
-        q[11] = T(0.01) * scale;
-        q[12] = T(-0.2) * scale;
-        q[13] = T(0.15) * scale;
-        std::vector<T> v(static_cast<std::size_t>(nv)), a(v), tau(v), tau_bar_env(v), a_bar_env(v);
-        for (int dof = 0; dof < nv; ++dof) {
-            v[dof] = T(0.1) * T((dof * 7 + environment * 3) % 11 - 5);
-            a[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
-            tau[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
-            tau_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
-            a_bar_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
-            state.v_of(environment)[dof] = v[dof];
-            state.a_of(environment)[dof] = a[dof];
-            state.tau_of(environment)[dof] = tau[dof];
-            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
-            tau_bar[idx] = tau_bar_env[static_cast<std::size_t>(dof)];
-            a_bar[idx] = a_bar_env[static_cast<std::size_t>(dof)];
-        }
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_of(environment)[coordinate] = q[coordinate];
-        }
-
-        std::vector<T> tau_out(static_cast<std::size_t>(nv)), q_bar(tau_out), v_bar(tau_out),
-            a_bar_out(tau_out);
-        articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), tau_bar_env.data(),
-            tau_out.data(), q_bar.data(), v_bar.data(), a_bar_out.data());
-        std::vector<T> aba_a(static_cast<std::size_t>(nv)), tau_bar_out(aba_a), q_bar2(aba_a),
-            v_bar2(aba_a);
-        articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar_env.data(),
-            aba_a.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
-
-        for (int dof = 0; dof < nv; ++dof) {
-            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
-            e_tau[idx] = tau_out[static_cast<std::size_t>(dof)];
-            e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
-            e_v_bar[idx] = v_bar[static_cast<std::size_t>(dof)];
-            e_a_bar[idx] = a_bar_out[static_cast<std::size_t>(dof)];
-            e_a[idx] = aba_a[static_cast<std::size_t>(dof)];
-            e_tau_bar_out[idx] = tau_bar_out[static_cast<std::size_t>(dof)];
-            e_q_bar2[idx] = q_bar2[static_cast<std::size_t>(dof)];
-            e_v_bar2[idx] = v_bar2[static_cast<std::size_t>(dof)];
-        }
-    }
+    const articulus_test::parity::BranchingTreeBatch<T> in(batch_size);
+    const auto& model = in.model;
+    const articulus_test::parity::VjpOracle<T> oracle(in, in.state.a);
 
     articulus::cuda::DeviceModel<T> device_model(model);
     articulus::cuda::Batch<T> batch(
         device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
-    batch.upload_state(state);
-    batch.upload_tau(state);
-    batch.upload_tau_bar(tau_bar);
-    batch.upload_a_bar(a_bar);
+    batch.upload_state(in.state);
+    batch.upload_tau(in.state);
+    batch.upload_tau_bar(in.tau_bar);
+    batch.upload_a_bar(in.a_bar);
 
     const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
-    const auto compare
-        = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* message) {
-              for (std::size_t index = 0; index < expected.size(); ++index) {
-                  expect_near(actual[index], expected[index], tolerance, message);
-              }
-          };
 
     articulus::cuda::aba_vjp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA ABA-VJP synchronization");
@@ -134,15 +60,19 @@ template <class T> void test_cuda_vjp_match_scalar()
     batch.download(batch.aba_vjp_tau_bar_device(), tau_bar_out);
     batch.download(batch.aba_vjp_q_bar_device(), q_bar2);
     batch.download(batch.aba_vjp_v_bar_device(), v_bar2);
-    compare(a, e_a, "CUDA aba_vjp a differs from CPU");
-    compare(tau_bar_out, e_tau_bar_out, "CUDA aba_vjp tau_bar differs from CPU");
-    compare(q_bar2, e_q_bar2, "CUDA aba_vjp q_bar differs from CPU");
-    compare(v_bar2, e_v_bar2, "CUDA aba_vjp v_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        a, oracle.a, tolerance, "CUDA aba_vjp a differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        tau_bar_out, oracle.aba_tau_bar, tolerance, "CUDA aba_vjp tau_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        q_bar2, oracle.aba_q_bar, tolerance, "CUDA aba_vjp q_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        v_bar2, oracle.aba_v_bar, tolerance, "CUDA aba_vjp v_bar differs from CPU");
 
     // rnea_vjp() legitimately overwrites tau_data() (same as plain rnea()): restore the
     // original (q, v, a, tau) this test uploaded before checking it.
-    batch.upload_state(state);
-    batch.upload_tau(state);
+    batch.upload_state(in.state);
+    batch.upload_tau(in.state);
     articulus::cuda::rnea_vjp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA RNEA-VJP synchronization");
 
@@ -151,10 +81,14 @@ template <class T> void test_cuda_vjp_match_scalar()
     batch.download(batch.rnea_vjp_q_bar_device(), q_bar);
     batch.download(batch.rnea_vjp_v_bar_device(), v_bar);
     batch.download(batch.rnea_vjp_a_bar_device(), a_bar_out);
-    compare(tau, e_tau, "CUDA rnea_vjp tau differs from CPU");
-    compare(q_bar, e_q_bar, "CUDA rnea_vjp q_bar differs from CPU");
-    compare(v_bar, e_v_bar, "CUDA rnea_vjp v_bar differs from CPU");
-    compare(a_bar_out, e_a_bar, "CUDA rnea_vjp a_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        tau, oracle.tau, tolerance, "CUDA rnea_vjp tau differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        q_bar, oracle.rnea_q_bar, tolerance, "CUDA rnea_vjp q_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        v_bar, oracle.rnea_v_bar, tolerance, "CUDA rnea_vjp v_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        a_bar_out, oracle.rnea_a_bar, tolerance, "CUDA rnea_vjp a_bar differs from CPU");
 }
 
 // Oracle: the scalar mass_matvec_vjp/inverse_mass_matvec_vjp (themselves already verified against
@@ -163,96 +97,35 @@ template <class T> void test_cuda_vjp_match_scalar()
 // Batch scratch buffers. batch_size is not a multiple of a block size.
 template <class T> void test_cuda_inverse_mass_matvec_vjp_match_scalar()
 {
-    const articulus::Model<T> model = articulus_test::models::branching_tree<T>();
     constexpr int batch_size = 37;
-    const int nq = model.nq();
-    const int nv = model.nv();
-
-    articulus::BatchState<T> state(model, batch_size);
-    articulus::Workspace<T> workspace(model);
-    articulus::VjpWorkspace<T> vjp(model);
-    std::vector<T> x(static_cast<std::size_t>(nv) * batch_size), y_bar(x);
-    std::vector<T> e_y(x), e_q_bar(x), e_x_bar(x), e_z(x), e_qz_bar(x), e_xz_bar(x);
-
-    for (int environment = 0; environment < batch_size; ++environment) {
-        const T scale = T(environment % 9 + 1);
-        std::vector<T> q(static_cast<std::size_t>(nq));
-        articulus::neutral(model, q.data());
-        const auto ball_rotation
-            = articulus::Quaternion<T>::exp({ T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
-        const auto free_rotation
-            = articulus::Quaternion<T>::exp({ T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
-        q[0] = T(0.1) * scale;
-        q[1] = ball_rotation.w;
-        q[2] = ball_rotation.x;
-        q[3] = ball_rotation.y;
-        q[4] = ball_rotation.z;
-        q[5] = free_rotation.w;
-        q[6] = free_rotation.x;
-        q[7] = free_rotation.y;
-        q[8] = free_rotation.z;
-        q[9] = T(0.03) * scale;
-        q[10] = T(-0.02) * scale;
-        q[11] = T(0.01) * scale;
-        q[12] = T(-0.2) * scale;
-        q[13] = T(0.15) * scale;
-        std::vector<T> x_env(static_cast<std::size_t>(nv)), y_bar_env(x_env);
-        for (int dof = 0; dof < nv; ++dof) {
-            x_env[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
-            y_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
-            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
-            x[idx] = x_env[static_cast<std::size_t>(dof)];
-            y_bar[idx] = y_bar_env[static_cast<std::size_t>(dof)];
-        }
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            state.q_of(environment)[coordinate] = q[coordinate];
-        }
-
-        std::vector<T> y(static_cast<std::size_t>(nv)), q_bar(y), x_bar(y);
-        articulus::mass_matvec_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
-            y.data(), q_bar.data(), x_bar.data());
-        std::vector<T> z(static_cast<std::size_t>(nv)), qz_bar(z), xz_bar(z);
-        articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x_env.data(),
-            y_bar_env.data(), z.data(), qz_bar.data(), xz_bar.data());
-
-        for (int dof = 0; dof < nv; ++dof) {
-            const std::size_t idx = static_cast<std::size_t>(environment) * nv + dof;
-            e_y[idx] = y[static_cast<std::size_t>(dof)];
-            e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
-            e_x_bar[idx] = x_bar[static_cast<std::size_t>(dof)];
-            e_z[idx] = z[static_cast<std::size_t>(dof)];
-            e_qz_bar[idx] = qz_bar[static_cast<std::size_t>(dof)];
-            e_xz_bar[idx] = xz_bar[static_cast<std::size_t>(dof)];
-        }
-    }
+    const articulus_test::parity::BranchingTreeBatch<T> in(batch_size);
+    const auto& model = in.model;
+    const articulus_test::parity::MassMatvecVjpOracle<T> oracle(in);
 
     articulus::cuda::DeviceModel<T> device_model(model);
     articulus::cuda::Batch<T> batch(
         device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
-    batch.upload_state(state);
+    batch.upload_state(in.state);
 
     const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
-    const auto compare
-        = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* message) {
-              for (std::size_t index = 0; index < expected.size(); ++index) {
-                  expect_near(actual[index], expected[index], tolerance, message);
-              }
-          };
 
-    batch.upload_da(x);
-    batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
+    batch.upload_da(in.x);
+    batch.upload_inverse_mass_matvec_vjp_y_bar(in.y_bar);
     articulus::cuda::mass_matvec_vjp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA mass-matvec-VJP synchronization");
     std::vector<T> y, q_bar, x_bar;
     batch.download(batch.mass_matvec_Mx_device(), y);
     batch.download(batch.mass_matvec_vjp_q_bar_device(), q_bar);
     batch.download(batch.mass_matvec_vjp_x_bar_device(), x_bar);
-    compare(y, e_y, "CUDA mass_matvec_vjp y differs from CPU");
-    compare(q_bar, e_q_bar, "CUDA mass_matvec_vjp q_bar differs from CPU");
-    compare(x_bar, e_x_bar, "CUDA mass_matvec_vjp x_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        y, oracle.y, tolerance, "CUDA mass_matvec_vjp y differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        q_bar, oracle.q_bar, tolerance, "CUDA mass_matvec_vjp q_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        x_bar, oracle.x_bar, tolerance, "CUDA mass_matvec_vjp x_bar differs from CPU");
 
-    batch.upload_dtau(x);
-    batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
+    batch.upload_dtau(in.x);
+    batch.upload_inverse_mass_matvec_vjp_y_bar(in.y_bar);
     articulus::cuda::inverse_mass_matvec_vjp(device_model, batch);
     articulus::cuda::detail::check(
         cudaDeviceSynchronize(), "CUDA inverse-mass-matvec-VJP synchronization");
@@ -260,9 +133,12 @@ template <class T> void test_cuda_inverse_mass_matvec_vjp_match_scalar()
     batch.download(batch.inverse_mass_matvec_z_device(), z);
     batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), qz_bar);
     batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), xz_bar);
-    compare(z, e_z, "CUDA inverse_mass_matvec_vjp z differs from CPU");
-    compare(qz_bar, e_qz_bar, "CUDA inverse_mass_matvec_vjp q_bar differs from CPU");
-    compare(xz_bar, e_xz_bar, "CUDA inverse_mass_matvec_vjp x_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        z, oracle.z, tolerance, "CUDA inverse_mass_matvec_vjp z differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        qz_bar, oracle.qz_bar, tolerance, "CUDA inverse_mass_matvec_vjp q_bar differs from CPU");
+    articulus_test::parity::verify_vector_near(
+        xz_bar, oracle.xz_bar, tolerance, "CUDA inverse_mass_matvec_vjp x_bar differs from CPU");
 }
 
 // Mimic model: rnea_vjp and aba_vjp with the external force applied.
