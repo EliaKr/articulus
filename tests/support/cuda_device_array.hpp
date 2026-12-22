@@ -35,9 +35,11 @@ namespace articulus_test
         {
             std::vector<T> values(size);
             articulus::cuda::detail::check(cudaDeviceSynchronize(), "synchronize");
-            articulus::cuda::detail::check(
-                cudaMemcpy(values.data(), data, size * sizeof(T), cudaMemcpyDeviceToHost),
-                "download");
+            if (size > 0) {
+                articulus::cuda::detail::check(
+                    cudaMemcpy(values.data(), data, size * sizeof(T), cudaMemcpyDeviceToHost),
+                    "download");
+            }
             return values;
         }
     };
