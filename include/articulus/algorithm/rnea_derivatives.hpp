@@ -262,9 +262,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         const std::size_t nv2
             = static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv);
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
@@ -287,9 +287,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv()), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv()), "a input");
         const std::size_t nv2
             = static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv());
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
@@ -347,9 +347,9 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
         const std::size_t nv2 = static_cast<std::size_t>(model.nv) * model.nv;
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
         detail::validate_contacts(model, contacts);

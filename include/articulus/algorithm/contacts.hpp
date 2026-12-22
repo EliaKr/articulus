@@ -59,7 +59,7 @@ namespace articulus
             if (vjp != nullptr) {
                 validate_vjp_workspace(model, *vjp);
             }
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             if (contacts.set == nullptr) {
                 throw std::invalid_argument("ContactForces has no contact set");
             }
@@ -160,6 +160,8 @@ namespace articulus
     {
         detail::require_coordinate_arrays(model, v, a);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         detail::require_buffer(r, static_cast<std::size_t>(set.force_dimension()), "r output");
 #endif
         detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),

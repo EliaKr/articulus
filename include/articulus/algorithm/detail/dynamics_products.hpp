@@ -64,6 +64,53 @@ namespace articulus::detail
 #endif
     }
 
+    template <class T>
+    void require_finite_dynamics_product_inputs(const ModelView<T>& model, const T* q,
+        const DynamicsProductArguments<T>& arguments, int tangent_count = 1)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        const std::size_t nv = static_cast<std::size_t>(model.nv);
+        const std::size_t tangent_nv = static_cast<std::size_t>(tangent_count) * nv;
+        const std::size_t tangent_6 = static_cast<std::size_t>(tangent_count) * 6;
+        if (arguments.v != nullptr) {
+            require_finite_buffer(arguments.v, nv, "v input");
+        }
+        if (arguments.x != nullptr) {
+            require_finite_buffer(arguments.x, nv, "x input");
+        }
+        if (arguments.a != nullptr) {
+            require_finite_buffer(arguments.a, nv, "a input");
+        }
+        if (arguments.dq != nullptr) {
+            require_finite_buffer(arguments.dq, tangent_nv, "dq input");
+        }
+        if (arguments.dv != nullptr) {
+            require_finite_buffer(arguments.dv, tangent_nv, "dv input");
+        }
+        if (arguments.dx != nullptr) {
+            require_finite_buffer(arguments.dx, tangent_nv, "dx input");
+        }
+        if (arguments.da != nullptr) {
+            require_finite_buffer(arguments.da, tangent_nv, "da input");
+        }
+        if (arguments.y_bar != nullptr) {
+            require_finite_buffer(arguments.y_bar, nv, "y_bar input");
+        }
+        if (arguments.f != nullptr) {
+            require_finite_buffer(arguments.f, 6, "f input");
+        }
+        if (arguments.df != nullptr) {
+            require_finite_buffer(arguments.df, tangent_6, "df input");
+        }
+#else
+        (void)model;
+        (void)q;
+        (void)arguments;
+        (void)tangent_count;
+#endif
+    }
+
     template <DynamicsProduct Product, class T>
     void run_dynamics_product(const ModelView<T>& model, Workspace<T>& workspace,
         typename not_deduced<JvpWorkspace<T>>::type* jvp,
@@ -80,7 +127,7 @@ namespace articulus::detail
         if (vjp != nullptr) {
             validate_vjp_workspace(model, *vjp);
         }
-        require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        require_finite_dynamics_product_inputs(model, q, arguments);
 #endif
         workspace.invalidate_body_state();
         compute_dynamics_kinematics(model, q, workspace);
@@ -115,7 +162,7 @@ namespace articulus::detail
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         validate_workspace(model, workspace);
         validate_jvp_workspace(model, jvp);
-        require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        require_finite_dynamics_product_inputs(model, q, arguments, count);
 #endif
         workspace.invalidate_body_state();
         compute_dynamics_kinematics(model, q, workspace);

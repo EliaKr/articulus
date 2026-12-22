@@ -38,6 +38,10 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_constraint_settings(settings);
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_buffer(a_bar, static_cast<std::size_t>(model.nv), "a_bar input");
             require_coordinate_arrays(model, v, tau, a_bar, a, tau_bar);
             if (q_bar != nullptr) {
                 require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar");
@@ -213,6 +217,11 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_constraint_settings(settings);
+            require_restitution(restitution, "impulse_dynamics_vjp: restitution");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(
+                v_plus_bar, static_cast<std::size_t>(model.nv), "v_plus_bar input");
             require_coordinate_arrays(model, v, v_plus_bar, v_plus);
             if (q_bar != nullptr) {
                 require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar");

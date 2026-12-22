@@ -6,6 +6,9 @@
 #include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -299,6 +302,170 @@ namespace articulus_test::structural_core
                     q.data(), none, 0.0, settings, none, forces.data(), none, none, none, none);
             },
             "impulse_dynamics_derivatives");
+        rejects(
+            [&] {
+                articulus::constrained_step(model, workspace, set, q.data(), none, none, 0.01,
+                    settings, q.data(), none, forces.data());
+            },
+            "constrained_step");
+        rejects(
+            [&] {
+                articulus::constrained_step_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), none, none, 0.01, settings, q.data(), none, forces.data(), none, none,
+                    none, none, none, none, none, none, none);
+            },
+            "constrained_step_derivatives");
+        rejects(
+            [&] {
+                articulus::constrained_step_jvp(model, workspace, jvp, set, q.data(), none, none,
+                    none, none, none, 0.01, settings, q.data(), none, forces.data(), none, none,
+                    forces.data());
+            },
+            "constrained_step_jvp");
+        rejects(
+            [&] {
+                articulus::constrained_step_vjp(model, workspace, vjp, set, q.data(), none, none,
+                    0.01, none, none, none, forces.data(), settings, forces.data(), none, none,
+                    none);
+            },
+            "constrained_step_vjp");
+    }
+
+    // Structural physical-inertia validation must run even when hot-path runtime validation is
+    // disabled: negative mass, non-PSD inertia, and triangle-inequality violations are rejected
+    // by default, while validate_physical == false bypasses only the physical-realizability checks.
+    void test_physical_inertia_validation()
+    {
+        articulus::Model<double> model = make_chain();
+        const auto revolute = JointModel<double>::revolute({ 0, 0, 1 });
+        const articulus::JointInfo<double> default_info { };
+        const auto valid_inertia = SpatialInertia<double>::from_com(
+            1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>(0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1));
+
+        const auto neg_mass = SpatialInertia<double>::from_com(
+            -1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>(0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1));
+        const auto diag_non_psd = SpatialInertia<double>::from_com(
+            1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>(1.0, 0, 0, 0, 1.0, 0, 0, 0, -0.5));
+        const auto offdiag_non_psd = SpatialInertia<double>::from_com(
+            1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>(0.1, 0.5, 0, 0.5, 0.1, 0, 0, 0, 0.1));
+        const auto triangle_violation = SpatialInertia<double>::from_com(
+            1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>(1.0, 0, 0, 0, 0.1, 0, 0, 0, 0.1));
+
+        // Negative mass is rejected everywhere, even when validate_physical == false.
+        expect_throws_with<std::invalid_argument>(
+            [&] {
+                model.add_body(
+                    "neg_mass", 0, revolute, SE3<double>::identity(), neg_mass, default_info);
+            },
+            "must not be negative", "add_body accepted negative mass");
+        expect_throws_with<std::invalid_argument>(
+            [&] {
+                model.add_body("neg_mass_bypass", 0, revolute, SE3<double>::identity(), neg_mass,
+                    default_info, false);
+            },
+            "must not be negative", "add_body opt-out accepted negative mass");
+        expect_throws_with<std::invalid_argument>([&] { (void)model.with_inertia(1, neg_mass); },
+            "must not be negative", "with_inertia accepted negative mass");
+        expect_throws_with<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, neg_mass, false); }, "must not be negative",
+            "with_inertia opt-out accepted negative mass");
+        expect_throws_with<std::invalid_argument>(
+            [&] {
+                articulus::Model<double> fb;
+                fb.add_free_floating_base("base", neg_mass);
+            },
+            "must not be negative", "add_free_floating_base accepted negative mass");
+
+        // Non-PSD inertias (diagonal and off-diagonal) rejected by default.
+        for (const auto& bad : { diag_non_psd, offdiag_non_psd }) {
+            expect_throws_with<std::invalid_argument>(
+                [&] {
+                    model.add_body(
+                        "non_psd", 0, revolute, SE3<double>::identity(), bad, default_info);
+                },
+                "positive semi-definite", "add_body accepted non-PSD inertia");
+            expect_throws_with<std::invalid_argument>([&] { (void)model.with_inertia(1, bad); },
+                "positive semi-definite", "with_inertia accepted non-PSD inertia");
+            std::vector<SpatialInertia<double>> inertias = model.inertia();
+            inertias[1] = bad;
+            expect_throws_with<std::invalid_argument>([&] { (void)model.with_inertias(inertias); },
+                "positive semi-definite", "with_inertias accepted non-PSD inertia");
+            expect_throws_with<std::invalid_argument>(
+                [&] {
+                    articulus::Model<double> fb;
+                    fb.add_free_floating_base("base", bad);
+                },
+                "positive semi-definite", "add_free_floating_base accepted non-PSD inertia");
+        }
+
+        // Triangle-inequality violation rejected by default.
+        expect_throws_with<std::invalid_argument>(
+            [&] {
+                model.add_body("bad_tri", 0, revolute, SE3<double>::identity(), triangle_violation,
+                    default_info);
+            },
+            "triangle inequality", "add_body accepted triangle-inequality violation");
+        expect_throws_with<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, triangle_violation); }, "triangle inequality",
+            "with_inertia accepted triangle-inequality violation");
+        {
+            std::vector<SpatialInertia<double>> inertias = model.inertia();
+            inertias[1] = triangle_violation;
+            expect_throws_with<std::invalid_argument>([&] { (void)model.with_inertias(inertias); },
+                "triangle inequality", "with_inertias accepted triangle-inequality violation");
+        }
+        expect_throws_with<std::invalid_argument>(
+            [&] {
+                articulus::Model<double> fb;
+                fb.add_free_floating_base("base", triangle_violation);
+            },
+            "triangle inequality", "add_free_floating_base accepted triangle-inequality violation");
+
+        // All rejected mutations leave the original model untouched and usable.
+        expect_model_unchanged_and_usable(model, 2, 1);
+
+        // Opt-out bypass (validate_physical == false) accepts non-PSD and triangle-inequality
+        // inertias across add_body, add_free_floating_base, with_inertia, and with_inertias.
+        {
+            articulus::Model<double> bypassed = make_chain();
+            const int b1 = bypassed.add_body("non_psd_ok", 1, revolute, SE3<double>::identity(),
+                diag_non_psd, default_info, false);
+            const int b2 = bypassed.add_body("tri_ok", b1, revolute, SE3<double>::identity(),
+                triangle_violation, default_info, false);
+            expect(bypassed.inertia()[static_cast<std::size_t>(b1)].inertia_com.v[8] == -0.5,
+                "add_body non-PSD bypass did not store inertia");
+            expect(bypassed.inertia()[static_cast<std::size_t>(b2)].inertia_com.v[0] == 1.0,
+                "add_body triangle bypass did not store inertia");
+        }
+        {
+            const articulus::Model<double> m_psd = model.with_inertia(1, offdiag_non_psd, false);
+            expect(m_psd.inertia()[1].inertia_com.v[1] == 0.5,
+                "with_inertia non-PSD bypass did not store inertia");
+            const articulus::Model<double> m_tri = model.with_inertia(1, triangle_violation, false);
+            expect(m_tri.inertia()[1].inertia_com.v[0] == 1.0,
+                "with_inertia triangle bypass did not store inertia");
+
+            std::vector<SpatialInertia<double>> inertias = model.inertia();
+            inertias[1] = triangle_violation;
+            const articulus::Model<double> m_all = model.with_inertias(inertias, false);
+            expect(m_all.inertia()[1].inertia_com.v[0] == 1.0,
+                "with_inertias triangle bypass did not store inertia");
+        }
+        {
+            articulus::Model<double> fb_psd;
+            const int base
+                = fb_psd.add_free_floating_base("base", diag_non_psd, default_info, false);
+            expect(fb_psd.inertia()[static_cast<std::size_t>(base)].inertia_com.v[8] == -0.5,
+                "add_free_floating_base non-PSD bypass did not store inertia");
+            articulus::Model<double> fb_tri;
+            const int base2
+                = fb_tri.add_free_floating_base("base", triangle_violation, default_info, false);
+            expect(fb_tri.inertia()[static_cast<std::size_t>(base2)].inertia_com.v[0] == 1.0,
+                "add_free_floating_base triangle bypass did not store inertia");
+        }
+        // Valid inertia is accepted by default.
+        const articulus::Model<double> m_ok = model.with_inertia(1, valid_inertia);
+        expect(m_ok.inertia()[1].mass == 1.0, "valid inertia rejected");
     }
 
     void test_batch_state_size()
@@ -322,6 +489,7 @@ namespace articulus_test::structural_core
             { "negative_mimic_cluster", [] { test_negative_mimic_cluster(); } },
             { "contacts_without_degrees_of_freedom",
                 [] { test_contacts_without_degrees_of_freedom(); } },
+            { "physical_inertia_validation", [] { test_physical_inertia_validation(); } },
         };
     }
 

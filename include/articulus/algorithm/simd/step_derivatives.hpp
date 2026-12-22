@@ -63,7 +63,7 @@ namespace articulus::simd
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
-            articulus::detail::require_finite(dt, "step_derivatives dt");
+            articulus::detail::require_finite_nonnegative(dt, "step_derivatives dt");
 #endif
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             const std::size_t nv = static_cast<std::size_t>(model.nv());
@@ -104,7 +104,7 @@ namespace articulus::simd
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
-            articulus::detail::require_finite(dt, "constrained_step_derivatives dt");
+            articulus::detail::require_finite_nonnegative(dt, "constrained_step_derivatives dt");
 #endif
             const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
             const std::size_t nv = static_cast<std::size_t>(model.nv());

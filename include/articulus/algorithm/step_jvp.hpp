@@ -72,10 +72,10 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_jvp_workspace(model, jvp);
-            require_finite(dt, "step_jvp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "step_jvp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q_next, static_cast<std::size_t>(model.nq), "q_next output");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             require_buffer(dq_next, static_cast<std::size_t>(model.nv), "dq_next output");
@@ -104,10 +104,10 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_jvp_workspace(model, jvp);
-            require_finite(dt, "step_jvp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "step_jvp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q_next, static_cast<std::size_t>(model.nq), "q_next output");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             const std::size_t group_nv
@@ -136,10 +136,10 @@ namespace articulus
             const ParameterTangents<T>* param_tangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "constrained_step_jvp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "constrained_step_jvp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q_next, static_cast<std::size_t>(model.nq), "q_next output");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             require_buffer(dq_next, static_cast<std::size_t>(model.nv), "dq_next output");
@@ -186,10 +186,10 @@ namespace articulus
         {
             require_tangent_count(group.count, "constrained_step_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "constrained_step_jvp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "constrained_step_jvp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q_next, static_cast<std::size_t>(model.nq), "q_next output");
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
             const std::size_t group_nv

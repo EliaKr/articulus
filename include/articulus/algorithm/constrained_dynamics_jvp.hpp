@@ -41,15 +41,18 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_constraint_settings(settings);
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_coordinate_arrays(model, v, tau, a, da);
             if (dq != nullptr) {
-                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq");
+                require_finite_buffer(dq, static_cast<std::size_t>(model.nv), "dq");
             }
             if (dv != nullptr) {
-                require_buffer(dv, static_cast<std::size_t>(model.nv), "dv");
+                require_finite_buffer(dv, static_cast<std::size_t>(model.nv), "dv");
             }
             if (dtau != nullptr) {
-                require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau");
+                require_finite_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau");
             }
             require_buffer(lambda, static_cast<std::size_t>(set.force_dimension()), "lambda");
             require_buffer(dlambda, static_cast<std::size_t>(set.force_dimension()), "dlambda");
@@ -126,12 +129,15 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_constraint_settings(settings);
+            require_restitution(restitution, "impulse_dynamics_jvp: restitution");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
             require_coordinate_arrays(model, v, v_plus, dv_plus);
             if (dq != nullptr) {
-                require_buffer(dq, static_cast<std::size_t>(model.nv), "dq");
+                require_finite_buffer(dq, static_cast<std::size_t>(model.nv), "dq");
             }
             if (dv != nullptr) {
-                require_buffer(dv, static_cast<std::size_t>(model.nv), "dv");
+                require_finite_buffer(dv, static_cast<std::size_t>(model.nv), "dv");
             }
             require_buffer(impulse, static_cast<std::size_t>(set.force_dimension()), "impulse");
             require_buffer(dimpulse, static_cast<std::size_t>(set.force_dimension()), "dimpulse");
@@ -552,6 +558,9 @@ namespace articulus
         detail::require_tangent_count(group.count, "impulse_dynamics_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
+        detail::require_restitution(restitution, "impulse_dynamics_jvp: restitution");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_coordinate_arrays(model, v, v_plus);
         detail::require_buffer(impulse, static_cast<std::size_t>(set.force_dimension()), "impulse");
         detail::require_buffer(dv_plus,

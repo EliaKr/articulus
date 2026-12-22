@@ -565,6 +565,7 @@ namespace articulus::cuda
     {
         detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics");
         detail::validate_constrained_settings(settings);
+        articulus::detail::require_restitution(restitution, "CUDA impulse_dynamics: restitution");
         if (batch.batch_size() == 0) {
             return;
         }
@@ -615,6 +616,8 @@ namespace articulus::cuda
     {
         detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics_jvp");
         detail::validate_constrained_settings(settings);
+        articulus::detail::require_restitution(
+            restitution, "CUDA impulse_dynamics_jvp: restitution");
         if (tangents.count < 1) {
             throw std::invalid_argument(
                 "CUDA impulse_dynamics_jvp: the tangent count must be >= 1");
@@ -717,6 +720,8 @@ namespace articulus::cuda
     {
         detail::require_constrained_contacts(model, batch, "CUDA impulse_dynamics_vjp");
         detail::validate_constrained_settings(settings);
+        articulus::detail::require_restitution(
+            restitution, "CUDA impulse_dynamics_vjp: restitution");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (!param_cotangents.empty()) {
             detail::validate_cuda_parameter_cotangents(batch.model_view(), param_cotangents, false);

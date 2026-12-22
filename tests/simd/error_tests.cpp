@@ -6,10 +6,14 @@
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/step.hpp>
+#include <articulus/algorithm/simd/step_derivatives.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -17,6 +21,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -119,18 +124,18 @@ namespace articulus_test::simd_errors
         constexpr int width = 4;
         const auto model = models::revolute_with_tool<T>();
 
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::simd::Workspace<T, width> invalid(model, 1, -1); },
-            "negative SIMD thread count is accepted");
+            "thread count cannot be negative", "negative SIMD thread count is accepted");
         articulus::simd::Workspace<T, width> workspace(model, 1);
         expect_throws_as<std::invalid_argument>([&] { workspace.parallel_for(-1, [](int) { }); },
             "negative SIMD parallel-for count is accepted");
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::BatchView<T, width> invalid(
                     model, 1, nullptr, nullptr, nullptr, nullptr);
             },
-            "SIMD BatchView accepts null storage for a non-empty batch");
+            "must not be null", "SIMD BatchView accepts null storage for a non-empty batch");
 
         articulus::BatchState<T> malformed(model, 2);
         malformed.q.pop_back();
@@ -140,13 +145,14 @@ namespace articulus_test::simd_errors
 
         articulus::simd::Batch<T, width> batch(model, 1);
         std::vector<articulus::SE3<T>> poses(model.num_bodies());
-        expect_throws_as<std::logic_error>([&] { batch.download_body_poses(poses); },
-            "SIMD pose download before FK is not rejected");
+        expect_throws_with<std::logic_error>([&] { batch.download_body_poses(poses); },
+            "No batched body poses", "SIMD pose download before FK is not rejected");
         std::vector<articulus::SpatialMotion<T>> velocities(model.num_bodies());
         expect_throws_as<std::logic_error>([&] { batch.download_body_velocities(velocities); },
             "SIMD velocity download before FK is not rejected");
         articulus::BatchState<T> accelerations(model, 1);
-        expect_throws_as<std::logic_error>([&] { batch.download_accelerations(accelerations); },
+        expect_throws_with<std::logic_error>([&] { batch.download_accelerations(accelerations); },
+            "No batched generalized accelerations",
             "SIMD generalized acceleration download before ABA is not rejected");
     }
 
@@ -217,7 +223,7 @@ namespace articulus_test::simd_errors
                 ? " (direct solver)"
                 : " (recursive solver)";
             const auto rejects = [&](auto&& call, const std::string& what) {
-                expect_throws_as<std::invalid_argument>(call, what + where);
+                expect_throws_with<std::invalid_argument>(call, "must not be null", what + where);
             };
             rejects(
                 [&] {
@@ -272,9 +278,161 @@ namespace articulus_test::simd_errors
                 },
                 "impulse_dynamics_vjp accepts a null v_plus_bar");
         }
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::simd::delassus(model, workspace, set, q.data(), none); },
-            "delassus accepts a null G");
+            "must not be null", "delassus accepts a null G");
+    }
+
+    // Step/constrained_step reject negative and non-finite dt (while dt == 0 preserves state),
+    // and impulse_dynamics* reject restitution outside [0, 1] or non-finite.
+    template <class T> void test_step_and_impulse_policies()
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        constexpr int batch = 3;
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        const T inf = std::numeric_limits<T>::infinity();
+        const T ninf = -inf;
+        constexpr double exact_tol = std::is_same_v<T, double> ? 1e-14 : 1e-6;
+
+        auto model = models::branching_tree<T>();
+        const int tip = model.add_frame("contact", model.num_bodies() - 1);
+        const articulus::ContactSet<T> set(model,
+            { { tip, articulus::ContactKind::Point,
+                articulus::ReferenceFrame::LocalWorldAligned } });
+        articulus::simd::Workspace<T, width> workspace(model, batch, 1);
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+        std::vector<T> q(nq * batch), q_next(nq * batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            articulus::neutral(model, q.data() + static_cast<std::size_t>(robot) * nq);
+        }
+        const std::vector<T> v(nv * batch, T(0.15));
+        const std::vector<T> tau(nv * batch, T(0.25));
+        const std::vector<T> dq(nv * batch, T(0.05));
+        const std::vector<T> dv(nv * batch, T(0.06));
+        const std::vector<T> dtau(nv * batch, T(0.07));
+        const std::vector<T> lam_bar(m * batch, T(0.1));
+        std::vector<T> v_next(nv * batch), dq_next(nv * batch), dv_next(nv * batch);
+        std::vector<T> q_bar(nv * batch), v_bar(nv * batch), tau_bar(nv * batch);
+        std::vector<T> forces(m * batch), dforces(m * batch);
+        std::vector<T> mat(nv * nv * batch), dlam_mat(m * nv * batch);
+        T* none = nullptr;
+        const articulus::ConstraintSettings<T> settings { };
+
+        const auto rejects_bad_dt = [](auto&& call, const char* what) {
+            expect_throws_with<std::invalid_argument>(
+                call, "must be finite and non-negative", what);
+        };
+        const auto rejects_bad_restitution = [](auto&& call, const char* what) {
+            expect_throws_with<std::invalid_argument>(call, "must be finite and in [0, 1]", what);
+        };
+
+        for (const T bad_dt : { T(-0.01), nan, inf }) {
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::step(model, workspace, q.data(), v.data(), tau.data(), bad_dt,
+                        q_next.data(), v_next.data());
+                },
+                "SIMD step rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::constrained_step(model, workspace, set, q.data(), v.data(),
+                        tau.data(), bad_dt, settings, q_next.data(), v_next.data(), forces.data());
+                },
+                "SIMD constrained_step rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::step_derivatives(model, workspace, q.data(), v.data(),
+                        tau.data(), bad_dt, q_next.data(), v_next.data(), mat.data(), none, none,
+                        none, none, none);
+                },
+                "SIMD step_derivatives rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::constrained_step_derivatives(model, workspace, set, q.data(),
+                        v.data(), tau.data(), bad_dt, settings, q_next.data(), v_next.data(),
+                        forces.data(), mat.data(), none, none, none, none, none, dlam_mat.data(),
+                        none, none);
+                },
+                "SIMD constrained_step_derivatives rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::step_jvp(model, workspace, q.data(), v.data(), tau.data(),
+                        dq.data(), dv.data(), dtau.data(), bad_dt, q_next.data(), v_next.data(),
+                        dq_next.data(), dv_next.data());
+                },
+                "SIMD step_jvp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::constrained_step_jvp(model, workspace, set, q.data(), v.data(),
+                        tau.data(), dq.data(), dv.data(), dtau.data(), bad_dt, settings,
+                        q_next.data(), v_next.data(), forces.data(), dq_next.data(), dv_next.data(),
+                        dforces.data());
+                },
+                "SIMD constrained_step_jvp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::step_vjp(model, workspace, q.data(), v.data(), tau.data(),
+                        bad_dt, v.data(), dq.data(), dv.data(), q_bar.data(), v_bar.data(),
+                        tau_bar.data());
+                },
+                "SIMD step_vjp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::simd::constrained_step_vjp(model, workspace, set, q.data(), v.data(),
+                        tau.data(), bad_dt, v.data(), dq.data(), dv.data(), lam_bar.data(),
+                        settings, forces.data(), q_bar.data(), v_bar.data(), tau_bar.data());
+                },
+                "SIMD constrained_step_vjp rejects negative/non-finite dt");
+        }
+
+        // dt == 0 preserves state in both step and constrained_step.
+        articulus::simd::step(
+            model, workspace, q.data(), v.data(), tau.data(), T(0), q_next.data(), v_next.data());
+        verify_vector_near(q_next, q, T(exact_tol), "SIMD step(dt=0) preserves q");
+        verify_vector_near(v_next, v, T(exact_tol), "SIMD step(dt=0) preserves v");
+        articulus::simd::constrained_step(model, workspace, set, q.data(), v.data(), tau.data(),
+            T(0), settings, q_next.data(), v_next.data(), forces.data());
+        verify_vector_near(q_next, q, T(exact_tol), "SIMD constrained_step(dt=0) preserves q");
+        verify_vector_near(v_next, v, T(exact_tol), "SIMD constrained_step(dt=0) preserves v");
+
+        // Out-of-range and non-finite restitution rejected in impulse_dynamics and
+        // derivatives/JVP/VJP.
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            articulus::ConstraintSettings<T> solver_settings = settings;
+            solver_settings.solver = solver;
+            for (const T bad_e : { T(-0.1), T(1.1), nan, inf, ninf }) {
+                rejects_bad_restitution(
+                    [&] {
+                        articulus::simd::impulse_dynamics(model, workspace, set, q.data(), v.data(),
+                            bad_e, solver_settings, v_next.data(), forces.data());
+                    },
+                    "SIMD impulse_dynamics rejects invalid restitution");
+                rejects_bad_restitution(
+                    [&] {
+                        articulus::simd::impulse_dynamics_derivatives(model, workspace, set,
+                            q.data(), v.data(), bad_e, solver_settings, v_next.data(),
+                            forces.data(), mat.data(), none, dlam_mat.data(), none);
+                    },
+                    "SIMD impulse_dynamics_derivatives rejects invalid restitution");
+                rejects_bad_restitution(
+                    [&] {
+                        articulus::simd::impulse_dynamics_jvp(model, workspace, set, q.data(),
+                            v.data(), bad_e, dq.data(), dv.data(), solver_settings, v_next.data(),
+                            forces.data(), dv_next.data(), dforces.data());
+                    },
+                    "SIMD impulse_dynamics_jvp rejects invalid restitution");
+                rejects_bad_restitution(
+                    [&] {
+                        articulus::simd::impulse_dynamics_vjp(model, workspace, set, q.data(),
+                            v.data(), bad_e, dv.data(), lam_bar.data(), solver_settings,
+                            v_next.data(), forces.data(), q_bar.data(), v_bar.data());
+                    },
+                    "SIMD impulse_dynamics_vjp rejects invalid restitution");
+            }
+        }
     }
 
     // A pack block refuses arrays beyond its end.
@@ -292,8 +450,9 @@ namespace articulus_test::simd_errors
     // A thread pool needs a thread.
     void test_thread_pool_size()
     {
-        expect_throws_as<std::invalid_argument>(
-            [] { articulus::simd::detail::ThreadPool pool(0); }, "a pool of no thread");
+        expect_throws_with<std::invalid_argument>(
+            [] { articulus::simd::detail::ThreadPool pool(0); }, "at least one thread",
+            "a pool of no thread");
     }
 
     // The in-place configuration operations of a Batch drop its Jacobian and accelerations.
@@ -550,6 +709,9 @@ namespace articulus_test::simd_errors
                 [] { test_batch_validation_and_download_lifecycle(); } },
             { "batch_overload_outputs", [] { test_batch_overload_outputs(); } },
             { "constrained_buffers", [] { test_constrained_buffers(); } },
+            { "step_and_impulse_policies_double",
+                [] { test_step_and_impulse_policies<double>(); } },
+            { "step_and_impulse_policies_float", [] { test_step_and_impulse_policies<float>(); } },
             { "thread_pool_size", [] { test_thread_pool_size(); } },
             { "pack_block_bound", [] { test_pack_block_bound(); } },
             { "in_place_configuration_invalidates_results",

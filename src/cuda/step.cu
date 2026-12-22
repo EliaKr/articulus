@@ -253,7 +253,7 @@ namespace articulus::cuda
             (void)model;
             (void)batch;
 #endif
-            articulus::detail::require_finite(dt, "step dt");
+            articulus::detail::require_finite_nonnegative(dt, "step dt");
         }
 
         template <class T>

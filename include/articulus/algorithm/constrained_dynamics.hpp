@@ -155,10 +155,13 @@ namespace articulus
             if (vjp != nullptr) {
                 validate_vjp_workspace(model, *vjp);
             }
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (v != nullptr) {
+                require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            }
             require_contact_set(model, set);
             if (references != nullptr) {
-                require_buffer(
+                require_finite_buffer(
                     references, static_cast<std::size_t>(set.size()) * 7, "contact references");
             }
 #endif
@@ -389,6 +392,9 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_coordinate_arrays(model, v, tau, a);
         detail::require_buffer(
             lambda, static_cast<std::size_t>(set.force_dimension()), "lambda output");

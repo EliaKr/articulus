@@ -94,8 +94,8 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_derivative_workspace(model, derivatives);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(
             C, static_cast<std::size_t>(model.nv) * model.nv, "Coriolis matrix output");
 #endif

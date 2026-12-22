@@ -205,12 +205,12 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
-        detail::require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
-        detail::require_buffer(dv, static_cast<std::size_t>(model.nv), "dv input");
-        detail::require_buffer(da, static_cast<std::size_t>(model.nv), "da input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+        detail::require_finite_buffer(dv, static_cast<std::size_t>(model.nv), "dv input");
+        detail::require_finite_buffer(da, static_cast<std::size_t>(model.nv), "da input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
         detail::require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau output");
 #endif
@@ -232,12 +232,12 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv()), "a input");
-        detail::require_buffer(dq, static_cast<std::size_t>(model.nv()), "dq input");
-        detail::require_buffer(dv, static_cast<std::size_t>(model.nv()), "dv input");
-        detail::require_buffer(da, static_cast<std::size_t>(model.nv()), "da input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv()), "a input");
+        detail::require_finite_buffer(dq, static_cast<std::size_t>(model.nv()), "dq input");
+        detail::require_finite_buffer(dv, static_cast<std::size_t>(model.nv()), "dv input");
+        detail::require_finite_buffer(da, static_cast<std::size_t>(model.nv()), "da input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv()), "tau output");
         detail::require_buffer(dtau, static_cast<std::size_t>(model.nv()), "dtau output");
 #endif
@@ -290,12 +290,12 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
-        detail::require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
-        detail::require_buffer(dv, static_cast<std::size_t>(model.nv), "dv input");
-        detail::require_buffer(da, static_cast<std::size_t>(model.nv), "da input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+        detail::require_finite_buffer(dv, static_cast<std::size_t>(model.nv), "dv input");
+        detail::require_finite_buffer(da, static_cast<std::size_t>(model.nv), "da input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
         detail::require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau output");
         detail::validate_contacts(model, contacts);
@@ -337,9 +337,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
         detail::require_buffer(dtau,
             static_cast<std::size_t>(tangents.count) * static_cast<std::size_t>(model.nv),
@@ -370,9 +370,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::validate_jvp_workspace(model, jvp);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
         detail::require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau output");
         if (contacts != nullptr) {

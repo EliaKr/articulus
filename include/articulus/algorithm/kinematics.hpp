@@ -310,7 +310,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
 #endif
         detail::compute_kinematics(model, q, workspace);
         workspace.mark_body_poses();
@@ -465,8 +465,8 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
 #endif
         detail::compute_kinematics(model, q, workspace);
         detail::compute_velocities(model, workspace, v);
@@ -639,9 +639,9 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(a, static_cast<std::size_t>(model.nv), "a input");
 #endif
         detail::compute_kinematics(model, q, workspace);
         detail::compute_velocities(model, workspace, v);

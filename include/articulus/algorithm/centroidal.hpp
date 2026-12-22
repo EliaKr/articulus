@@ -38,7 +38,10 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             require_positive_total_mass(model);
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            if (v != nullptr) {
+                require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            }
 #endif
             workspace.invalidate_body_state();
             compute_dynamics_kinematics(model, q, workspace);
@@ -301,6 +304,9 @@ namespace articulus
         T* map, T* inertia, T* momentum)
     {
         detail::require_coordinate_arrays(model, v, map);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+#endif
         detail::centroidal_map_run(model, workspace, q, static_cast<const T*>(nullptr), map,
             static_cast<T*>(nullptr), inertia);
         detail::centroidal_momentum_from_map(model, map, v, momentum);

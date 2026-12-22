@@ -263,6 +263,8 @@ namespace articulus::simd
             const ParameterTangents<T>* param_tangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_restitution(
+                restitution, "simd::impulse_dynamics_jvp: restitution");
             if (param_tangents != nullptr) {
                 validate_simd_parameter_tangents(model, workspace, *param_tangents, false);
             }
@@ -567,6 +569,8 @@ namespace articulus::simd
         {
             articulus::detail::require_tangent_count(group.count, "simd::impulse_dynamics_jvp");
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_restitution(
+                restitution, "simd::impulse_dynamics_jvp: restitution");
             if (!group.parameters.empty()) {
                 validate_simd_parameter_tangents(model, workspace, group.parameters, false);
             }

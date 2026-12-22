@@ -331,6 +331,8 @@ namespace articulus::simd
             ParameterCotangents<T>* param_cotangents = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_restitution(
+                restitution, "simd::impulse_dynamics_vjp: restitution");
             if (param_cotangents != nullptr) {
                 validate_simd_parameter_cotangents(model, workspace, *param_cotangents, false);
             }

@@ -54,11 +54,11 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_vjp_workspace(model, vjp);
-            require_finite(dt, "step_vjp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
-            require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
+            require_finite_nonnegative(dt, "step_vjp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
             require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
             if (param_cotangents != nullptr) {
                 validate_parameter_cotangents(model, *param_cotangents, true);
@@ -96,11 +96,11 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             validate_workspace(model, workspace);
             validate_vjp_workspace(model, vjp);
-            require_finite(dt, "constrained_step_vjp timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
-            require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
+            require_finite_nonnegative(dt, "constrained_step_vjp timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next input");
             require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
             if (param_cotangents != nullptr) {
                 validate_parameter_cotangents(model, *param_cotangents, true);

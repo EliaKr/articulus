@@ -137,6 +137,9 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_coordinate_arrays(model, v, tau, a);
         detail::require_buffer(lambda, static_cast<std::size_t>(set.force_dimension()), "lambda");
 #endif
@@ -260,6 +263,9 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
+        detail::require_restitution(restitution, "impulse_dynamics_derivatives: restitution");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_coordinate_arrays(model, v, v_plus);
         detail::require_buffer(impulse, static_cast<std::size_t>(set.force_dimension()), "impulse");
 #endif

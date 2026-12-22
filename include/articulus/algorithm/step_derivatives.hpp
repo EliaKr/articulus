@@ -37,10 +37,10 @@ namespace articulus
             T* dv_next_dtau)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "step_derivatives timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "step_derivatives timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
 #endif
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             const std::size_t nv2 = nv * nv;
@@ -76,10 +76,10 @@ namespace articulus
             const SpatialForce<T>* external_forces)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "constrained_step_derivatives timestep");
-            require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-            require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-            require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+            require_finite_nonnegative(dt, "constrained_step_derivatives timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
 #endif
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             const std::size_t nv2 = nv * nv;

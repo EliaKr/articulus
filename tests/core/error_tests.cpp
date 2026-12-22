@@ -1,9 +1,24 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
 
 #include "../support/assertions.hpp"
 #include "../support/test_runner.hpp"
@@ -11,27 +26,25 @@
 namespace articulus_test::scalar_errors
 {
 
-    articulus::Model<double> make_model()
+    template <class T = double> articulus::Model<T> make_model()
     {
-        articulus::Model<double> model;
+        articulus::Model<T> model;
         model.add_root();
-        const int body
-            = model.add_body("joint", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-                articulus::SE3<double>::identity(),
-                articulus::SpatialInertia<double>::from_com(
-                    1.0, { }, articulus::Mat3<double>::identity()));
+        const int body = model.add_body("joint", 0,
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(
+                T(1), { T(0.1), T(0), T(0) }, articulus::Mat3<T>::identity()));
         model.add_frame("tool", body);
         return model;
     }
 
-    void test_null_and_nonfinite_inputs()
+    template <class T> void test_null_and_nonfinite_inputs()
     {
-        using T = double;
-        auto model = make_model();
+        auto model = make_model<T>();
         articulus::Workspace<T> workspace(model);
-        const T q[] = { 0.1 };
-        const T v[] = { 0.2 };
-        const T a[] = { 0.3 };
+        const T q[] = { T(0.1) };
+        const T v[] = { T(0.2) };
+        const T a[] = { T(0.3) };
         T* output = nullptr;
         T q_output[1] { };
         T v_output[1] { };
@@ -64,7 +77,9 @@ namespace articulus_test::scalar_errors
             },
             "must be finite", "integration accepts a non-finite timestep");
         expect_throws_with<std::invalid_argument>(
-            [&] { articulus::integrate(model, static_cast<const T*>(nullptr), v, 0.1, q_output); },
+            [&] {
+                articulus::integrate(model, static_cast<const T*>(nullptr), v, T(0.1), q_output);
+            },
             "must not be null", "integration accepts a null configuration");
         expect_throws_with<std::invalid_argument>(
             [&] {
@@ -89,7 +104,7 @@ namespace articulus_test::scalar_errors
             [&] { articulus::random_configuration(model, generator, static_cast<T*>(nullptr)); },
             "must not be null", "random configuration accepts null output storage");
         expect_throws_with<std::invalid_argument>(
-            [&] { articulus::random_configuration(model, generator, q_output, 0.0); },
+            [&] { articulus::random_configuration(model, generator, q_output, T(0)); },
             "must be positive", "random configuration accepts a non-positive range");
         expect_throws_with<std::invalid_argument>(
             [&] { articulus::is_configuration_valid(model, static_cast<const T*>(nullptr)); },
@@ -402,65 +417,359 @@ namespace articulus_test::scalar_errors
     }
 
     // Restitution in [0, 1], dt >= 0 (dt == 0 returns input state), non-finite
-    // state inputs rejected under runtime validation, and non-unit/zero quaternions normalized in
-    // dynamics while rejected by is_configuration_valid for both SO(3) and SE(3) joints.
-    void test_input_policies()
+    // state inputs rejected under runtime validation across kinematics, contacts, dynamics,
+    // coriolis, centroidal, constrained, and derivatives/JVP/VJP, and non-unit/zero quaternions
+    // normalized in dynamics while rejected by is_configuration_valid for both SO(3) and SE(3).
+    template <class T> void test_input_policies()
     {
-        using T = double;
         const T nan = std::numeric_limits<T>::quiet_NaN();
         const T inf = std::numeric_limits<T>::infinity();
+        const T ninf = -inf;
+        constexpr double exact_tol = std::is_same_v<T, double> ? 1e-15 : 1e-6;
+        constexpr double rel_tol = std::is_same_v<T, double> ? 1e-12 : 1e-5;
 
-        auto model = make_model();
+        auto model = make_model<T>();
         articulus::Workspace<T> ws(model);
-        const T q[1] = { 0.1 }, v[1] = { 0.2 }, a[1] = { 0.3 }, tau[1] = { 0.4 };
+        articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
+        articulus::VjpWorkspace<T> vws(model);
+        const T q[1] = { T(0.1) }, v[1] = { T(0.2) }, a[1] = { T(0.3) }, tau[1] = { T(0.4) };
+        const T dq[1] = { T(0.05) }, dv[1] = { T(0.06) }, da[1] = { T(0.07) },
+                dtau[1] = { T(0.08) };
         const T q_nan[1] = { nan }, v_inf[1] = { inf }, a_nan[1] = { nan }, tau_inf[1] = { inf };
-        T out[1] { }, qn[1] { }, vn[1] { }, M[1] { };
-
-        // Non-finite q, v, a, tau rejected under runtime validation.
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::rnea(model, ws, q_nan, v, a, out); }, "rnea rejects NaN q");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::rnea(model, ws, q, v_inf, a, out); }, "rnea rejects Inf v");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::rnea(model, ws, q, v, a_nan, out); }, "rnea rejects NaN a");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::aba(model, ws, q_nan, v, tau, out); }, "aba rejects NaN q");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::aba(model, ws, q, v_inf, tau, out); }, "aba rejects Inf v");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::aba(model, ws, q, v, tau_inf, out); }, "aba rejects Inf tau");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::crba(model, ws, q_nan, M); }, "crba rejects NaN q");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::step(model, ws, q_nan, v, tau, 0.01, qn, vn); }, "step rejects NaN q");
-
-        // Negative dt rejected; dt == 0 returns input state.
-        expect_throws_with<std::invalid_argument>(
-            [&] { articulus::step(model, ws, q, v, tau, -0.01, qn, vn); },
-            "must be finite and non-negative", "step rejects negative dt");
-        articulus::step(model, ws, q, v, tau, 0.0, qn, vn);
-        expect_near(qn[0], q[0], 1e-15, "step(dt=0) preserves q");
-        expect_near(vn[0], v[0], 1e-15, "step(dt=0) preserves v");
-
-        // Restitution outside [0, 1] rejected in impulse_dynamics.
+        const T f6[6] = { T(0.1), T(0.2), T(0.3), T(0.4), T(0.5), T(0.6) };
+        const T f6_nan[6] = { T(0.1), nan, T(0.3), T(0.4), T(0.5), T(0.6) };
+        T out[1] { }, out2[1] { }, out3[1] { }, qn[1] { }, vn[1] { }, M[1] { };
+        T dqn[1] { }, dvn[1] { }, qb[1] { }, vb[1] { }, tb[1] { }, ab[1] { };
+        T d1[1] { }, d2[1] { }, d3[1] { }, d4[1] { }, d5[1] { }, d6[1] { };
+        T Jc[3] { }, r3[3] { }, h6[6] { }, dh6[6] { }, ag[6] { }, dag[6] { }, ig[36] { };
+        T imp[3] { }, dimp[3] { }, dlam1[3] { }, dlam2[3] { }, dlam3[3] { }, G[9] { };
+        const T lam_in[3] = { T(0.1), T(0.2), T(0.3) };
         const articulus::ContactSet<T> set(model,
             { { 0, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
+        const articulus::ContactForces<T> cforces { &set, lam_in };
         const articulus::ConstraintSettings<T> settings { };
-        T imp[3] { };
-        expect_throws_with<std::invalid_argument>(
-            [&] { articulus::impulse_dynamics(model, ws, set, q, v, -0.1, settings, vn, imp); },
-            "must be finite and in [0, 1]", "impulse_dynamics rejects e < 0");
-        expect_throws_with<std::invalid_argument>(
-            [&] { articulus::impulse_dynamics(model, ws, set, q, v, 1.1, settings, vn, imp); },
-            "must be finite and in [0, 1]", "impulse_dynamics rejects e > 1");
+
+        const auto rejects_nonfinite = [](auto&& fn, const char* what) {
+            expect_throws_with<std::invalid_argument>(fn, "must be finite", what);
+        };
+        const auto rejects_bad_dt = [](auto&& fn, const char* what) {
+            expect_throws_with<std::invalid_argument>(fn, "must be finite and non-negative", what);
+        };
+        const auto rejects_bad_restitution = [](auto&& fn, const char* what) {
+            expect_throws_with<std::invalid_argument>(fn, "must be finite and in [0, 1]", what);
+        };
+
+        // Non-finite state inputs in FK.
+        rejects_nonfinite(
+            [&] { articulus::forward_kinematics(model, ws, q_nan); }, "FK rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::forward_velocities(model, ws, q_nan, v); }, "vel FK rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::forward_velocities(model, ws, q, v_inf); }, "vel FK rejects Inf v");
+        rejects_nonfinite([&] { articulus::forward_accelerations(model, ws, q_nan, v, a); },
+            "acc FK rejects NaN q");
+        rejects_nonfinite([&] { articulus::forward_accelerations(model, ws, q, v_inf, a); },
+            "acc FK rejects Inf v");
+        rejects_nonfinite([&] { articulus::forward_accelerations(model, ws, q, v, a_nan); },
+            "acc FK rejects NaN a");
+
+        // Non-finite state inputs in contacts.
+        rejects_nonfinite([&] { articulus::contact_jacobian(model, ws, set, q_nan, Jc); },
+            "contact_jacobian rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::contact_jacobian_transpose_matvec(model, ws, cforces, q_nan, out); },
+            "contact_jacobian_transpose_matvec rejects NaN q");
+        rejects_nonfinite([&] { articulus::contact_acceleration(model, ws, set, q_nan, v, a, r3); },
+            "contact_acceleration rejects NaN q");
+        rejects_nonfinite([&] { articulus::contact_acceleration(model, ws, set, q, v_inf, a, r3); },
+            "contact_acceleration rejects Inf v");
+        rejects_nonfinite([&] { articulus::contact_acceleration(model, ws, set, q, v, a_nan, r3); },
+            "contact_acceleration rejects NaN a");
+
+        // Non-finite q, v, a, tau in RNEA, ABA, CRBA, step.
+        rejects_nonfinite(
+            [&] { articulus::rnea(model, ws, q_nan, v, a, out); }, "rnea rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::rnea(model, ws, q, v_inf, a, out); }, "rnea rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::rnea(model, ws, q, v, a_nan, out); }, "rnea rejects NaN a");
+        rejects_nonfinite(
+            [&] { articulus::aba(model, ws, q_nan, v, tau, out); }, "aba rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::aba(model, ws, q, v_inf, tau, out); }, "aba rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::aba(model, ws, q, v, tau_inf, out); }, "aba rejects Inf tau");
+        rejects_nonfinite([&] { articulus::crba(model, ws, q_nan, M); }, "crba rejects NaN q");
+        rejects_nonfinite([&] { articulus::step(model, ws, q_nan, v, tau, T(0.01), qn, vn); },
+            "step rejects NaN q");
+        rejects_nonfinite([&] { articulus::step(model, ws, q, v_inf, tau, T(0.01), qn, vn); },
+            "step rejects Inf v");
+        rejects_nonfinite([&] { articulus::step(model, ws, q, v, tau_inf, T(0.01), qn, vn); },
+            "step rejects Inf tau");
+
+        // Non-finite state inputs in constrained_aba, impulse_dynamics, delassus, constrained_step.
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            articulus::ConstraintSettings<T> solver_settings = settings;
+            solver_settings.solver = solver;
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q_nan, v, tau, solver_settings, out, imp);
+                },
+                "constrained_aba rejects NaN q");
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q, v_inf, tau, solver_settings, out, imp);
+                },
+                "constrained_aba rejects Inf v");
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q, v, tau_inf, solver_settings, out, imp);
+                },
+                "constrained_aba rejects Inf tau");
+            rejects_nonfinite(
+                [&] {
+                    articulus::impulse_dynamics(
+                        model, ws, set, q_nan, v, T(0.5), solver_settings, vn, imp);
+                },
+                "impulse_dynamics rejects NaN q");
+            rejects_nonfinite(
+                [&] {
+                    articulus::impulse_dynamics(
+                        model, ws, set, q, v_inf, T(0.5), solver_settings, vn, imp);
+                },
+                "impulse_dynamics rejects Inf v");
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_step(
+                        model, ws, set, q_nan, v, tau, T(0.01), solver_settings, qn, vn, imp);
+                },
+                "constrained_step rejects NaN q");
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_step(
+                        model, ws, set, q, v_inf, tau, T(0.01), solver_settings, qn, vn, imp);
+                },
+                "constrained_step rejects Inf v");
+            rejects_nonfinite(
+                [&] {
+                    articulus::constrained_step(
+                        model, ws, set, q, v, tau_inf, T(0.01), solver_settings, qn, vn, imp);
+                },
+                "constrained_step rejects Inf tau");
+        }
+        rejects_nonfinite(
+            [&] { articulus::delassus(model, ws, set, q_nan, G); }, "delassus rejects NaN q");
+
+        // Non-finite state inputs in Coriolis.
+        rejects_nonfinite([&] { articulus::coriolis_matrix(model, ws, dws, q_nan, v, M); },
+            "coriolis_matrix rejects NaN q");
+        rejects_nonfinite([&] { articulus::coriolis_matrix(model, ws, dws, q, v_inf, M); },
+            "coriolis_matrix rejects Inf v");
+        rejects_nonfinite([&] { articulus::coriolis_matvec(model, ws, q_nan, v, a, out); },
+            "coriolis_matvec rejects NaN q");
+        rejects_nonfinite([&] { articulus::coriolis_matvec(model, ws, q, v_inf, a, out); },
+            "coriolis_matvec rejects Inf v");
+        rejects_nonfinite([&] { articulus::coriolis_matvec(model, ws, q, v, a_nan, out); },
+            "coriolis_matvec rejects NaN x");
+        rejects_nonfinite(
+            [&] { articulus::coriolis_transpose_matvec(model, ws, q, v_inf, a, out); },
+            "coriolis_transpose_matvec rejects Inf v");
+
+        // Non-finite state inputs in centroidal algorithms.
+        rejects_nonfinite([&] { articulus::centroidal_momentum(model, ws, q_nan, v, h6); },
+            "centroidal_momentum rejects NaN q");
+        rejects_nonfinite([&] { articulus::centroidal_momentum(model, ws, q, v_inf, h6); },
+            "centroidal_momentum rejects Inf v");
+        rejects_nonfinite([&] { articulus::centroidal_map(model, ws, q_nan, ag); },
+            "centroidal_map rejects NaN q");
+        rejects_nonfinite([&] { articulus::centroidal_map(model, ws, q, v_inf, ag, ig, h6); },
+            "centroidal_map rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::centroidal_map_time_variation(model, ws, q_nan, v, dag); },
+            "centroidal_map_time_variation rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::centroidal_map_time_variation(model, ws, q, v_inf, dag); },
+            "centroidal_map_time_variation rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::centroidal_map_transpose_matvec(model, ws, q, f6_nan, out); },
+            "centroidal_map_transpose_matvec rejects NaN f");
+        rejects_nonfinite(
+            [&] { articulus::centroidal_map_transpose_matvec(model, ws, q_nan, f6, out); },
+            "centroidal_map_transpose_matvec rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::centroidal_momentum_time_variation(model, ws, q, v, a_nan, h6, dh6); },
+            "centroidal_momentum_time_variation rejects NaN a");
+
+        // Non-finite state inputs in dense derivatives, JVP, and VJP.
+        rejects_nonfinite([&] { articulus::rnea_derivatives(model, ws, dws, q_nan, v, a, d1, d2); },
+            "rnea_derivatives rejects NaN q");
+        rejects_nonfinite([&] { articulus::rnea_derivatives(model, ws, dws, q, v_inf, a, d1, d2); },
+            "rnea_derivatives rejects Inf v");
+        rejects_nonfinite([&] { articulus::rnea_derivatives(model, ws, dws, q, v, a_nan, d1, d2); },
+            "rnea_derivatives rejects NaN a");
+        rejects_nonfinite(
+            [&] { articulus::aba_derivatives(model, ws, dws, q_nan, v, tau, d1, d2, d3); },
+            "aba_derivatives rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::aba_derivatives(model, ws, dws, q, v_inf, tau, d1, d2, d3); },
+            "aba_derivatives rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::aba_derivatives(model, ws, dws, q, v, tau_inf, d1, d2, d3); },
+            "aba_derivatives rejects Inf tau");
+        rejects_nonfinite(
+            [&] {
+                articulus::constrained_aba_derivatives(model, ws, dws, jws, set, q_nan, v, tau,
+                    settings, out, imp, d1, d2, d3, dlam1, dlam2, dlam3);
+            },
+            "constrained_aba_derivatives rejects NaN q");
+        rejects_nonfinite(
+            [&] {
+                articulus::step_derivatives(
+                    model, ws, dws, q_nan, v, tau, T(0.01), qn, vn, d1, d2, d3, d4, d5, d6);
+            },
+            "step_derivatives rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::rnea_jvp(model, ws, jws, q_nan, v, a, dq, dv, da, out, out2); },
+            "rnea_jvp rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::rnea_jvp(model, ws, jws, q, v, a, q_nan, dv, da, out, out2); },
+            "rnea_jvp rejects NaN dq");
+        rejects_nonfinite(
+            [&] { articulus::aba_jvp(model, ws, jws, q, v_inf, tau, dq, dv, dtau, out, out2); },
+            "aba_jvp rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::aba_jvp(model, ws, jws, q, v, tau, dq, dv, tau_inf, out, out2); },
+            "aba_jvp rejects Inf dtau");
+        rejects_nonfinite(
+            [&] {
+                articulus::constrained_aba_jvp(model, ws, jws, set, q_nan, v, tau, dq, dv, dtau,
+                    settings, out, imp, out2, dimp);
+            },
+            "constrained_aba_jvp rejects NaN q");
+        rejects_nonfinite(
+            [&] {
+                articulus::step_jvp(
+                    model, ws, jws, q, v_inf, tau, dq, dv, dtau, T(0.01), qn, vn, dqn, dvn);
+            },
+            "step_jvp rejects Inf v");
+        rejects_nonfinite(
+            [&] { articulus::rnea_vjp(model, ws, vws, q_nan, v, a, tau, out, qb, vb, ab); },
+            "rnea_vjp rejects NaN q");
+        rejects_nonfinite(
+            [&] { articulus::rnea_vjp(model, ws, vws, q, v, a, tau_inf, out, qb, vb, ab); },
+            "rnea_vjp rejects Inf tau_bar");
+        rejects_nonfinite(
+            [&] { articulus::aba_vjp(model, ws, vws, q, v, tau_inf, a, out, tb, qb, vb); },
+            "aba_vjp rejects Inf tau");
+        rejects_nonfinite(
+            [&] { articulus::aba_vjp(model, ws, vws, q, v, tau, a_nan, out, tb, qb, vb); },
+            "aba_vjp rejects NaN a_bar");
+        rejects_nonfinite(
+            [&] {
+                articulus::constrained_aba_vjp(
+                    model, ws, vws, set, q_nan, v, tau, a, lam_in, settings, out, imp, qb, vb, tb);
+            },
+            "constrained_aba_vjp rejects NaN q");
+        rejects_nonfinite(
+            [&] {
+                articulus::step_vjp(model, ws, vws, q, v, tau, T(0.01), v_inf, dq, dv, qb, vb, tb);
+            },
+            "step_vjp rejects Inf v_next");
+
+        // Negative / NaN / Inf dt rejected in step, constrained_step, and their
+        // derivatives/JVP/VJP; dt == 0 returns input state.
+        for (const T bad_dt : { T(-0.01), nan, inf }) {
+            rejects_bad_dt([&] { articulus::step(model, ws, q, v, tau, bad_dt, qn, vn); },
+                "step rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::constrained_step(
+                        model, ws, set, q, v, tau, bad_dt, settings, qn, vn, imp);
+                },
+                "constrained_step rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::step_derivatives(
+                        model, ws, dws, q, v, tau, bad_dt, qn, vn, d1, d2, d3, d4, d5, d6);
+                },
+                "step_derivatives rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::constrained_step_derivatives(model, ws, dws, jws, set, q, v, tau,
+                        bad_dt, settings, qn, vn, imp, d1, d2, d3, d4, d5, d6, dlam1, dlam2, dlam3);
+                },
+                "constrained_step_derivatives rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::step_jvp(
+                        model, ws, jws, q, v, tau, dq, dv, dtau, bad_dt, qn, vn, dqn, dvn);
+                },
+                "step_jvp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::constrained_step_jvp(model, ws, jws, set, q, v, tau, dq, dv, dtau,
+                        bad_dt, settings, qn, vn, imp, dqn, dvn, dimp);
+                },
+                "constrained_step_jvp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::step_vjp(model, ws, vws, q, v, tau, bad_dt, v, dq, dv, qb, vb, tb);
+                },
+                "step_vjp rejects negative/non-finite dt");
+            rejects_bad_dt(
+                [&] {
+                    articulus::constrained_step_vjp(model, ws, vws, set, q, v, tau, bad_dt, v, dq,
+                        dv, lam_in, settings, imp, qb, vb, tb);
+                },
+                "constrained_step_vjp rejects negative/non-finite dt");
+        }
+        articulus::step(model, ws, q, v, tau, T(0), qn, vn);
+        expect_near(qn[0], q[0], exact_tol, "step(dt=0) preserves q");
+        expect_near(vn[0], v[0], exact_tol, "step(dt=0) preserves v");
+        articulus::constrained_step(model, ws, set, q, v, tau, T(0), settings, qn, vn, imp);
+        expect_near(qn[0], q[0], exact_tol, "constrained_step(dt=0) preserves q");
+        expect_near(vn[0], v[0], exact_tol, "constrained_step(dt=0) preserves v");
+
+        // Restitution outside [0, 1] or NaN/Inf rejected in impulse_dynamics and its
+        // derivatives/JVP/VJP.
+        for (const T bad_e : { T(-0.1), T(1.1), nan, inf, ninf }) {
+            rejects_bad_restitution(
+                [&] {
+                    articulus::impulse_dynamics(model, ws, set, q, v, bad_e, settings, vn, imp);
+                },
+                "impulse_dynamics rejects invalid restitution");
+            rejects_bad_restitution(
+                [&] {
+                    articulus::impulse_dynamics_derivatives(model, ws, dws, jws, set, q, v, bad_e,
+                        settings, vn, imp, d1, d2, dlam1, dlam2);
+                },
+                "impulse_dynamics_derivatives rejects invalid restitution");
+            rejects_bad_restitution(
+                [&] {
+                    articulus::impulse_dynamics_jvp(
+                        model, ws, jws, set, q, v, bad_e, dq, dv, settings, vn, imp, dvn, dimp);
+                },
+                "impulse_dynamics_jvp rejects invalid restitution");
+            rejects_bad_restitution(
+                [&] {
+                    articulus::impulse_dynamics_vjp(
+                        model, ws, vws, set, q, v, bad_e, dv, lam_in, settings, vn, imp, qb, vb);
+                },
+                "impulse_dynamics_vjp rejects invalid restitution");
+        }
 
         // Non-unit and zero quaternions on SO(3) and SE(3) free joints.
         articulus::Model<T> free_ball;
         const auto inertia = articulus::SpatialInertia<T>::from_com(
-            1.5, { 0.02, -0.01, 0.03 }, articulus::Mat3<T>::identity() * 0.05);
+            T(1.5), { T(0.02), T(-0.01), T(0.03) }, articulus::Mat3<T>::identity() * T(0.05));
         const int base = free_ball.add_free_floating_base("base", inertia);
         free_ball.add_body("ball", base, articulus::JointModel<T>::so3(),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.1, 0.0, 0.0 } }, inertia);
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } }, inertia);
         articulus::Workspace<T> fb_ws(free_ball);
         std::vector<T> q_unit(static_cast<std::size_t>(free_ball.nq()));
         std::mt19937_64 rng(991);
@@ -480,13 +789,15 @@ namespace articulus_test::scalar_errors
 
         std::vector<T> v_fb(static_cast<std::size_t>(free_ball.nv()), T(0.15));
         std::vector<T> tau_fb(static_cast<std::size_t>(free_ball.nv()), T(0.25));
-        std::vector<T> out1(v_fb.size()), out2(v_fb.size());
+        std::vector<T> out1(v_fb.size()), out2_fb(v_fb.size());
         articulus::rnea(free_ball, fb_ws, q_unit.data(), v_fb.data(), tau_fb.data(), out1.data());
-        articulus::rnea(free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2.data());
-        expect_all_near_relative(out2, out1, 1e-12, "RNEA normalizes non-unit quaternions");
+        articulus::rnea(
+            free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2_fb.data());
+        expect_all_near_relative(out2_fb, out1, rel_tol, "RNEA normalizes non-unit quaternions");
         articulus::aba(free_ball, fb_ws, q_unit.data(), v_fb.data(), tau_fb.data(), out1.data());
-        articulus::aba(free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2.data());
-        expect_all_near_relative(out2, out1, 1e-12, "ABA normalizes non-unit quaternions");
+        articulus::aba(
+            free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2_fb.data());
+        expect_all_near_relative(out2_fb, out1, rel_tol, "ABA normalizes non-unit quaternions");
 
         // Zero quaternion normalizes to identity in RNEA.
         std::vector<T> q_id_free = q_zero_free;
@@ -494,19 +805,24 @@ namespace articulus_test::scalar_errors
         articulus::rnea(
             free_ball, fb_ws, q_id_free.data(), v_fb.data(), tau_fb.data(), out1.data());
         articulus::rnea(
-            free_ball, fb_ws, q_zero_free.data(), v_fb.data(), tau_fb.data(), out2.data());
-        expect_all_near_relative(out2, out1, 1e-12, "RNEA normalizes zero quaternion to identity");
+            free_ball, fb_ws, q_zero_free.data(), v_fb.data(), tau_fb.data(), out2_fb.data());
+        expect_all_near_relative(
+            out2_fb, out1, rel_tol, "RNEA normalizes zero quaternion to identity");
+        (void)out3;
     }
 
     TestCases cases()
     {
         return {
-            { "null_and_nonfinite_inputs", [] { test_null_and_nonfinite_inputs(); } },
+            { "null_and_nonfinite_inputs_double",
+                [] { test_null_and_nonfinite_inputs<double>(); } },
+            { "null_and_nonfinite_inputs_float", [] { test_null_and_nonfinite_inputs<float>(); } },
             { "workspace_state_and_indices", [] { test_workspace_state_and_indices(); } },
             { "predicates_and_model_metadata", [] { test_predicates_and_model_metadata(); } },
             { "center_of_mass_and_derivative_errors",
                 [] { test_center_of_mass_and_derivative_errors(); } },
-            { "input_policies", [] { test_input_policies(); } },
+            { "input_policies_double", [] { test_input_policies<double>(); } },
+            { "input_policies_float", [] { test_input_policies<float>(); } },
         };
     }
 
