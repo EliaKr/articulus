@@ -128,6 +128,7 @@ Memory is therefore strictly **$O(1)$ in horizon length $T$** (verified directly
 - Forward-mode gradient $\boldsymbol{J}^{\mathsf T}\boldsymbol{r}$ matches central finite differences with relative error $< 10^{-4}$.
 - Levenberg–Marquardt reduces the multi-robot balance objective by more than $25\%$ in 8 iterations.
 - On CUDA (PyTorch), verifies constant peak VRAM across a $4\times$ longer horizon (`ratio < 1.25x`).
+- Note: Python, PyTorch, and JAX share `np.random.default_rng(seed)` for the push schedule and produce identical iteration-by-iteration costs; C++ uses `std::mt19937_64(seed)`, producing a different random push set with comparable objective reduction.
 
 ## Options
 

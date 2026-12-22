@@ -24,16 +24,16 @@ namespace articulus::detail::algorithm_core
     //
     // For each coordinate k on body b with world subspace s_k = (w_k, v_k):
     //   d tau_k / d g = h_b x w_k - M_b v_k.
-    template <class Context, class EmitGravity>
+    template <class Context, class EmitGravity, class Exec = SerialExec>
     ARTICULUS_HD void rnea_gravity_jacobian_pass(
-        Context& context, bool world_ready, EmitGravity&& emit_gravity)
+        Context& context, bool world_ready, EmitGravity&& emit_gravity, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         if (!world_ready) {
-            compute_world_frame(context);
+            compute_world_frame(context, exec);
         }
         const int count = context.body_count();
-        for (int body = 0; body < count; ++body) {
+        exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const value_type mass = context.body_mass(body);
             const Vec3<value_type> h_local = context.body_first_moment(body);
             const auto& world = context.minv_world_transform(body);
@@ -41,24 +41,29 @@ namespace articulus::detail::algorithm_core
             const Vec3<value_type> h_world = world.r * mass + world.E.transpose() * h_local;
             context.force(body)
                 = SpatialForce<value_type> { { mass, value_type(0), value_type(0) }, h_world };
-        }
-        for (int body = count - 1; body >= 0; --body) {
-            const value_type mass = context.force(body).torque.x;
-            const Vec3<value_type> h = context.force(body).force;
-            const int dimension = context.joint_dimension(body);
-            const int vi = context.velocity_index(body);
-            for (int column = 0; column < dimension; ++column) {
-                const int k = vi + column;
-                const auto s = context.world_subspace(k);
-                const Vec3<value_type> row = h.cross(s.angular) - s.linear * mass;
-                emit_gravity(k, row);
-            }
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                context.force(parent).torque.x += mass;
-                context.force(parent).force += h;
-            }
-        }
+        });
+        exec.sync();
+        exec.dag_bwd_colored(
+            context,
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const value_type mass = context.force(body).torque.x;
+                const Vec3<value_type> h = context.force(body).force;
+                const int dimension = context.joint_dimension(body);
+                const int vi = context.velocity_index(body);
+                for (int column = 0; column < dimension; ++column) {
+                    const int k = vi + column;
+                    const auto s = context.world_subspace(k);
+                    const Vec3<value_type> row = h.cross(s.angular) - s.linear * mass;
+                    emit_gravity(k, row);
+                }
+            },
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.force(parent).torque.x += context.force(body).torque.x;
+                    context.force(parent).force += context.force(body).force;
+                }
+            });
     }
 
     // Compute the 6 shifted-world mount basis twists E_{anc, m}^W and corresponding
@@ -115,10 +120,10 @@ namespace articulus::detail::algorithm_core
     // Output buffers must be zero-initialized before calling (dirty-buffer safety is enforced by
     // the caller). When `want_placements` is true, `context` must have `world_v`, `world_a`,
     // `inertia6`, and `coriolis6` scratch attached.
-    template <class Context, class Emitter>
+    template <class Context, class Emitter, class Exec = SerialExec>
     ARTICULUS_HD void joint_torque_regressor_core(Context& context,
         const SpatialMotion<typename Context::value_type>& root, bool want_inertial,
-        bool want_placements, bool want_gravity, Emitter& emit)
+        bool want_placements, bool want_gravity, Emitter& emit, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         const int count = context.body_count();
@@ -127,19 +132,19 @@ namespace articulus::detail::algorithm_core
         }
 
         if (want_inertial || want_placements) {
-            forward_velocities(context);
-            forward_accelerations(context, root);
+            forward_velocities(context, exec);
+            forward_accelerations(context, root, exec);
         }
-        compute_world_frame(context);
+        compute_world_frame(context, exec);
 
         if (want_inertial) {
-            value_type Y_local[60];
-            for (int body = 0; body < count; ++body) {
+            exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int begin = context.ancestor_column_begin(body);
                 const int end = context.ancestor_column_end(body);
                 if (begin == end) {
-                    continue;
+                    return;
                 }
+                value_type Y_local[60];
                 body_regressor_matrix(context.velocity(body), context.acceleration(body), Y_local);
                 const auto& world = context.minv_world_transform(body);
                 for (int p = 0; p < 10; ++p) {
@@ -155,14 +160,17 @@ namespace articulus::detail::algorithm_core
                             k, col, motion_force_dot(context.world_subspace(k), f_world));
                     }
                 }
-            }
+            });
+            exec.sync();
         }
 
         if (want_gravity) {
             rnea_gravity_jacobian_pass(
-                context, true, [&](int tree_row, const Vec3<value_type>& row) {
+                context, true,
+                [&](int tree_row, const Vec3<value_type>& row) {
                     emit.add_gravity(tree_row, row);
-                });
+                },
+                exec);
         }
 
         if (!want_placements) {
@@ -172,8 +180,8 @@ namespace articulus::detail::algorithm_core
         // Placement Jacobian d_tau / d_eta (nv x 6*nb): reuses world-frame composite inertia I^c
         // and composite Coriolis C^c (stored transposed as C^T in coriolis6, matching
         // rnea_derivatives.hpp).
-        initialize_rnea_forces(context);
-        for (int body = 0; body < count; ++body) {
+        initialize_rnea_forces(context, exec);
+        exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto& world = context.minv_world_transform(body);
             const SpatialMotion<value_type> v
                 = world.apply_motion_to_parent(context.velocity(body));
@@ -210,15 +218,15 @@ namespace articulus::detail::algorithm_core
                 }
             }
             context.coriolis6(body) = C;
-        }
+        });
+        exec.sync();
 
-        SpatialMotion<value_type> e_w[6];
-        SpatialMotion<value_type> dv[6];
-        SpatialMotion<value_type> c0[6];
-        SpatialForce<value_type> f_j[6];
-        SpatialForce<value_type> g_j[6];
-
-        for (int body = count - 1; body >= 0; --body) {
+        auto emit_body_placements = [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            SpatialMotion<value_type> e_w[6];
+            SpatialMotion<value_type> dv[6];
+            SpatialMotion<value_type> c0[6];
+            SpatialForce<value_type> f_j[6];
+            SpatialForce<value_type> g_j[6];
             const int dimension = context.joint_dimension(body);
             const int vi = context.velocity_index(body);
             const int parent = context.parent(body);
@@ -263,10 +271,32 @@ namespace articulus::detail::algorithm_core
                         }
                     }
                 }
-                context.inertia6(parent) += inertia;
-                context.coriolis6(parent) += coriolis;
-                context.force(parent) += context.force(body);
             }
+        };
+
+        if constexpr (Exec::is_serial) {
+            for (int body = count - 1; body >= 0; --body) {
+                emit_body_placements(body);
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.inertia6(parent) += context.inertia6(body);
+                    context.coriolis6(parent) += context.coriolis6(body);
+                    context.force(parent) += context.force(body);
+                }
+            }
+        } else {
+            exec.dag_bwd_colored(
+                context, [](int) { },
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                    const int parent = context.parent(body);
+                    if (parent >= 0) {
+                        context.inertia6(parent) += context.inertia6(body);
+                        context.coriolis6(parent) += context.coriolis6(body);
+                        context.force(parent) += context.force(body);
+                    }
+                });
+            exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { emit_body_placements(body); });
+            exec.sync();
         }
     }
 

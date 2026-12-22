@@ -1,4 +1,4 @@
-# 3. Kinematics, frames and Jacobians
+# 3. Track Poses, Feet & Jacobians
 
 Kinematics answers where everything is, how fast it moves, and how it accelerates, given `q`, `v`, and `a`.
 

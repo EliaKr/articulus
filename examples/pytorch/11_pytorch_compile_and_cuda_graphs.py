@@ -5,7 +5,7 @@ what running them does; replaying the graph removes the launches' host side. Che
 floating-base robot through `at.Configuration`: a PD-controlled rollout, a whole
 backpropagation-through-time step (`torch.autograd.grad` inside the graph), RNEA with a frame
 Jacobian, and a `torch.compile(..., fullgraph=True)` rollout + backward pass each match eager mode,
-then the rollout is timed across eager, compiled, and graph execution. Python-only, and doubly
+then the rollout is timed across eager and CUDA-graph execution. Python-only, and doubly
 optional: it prints a message and exits 0 if PyTorch is not installed, or if there is no CUDA
 build/device for either articulus or PyTorch."""
 import sys
@@ -131,17 +131,17 @@ def main() -> int:
 
     try:
         compiled = torch.compile(compiled_bptt_fn, fullgraph=True)
-        # --8<-- [end:compile]
-        u_c = u[:, :10].detach().clone().requires_grad_(True)
+        u_c = u.detach().clone().requires_grad_(True)
         loss_e = compiled_bptt_fn(base.value, joints, v, u_c)
         (grad_e,) = torch.autograd.grad(loss_e, u_c)
-        u_c2 = u[:, :10].detach().clone().requires_grad_(True)
+        u_c2 = u.detach().clone().requires_grad_(True)
         loss_c = compiled(base.value, joints, v, u_c2)
         (grad_c,) = torch.autograd.grad(loss_c, u_c2)
         report.small(float((grad_c - grad_e).abs().max() / grad_e.abs().max()), 1e-5,
                      "torch.compile(fullgraph=True) BPTT gradient matches eager")
     except RuntimeError as exc:
         print(f"  [skip] torch.compile not supported on this Python/PyTorch build: {exc}")
+    # --8<-- [end:compile]
 
     # ---- what the graph saves: the rollout timed both ways --------------------------------------
     def eager_work():

@@ -586,6 +586,20 @@ namespace articulus::detail
 #endif
         }
 
+        template <int N = 0, class Get, class Set>
+        ARTICULUS_HD bool factor_joint_matrix_in_place(
+            int body, int dimension, Get&& get, Set&& set) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            return algorithm_core::checked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set, model.joint_inertia_tolerance[body]);
+#else
+            (void)body;
+            return algorithm_core::unchecked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set);
+#endif
+        }
+
         // The checks themselves, also used whatever the build by the load-time check
         // (check_joint_space_inertia).
         ARTICULUS_HD bool checked_joint_inertia(int body, T value) const

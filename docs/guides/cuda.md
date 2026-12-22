@@ -1,7 +1,9 @@
 # CUDA batches
 
-Thousands of robots on a GPU: one GPU thread per robot, the same algorithms and batch layout as the CPU,
-and the state kept on the device between calls. [Tutorial 8](../tutorials/08-cuda.md) is a gentler start.
+GPU kinematics, dynamics, and differentiation across every batch size — from single-robot MPC ($B=1$) to
+thousands of parallel robots: cooperative warp/block kernels in shared memory at small-to-medium batches,
+one thread per robot at large batches, the same algorithms and batch layout as the CPU, and state kept
+resident on the device between calls. [Tutorial 8](../tutorials/08-cuda.md) is a gentler start.
 
 ## Device model and batch
 
@@ -320,10 +322,44 @@ batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config()); // b
 - **Default vs automatic.** In C++, a default-constructed `LaunchConfig{}` uses 64 threads per block;
   `LaunchConfig::automatic_config()` chooses the block size by occupancy, cached per kernel family. In Python,
   `Batch(..., threads_per_block=0)` is automatic and is the default.
-- **Small batches.** ABA and its JVP and VJP keep each robot's per-body scratch in shared memory
-  (`LaunchConfig::block_scratch`); `{ 256, false }` turns it off.
-- **Mass matrices.** CRBA and the inverse mass matrix write each robot's `nv x nv` matrix through a
-  coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
+- **Multi-regime execution.** CUDA kernels automatically choose between three execution regimes per launch
+  based on batch size, body count, kinematic tree width, GPU SM count and FP64 throughput, cached kernel
+  occupancy/stack attributes, and per-robot shared memory:
+  - **`WarpPerItem`** (one 32-thread warp per robot, 1–4 robots per block) for smaller models (`num_bodies <= 24`)
+    while `batch_size < sm_count * mult`, keeping per-robot scratch in shared memory with warp-level barriers.
+  - **`BlockPerItem`** (one 64- or 128-thread block per robot) for larger models (`num_bodies > 24`) while
+    `batch_size < sm_count * mult`, exposing full intra-robot parallelism across the kinematic tree and dense
+    matrix pairs in shared memory.
+  - **`ThreadPerItem`** (one thread per robot) once `batch_size >= sm_count * mult` (or when shared memory
+    cannot fit a robot), where inter-robot parallelism saturates the GPU.
+
+  Multi-regime execution covers forward kinematics, `update_frames`, `frame_kinematics`, `compute_jacobians`,
+  `compute_jacobians_time_derivative`, `center_of_mass_jacobian` (and its time derivative), RNEA (including
+  mimic models), ABA, `step`, CRBA, `Minv`, `M`/`Minv`-matvecs (and their JVPs/VJPs), Coriolis, nonlinear
+  effects, centroidal `A_G`, RNEA/ABA derivatives (without contacts), RNEA/ABA JVPs/VJPs (including saved-state
+  and kept-factor paths), recursive constrained dynamics/impulses, and the parameter regressor (`joint_torque_regressor`,
+  `rnea_gravity_jacobian`).
+
+  Intentionally `ThreadPerItem`-only: `O(nv)` configuration-manifold kernels, `energy`, `jvp_group`,
+  `contacts` kinematics, `dense_derivatives`, `constrained_derivatives`, direct constrained solvers and their
+  VJPs, recursive constrained VJPs, and mimic models on algorithms other than RNEA.
+
+  Override regime selection on the fly per batch via `LaunchConfig::regime` (`Regime::automatic`,
+  `thread`, `warp`, `block`), `LaunchConfig::cooperative_batch_limit` (`0` = automatic crossover;
+  `> 0` = use cooperative execution while `batch_size < limit`), and
+  `LaunchConfig::cooperative_block_threads` (`0` = automatic `64`/`128`; `> 0` = threads per block
+  for `BlockPerItem`), or process-wide via `articulus::cuda::set_default_regime_config(...)` /
+  `reset_default_regime_config()` (or `ARTICULUS_CUDA_REGIME={auto,thread,warp,block}`). In Python,
+  pass `regime`, `cooperative_batch_limit`, and `cooperative_block_threads` to `Batch(...)` or set
+  them as properties on an existing `Batch`, or configure the process-wide default on the fly via
+  `articulus.cuda.set_regime_config(...)`, `articulus.torch.set_cuda_regime(...)`, or
+  `articulus.jax.set_cuda_regime(...)` (each with matching `get_*` and `reset_*` helpers).
+- **ThreadPerItem options (`threads_per_block`, `block_scratch`).** `threads_per_block` and `block_scratch`
+  apply to `ThreadPerItem` launches (where ABA and its JVP/VJP stage per-body scratch in shared memory).
+  Setting `block_scratch = false` with `regime = Regime::automatic` also opts out of shared-memory
+  cooperative regimes; use `LaunchConfig::Regime::thread` to force `ThreadPerItem` explicitly.
+- **Mass matrices.** On `ThreadPerItem`, CRBA and the inverse mass matrix write each robot's `nv x nv`
+  matrix through a coordinate-major stage and a transpose from 32 robots on, which coalesces the writes
   (`LaunchConfig::matrix_staging`, `MatrixStaging::automatic`). Where the stage pays off depends on
   the GPU and the robot: `MatrixStaging::staged` or `MatrixStaging::direct` forces one path.
 

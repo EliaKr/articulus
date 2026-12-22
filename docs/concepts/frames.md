@@ -211,7 +211,9 @@ Only the loads and stores see the caller's arrays. Inside, each backend keeps it
 
 - **SIMD** packs 4 or 8 robots into each register, one robot per lane, and walks the bodies in model order.
   The last pack is padded with zero lanes that are never written back.
-- **CUDA** runs one robot per thread, with structure-of-arrays scratch on the device. For small batches,
-  ABA and its JVP and VJP keep each robot's scratch in shared memory instead.
+- **CUDA** adapts its execution regime to batch size and model size: for small and medium batches it assigns
+  a warp (`WarpPerItem`) or thread block (`BlockPerItem`) per robot in shared memory using a static
+  `TreeSchedule`; for large batches it switches to one robot per thread (`ThreadPerItem`) over coalesced
+  environment-fastest scratch (with `BlockScratch` shared-memory overlays for ABA and its JVP/VJP).
 - **The `DeviceModel`** holds device copies of the model's arrays, including the limits and the numeric
   joint data. Joint names stay on the host.

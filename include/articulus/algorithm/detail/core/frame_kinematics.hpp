@@ -26,23 +26,34 @@ namespace articulus::detail::algorithm_core
         return pose;
     }
 
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void frame_kinematics(Context& context, const int* frames, int frame_count,
         const int* support, int support_count, typename Context::scalar_type* pose,
         typename Context::scalar_type* velocity, typename Context::scalar_type* acceleration,
-        ReferenceFrame reference = ReferenceFrame::Local)
+        ReferenceFrame reference = ReferenceFrame::Local, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
-        for (int index = 0; index < support_count; ++index) {
-            if (velocity != nullptr || acceleration != nullptr) {
-                forward_velocity_of_body(context, support[index]);
+        if constexpr (Exec::is_serial) {
+            for (int index = 0; index < support_count; ++index) {
+                if (velocity != nullptr || acceleration != nullptr) {
+                    forward_velocity_of_body(context, support[index]);
+                }
+                if (acceleration != nullptr) {
+                    forward_acceleration_of_body(
+                        context, support[index], SpatialMotion<value_type> { });
+                }
             }
-            if (acceleration != nullptr) {
-                forward_acceleration_of_body(
-                    context, support[index], SpatialMotion<value_type> { });
+        } else {
+            if (velocity != nullptr || acceleration != nullptr) {
+                exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                    forward_velocity_of_body(context, body);
+                    if (acceleration != nullptr) {
+                        forward_acceleration_of_body(context, body, SpatialMotion<value_type> { });
+                    }
+                });
             }
         }
-        for (int index = 0; index < frame_count; ++index) {
+        exec.par_for(frame_count, [&](int index) ARTICULUS_HOST_LAMBDA_INLINE {
             const int frame = frames[index];
             const int parent = context.frame_parent(frame);
             const bool local = reference == ReferenceFrame::Local;
@@ -55,7 +66,7 @@ namespace articulus::detail::algorithm_core
                     context.store_frame_motion(acceleration, index,
                         context.frame_transform(frame).apply_motion(context.acceleration(parent)));
                 }
-                continue;
+                return;
             }
             const auto world = frame_world_pose(context, frame);
             if (pose != nullptr) {
@@ -73,7 +84,8 @@ namespace articulus::detail::algorithm_core
                         context.frame_transform(frame).apply_motion(context.acceleration(parent)),
                         world, reference));
             }
-        }
+        });
+        exec.sync();
     }
 
     // The local Jacobian of a frame or a body with its tangent and cotangent, one chain from the

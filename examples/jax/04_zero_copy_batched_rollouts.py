@@ -1,8 +1,8 @@
-"""04. Batched rollouts in JAX: eager Python loop vs `jax.jit` + `jax.lax.scan` with fused `aj.step`.
+"""04. Batched rollouts in JAX: `jax.jit` + `jax.lax.scan` with `aj.aba` vs fused `aj.step`.
 
-Compares a Python loop of `aj.aba` calls against a fully XLA-compiled `jax.lax.scan` rollout
-using `aj.step` on both CPU SIMD and CUDA (when available), verifying exact numerical agreement
-across modes and devices.
+Compares an unfused `jax.lax.scan` rollout (`aj.aba` + Euler update) against a fused `aj.step`
+rollout on both CPU SIMD and CUDA (when available), verifying exact numerical agreement across
+modes, precisions, and devices.
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ def main():
             ("repetitions", int, 5, "timing repetitions"),
         ],
     )
+    # Fixed-base panda: Euclidean q + dt * v matches aj.step (manifold integration is covered in example 11).
     model = load_robot(args.robot, False).model
     N, nv = args.robots, model.nv
     dt, kd = 1e-3, 2.0

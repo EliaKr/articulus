@@ -226,4 +226,30 @@ namespace articulus::simd::detail
             });
     }
 
+    template <class T, int Width, int N = 0, class Get, class Set>
+    void factor_joint_matrix_in_place(const Pack<T, Width>& subtree, int runtime_dimension,
+        Get&& get, Set&& set, Mask<T, Width>& failed)
+    {
+        using P = Pack<T, Width>;
+        const int dimension = N > 0 ? N : runtime_dimension;
+        P scale(T(0));
+        for (int row = 0; row < dimension; ++row) {
+            for (int column = 0; column <= row; ++column) {
+                const P mag = packed_abs(get(row, column));
+                scale = select(mag > scale, mag, scale);
+            }
+        }
+
+        const P relative = P(math::constants<T>::epsilon * T(128)) * scale;
+        const P tolerance = select(relative > subtree, relative, subtree);
+        articulus::detail::cholesky_factor_in_place<N, P>(
+            dimension, get, set, [](P value) { return math::sqrt(value); },
+            [tolerance, &failed](P value) {
+                if (any_not_greater(value, tolerance)) {
+                    failed = failed || !(value > tolerance);
+                }
+                return true;
+            });
+    }
+
 } // namespace articulus::simd::detail

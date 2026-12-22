@@ -1,4 +1,4 @@
-# 11. Contacts and constrained dynamics
+# 11. Stand, Push & Impact
 
 A legged robot stands, walks and pushes through its contacts. Articulus handles contacts in two ways:
 

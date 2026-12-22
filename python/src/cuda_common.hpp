@@ -281,11 +281,61 @@ namespace articulus_py
             // land on the same device as the DeviceModel it is paired with.
             static cu::DeviceModel<T>& selected(PyDeviceModel<T>& m) { return m.device; }
 
+            static cu::LaunchConfig::Regime parse_regime(const std::string& name)
+            {
+                if (name == "auto" || name == "automatic") {
+                    return cu::LaunchConfig::Regime::automatic;
+                }
+                if (name == "thread") {
+                    return cu::LaunchConfig::Regime::thread;
+                }
+                if (name == "warp") {
+                    return cu::LaunchConfig::Regime::warp;
+                }
+                if (name == "block") {
+                    return cu::LaunchConfig::Regime::block;
+                }
+                throw std::invalid_argument(
+                    "regime must be 'auto', 'thread', 'warp', or 'block', got '" + name + "'");
+            }
+
+            static const char* regime_name(cu::LaunchConfig::Regime r)
+            {
+                switch (r) {
+                case cu::LaunchConfig::Regime::thread:
+                    return "thread";
+                case cu::LaunchConfig::Regime::warp:
+                    return "warp";
+                case cu::LaunchConfig::Regime::block:
+                    return "block";
+                default:
+                    return "auto";
+                }
+            }
+
+            static cu::LaunchConfig make_launch_config(int threads_per_block,
+                cu::LaunchConfig::Regime regime, int cooperative_batch_limit = 0,
+                int cooperative_block_threads = 0)
+            {
+                cu::LaunchConfig cfg;
+                cfg.threads_per_block = threads_per_block;
+                cfg.regime = regime;
+                cfg.cooperative_batch_limit
+                    = cooperative_batch_limit > 0 ? cooperative_batch_limit : 0;
+                cfg.cooperative_block_threads
+                    = cooperative_block_threads > 0 ? cooperative_block_threads : 0;
+                return cfg;
+            }
+
             PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
-                const PyModel<T>* host) :
+                const PyModel<T>* host,
+                cu::LaunchConfig::Regime regime = cu::LaunchConfig::Regime::automatic,
+                int cooperative_batch_limit = 0, int cooperative_block_threads = 0) :
                 model(device_model),
                 batch_size(size),
-                batch(selected(device_model), size, cu::LaunchConfig { threads_per_block }),
+                batch(selected(device_model), size,
+                    make_launch_config(threads_per_block, regime, cooperative_batch_limit,
+                        cooperative_block_threads)),
                 host_handle(host)
             {
                 // The device state starts at q neutral and v, a, tau zero, so that an upload of

@@ -1,4 +1,4 @@
-# 2. Configurations and velocities
+# 2. Move on a Manifold
 
 A robot's configuration `q` and its velocity `v` are not vectors of the same kind, and for a floating
 base they do not even have the same size. Getting this right once saves a lot of debugging later.

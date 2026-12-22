@@ -3,6 +3,7 @@
 #include <articulus/algorithm/detail/core/parameter_regressor.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 #include "detail/mimic_tree.hpp"
@@ -74,6 +75,160 @@ namespace articulus::cuda
                 dst[2] += weight * value.z;
             }
         };
+
+        template <class T>
+        __host__ __device__ std::size_t regressor_shared_bytes_per_robot(int n, int nv)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            return 2 * detail::align16(nb * sizeof(SpatialTransform<T>)) // Xup, world_transform
+                + detail::align16(nvs * sizeof(SpatialMotion<T>)) // world_subspace
+                + 3 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v, a, c
+                + detail::align16(nb * sizeof(SpatialForce<T>)); // f
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_regressor_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void joint_torque_regressor_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a,
+            const T* external_forces, ParameterRegressorOutputs<T> outputs)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t e = static_cast<std::size_t>(env);
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t inertial_cols = nb * 10;
+            const std::size_t placement_cols = nb * 6;
+            const bool want_inertial = outputs.inertial_params != nullptr;
+            const bool want_placements = outputs.placements != nullptr;
+            const bool want_gravity = outputs.gravity != nullptr;
+
+            T* out_Y = want_inertial ? outputs.inertial_params + e * nv * inertial_cols : nullptr;
+            T* out_P = want_placements ? outputs.placements + e * nv * placement_cols : nullptr;
+            T* out_G = want_gravity ? outputs.gravity + e * nv * 3 : nullptr;
+            if (want_inertial) {
+                exec.par_for(static_cast<int>(nv * inertial_cols), [&](int i) { out_Y[i] = T(0); });
+            }
+            if (want_placements) {
+                exec.par_for(
+                    static_cast<int>(nv * placement_cols), [&](int i) { out_P[i] = T(0); });
+            }
+            if (want_gravity) {
+                exec.par_for(static_cast<int>(nv * 3), [&](int i) { out_G[i] = T(0); });
+            }
+            exec.sync();
+
+            if (want_inertial || want_placements || want_gravity) {
+                const std::size_t robot_bytes
+                    = regressor_shared_bytes_per_robot<T>(model.njoints, model.nv);
+                unsigned char* robot_smem
+                    = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+                const detail::ScratchArrays<T> s
+                    = carve_regressor_shared<T>(workspace, robot_smem, model.njoints, model.nv);
+
+                detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+                kin.scratch = s;
+                articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+                detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                    external_forces, nullptr };
+                // When want_placements is true, world_v/world_a/inertia6/coriolis6 live in
+                // workspace (stride = batch_size, lane = env), so keep context.scratch at
+                // workspace stride for those while using shared memory only when !want_placements.
+                if (!want_placements) {
+                    context.scratch = s;
+                } else {
+                    // Copy Xup into workspace so workspace-strided context reads it cleanly.
+                    const std::size_t stride = static_cast<std::size_t>(workspace.batch_size);
+                    exec.par_for(model.njoints, [&](int body) {
+                        workspace.Xup[static_cast<std::size_t>(body) * stride + env] = s.Xup[body];
+                    });
+                    exec.sync();
+                }
+
+                CudaRegressorEmitter<false, T> emitter { out_Y, out_P, out_G, inertial_cols,
+                    placement_cols, nullptr, nullptr };
+                articulus::detail::algorithm_core::joint_torque_regressor_core(context,
+                    detail::root_acceleration(model, env), want_inertial, want_placements,
+                    want_gravity, emitter, exec);
+            }
+
+            if ((outputs.armature != nullptr || outputs.damping != nullptr
+                    || outputs.friction != nullptr)
+                && exec.is_leader()) {
+                write_joint_dynamics_for_env(
+                    model, env, v, a, outputs.armature, outputs.damping, outputs.friction);
+            }
+        }
+
+        template <class T, class Exec>
+        __global__ void rnea_gravity_jacobian_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* d_tau_d_gravity)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t nv = static_cast<std::size_t>(model.nv);
+            T* out_G = d_tau_d_gravity + static_cast<std::size_t>(env) * nv * 3;
+            exec.par_for(static_cast<int>(nv * 3), [&](int i) { out_G[i] = T(0); });
+            exec.sync();
+
+            const std::size_t robot_bytes
+                = regressor_shared_bytes_per_robot<T>(model.njoints, model.nv);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> s
+                = carve_regressor_shared<T>(workspace, robot_smem, model.njoints, model.nv);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = s;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            context.scratch = s;
+            articulus::detail::algorithm_core::rnea_gravity_jacobian_pass(
+                context, false,
+                [&](int tree_row, const Vec3<T>& value) {
+                    T* dst = out_G + static_cast<std::size_t>(tree_row) * 3;
+                    dst[0] += value.x;
+                    dst[1] += value.y;
+                    dst[2] += value.z;
+                },
+                exec);
+        }
 
         template <class T, bool MimicProject>
         __global__ void joint_torque_regressor_kernel(ModelView<T> tree_model,
@@ -227,6 +382,35 @@ namespace articulus::cuda
             } else {
                 detail::BatchAccess::ensure_minv_storage(batch);
             }
+            const std::size_t smem_per_robot
+                = regressor_shared_bytes_per_robot<T>(public_mv.njoints, public_mv.nv);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), public_mv.njoints, public_mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                joint_torque_regressor_multi_regime_kernel<T, detail::WarpExec>,
+                joint_torque_regressor_multi_regime_kernel<T, detail::BlockExec>,
+                joint_torque_regressor_kernel<T, false>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    joint_torque_regressor_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "CUDA joint_torque_regressor warp launch", public_mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.a_data(),
+                    detail::BatchAccess::external_forces_device(batch), outputs);
+                detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
+                    smem_per_robot,
+                    joint_torque_regressor_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "CUDA joint_torque_regressor block launch", public_mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.a_data(),
+                    detail::BatchAccess::external_forces_device(batch), outputs);
+                detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
             detail::launch_kernel(batch.batch_size(), regressor_block_size(batch),
                 joint_torque_regressor_kernel<T, false>, stream,
                 "CUDA joint_torque_regressor launch", public_mv, public_mv, batch.workspace_view(),
@@ -273,6 +457,33 @@ namespace articulus::cuda
         const bool mimic = public_mv.nmimic > 0;
         if (!mimic) {
             detail::BatchAccess::ensure_world_transform_storage(batch);
+            const std::size_t smem_per_robot
+                = regressor_shared_bytes_per_robot<T>(public_mv.njoints, public_mv.nv);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), public_mv.njoints, public_mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                rnea_gravity_jacobian_multi_regime_kernel<T, detail::WarpExec>,
+                rnea_gravity_jacobian_multi_regime_kernel<T, detail::BlockExec>,
+                rnea_gravity_jacobian_kernel<T, false>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    rnea_gravity_jacobian_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "CUDA rnea_gravity_jacobian warp launch", public_mv, batch.workspace_view(),
+                    batch.q_data(), d_tau_d_gravity);
+                detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
+                    smem_per_robot, rnea_gravity_jacobian_multi_regime_kernel<T, detail::BlockExec>,
+                    stream, "CUDA rnea_gravity_jacobian block launch", public_mv,
+                    batch.workspace_view(),
+                    batch.q_data(), d_tau_d_gravity);
+                detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
             detail::launch_kernel(batch.batch_size(), regressor_block_size(batch),
                 rnea_gravity_jacobian_kernel<T, false>, stream, "CUDA rnea_gravity_jacobian launch",
                 public_mv, batch.workspace_view(), batch.q_data(), public_mv.nv,

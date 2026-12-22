@@ -2,6 +2,7 @@
 
 #include "detail/dynamics.hpp"
 #include "detail/dynamics_context.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -54,6 +55,32 @@ namespace articulus::cuda
                         acceleration, body, express_motion(workspace.a[element], world, reference));
                 }
             }
+        }
+
+        template <class T, class Exec>
+        __global__ void forward_kinematics_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q)
+        {
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, false> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context, exec);
+        }
+
+        template <class T, class Exec>
+        __global__ void update_frames_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace)
+        {
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T> context { model, workspace, nullptr, env };
+            articulus::detail::algorithm_core::update_frames(context, exec);
         }
 
         template <class T>
@@ -233,6 +260,33 @@ namespace articulus::cuda
             return;
         }
         const bool mimic = model.view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                forward_kinematics_multi_regime_kernel<T, detail::WarpExec>,
+                forward_kinematics_multi_regime_kernel<T, detail::BlockExec>,
+                forward_kinematics_kernel<T>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    forward_kinematics_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "forward_kinematics warp kernel launch", mv, batch.workspace_view(),
+                    batch.q_data());
+                articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    0, forward_kinematics_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "forward_kinematics block kernel launch", mv, batch.workspace_view(),
+                    batch.q_data());
+                articulus::cuda::detail::BatchAccess::mark_body_poses(batch);
+                return;
+            }
+        }
         const auto kernel
             = mimic ? forward_kinematics_mimic_kernel<T> : forward_kinematics_kernel<T>;
         detail::launch_kernel(batch, kernel,
@@ -257,6 +311,31 @@ namespace articulus::cuda
         articulus::cuda::detail::BatchAccess::require_body_poses(batch);
 #endif
         articulus::cuda::detail::BatchAccess::ensure_frame_pose_storage(batch);
+        {
+            const ModelView<T> mv = batch.model_view();
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.nframes, mv.tree_num_levels, 0,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                update_frames_multi_regime_kernel<T, detail::WarpExec>,
+                update_frames_multi_regime_kernel<T, detail::BlockExec>,
+                update_frames_kernel<T>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), 0,
+                    update_frames_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "update_frames warp kernel launch", mv, batch.workspace_view());
+                articulus::cuda::detail::BatchAccess::mark_frame_poses(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.nframes),
+                    0, update_frames_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "update_frames block kernel launch", mv, batch.workspace_view());
+                articulus::cuda::detail::BatchAccess::mark_frame_poses(batch);
+                return;
+            }
+        }
         detail::launch_kernel(batch, update_frames_kernel<T>,
             articulus::cuda::detail::BatchAccess::automatic_update_frames_threads_(batch), stream,
             "update_frames kernel launch", batch.model_view(), batch.workspace_view());

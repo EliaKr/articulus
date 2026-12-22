@@ -182,33 +182,101 @@ namespace articulus::detail::algorithm_core
 
     // The world velocity of every moving body, its inertia I, B(v, I)^T and ds_k, into world_v(),
     // inertia6(), coriolis6() and coord_dv(). Requires compute_world_frame().
-    template <class Context>
-    ARTICULUS_HD void dense_world_forward(
-        Context& context, const typename Context::scalar_type* v, bool coriolis)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void dense_world_forward(Context& context, const typename Context::scalar_type* v,
+        bool coriolis, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
-        for (int body = 0; body < context.body_count(); ++body) {
-            if (!body_moves(context, body)) {
-                continue;
+        if constexpr (Exec::is_serial) {
+            for (int body = 0; body < context.body_count(); ++body) {
+                if (!body_moves(context, body)) {
+                    continue;
+                }
+                const int parent = context.parent(body);
+                const SpatialMotion<value_type> velocity
+                    = (body_moves(context, parent) ? context.world_v(parent)
+                                                   : SpatialMotion<value_type> { })
+                    + world_joint_motion(context, body, v);
+                const int dimension = context.joint_dimension(body);
+                const int vi = context.velocity_index(body);
+                context.world_v(body) = velocity;
+                const SpatialMatrix6<value_type> inertia
+                    = context.inertia_matrix(body).transform_symmetric_to_parent(
+                        context.minv_world_transform(body));
+                context.inertia6(body) = inertia;
+                if (coriolis) {
+                    context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
+                }
+                for (int column = 0; column < dimension; ++column) {
+                    context.coord_dv(vi + column)
+                        = cross_motion(velocity, context.world_subspace(vi + column));
+                }
             }
-            const int parent = context.parent(body);
-            const SpatialMotion<value_type> velocity
-                = (body_moves(context, parent) ? context.world_v(parent)
-                                               : SpatialMotion<value_type> { })
-                + world_joint_motion(context, body, v);
-            const int dimension = context.joint_dimension(body);
-            const int vi = context.velocity_index(body);
-            context.world_v(body) = velocity;
-            const SpatialMatrix6<value_type> inertia
-                = context.inertia_matrix(body).transform_symmetric_to_parent(
-                    context.minv_world_transform(body));
-            context.inertia6(body) = inertia;
-            if (coriolis) {
-                context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
+        } else {
+            exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                if (!body_moves(context, body)) {
+                    return;
+                }
+                const int parent = context.parent(body);
+                context.world_v(body)
+                    = (body_moves(context, parent) ? context.world_v(parent)
+                                                   : SpatialMotion<value_type> { })
+                    + world_joint_motion(context, body, v);
+            });
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                if (!body_moves(context, body)) {
+                    return;
+                }
+                const SpatialMotion<value_type> velocity = context.world_v(body);
+                const SpatialMatrix6<value_type> inertia
+                    = context.inertia_matrix(body).transform_symmetric_to_parent(
+                        context.minv_world_transform(body));
+                context.inertia6(body) = inertia;
+                if (coriolis) {
+                    context.coriolis6(body) = coriolis_body_matrix_transposed(velocity, inertia);
+                }
+                const int dimension = context.joint_dimension(body);
+                const int vi = context.velocity_index(body);
+                for (int column = 0; column < dimension; ++column) {
+                    context.coord_dv(vi + column)
+                        = cross_motion(velocity, context.world_subspace(vi + column));
+                }
+            });
+            exec.sync();
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void coriolis_matrix_write_body(Context& context, int body)
+    {
+        using value_type = typename Context::value_type;
+        const int begin = context.ancestor_column_begin(body);
+        const int end = context.ancestor_column_end(body);
+        if (begin == end) {
+            return;
+        }
+        const int dimension = context.joint_dimension(body);
+        const int vi = context.velocity_index(body);
+        const SpatialMatrix6<value_type>& inertia = context.inertia6(body);
+        const SpatialMatrix6<value_type>& B_transposed = context.coriolis6(body);
+        const int above_end = end - dimension;
+        for (int column = 0; column < dimension; ++column) {
+            const int k = vi + column;
+            const auto s_k = context.world_subspace(k);
+            const SpatialForce<value_type> F_k
+                = inertia.mul(context.coord_dv(k)) + B_transposed.transpose_mul(s_k);
+            const SpatialForce<value_type> G_k = inertia.mul(s_k);
+            const SpatialForce<value_type> H_k = B_transposed.mul(s_k);
+            for (int index = begin; index < end; ++index) {
+                const int j = context.ancestor_column(index);
+                const auto s_j = context.world_subspace(j);
+                context.store_dtau_dq_entry(j, k, motion_force_dot(s_j, F_k));
             }
-            for (int column = 0; column < dimension; ++column) {
-                context.coord_dv(vi + column)
-                    = cross_motion(velocity, context.world_subspace(vi + column));
+            for (int index = begin; index < above_end; ++index) {
+                const int j = context.ancestor_column(index);
+                context.store_dtau_dq_entry(k, j,
+                    motion_force_dot(context.coord_dv(j), G_k)
+                        + motion_force_dot(context.world_subspace(j), H_k));
             }
         }
     }
@@ -221,48 +289,39 @@ namespace articulus::detail::algorithm_core
     // a mimic model onto its independent coordinates, into an output that starts at zero. Uses the
     // scratch of rnea_derivatives, with coriolis6() holding the transpose of Bc so that mul()
     // applies Bc^T.
-    template <class Context> ARTICULUS_HD void coriolis_matrix(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void coriolis_matrix(Context& context, const Exec& exec = { })
     {
-        using value_type = typename Context::value_type;
-        compute_world_frame(context);
-        dense_world_forward(context, context.v_input, true);
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int begin = context.ancestor_column_begin(body);
-            const int end = context.ancestor_column_end(body);
-            if (begin == end) {
-                continue;
-            }
-            const int dimension = context.joint_dimension(body);
-            const int vi = context.velocity_index(body);
-            const int parent = context.parent(body);
-            const SpatialMatrix6<value_type>& inertia = context.inertia6(body);
-            const SpatialMatrix6<value_type>& B_transposed = context.coriolis6(body);
-            // Own columns are last in the list.
-            const int above_end = end - dimension;
-            for (int column = 0; column < dimension; ++column) {
-                const int k = vi + column;
-                const auto s_k = context.world_subspace(k);
-                const SpatialForce<value_type> F_k
-                    = inertia.mul(context.coord_dv(k)) + B_transposed.transpose_mul(s_k);
-                const SpatialForce<value_type> G_k = inertia.mul(s_k);
-                const SpatialForce<value_type> H_k = B_transposed.mul(s_k);
-                for (int index = begin; index < end; ++index) {
-                    const int j = context.ancestor_column(index);
-                    const auto s_j = context.world_subspace(j);
-                    context.store_dtau_dq_entry(j, k, motion_force_dot(s_j, F_k));
-                }
-                for (int index = begin; index < above_end; ++index) {
-                    const int j = context.ancestor_column(index);
-                    context.store_dtau_dq_entry(k, j,
-                        motion_force_dot(context.coord_dv(j), G_k)
-                            + motion_force_dot(context.world_subspace(j), H_k));
+        compute_world_frame(context, exec);
+        dense_world_forward(context, context.v_input, true, exec);
+        if constexpr (Exec::is_serial) {
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                coriolis_matrix_write_body(context, body);
+                const int parent = context.parent(body);
+                if (parent >= 0
+                    && context.ancestor_column_begin(body) != context.ancestor_column_end(body)
+                    && context.ancestor_column_begin(parent)
+                        != context.ancestor_column_end(parent)) {
+                    context.inertia6(parent) += context.inertia6(body);
+                    context.coriolis6(parent) += context.coriolis6(body);
                 }
             }
-            if (parent >= 0
-                && context.ancestor_column_begin(parent) != context.ancestor_column_end(parent)) {
-                context.inertia6(parent) += inertia;
-                context.coriolis6(parent) += B_transposed;
-            }
+        } else {
+            exec.dag_bwd_colored(
+                context, [](int) { },
+                [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                    const int parent = context.parent(body);
+                    if (parent >= 0
+                        && context.ancestor_column_begin(body) != context.ancestor_column_end(body)
+                        && context.ancestor_column_begin(parent)
+                            != context.ancestor_column_end(parent)) {
+                        context.inertia6(parent) += context.inertia6(body);
+                        context.coriolis6(parent) += context.coriolis6(body);
+                    }
+                });
+            exec.par_for(
+                context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { coriolis_matrix_write_body(context, body); });
+            exec.sync();
         }
     }
 

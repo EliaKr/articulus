@@ -25,4 +25,6 @@ def pick_jax_device(jax_mod, choice: str = "auto"):
         return gpus[0]
     if choice == "cpu":
         return cpus[0]
-    return gpus[0] if gpus else cpus[0]
+    if choice == "auto":
+        return gpus[0] if gpus else cpus[0]
+    raise ValueError(f"Unsupported JAX device choice {choice!r}; expected auto, cpu, gpu, or cuda.")

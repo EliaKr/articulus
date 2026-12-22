@@ -26,9 +26,10 @@ namespace articulus::detail::algorithm_core
     //   f_i = I_i . a_i
     //   (Mx)_i = S_i^T . f_i,   force(parent) += X_i^T . f_i
 
-    template <class Context> ARTICULUS_HD void forward_mass_matrix_vector_product(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void forward_mass_matrix_vector_product(Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             const auto parent_acceleration = parent >= 0
                 ? context.tangent_acceleration(parent)
@@ -37,46 +38,55 @@ namespace articulus::detail::algorithm_core
                 + context.joint_acceleration_tangent(body);
             context.tangent_force(body)
                 = context.inertia(body).mul(context.tangent_acceleration(body));
-        }
+        });
     }
 
-    template <class Context> ARTICULUS_HD void backward_mass_matrix_vector_product(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void backward_mass_matrix_vector_product(Context& context, const Exec& exec = { })
     {
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            for (int column = 0; column < dimension; ++column) {
-                const auto value = motion_force_dot(
-                    context.joint_subspace(body, column), context.tangent_force(body));
-                context.store_torque_tangent(body, column, value);
-            }
-
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                context.tangent_force(parent)
-                    += context.xup(body).apply_force_to_parent(context.tangent_force(body));
-            }
-        }
+        exec.dag_bwd_colored(
+            context,
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int dimension = context.joint_dimension(body);
+                for (int column = 0; column < dimension; ++column) {
+                    const auto value = motion_force_dot(
+                        context.joint_subspace(body, column), context.tangent_force(body));
+                    context.store_torque_tangent(body, column, value);
+                }
+            },
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.tangent_force(parent)
+                        += context.xup(body).apply_force_to_parent(context.tangent_force(body));
+                }
+            });
     }
 
     // See rnea.hpp's project_mimic_torques: a separate pass because a mimic
     // body is visited before its source.
-    template <class Context>
-    ARTICULUS_HD void project_mimic_mass_matrix_vector_product(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void project_mimic_mass_matrix_vector_product(
+        Context& context, const Exec& exec = { })
     {
         if constexpr (context_supports_mimic<Context>::value) {
-            for (int index = 0; index < context.mimic_count(); ++index) {
-                context.accumulate_mimic_torque_tangent(index);
+            if (exec.is_leader()) {
+                for (int index = 0; index < context.mimic_count(); ++index) {
+                    context.accumulate_mimic_torque_tangent(index);
+                }
             }
+            exec.sync();
         }
     }
 
     // Requires context.xup() already populated (compute_dynamics_kinematics()).
-    template <class Context> ARTICULUS_HD void mass_matrix_vector_product(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void mass_matrix_vector_product(Context& context, const Exec& exec = { })
     {
-        forward_mass_matrix_vector_product(context);
-        backward_mass_matrix_vector_product(context);
-        project_mimic_mass_matrix_vector_product(context);
-        add_joint_dynamics_torque_tangent(context);
+        forward_mass_matrix_vector_product(context, exec);
+        backward_mass_matrix_vector_product(context, exec);
+        project_mimic_mass_matrix_vector_product(context, exec);
+        add_joint_dynamics_torque_tangent(context, exec);
     }
 
 } // namespace articulus::detail::algorithm_core

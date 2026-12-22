@@ -16,25 +16,25 @@ End-to-end tour of `articulus.torch` and `articulus.jax` for differentiable robo
   <source src="../assets/examples/10_dr_go2.mp4" type="video/mp4">
 </video>
 
-*3×3 grid of domain-randomized floating-base Unitree Go2 quadrupeds (cool blue = 0.8× light, warm orange = 1.2× heavy) with randomized masses, inertias, gravity, damping, and armature, performing synchronized squats and pose recovery through `at.Configuration` and `at.constrained_step`.*
+*3×3 grid of domain-randomized floating-base Unitree Go2 quadrupeds (cool blue = 0.8× light, warm orange = 1.2× heavy) with randomized masses, inertias, gravity, damping, armature, and friction through `at.Configuration` and `at.constrained_step` (the script verifies a 10-step standing PD rollout on the randomized Go2 batch).*
 
 ![Domain-randomized BPTT reaching loss and worst-case end-effector error across 64 Pandas](../assets/examples/10_dr_learning-light.svg#only-light)
 ![Domain-randomized BPTT reaching loss and worst-case end-effector error across 64 Pandas](../assets/examples/10_dr_learning-dark.svg#only-dark)
 
 ## Mathematical formulation
 
-Each robot $b \in \{1, \dots, B\}$ ($B = 64$) in the batch has its own randomized physical parameters $\boldsymbol{\psi}_b = (\{m_{b,i}, \boldsymbol{c}_{b,i}, \boldsymbol{I}_{b,i}\}, \boldsymbol{g}_b, \boldsymbol{a}_b, \boldsymbol{d}_b, \boldsymbol{f}_{c,b})$ stored directly on the workspace without duplicating the `Model`. Under gravity-compensated semi-implicit Euler:
+Each robot $b \in \{1, \dots, B\}$ ($B = 64$) in the batch has its own randomized physical parameters $\boldsymbol{\psi}_b = (\{m_{b,i}, \boldsymbol{c}_{b,i}, \boldsymbol{I}_{b,i}\}, \boldsymbol{g}_b, \boldsymbol{a}_b, \boldsymbol{d}_b, \boldsymbol{f}_{c,b})$ stored directly on the workspace without duplicating the `Model`. Under gravity-compensated semi-implicit Euler with per-joint torque scaling $\boldsymbol{s}$ ($1.0$ on the 7 arm joints, $0.02$ on the gripper):
 
 $$
 \boldsymbol{\tau}_{b,t}^{\text{grav}} = \operatorname{RNEA}(\boldsymbol{q}_{b,t}, \boldsymbol{0}, \boldsymbol{0};\,\boldsymbol{\psi}_b), \qquad
-\boldsymbol{v}_{b,t+1} = \boldsymbol{v}_{b,t} + \Delta t\,\operatorname{ABA}\!\left(\boldsymbol{q}_{b,t}, \boldsymbol{v}_{b,t}, \boldsymbol{\tau}_{b,t}^{\text{grav}} + \boldsymbol{u}_{b,t};\,\boldsymbol{\psi}_b\right), \qquad
+\boldsymbol{v}_{b,t+1} = \boldsymbol{v}_{b,t} + \Delta t\,\operatorname{ABA}\!\left(\boldsymbol{q}_{b,t}, \boldsymbol{v}_{b,t}, \boldsymbol{\tau}_{b,t}^{\text{grav}} + \boldsymbol{s} \odot \boldsymbol{u}_{b,t};\,\boldsymbol{\psi}_b\right), \qquad
 \boldsymbol{q}_{b,t+1} = \boldsymbol{q}_{b,t} + \Delta t\,\boldsymbol{v}_{b,t+1},
 $$
 
 we minimize a running sinusoidal end-effector trajectory-tracking and gripper-closing loss plus terminal spatial velocity and torque regularization across all $B$ randomized robots:
 
 $$
-\mathcal{L}(\boldsymbol{u}) = \frac{1}{B}\sum_{b=1}^{B} \left( \frac{1}{T}\sum_{t=0}^{T-1}\left(\|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{b,t+1}) - \boldsymbol{p}_{b,t}^\star\|_2^2 + 0.4\,\|\boldsymbol{q}_{b,t+1}^{\text{grip}} - \boldsymbol{q}_t^{\text{grip}\star}\|_2^2\right) + 10^{-3}\,\|\boldsymbol{\nu}_{\text{ee}}(\boldsymbol{q}_{b,T}, \boldsymbol{v}_{b,T})\|_2^2 \right) + 10^{-6}\,\overline{\|\boldsymbol{u}\|^2}.
+\mathcal{L}(\boldsymbol{u}) = \frac{1}{B}\sum_{b=1}^{B} \left( \frac{1}{T}\sum_{t=0}^{T-1}\left(\|\boldsymbol{p}_{\text{ee}}(\boldsymbol{q}_{b,t+1}) - \boldsymbol{p}_{b,t}^\star\|_2^2 + 0.4\,\operatorname{mean}\!\left((\boldsymbol{q}_{b,t+1}^{\text{grip}} - \boldsymbol{q}_t^{\text{grip}\star})^2\right)\right) + 10^{-3}\,\|\boldsymbol{\nu}_{\text{ee}}(\boldsymbol{q}_{b,T}, \boldsymbol{v}_{b,T})\|_2^2 \right) + 10^{-6}\,\operatorname{mean}(\boldsymbol{u}^2).
 $$
 
 For floating-base robots (demonstrated on Go2 in the second half of the script), the base pose lives on $\mathrm{SE}(3)$ rather than $\mathbb{R}^7$: parameterizing the base via $\boldsymbol{T}_b = \exp_{\mathrm{SE}(3)}(\boldsymbol{\xi})$ ($\boldsymbol{\xi} \in \mathbb{R}^6$) and computing residuals via $\log_{\mathrm{SE}(3)}(\boldsymbol{T}_{\text{foot}}, \boldsymbol{T}^\star)$ yields exact Lie-algebra gradients $\nabla_{\boldsymbol{\xi}} \mathcal{L}$ with no quaternion normalization drift.
@@ -45,7 +45,7 @@ $$
 \langle \boldsymbol{w},\; \mathrm{JVP}_f(\boldsymbol{x};\,\delta\boldsymbol{x}) \rangle = \langle \mathrm{VJP}_f(\boldsymbol{x};\,\boldsymbol{w}),\; \delta\boldsymbol{x} \rangle
 $$
 
-for both `at.aba` and floating-base `at.center_of_mass` through `at.Configuration`.
+for both `at.aba` / `aj.aba` and floating-base `at.center_of_mass` / `aj.center_of_mass` through `at.Configuration` / `aj.Configuration`.
 
 ## Library walkthrough
 

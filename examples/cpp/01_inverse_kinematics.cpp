@@ -29,7 +29,7 @@ namespace
         const int nv = model.nv();
         const int rows = position_only ? 3 : 6;
         const double damping
-            = 1e-3; // Levenberg-Marquardt: keeps the step bounded near singularities
+            = 1e-2; // Levenberg-Marquardt: keeps the step bounded near singularities
         std::vector<SE3<double>> frames(model.num_frames());
         SE3<double>* const no_bodies = nullptr;
         Vec J(6 * nv), dq(nv);
@@ -125,7 +125,7 @@ int main(int argc, char** argv)
         Report report;
         int converged = 0, total_iterations = 0;
         double display_time = 0;
-        std::printf("%s, frame '%s', %s target, damped least squares (lambda = 1e-3)\n",
+        std::printf("%s, frame '%s', %s target, damped least squares (lambda = 1e-2)\n",
             name.c_str(), frame_name.c_str(), position_only ? "position" : "pose");
         for (int target = 0; target < targets; ++target) {
             // A reachable target: the pose of the frame at a random configuration (kept near the
@@ -156,7 +156,7 @@ int main(int argc, char** argv)
         report.check(converged == targets,
             std::to_string(converged) + "/" + std::to_string(targets)
                 + " targets reached (tolerance 1e-9)");
-        report.check(total_iterations / std::max(1, targets) < 30,
+        report.check(static_cast<double>(total_iterations) / std::max(1, targets) < 30.0,
             "quadratic convergence: fewer than 30 iterations per target on average");
         return report.finish();
     } catch (const std::exception& error) {

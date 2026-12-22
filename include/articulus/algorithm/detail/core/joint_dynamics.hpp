@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/parameter_hooks.hpp>
+#include <articulus/algorithm/detail/exec.hpp>
 #include <articulus/config.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -16,43 +17,53 @@ namespace articulus::detail::algorithm_core
     // that depends only on v, so ABA subtracts them from its input (context.aba_torque()), and
     // their only derivative is the diagonal of d tau / d v.
 
-    template <class Context> ARTICULUS_HD void add_joint_dynamics_torque(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void add_joint_dynamics_torque(Context& context, const Exec& exec = { })
     {
         if (!context.has_joint_dynamics()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_torque(body, column, context.joint_dynamics_torque(body, column));
             }
-        }
+        });
     }
 
     // Also serves the mass-matrix product, where da is the direction and dv is absent.
-    template <class Context> ARTICULUS_HD void add_joint_dynamics_torque_tangent(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void add_joint_dynamics_torque_tangent(Context& context, const Exec& exec = { })
     {
-        add_parameter_joint_dynamics_tangent_hook(context);
+        if (exec.is_leader()) {
+            add_parameter_joint_dynamics_tangent_hook(context);
+        }
+        exec.sync();
         if (!context.has_joint_dynamics()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_torque_tangent(
                     body, column, context.joint_dynamics_torque_tangent(body, column));
             }
-        }
+        });
+        exec.sync();
     }
 
     // The adjoint of add_joint_dynamics_torque_tangent.
-    template <class Context> ARTICULUS_HD void add_joint_dynamics_cotangents(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void add_joint_dynamics_cotangents(Context& context, const Exec& exec = { })
     {
-        accumulate_parameter_joint_dynamics_cotangents_hook(context);
+        if (exec.is_leader()) {
+            accumulate_parameter_joint_dynamics_cotangents_hook(context);
+        }
+        exec.sync();
         if (!context.has_joint_dynamics()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 const auto tau_bar = context.tau_bar(body, column);
@@ -61,51 +72,54 @@ namespace articulus::detail::algorithm_core
                 context.accumulate_v_bar(
                     body, column, context.joint_passive_slope(body, column) * tau_bar);
             }
-        }
+        });
+        exec.sync();
     }
 
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void add_armature_to_mass_matrix(
-        Context& context, typename Context::scalar_type* M)
+        Context& context, typename Context::scalar_type* M, const Exec& exec = { })
     {
         if (!context.has_armature()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_mass_matrix_diagonal(
                     M, context.velocity_index(body) + column, context.joint_armature(body, column));
             }
-        }
+        });
     }
 
-    template <class Context> ARTICULUS_HD void add_passive_slope_to_dtau_dv(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void add_passive_slope_to_dtau_dv(Context& context, const Exec& exec = { })
     {
         if (!context.has_joint_dynamics()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_dtau_dv_diagonal(context.velocity_index(body) + column,
                     context.joint_passive_slope(body, column));
             }
-        }
+        });
     }
 
-    template <class Context> ARTICULUS_HD void add_armature_to_rnea_mass(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void add_armature_to_rnea_mass(Context& context, const Exec& exec = { })
     {
         if (!context.has_armature()) {
             return;
         }
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.add_rnea_mass_diagonal(
                     context.velocity_index(body) + column, context.joint_armature(body, column));
             }
-        }
+        });
     }
 
 } // namespace articulus::detail::algorithm_core

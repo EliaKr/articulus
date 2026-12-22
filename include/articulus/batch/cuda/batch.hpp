@@ -59,6 +59,19 @@ namespace articulus::cuda
     // clang-format on
     struct LaunchConfig
     {
+        // Execution regime for multi-regime CUDA kernels:
+        //   automatic: choose per launch (ARTICULUS_CUDA_REGIME overrides when set)
+        //   thread:    one thread per robot (ThreadPerItem)
+        //   warp:      one 32-thread warp per robot in shared memory (WarpPerItem)
+        //   block:     one thread block per robot in shared memory (BlockPerItem)
+        enum class Regime
+        {
+            automatic,
+            thread,
+            warp,
+            block,
+        };
+
         // A value of zero requests CUDA occupancy-based selection.
         static constexpr int automatic = 0;
 
@@ -69,14 +82,43 @@ namespace articulus::cuda
         int threads_per_block { default_threads_per_block };
         // Small batches: ABA and its JVP/VJP keep each robot's per-body scratch in
         // shared memory, one robot per thread, while the whole batch fits on the
-        // device at once (threads_per_block does not apply to those launches). False
-        // always uses the workspace kernels.
+        // device at once (`threads_per_block` applies to ThreadPerItem only). False
+        // always uses the workspace kernels and also opts out of shared-memory
+        // cooperative regimes when `regime == Regime::automatic`.
         bool block_scratch { true };
         // CRBA's and the inverse mass matrix's output path (see MatrixStaging).
         MatrixStaging matrix_staging { MatrixStaging::automatic };
+        // Execution regime of multi-regime kernels (see Regime).
+        Regime regime { Regime::automatic };
+        // Cooperative-regime batch-size crossover (0 = automatic heuristic).
+        // When > 0 and `regime == Regime::automatic`, cooperative execution
+        // (`WarpPerItem` / `BlockPerItem`) is used while
+        // `batch_size < cooperative_batch_limit` and `ThreadPerItem` once
+        // `batch_size >= cooperative_batch_limit`.
+        int cooperative_batch_limit { 0 };
+        // Threads per block when `BlockPerItem` is selected (0 = automatic
+        // heuristic, typically 64 or 128). Rounded up to a warp multiple (32)
+        // and clamped to [32, 1024].
+        int cooperative_block_threads { 0 };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
+
+    // Process-wide default regime policy consulted whenever a `Batch`'s
+    // `LaunchConfig` leaves `regime == automatic`, `cooperative_batch_limit == 0`,
+    // or `cooperative_block_threads == 0`. Takes effect immediately on the fly
+    // across C++, Python (`articulus.cuda`), PyTorch (`articulus.torch`), and
+    // JAX (`articulus.jax`).
+    struct DefaultRegimeConfig
+    {
+        LaunchConfig::Regime regime { LaunchConfig::Regime::automatic };
+        int cooperative_batch_limit { 0 };
+        int cooperative_block_threads { 0 };
+    };
+
+    void set_default_regime_config(const DefaultRegimeConfig& config) noexcept;
+    DefaultRegimeConfig default_regime_config() noexcept;
+    void reset_default_regime_config() noexcept;
 
     // clang-format off
     /**
@@ -449,6 +491,13 @@ namespace articulus::cuda
         // tolerances from it.
         const Model<T>& host_model() const { return host_model_; }
 
+        const articulus::detail::TreeScheduleView* tree_schedule_device() const
+        {
+            return tree_schedule_device_;
+        }
+
+        int tree_schedule_max_level_width() const { return tree_schedule_max_level_width_; }
+
     private:
         Model<T> host_model_;
 
@@ -465,6 +514,8 @@ namespace articulus::cuda
         int tree_nv_ { };
         int subtree_total_ { };
         int minv_carry_slots_ { };
+        int tree_schedule_max_level_width_ { };
+        const articulus::detail::TreeScheduleView* tree_schedule_device_ { };
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;
@@ -1627,9 +1678,7 @@ namespace articulus::cuda
         void upload_q(const T* values)
         {
             const std::size_t count = static_cast<std::size_t>(model_.nq) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_buffer(values, count, "CUDA q input");
-#endif
             detail::copy_to_device(q_, values, count);
             invalidate_computed_state();
         }
@@ -1637,9 +1686,7 @@ namespace articulus::cuda
         void upload_v(const T* values)
         {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_buffer(values, count, "CUDA v input");
-#endif
             detail::copy_to_device(v_device_, values, count);
             invalidate_computed_state();
         }
@@ -1647,9 +1694,7 @@ namespace articulus::cuda
         void upload_a(const T* values)
         {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_buffer(values, count, "CUDA a input");
-#endif
             detail::copy_to_device(a_device_, values, count);
             invalidate_computed_state();
         }
@@ -1657,9 +1702,7 @@ namespace articulus::cuda
         void upload_tau(const T* values)
         {
             const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_buffer(values, count, "CUDA tau input");
-#endif
             detail::copy_to_device(tau_, values, count);
             generalized_accelerations_valid_ = false;
         }

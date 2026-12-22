@@ -40,12 +40,17 @@ scalar type used for arithmetic:
 
 The scalar context stores ordinary values, the SIMD context stores packed
 values for several independent robots, and the CUDA context addresses one
-robot environment in device-resident arrays. Backend entry points are then
-responsible for validation, input/output movement, traversal scheduling, and
-kernel or worker launch. This keeps the mathematical implementation in one
+robot environment in device-resident arrays (either coalesced global scratch or
+per-robot shared memory). Orthogonal to storage, a compile-time `Exec` policy
+controls loop and tree-sweep scheduling: scalar CPU, SIMD, and large-batch CUDA
+(`ThreadPerItem`) run `SerialExec`, while small-to-medium CUDA batches
+instantiate the exact same core templates with cooperative `WarpExec` or
+`BlockExec` policies (see [CUDA — Launch configuration](cuda.md#launch-configuration)).
+Backend entry points remain responsible for validation, input/output movement,
+and kernel or worker launch. This keeps the mathematical implementation in one
 place while allowing each backend to specialize storage and parallelism. The
-context types are internal implementation contracts; users program against
-`Model`, `Workspace`, `Batch`, and the algorithm functions.
+context and policy types are internal implementation contracts; users program
+against `Model`, `Workspace`, `Batch`, and the algorithm functions.
 
 ## Single and double precision {#precision}
 
@@ -109,5 +114,5 @@ gradient noise is much larger than the rounding.
 
 ### Related
 
-- [Backends](../guides/backends.md): what each backend is.
+- [SIMD batches](simd.md) and [CUDA batches](cuda.md): batching, multi-regime CUDA scheduling, and zero-copy workflows.
 - [Benchmarks](../benchmarks/index.md): measured times in both precisions.

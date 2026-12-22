@@ -30,13 +30,15 @@ namespace articulus::cuda
      * uploaded via `Batch::upload_dq`/`upload_dv`/`upload_dtau`
      * (`Batch::upload_external_force_tangent` optionally).
      *
-     * Reads uploaded `q`, `v`, `tau` (and `dq`/`dv`/`dtau`), writes the primal `a` to
-     * `Batch::a_data` and the tangent to `Batch::aba_jvp_da_device`.
+     * Reads uploaded `q`, `v`, `tau` (and `dq`/`dv`/`dtau`), **overwrites** `Batch::a_data` with
+     * the primal `a`, and writes the tangent to `Batch::aba_jvp_da_device`. Note that `dtau`
+     * shares the same batch slot as `inverse_mass_matvec`'s input `x`; re-upload `a` or `dtau`
+     * if a subsequent call on the same batch expects the previous values.
      *
      * @layout Robot-major, like `aba`.
-     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
-     * supported through the same constraint-embedding cluster factorization `aba` itself
-     * leaves behind, via a second RHS-only pass.
+     * @impl Multi-regime (`WarpPerItem`/`BlockPerItem`/`ThreadPerItem`), asynchronous on the batch
+     * stream; mimic joints are supported through the same constraint-embedding cluster
+     * factorization `aba` itself leaves behind, via a second RHS-only pass.
      * @see articulus::aba_jvp
      */
     // clang-format on

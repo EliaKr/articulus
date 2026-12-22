@@ -104,8 +104,15 @@ namespace
         const ContactInputs<T> in(model, size, set.force_dimension(), 71);
         const std::vector<T> references
             = references_of<T>(size, static_cast<int>(c.contacts.size()), 72);
+        // The direct solver solves the dense Delassus system (condition ~4e3..6e3 on the
+        // floating_hinge states; at size=33 robot 26 cancels |ijvp_di| ~ 1.4e3 down to
+        // |ijvp_dv| ~ 0.11), so last-bit FMA differences between CUDA and the x86 scalar oracle
+        // reach ~2.4e-2 in float on ijvp_dv / dvp_dq (double agrees to < 1e-9).
+        const T solve_tolerance = (sizeof(T) < 8 && c.solver == articulus::ConstraintSolver::Direct)
+            ? T(3e-2)
+            : tolerance_of<T>();
         expect_constrained_match(oracle(models, c, in, references),
-            device_results(device, batch, model, c, in, references), size, label);
+            device_results(device, batch, model, c, in, references), size, label, solve_tolerance);
     }
 
     // floating: 0 for a fixed base, 1 for a point at the base, 2 for a wrench.
@@ -512,10 +519,29 @@ namespace
         const auto close
             = [&](const DeviceArray<T>& actual, const DeviceArray<T>& expected, const char* name) {
                   const std::vector<T> x = actual.download(), y = expected.download();
-                  for (std::size_t i = 0; i < x.size(); ++i) {
-                      const T scale = T(1) + std::abs(y[i]);
-                      expect_near(x[i], y[i], tolerance * scale,
-                          label + " CUDA direct " + name + "[" + std::to_string(i) + "]");
+                  if constexpr (sizeof(T) == 8) {
+                      for (std::size_t i = 0; i < x.size(); ++i) {
+                          const T scale = T(1) + std::abs(y[i]);
+                          expect_near(x[i], y[i], tolerance * scale,
+                              label + " CUDA direct " + name + "[" + std::to_string(i) + "]");
+                      }
+                  } else {
+                      // Normwise per-robot scaling in float: on floating_hinge (size=33),
+                      // robots 1 and 7 have ||v_bar|| ~ 9e3 alongside ~0.1 entries, so a single
+                      // float ULP (~1e-7 relative) across differently fused kernels is ~1e-3.
+                      const std::size_t entries = x.size() / static_cast<std::size_t>(size);
+                      for (int robot = 0; robot < size; ++robot) {
+                          const std::size_t base = static_cast<std::size_t>(robot) * entries;
+                          T scale = T(1);
+                          for (std::size_t k = 0; k < entries; ++k) {
+                              scale = std::max(scale, T(1) + std::abs(y[base + k]));
+                          }
+                          for (std::size_t k = 0; k < entries; ++k) {
+                              const std::size_t i = base + k;
+                              expect_near(x[i], y[i], tolerance * scale,
+                                  label + " CUDA direct " + name + "[" + std::to_string(i) + "]");
+                          }
+                      }
                   }
               };
 

@@ -292,29 +292,29 @@ Spread of a cell = (p90 - p10) / median over the repetitions (processes) that me
 
 | Backend | Mode | Reps | Cells | Median spread | p90 of spread | Worst spread |
 |---|---|---:|---:|---:|---:|---:|
-| CPU | compute | 10 | 432 | 3.7% | 9.0% | 17.3% |
-| CPU-16T | compute | 5 | 2944 | 2.8% | 11.5% | 377.0% |
-| CPU-8T | compute | 5 | 2944 | 2.1% | 6.4% | 281.0% |
-| CUDA-f32 | compute | 2 | 3312 | 0.3% | 0.6% | 2.9% |
-| CUDA-f32 | end-to-end | 2 | 3312 | 0.3% | 1.5% | 36.1% |
-| CUDA-f64 | compute | 2 | 3312 | 0.3% | 0.5% | 1.3% |
-| CUDA-f64 | end-to-end | 2 | 3312 | 0.3% | 1.1% | 17.3% |
-| Pinocchio | compute | 10 | 190 | 1.1% | 3.1% | 8.1% |
-| Pinocchio-16T | compute | 5 | 1520 | 1.4% | 8.9% | 181.5% |
-| Pinocchio-8T | compute | 5 | 1520 | 1.0% | 3.4% | 281.6% |
-| Python-CPU | compute | 5 | 184 | 3.3% | 7.9% | 14.1% |
-| Python-CUDA-f32 | compute | 5 | 224 | 0.4% | 1.3% | 3.7% |
-| Python-CUDA-f64 | compute | 5 | 224 | 0.2% | 0.5% | 1.3% |
-| Python-SIMD | compute | 5 | 224 | 2.2% | 6.8% | 19.7% |
-| SIMD | compute | 5 | 3888 | 2.6% | 7.0% | 44.5% |
-| SIMD-16T | compute | 5 | 3888 | 5.7% | 19.1% | 614.6% |
-| SIMD-8T | compute | 5 | 3888 | 3.9% | 11.5% | 197.5% |
-| jax-CPU | compute | 5 | 160 | 3.5% | 7.9% | 24.2% |
-| jax-CUDA-f32 | compute | 5 | 160 | 2.2% | 7.0% | 12.7% |
-| jax-CUDA-f64 | compute | 5 | 160 | 2.2% | 6.9% | 13.4% |
-| torch-CPU | compute | 5 | 160 | 5.0% | 10.3% | 56.2% |
-| torch-CUDA-f32 | compute | 5 | 160 | 0.3% | 1.5% | 3.5% |
-| torch-CUDA-f64 | compute | 5 | 160 | 0.1% | 0.4% | 1.5% |
+| CPU | compute | 10 | 432 | 3.1% | 9.1% | 18.8% |
+| CPU-16T | compute | 5 | 2944 | 2.8% | 11.7% | 328.0% |
+| CPU-8T | compute | 5 | 2944 | 2.1% | 6.6% | 325.7% |
+| CUDA-f32 | compute | 2 | 3312 | 0.4% | 0.7% | 2.9% |
+| CUDA-f32 | end-to-end | 2 | 3312 | 0.4% | 2.0% | 37.1% |
+| CUDA-f64 | compute | 2 | 3312 | 0.4% | 0.6% | 1.6% |
+| CUDA-f64 | end-to-end | 2 | 3312 | 0.4% | 1.9% | 19.7% |
+| Pinocchio | compute | 10 | 190 | 1.2% | 3.4% | 11.1% |
+| Pinocchio-16T | compute | 5 | 1520 | 1.1% | 10.1% | 188.1% |
+| Pinocchio-8T | compute | 5 | 1520 | 0.9% | 3.1% | 134.5% |
+| Python-CPU | compute | 5 | 184 | 2.5% | 6.7% | 14.1% |
+| Python-CUDA-f32 | compute | 5 | 224 | 0.7% | 1.8% | 4.2% |
+| Python-CUDA-f64 | compute | 5 | 224 | 0.5% | 0.7% | 1.4% |
+| Python-SIMD | compute | 5 | 224 | 2.4% | 5.9% | 12.7% |
+| SIMD | compute | 5 | 3888 | 2.7% | 7.0% | 57.3% |
+| SIMD-16T | compute | 5 | 3888 | 5.8% | 19.4% | 525.1% |
+| SIMD-8T | compute | 5 | 3888 | 4.0% | 11.1% | 294.5% |
+| jax-CPU | compute | 5 | 160 | 2.4% | 6.2% | 20.2% |
+| jax-CUDA-f32 | compute | 5 | 160 | 2.2% | 6.9% | 13.9% |
+| jax-CUDA-f64 | compute | 5 | 160 | 2.4% | 6.4% | 11.3% |
+| torch-CPU | compute | 5 | 160 | 4.1% | 9.2% | 17.2% |
+| torch-CUDA-f32 | compute | 5 | 160 | 0.6% | 2.0% | 4.7% |
+| torch-CUDA-f64 | compute | 5 | 160 | 0.5% | 1.0% | 1.5% |
 <!-- bench:end variability -->
 
 - Differences between two cells smaller than their spread are not meaningful.
@@ -372,9 +372,10 @@ snapshot on **Intel Core i7-10700K (8C/16T) + NVIDIA GeForce RTX 3080 (`sm_86`, 
 760 GB/s)** (`2026-12-01`, GCC 16.2.1, CUDA 13.4.92, GRiD 0.7.1) is archived in
 `docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-01.csv` alongside the primary
 **Intel Core Ultra 9 285K (8P+16E) + NVIDIA GeForce RTX 5070 (`sm_120`, 48 SMs, 48 MB L2,
-672 GB/s)** (`2026-12-03`, GCC 14.2.0, CUDA 13.3.73, GRiD 0.7.3) snapshot (the `2026-12-15`
-Articulus + `articulus.jax` refresh on i7-10700K + RTX 3080 is archived in
-`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-15.csv`).
+672 GB/s)** (`2026-12-03`, GCC 14.2.0, CUDA 13.3.73, GRiD 0.7.3) snapshot (subsequent
+i7-10700K + RTX 3080 refreshes are archived in
+`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-15.csv` and
+`docs/benchmarks/archive/benchmarks_data_i7-10700k_rtx3080_2026-12-18.csv`).
 
 | Comparison (compute, >1× = Articulus faster) | i7-10700K + RTX 3080 (`2026-12-01`) | Core Ultra 9 285K + RTX 5070 (`2026-12-03`) |
 |---|---:|---:|

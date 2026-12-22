@@ -6,15 +6,15 @@
 
 Optimize a $T$-step open-loop torque trajectory $\boldsymbol{U} = (\boldsymbol{\tau}_0, \dots, \boldsymbol{\tau}_{T-1})$ on a fixed-base Panda arm using **dense per-step Jacobians** via `step_derivatives` (the exact linearizations consumed by DDP, iLQR, and SQP solvers).
 
-!!! note "Why there is no PyTorch tab for dense `step_derivatives`"
-    `articulus.torch` intentionally does **not** expose dense $n_v \times n_v$ dynamics Jacobians (`step_derivatives` / `aba_derivatives`). In PyTorch learning pipelines, materializing $6\,B\,T\,n_v^2$ Jacobian matrices is both slow and memory-heavy; use **matrix-free reverse-mode VJP** through `at.step` / `at.constrained_step` (Examples [07](07_vjp_contact_policy_friction.md) and [10](10_pytorch_domain_randomized_learning.md)) or **forward-mode multi-tangent JVP** (`at.tangent_group`, Example [06](06_jvp_gauss_newton_contacts.md)) instead.
+!!! note "Why there are no PyTorch or JAX tabs for dense `step_derivatives`"
+    `articulus.torch` and `articulus.jax` intentionally do **not** expose dense $n_v \times n_v$ dynamics Jacobians (`step_derivatives` / `aba_derivatives`). In PyTorch and JAX learning pipelines, materializing $6\,B\,T\,n_v^2$ Jacobian matrices is both slow and memory-heavy; use **matrix-free reverse-mode VJP** through `step` / `constrained_step` (Examples [07](07_vjp_contact_policy_friction.md) and [10](10_pytorch_domain_randomized_learning.md)) or **forward-mode multi-tangent JVP** (`tangent_group` / `jax.vmap(jax.jvp)`, Example [06](06_jvp_gauss_newton_contacts.md)) instead.
 
 <video autoplay loop muted playsinline controls style="width:100%; max-width:720px; border-radius:8px; display:block; margin:1rem auto;">
   <source src="../assets/examples/05_trajopt.mp4" type="video/mp4">
 </video>
 
-![Direct shooting trajectory cost and terminal end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-light.svg#only-light)
-![Direct shooting trajectory cost and terminal end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-dark.svg#only-dark)
+![Direct shooting trajectory cost and mean end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-light.svg#only-light)
+![Direct shooting trajectory cost and mean end-effector error over Adam iterations](../assets/examples/05_trajopt_loss-dark.svg#only-dark)
 
 ## Mathematical formulation
 

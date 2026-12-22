@@ -391,9 +391,10 @@ namespace articulus::cuda::detail
                 for (int column = 0; column < 6; ++column) {
                     T& value = D[entry((first + row) * 6 + column)];
                     if constexpr (Store) {
-                        value = column < dimension ? context.articulated_D_factor(body, row, column)
-                                                   : T(0);
-                    } else if (column < dimension) {
+                        value = (dimension > 1 && column < dimension)
+                            ? context.articulated_D_factor(body, row, column)
+                            : T(0);
+                    } else if (dimension > 1 && column < dimension) {
                         context.set_articulated_D_factor(body, row, column, value);
                     }
                 }

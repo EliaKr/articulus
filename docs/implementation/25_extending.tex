@@ -49,9 +49,13 @@ Which outputs are optional? & target-only or lazy allocation\\
 
 Use a public wrapper for validation, invalidation, and output conventions; a
 detail context for typed access; and an \code{algorithm/detail/core} function
-for the recursion. Do not put a scalar-only shortcut in the shared core if it
-changes the semantics for SIMD or CUDA. Do not put model preprocessing in a
-per-call loop.
+for the recursion parameterized on \code{class Exec = SerialExec} (with
+\code{ARTICULUS\_HOST\_LAMBDA\_INLINE} on \code{Exec} lambdas so CPU/SIMD
+inlines them identically to plain loops while CUDA instantiates the same code
+under \code{WarpExec} and \code{BlockExec}; see
+Sections~\ref{sec:core-contexts-exec} and~\ref{sec:cuda-multi-regime}). Do not put a scalar-only shortcut in the
+shared core if it changes the semantics for SIMD or CUDA. Do not put model
+preprocessing in a per-call loop.
 
 \subsection{Step 4: add adversarial tests}
 

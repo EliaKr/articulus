@@ -44,55 +44,66 @@ namespace articulus::detail::algorithm_core
     // (reusing tau_input, likewise already spent) -- see aba_jvp.hpp for how
     // the public wrapper points these at the right buffers.
 
-    template <class Context> ARTICULUS_HD void backward_mass_solve(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void backward_mass_solve(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            SpatialForce<T> reduced_p = context.tangent_force(body);
+        exec.dag_bwd_colored(
+            context,
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int dimension = context.joint_dimension(body);
+                SpatialForce<T> reduced_p = context.tangent_force(body);
 
-            if (dimension == 1) {
-                const auto subspace = context.joint_subspace(body, 0);
-                const T u
-                    = context.residual_component(body, 0) - motion_force_dot(subspace, reduced_p);
-                context.set_articulated_u(body, 0, u);
-                const T y = context.articulated_D_inverse_scalar(body) * u;
-                add_scaled_force(reduced_p, context.articulated_U(body, 0), y);
-            } else if (dimension > 1) {
-                if constexpr (detail::context_has_multi_dof<Context>::value) {
-                    T rhs[6] { };
-                    for (int column = 0; column < dimension; ++column) {
-                        rhs[column] = context.residual_component(body, column)
-                            - motion_force_dot(context.joint_subspace(body, column), reduced_p);
-                        context.set_articulated_u(body, column, rhs[column]);
-                    }
-                    T factor[36] { };
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            factor[row * 6 + column]
-                                = context.articulated_D_factor(body, row, column);
-                        }
-                    }
-                    T y[6] { };
-                    detail::cholesky_solve(factor, dimension, rhs, y);
-                    for (int column = 0; column < dimension; ++column) {
-                        add_scaled_force(reduced_p, context.articulated_U(body, column), y[column]);
+                if (dimension == 1) {
+                    const auto subspace = context.joint_subspace(body, 0);
+                    const T u = context.residual_component(body, 0)
+                        - motion_force_dot(subspace, reduced_p);
+                    context.set_articulated_u(body, 0, u);
+                    const T y = context.articulated_D_inverse_scalar(body) * u;
+                    add_scaled_force(reduced_p, context.articulated_U(body, 0), y);
+                } else if (dimension > 1) {
+                    if constexpr (detail::context_has_multi_dof<Context>::value) {
+                        detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
+                            constexpr int N = decltype(dim_tag)::value;
+                            constexpr int cap = N > 0 ? N : 6;
+                            const int dim = N > 0 ? N : dimension;
+                            T rhs[cap];
+                            for (int column = 0; column < dim; ++column) {
+                                rhs[column] = context.residual_component(body, column)
+                                    - motion_force_dot(
+                                        context.joint_subspace(body, column), reduced_p);
+                                context.set_articulated_u(body, column, rhs[column]);
+                            }
+                            detail::cholesky_solve_in_place<N>(
+                                dim,
+                                [&](int r, int c) {
+                                    return context.articulated_D_factor(body, r, c);
+                                },
+                                rhs);
+                            for (int column = 0; column < dim; ++column) {
+                                add_scaled_force(
+                                    reduced_p, context.articulated_U(body, column), rhs[column]);
+                            }
+                        });
                     }
                 }
-            }
 
-            context.tangent_force(body) = reduced_p;
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                context.tangent_force(parent) += context.xup(body).apply_force_to_parent(reduced_p);
-            }
-        }
+                context.tangent_force(body) = reduced_p;
+            },
+            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                const int parent = context.parent(body);
+                if (parent >= 0) {
+                    context.tangent_force(parent)
+                        += context.xup(body).apply_force_to_parent(context.tangent_force(body));
+                }
+            });
     }
 
-    template <class Context> ARTICULUS_HD void forward_mass_solve(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void forward_mass_solve(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             const auto parent_acceleration
                 = parent >= 0 ? context.tangent_acceleration(parent) : SpatialMotion<T> { };
@@ -101,7 +112,7 @@ namespace articulus::detail::algorithm_core
 
             const int dimension = context.joint_dimension(body);
             if (dimension == 0) {
-                continue;
+                return;
             }
             if constexpr (!detail::context_has_multi_dof<Context>::value) {
                 const T rhs = context.articulated_u(body, 0)
@@ -110,71 +121,68 @@ namespace articulus::detail::algorithm_core
                 const T solved = context.articulated_D_inverse_scalar(body) * rhs;
                 context.store_ddq(body, 0, solved);
                 context.tangent_acceleration(body) += context.joint_subspace(body, 0) * solved;
+            } else if (dimension == 1) {
+                const T rhs = context.articulated_u(body, 0)
+                    - motion_force_dot(
+                        context.tangent_acceleration(body), context.articulated_U(body, 0));
+                const T solved = context.articulated_D_inverse_scalar(body) * rhs;
+                context.store_ddq(body, 0, solved);
+                context.tangent_acceleration(body) += context.joint_subspace(body, 0) * solved;
             } else {
-                T solved[6] { };
-                if (dimension == 1) {
-                    const T rhs = context.articulated_u(body, 0)
-                        - motion_force_dot(
-                            context.tangent_acceleration(body), context.articulated_U(body, 0));
-                    solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
-                } else {
-                    T rhs[6] { };
-                    for (int column = 0; column < dimension; ++column) {
-                        rhs[column] = context.articulated_u(body, column)
+                detail::with_multi_dof_dimension(dimension, [&](auto dim_tag) {
+                    constexpr int N = decltype(dim_tag)::value;
+                    constexpr int cap = N > 0 ? N : 6;
+                    const int dim = N > 0 ? N : dimension;
+                    T solved[cap];
+                    for (int column = 0; column < dim; ++column) {
+                        solved[column] = context.articulated_u(body, column)
                             - motion_force_dot(context.tangent_acceleration(body),
                                 context.articulated_U(body, column));
                     }
-                    T factor[36] { };
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            factor[row * 6 + column]
-                                = context.articulated_D_factor(body, row, column);
-                        }
+                    detail::cholesky_solve_in_place<N>(
+                        dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
+                        solved);
+                    for (int column = 0; column < dim; ++column) {
+                        context.store_ddq(body, column, solved[column]);
+                        context.tangent_acceleration(body)
+                            += context.joint_subspace(body, column) * solved[column];
                     }
-                    detail::cholesky_solve(factor, dimension, rhs, solved);
-                }
-                for (int column = 0; column < dimension; ++column) {
-                    context.store_ddq(body, column, solved[column]);
-                    context.tangent_acceleration(body)
-                        += context.joint_subspace(body, column) * solved[column];
-                }
+                });
             }
-        }
+        });
     }
 
     // Requires a completed backward_aba() on this context (U, D-factor/Dinv
     // cached) and context.tau_input pointing at the residual r = dtau - g,
     // and context.tangent_force zero-initialized at every body.
-    template <class Context> ARTICULUS_HD void solve_mass_from_aba_factors(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void solve_mass_from_aba_factors(Context& context, const Exec& exec = { })
     {
-        backward_mass_solve(context);
-        forward_mass_solve(context);
+        backward_mass_solve(context, exec);
+        forward_mass_solve(context, exec);
     }
 
     // Primal Newton-Euler force recompute at the ABA-consistent (q, v, a = a) point:
     // populates context.force(body) once per robot so multiple tangents can reuse it.
-    template <class Context> ARTICULUS_HD void aba_jvp_prepare_forces(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void aba_jvp_prepare_forces(Context& context, const Exec& exec = { })
     {
-        initialize_rnea_forces(context);
-        propagate_rnea_forces(context);
+        initialize_rnea_forces(context, exec);
+        propagate_rnea_forces(context, exec);
     }
 
     // Pure linear tangent pass of aba_jvp(): assumes aba() AND aba_jvp_prepare_forces() have
     // already populated xup, velocity, acceleration, c, force, and the ABA factors (U, D, Dinv).
     // Does not mutate any primal state, so multiple tangents may run back-to-back.
-    template <class Context> ARTICULUS_HD void aba_jvp_tangent_from_forces(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void aba_jvp_tangent_from_forces(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
 
         // g = dtau_dq.dq + dtau_dv.dv, evaluated at the true (q, v, a):
         // rnea_jvp's own tangent pass, with da = 0 (joint_acceleration_tangent
         // reads da_input, left null/zero by the caller for this step).
-        forward_velocities_jvp(context);
-        forward_accelerations_jvp(context);
-        initialize_rnea_forces_jvp(context);
-        propagate_rnea_forces_jvp(context);
-        project_mimic_torques_jvp(context);
-        add_joint_dynamics_torque_tangent(context);
+        rnea_jvp_tangent(context, exec);
 
         // residual r = dtau - g, reusing dtau_output (which propagate_rnea_
         // forces_jvp() just filled with g) and the caller's dtau as tau_input
@@ -183,25 +191,27 @@ namespace articulus::detail::algorithm_core
         // for a batched (SIMD) context dtau_output is a raw per-coordinate
         // buffer, not a value_type array, so only the context's own
         // batch-layout-aware accessors may touch it.
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.store_torque_tangent(body, column,
                     context.tau(body, column) - context.residual_component(body, column));
             }
             context.tangent_force(body) = SpatialForce<T> { };
-        }
+        });
+        exec.sync();
 
-        solve_mass_from_aba_factors(context);
+        solve_mass_from_aba_factors(context, exec);
     }
 
     // Full aba_jvp(): assumes aba()'s own passes (forward_velocities,
     // initialize_aba, backward_aba, forward_aba) have already run
     // successfully on this context, exactly as a real aba() call leaves it.
-    template <class Context> ARTICULUS_HD void aba_jvp_tangent(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void aba_jvp_tangent(Context& context, const Exec& exec = { })
     {
-        aba_jvp_prepare_forces(context);
-        aba_jvp_tangent_from_forces(context);
+        aba_jvp_prepare_forces(context, exec);
+        aba_jvp_tangent_from_forces(context, exec);
     }
 
 } // namespace articulus::detail::algorithm_core

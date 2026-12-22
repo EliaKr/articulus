@@ -181,11 +181,9 @@ nav = [
       "developers/building.md",
       "developers/testing.md",
       "developers/architecture.md",
-      "developers/conventions.md",
       "developers/extending.md",
       "developers/internals.md",
       "developers/documentation.md",
-      "developers/guides.md",
     ] },
   ] },
 ]

@@ -117,10 +117,10 @@ $$
 
 ## Options
 
-- `--robot go2|a1` — quadruped model (C++ / Python)
-- `--solver direct|recursive` — Delassus Cholesky vs recursive proximal ABA solver
-- `--seconds T`, `--dt DT` — rollout duration and timestep
-- `--batch B`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — parallel batch size and device (PyTorch / JAX)
+- `--robot go2|a1` — quadruped model (default `go2`, C++ / Python)
+- `--solver direct|recursive` — Delassus Cholesky vs recursive proximal ABA solver (default `direct`)
+- `--seconds T`, `--dt DT` — rollout duration (default `2.0`) and timestep (default `0.002`)
+- `--batch B`, `--device auto|cpu|cuda` (`gpu` also accepted in JAX) — parallel batch size (default `16`) and device (PyTorch / JAX)
 - `--viewer` — watch the quadruped stand, crouch, and absorb the push in a browser (C++ / Python)
 
 ## Try it

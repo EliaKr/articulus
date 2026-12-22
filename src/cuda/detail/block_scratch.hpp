@@ -83,15 +83,17 @@ namespace articulus::cuda::detail
             return total;
         }
 
-        // The block's arrays, carved from `base` (bytes_for_block(model, blockDim.x) bytes), this
-        // thread at lane threadIdx.x; untouched arrays stay pointed at the workspace.
-        __device__ ScratchArrays<T> carve(const BatchWorkspaceView<T>& workspace,
-            unsigned char* base, const ModelView<T>& model) const
+        // The block's arrays, carved from `base` (bytes_for_block(model, robots) bytes) at
+        // `lane` out of `robots`; untouched arrays stay pointed at the workspace.
+        __device__ ScratchArrays<T> carve_for(const BatchWorkspaceView<T>& workspace,
+            unsigned char* base, const ModelView<T>& model, int robots, int lane) const
         {
             ScratchArrays<T> scratch = ScratchArrays<T>::of(workspace, 0);
-            scratch.stride = static_cast<int>(blockDim.x);
-            scratch.lane = static_cast<int>(threadIdx.x);
-            const std::size_t r = static_cast<std::size_t>(blockDim.x);
+            scratch.stride = robots;
+            scratch.lane = lane;
+            scratch.world_transform = nullptr;
+            scratch.world_subspace = nullptr;
+            const std::size_t r = static_cast<std::size_t>(robots);
             const std::size_t n = static_cast<std::size_t>(model.njoints);
             const std::size_t nv = static_cast<std::size_t>(model.nv);
             const std::size_t d_size = static_cast<std::size_t>(model.multi_dof_d_factor_size);
@@ -147,6 +149,15 @@ namespace articulus::cuda::detail
                 }
             }
             return scratch;
+        }
+
+        // The block's arrays, carved from `base` (bytes_for_block(model, blockDim.x) bytes), this
+        // thread at lane threadIdx.x; untouched arrays stay pointed at the workspace.
+        __device__ ScratchArrays<T> carve(const BatchWorkspaceView<T>& workspace,
+            unsigned char* base, const ModelView<T>& model) const
+        {
+            return carve_for(
+                workspace, base, model, static_cast<int>(blockDim.x), static_cast<int>(threadIdx.x));
         }
     };
 

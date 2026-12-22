@@ -124,22 +124,23 @@ static void test_center_of_mass_errors()
         [&] { batch.download_center_of_mass_acceleration(vector_output); },
         "CUDA COM acceleration is available after a velocity computation");
 
-    // Downloads reject buffers of the wrong size.
+    // std::vector download overloads resize short/empty buffers safely.
     std::vector<T> short_vector(static_cast<std::size_t>(3) * batch_size - 1);
-    expect_throws_as<std::invalid_argument>([&] { batch.download_center_of_mass(short_vector); },
-        "CUDA COM download accepts a buffer of the wrong size");
+    batch.download_center_of_mass(short_vector);
+    expect(short_vector.size() == static_cast<std::size_t>(3) * batch_size,
+        "CUDA COM download did not resize output buffer");
     articulus::cuda::center_of_mass_jacobian(device_model, batch);
     sync();
     std::vector<T> short_matrix(com_matrix.size() - 1);
-    expect_throws_as<std::invalid_argument>(
-        [&] { batch.download_center_of_mass_jacobian(short_matrix); },
-        "CUDA COM Jacobian download accepts a buffer of the wrong size");
+    batch.download_center_of_mass_jacobian(short_matrix);
+    expect(short_matrix.size() == com_matrix.size(),
+        "CUDA COM Jacobian download did not resize output buffer");
     articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
     sync();
     std::vector<T> short_derivative(matrix.size() - 1);
-    expect_throws_as<std::invalid_argument>(
-        [&] { batch.download_jacobian_time_derivative(short_derivative); },
-        "CUDA Jacobian derivative download accepts a buffer of the wrong size");
+    batch.download_jacobian_time_derivative(short_derivative);
+    expect(short_derivative.size() == matrix.size(),
+        "CUDA Jacobian derivative download did not resize output buffer");
 
     // The position Jacobian stays valid when only the velocities are computed, and the
     // velocity-dependent results survive until the state changes.

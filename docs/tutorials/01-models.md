@@ -1,4 +1,4 @@
-# 1. Models, URDF, and MJCF
+# 1. Load a Robot
 
 A `Model` holds everything about a robot that does not change while it moves: its bodies and the tree
 they form, the joints between them, their inertias, the frames attached to them, and gravity. Every

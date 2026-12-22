@@ -75,12 +75,12 @@ def static_equilibrium_and_gains(model, q, sole_frame):
     return tau_eq, kp, kd
 
 
-def init_policy_weights(nv: int, hidden: int, device, dtype):
+def init_policy_weights(nv: int, hidden: int, rng, device, dtype):
     nj = nv - 6
     in_dim = nj + nv + 3
     lim = 1.0 / np.sqrt(in_dim)
-    w1 = torch.empty(hidden, in_dim, device=device, dtype=dtype).uniform_(-lim, lim)
-    b1 = torch.empty(hidden, device=device, dtype=dtype).uniform_(-lim, lim)
+    w1 = torch.tensor(rng.uniform(-lim, lim, size=(hidden, in_dim)), device=device, dtype=dtype)
+    b1 = torch.tensor(rng.uniform(-lim, lim, size=(hidden,)), device=device, dtype=dtype)
     w2 = torch.zeros(nj, hidden, device=device, dtype=dtype)
     b2 = torch.zeros(nj, device=device, dtype=dtype)
     return [w1, b1, w2, b2]
@@ -212,9 +212,12 @@ def main():
     fd_loss_fn, fd_bptt_fn = make_bptt_fn(
         model, contacts, settings, ws, q0, v0, q0, tau_eq_t, kp_t, kd_t, target_com[:6], args.dt, args.mu, f_scale, 1.0
     )
-    fd_weights = [w.uniform_(-0.05, 0.05) for w in init_policy_weights(model.nv, 24, device, dtype)]
+    fd_weights = [
+        torch.tensor(rng.uniform(-0.05, 0.05, size=tuple(w.shape)), device=device, dtype=dtype)
+        for w in init_policy_weights(model.nv, 24, rng, device, dtype)
+    ]
     _, _, _, *grads = fd_bptt_fn(*fd_weights)
-    dirs = [torch.randn_like(p) for p in fd_weights]
+    dirs = [torch.tensor(rng.standard_normal(tuple(p.shape)), device=device, dtype=dtype) for p in fd_weights]
     dir_norm = torch.sqrt(sum((d * d).sum() for d in dirs))
     dirs = [d / dir_norm for d in dirs]
     analytic = float(sum((g * d).sum() for g, d in zip(grads, dirs)).item())
@@ -227,8 +230,7 @@ def main():
     report.check(rel_err < 1e-4, f"BPTT gradient w/ 6-D wrench friction-cone penalty matches FD (rel err = {rel_err:.2e})")
 
     # 2. Capture CUDA graph (when on CUDA) and train G1 balancing policy with Adam
-    torch.manual_seed(args.seed)
-    weights = [p.requires_grad_(True) for p in init_policy_weights(model.nv, 24, device, dtype)]
+    weights = [p.requires_grad_(True) for p in init_policy_weights(model.nv, 24, np.random.default_rng(args.seed), device, dtype)]
     opt = torch.optim.Adam(weights, lr=2e-2)
     loss_fn, bptt_fn = make_bptt_fn(
         model, contacts, settings, ws, q0, v0, q0, tau_eq_t, kp_t, kd_t, target_com, args.dt, args.mu, f_scale, 40.0

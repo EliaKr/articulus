@@ -3,21 +3,26 @@
 
 \begin{ataglance}
 \textbf{Purpose.} How one set of equations runs on a scalar, on a packed vector of independent robots (SIMD), and
-on a device thread (CUDA), and where the backends deliberately differ.
+across multiple execution regimes on CUDA, and where the backends deliberately differ.
 
-\textbf{Picture.} The parallelism is \emph{across robots}, never across tree edges: parents before children and
-children before parents are data dependencies that no backend may reorder.
+\textbf{Picture.} Each core template in \code{algorithm/detail/core} is parameterized along two orthogonal compile-time
+axes: a \textbf{\code{Context}} (storage layout and scalar/packed/device value representation) and an
+\textbf{\code{Exec}} policy (loop and tree-sweep scheduling). Scalar and SIMD run \code{SerialExec} (one robot per
+lane), while backends with intra-robot parallelism—such as CUDA's cooperative warp and block kernels—plug in a
+parallel \code{Exec} without duplicating any equations.
 
-\textbf{Key rules.} A backend supplies storage and arithmetic, not new equations; a failed robot must not poison its
+\textbf{Key rules.} A backend supplies storage, arithmetic, and scheduling, not new equations; a failed robot must not poison its
 neighbors; a backend may choose a different \emph{form} of an algorithm only when the result is the same and a
 measurement justifies it.
 \end{ataglance}
 
-\subsection{The core and its contexts}
+\subsection{The core, its contexts, and execution policies}
+\label{sec:core-contexts-exec}
 
 The internal \code{algorithm/detail/core} templates define each tree recursion once. Each template is parameterized by an
-internal context supplying direct accessors for model data and scratch values without virtual dispatch; these context
-types are not part of the user-facing API.
+internal context supplying direct accessors for model data and scratch values without virtual dispatch, and by an
+execution policy \code{Exec} (defaulting to \code{SerialExec}) that controls how body loops and tree sweeps execute;
+neither type is part of the user-facing API.
 
 \begin{center}
 \small
@@ -43,10 +48,88 @@ offsets and device/packed loads\\
 
 Each backend binds these accessors to its own representation: ordinary $T$ values on scalar,
 $\operatorname{Pack}(T,W)$ values on SIMD (so one core operation acts on $W$ independent robots), and
-device arrays indexed by environment on CUDA (so one thread executes the recursion for one robot). The public backend
-wrappers remain responsible for validation, packing, memory movement, synchronization, and scheduling. A correction to a
-transform, joint recursion, or ABA update is therefore made in the core and exercised by the parity tests of all
-three backends.
+device arrays indexed by environment on CUDA (either environment-fastest global scratch or per-robot shared memory).
+The public backend wrappers remain responsible for validation, packing, memory movement, synchronization, and kernel
+or thread scheduling. A correction to a transform, joint recursion, or ABA update is therefore made once in the core
+and exercised by the parity tests of all three backends.
+
+Orthogonal to storage, the \code{Exec} policy (\code{include/articulus/algorithm/detail/exec.hpp}) abstracts the
+traversal and synchronization patterns that appear across rigid-body algorithms:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.27\linewidth}p{0.31\linewidth}p{0.33\linewidth}@{}}
+\toprule
+\code{Exec} operation & Semantics & \code{SerialExec} lowering \& typical uses\\
+\midrule
+\code{par\_for(n, fn)} & independent iterations $0 \dots n{-}1$ & plain \code{for (int i = 0; i < n; ++i)}; used for transforms, \code{frame\_kinematics}, \code{compute\_joint\_jacobians}, \code{compute\_joint\_jacobian\_rates}, force initialization, CRBA subtree pairs\\
+\code{dag\_fwd(ctx, fn)} & parents before children (levels $0 \dots D{-}1$) & forward body loop $0 \dots N_b{-}1$; used for FK poses, RNEA/ABA velocities and accelerations, JVP forward sweeps\\
+\code{dag\_fwd\_from\_level1(ctx, fn)} & same, skipping root level $0$ & forward loop starting after root; used when root state is already initialized (e.g.\ ABA forward pass)\\
+\code{dag\_bwd\_colored(ctx, self, parent)} & children before parents, conflict-free parent accumulation & reverse loop $N_b{-}1 \dots 0$ calling \code{self(b)} then \code{parent(b)}; used for RNEA force propagation, ABA elimination, CRBA composite inertias, COM subtree moments, VJP reverse sweeps\\
+\code{dag\_bwd\_levels}, \code{dag\_bwd\_checked} & reverse level sweep (optional collective failure check) & reverse loop with \code{if (!fn(b)) return false}; used for ABA singular joint-inertia checks\\
+\code{is\_serial}, \code{is\_leader}, \code{sync}, \code{any\_true} & compile-time serial flag, single-lane guard, barrier, collective OR & \code{true}, \code{true}, no-op, identity; guards scalar writes (e.g.\ contact hooks, failure flags)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Because \code{Exec} defaults to \code{SerialExec}, every scalar CPU, CPU SIMD, and single-thread-per-robot CUDA call
+site invokes a shared core entry point—for example, \code{algorithm\_core::rnea(context, root)} or
+\code{algorithm\_core::frame\_kinematics(context)}—with zero boilerplate, while a cooperative GPU kernel instantiates
+the exact same template with \code{WarpExec} or \code{BlockExec} (Section~\ref{sec:cuda-multi-regime}).
+Listing~\ref{lst:exec-rnea} illustrates both extremes: a purely independent \code{par\_for} kernel
+(\code{frame\_kinematics}) and a full forward/backward tree recursion (\code{rnea}).
+
+\begin{lstlisting}[caption={Single-source \code{algorithm\_core} templates parameterized on \code{Context} and \code{Exec}: independent frame poses (\code{core/frame\_kinematics.hpp}) and full forward/backward RNEA (\code{core/rnea.hpp}).},label={lst:exec-rnea}]
+// Purely parallel per-frame pass (core/frame_kinematics.hpp)
+template <class Context, class Exec = SerialExec>
+ARTICULUS_HD void frame_kinematics(Context& context, const Exec& exec = { })
+{
+    exec.par_for(context.frame_count(), [&](int frame) ARTICULUS_HOST_LAMBDA_INLINE {
+        const int parent = context.frame_parent(frame);
+        context.frame_pose(frame) = context.pose(parent) * context.frame_placement(frame);
+    });
+    exec.sync();
+}
+
+// Forward sweep + parallel initialization + colored backward reduction (core/rnea.hpp)
+template <class Context, class Exec = SerialExec>
+ARTICULUS_HD void rnea(Context& context,
+    const SpatialMotion<typename Context::value_type>& root_accel,
+    const Exec& exec = { })
+{
+    exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+        forward_velocity_of_body(context, body);
+        forward_acceleration_of_body(context, body, root_accel);
+    });
+    initialize_rnea_forces(context, exec);   // exec.par_for(njoints, ...)
+    exec.dag_bwd_colored(context,
+        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            rnea_project_tau(context, body); // independent per body
+        },
+        [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            const int p = context.parent(body);
+            if (p >= 0) context.force(p) += context.xup(body).apply_force_to_parent(context.force(body));
+        });
+}
+\end{lstlisting}
+
+Two shared-core engineering rules keep this abstraction zero-cost on CPU and SIMD:
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{\code{ARTICULUS\_HOST\_LAMBDA\_INLINE} on \code{Exec} lambdas.}
+  GCC does not early-inline a lambda's \code{operator()(int)} merely because
+  \code{SerialExec::par\_for} is \code{always\_inline}. Marking \code{Exec} lambdas with
+  \code{ARTICULUS\_HOST\_LAMBDA\_INLINE} (\code{\_\_attribute\_\_((always\_inline))}
+  on GCC/Clang, empty under \code{\_\_CUDACC\_\_}) yields identical serial
+  codegen on CPU and SIMD without duplicating loops.
+  \item \textbf{Minimal \code{if constexpr (Exec::is\_serial)} branches.}
+  Branches on \code{Exec::is\_serial} are reserved strictly for genuine cache-locality
+  differences—for example, fusing \code{write\_body} and \code{accumulate\_parent} in
+  \code{coriolis\_matrix}, \code{rnea\_derivatives\_backward}, and
+  \code{joint\_torque\_regressor\_core} keeps the $2.5\text{ KB/body}$ SIMD
+  \code{f64$\times$4} scratch hot in L1d ($9$--$14\%$ faster on \code{g1}/\code{talos}),
+  whereas cooperative GPU kernels split them into \code{dag\_bwd\_colored} followed by
+  \code{par\_for} to parallelize all $n_b$ matrix writes across the warp or block.
+\end{itemize}
 
 \subsection{Backend correspondence}
 
@@ -59,7 +142,7 @@ Backend & Parallel unit & Primary storage view & Main overhead\\
 Scalar CPU & one robot, one tree & contiguous per-robot vectors & none beyond fixed-size arithmetic\\
 SIMD CPU & one lane per robot & robot-major arrays, packed SoA lanes inside & packing groups and tail handling\\
 Threaded SIMD & one packed group per worker & packed groups & worker scheduling\\
-CUDA & one thread per robot & robot-major arrays, environment-fastest scratch & launch and device memory\\
+CUDA & thread, warp, or block per robot & robot-major arrays; shared-memory (cooperative) or env-fastest scratch & launch, barriers, and device memory\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -89,8 +172,9 @@ access the caller's arrays.
 \subsection{Where backends differ on purpose}
 
 \begin{itemize}[leftmargin=2em]
-  \item \textbf{CRBA.} Scalar and SIMD run the world-frame form (\code{crba\_world}), CUDA the local-frame ancestor walk
-  (\code{crba\_rigid}). Section~\ref{sec:impl-crba} records the measurements.
+  \item \textbf{CRBA.} Scalar, SIMD, and CUDA's cooperative multi-regime kernels (\code{WarpPerItem}/\code{BlockPerItem})
+  run the world-frame form (\code{crba\_world}), while CUDA's large-batch \code{ThreadPerItem} kernel runs the
+  local-frame ancestor walk (\code{crba\_rigid}). Section~\ref{sec:impl-crba} records the measurements.
   \item \textbf{Failure.} Scalar throws, SIMD records failed lanes in a mask, and a CUDA thread poisons its own
   robot's outputs. The observable policy is the same (Section~\ref{sec:guide-aba}).
   \item \textbf{Scratch.} The scalar backend keeps derivative, JVP, and VJP scratch in separate workspaces; SIMD and

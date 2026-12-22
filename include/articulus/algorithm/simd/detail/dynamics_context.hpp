@@ -685,6 +685,21 @@ namespace articulus::simd::detail
             return true;
         }
 
+        template <int N = 0, class Get, class Set>
+        bool factor_joint_matrix_in_place(int body, int dimension, Get&& get, Set&& set)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::simd::detail::factor_joint_matrix_in_place<T, Width, N>(
+                workspace.joint_inertia_tolerance(body, packed_robot), dimension, get, set,
+                aba_failed);
+#else
+            (void)body;
+            articulus::detail::algorithm_core::unchecked_factor_joint_matrix_in_place<value_type,
+                N>(dimension, get, set);
+#endif
+            return true;
+        }
+
         // Never reached: the checks above never stop the pass.
         void handle_aba_failure(int) const { }
 

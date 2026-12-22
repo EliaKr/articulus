@@ -102,6 +102,7 @@ namespace
     {
         double cost { 0.0 };
         double peak_slip { 0.0 };
+        std::vector<double> slip_per_step;
         std::vector<double> JTJ;
         std::vector<double> JTr;
     };
@@ -123,6 +124,7 @@ namespace
         const double scale = 1.0 / static_cast<double>(steps);
 
         RolloutResult out;
+        out.slip_per_step.assign(steps, 0.0);
         if (with_jvp) {
             out.JTJ.assign(k * k, 0.0);
             out.JTr.assign(k, 0.0);
@@ -166,11 +168,10 @@ namespace
                 base_err.linear.x, base_err.linear.y, base_err.linear.z };
 
             std::fill(tau.begin(), tau.end(), 0.0);
-            Vec pre_tanh(nj, 0.0), sech2(nj, 0.0);
+            Vec sech2(nj, 0.0);
             for (int j = 0; j < nj; ++j) {
                 const double u = tau_eq[j] + kp[j] * (q_ref_t[7 + j] - q[7 + j]) - kd[j] * v[6 + j]
                     + be[0] * k_base[0] + be[1] * k_base[1] + be[3] * k_base[3] + be[4] * k_base[4];
-                pre_tanh[j] = u;
                 const double th = std::tanh(u / 35.0);
                 tau[6 + j] = 35.0 * th;
                 sech2[j] = 1.0 - th * th;
@@ -243,8 +244,7 @@ namespace
                 }
                 r[12 + nj + f] = 0.35 * std::max(0.0, tang - mu * norm);
             }
-            out.peak_slip = std::max(
-                out.peak_slip, static_cast<double>(slipping) / static_cast<double>(nfeet));
+            out.slip_per_step[t] = static_cast<double>(slipping) / static_cast<double>(nfeet);
 
             double r2 = 0.0;
             for (int i = 0; i < m; ++i) {
@@ -339,6 +339,7 @@ namespace
             Workspace<double> ws(model);
             JvpWorkspace<double> jvp(model);
             RolloutResult acc;
+            acc.slip_per_step.assign(steps, 0.0);
             if (with_jvp) {
                 acc.JTJ.assign(k * k, 0.0);
                 acc.JTr.assign(k, 0.0);
@@ -347,7 +348,9 @@ namespace
                 const RolloutResult r = rollout_gn(model, contacts, settings, ws, jvp, q0, v0,
                     q_ref, tau_eq, base_ref, f_ext_batch[b], params, steps, dt, mu, with_jvp);
                 acc.cost += r.cost;
-                acc.peak_slip = std::max(acc.peak_slip, r.peak_slip);
+                for (int t = 0; t < steps; ++t) {
+                    acc.slip_per_step[t] += r.slip_per_step[t];
+                }
                 if (with_jvp) {
                     for (int i = 0; i < k * k; ++i) {
                         acc.JTJ[i] += r.JTJ[i];
@@ -376,13 +379,16 @@ namespace
 
         RolloutResult total;
         const double inv_b = 1.0 / static_cast<double>(B);
+        total.slip_per_step.assign(steps, 0.0);
         if (with_jvp) {
             total.JTJ.assign(k * k, 0.0);
             total.JTr.assign(k, 0.0);
         }
         for (const auto& p : partials) {
             total.cost += p.cost * inv_b;
-            total.peak_slip = std::max(total.peak_slip, p.peak_slip);
+            for (int t = 0; t < steps; ++t) {
+                total.slip_per_step[t] += p.slip_per_step[t] * inv_b;
+            }
             if (with_jvp) {
                 for (int i = 0; i < k * k; ++i) {
                     total.JTJ[i] += p.JTJ[i] * inv_b;
@@ -391,6 +397,9 @@ namespace
                     total.JTr[i] += p.JTr[i] * inv_b;
                 }
             }
+        }
+        for (int t = 0; t < steps; ++t) {
+            total.peak_slip = std::max(total.peak_slip, total.slip_per_step[t]);
         }
         return total;
     }

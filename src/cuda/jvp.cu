@@ -11,6 +11,7 @@
 
 #include "detail/block_scratch.hpp"
 #include "detail/dynamics_context.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 #include "detail/primal_aba.hpp"
@@ -19,6 +20,334 @@ namespace articulus::cuda
 {
     namespace
     {
+
+        template <class T>
+        __host__ __device__ std::size_t rnea_jvp_shared_bytes_per_robot(int n)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            return detail::align16(nb * sizeof(SpatialTransform<T>))
+                + 5 * detail::align16(nb * sizeof(SpatialMotion<T>))
+                + 2 * detail::align16(nb * sizeof(SpatialForce<T>));
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_rnea_jvp_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.f = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.jvp_tangent_velocity = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_acceleration = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_force = reinterpret_cast<SpatialForce<T>*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void rnea_jvp_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a, const T* dq,
+            const T* dv, const T* da, const T* external_forces, const T* external_force_tangents,
+            T* tau, T* dtau)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t robot_bytes = rnea_jvp_shared_bytes_per_robot<T>(model.njoints);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_rnea_jvp_shared<T>(workspace, robot_smem, model.njoints);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                external_forces, tau };
+            context.scratch = shared_scratch;
+            detail::attach_contacts(context);
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = da;
+            context.external_force_tangents = external_force_tangents;
+            context.dtau_output = dtau;
+            articulus::detail::algorithm_core::rnea_jvp(
+                context, detail::root_acceleration(model, env), exec);
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t aba_jvp_shared_bytes_per_robot(
+            int n, int nv, int multi_dof_d_factor_size)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t persistent = detail::align16(nb * sizeof(SpatialTransform<T>))
+                + 3 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v, a, c
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // articulated_U
+                + detail::align16(nvs * sizeof(T)) // articulated_u
+                + detail::align16(nb * sizeof(T)) // articulated_D_inverse_scalar
+                + detail::align16(static_cast<std::size_t>(multi_dof_d_factor_size) * sizeof(T));
+            // Phase 1 (primal ABA): articulated_inertia_sym + articulated_bias.
+            const std::size_t phase1 = detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>))
+                + detail::align16(nb * sizeof(SpatialForce<T>));
+            // Phase 2 (JVP tangent): f + jvp_tangent_{velocity, acceleration, force}.
+            const std::size_t phase2 = 2 * detail::align16(nb * sizeof(SpatialForce<T>))
+                + 2 * detail::align16(nb * sizeof(SpatialMotion<T>));
+            return persistent + (phase1 > phase2 ? phase1 : phase2);
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_aba_jvp_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            int multi_dof_d_factor_size)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.v = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.a = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.c = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.articulated_U = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.articulated_u = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nvs * sizeof(T));
+            s.articulated_D_inverse_scalar = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nb * sizeof(T));
+            if (multi_dof_d_factor_size > 0) {
+                s.articulated_D_factor = reinterpret_cast<T*>(cursor);
+                cursor += detail::align16(
+                    static_cast<std::size_t>(multi_dof_d_factor_size) * sizeof(T));
+            }
+            // Disjoint-lifetime overlay:
+            unsigned char* overlay = cursor;
+            s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(overlay);
+            s.articulated_bias = reinterpret_cast<SpatialForce<T>*>(
+                overlay + detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>)));
+
+            unsigned char* p2 = overlay;
+            s.f = reinterpret_cast<SpatialForce<T>*>(p2);
+            p2 += detail::align16(nb * sizeof(SpatialForce<T>));
+            s.jvp_tangent_velocity = reinterpret_cast<SpatialMotion<T>*>(p2);
+            p2 += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_acceleration = reinterpret_cast<SpatialMotion<T>*>(p2);
+            p2 += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_force = reinterpret_cast<SpatialForce<T>*>(p2);
+            return s;
+        }
+
+        template <class T, class Exec, bool HasMultiDof = true>
+        __global__ void aba_jvp_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* tau, const T* dq,
+            const T* dv, const T* dtau, const T* external_forces, const T* external_force_tangents,
+            T* a, T* da)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t robot_bytes = aba_jvp_shared_bytes_per_robot<T>(
+                model.njoints, model.nv, model.multi_dof_d_factor_size);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            const detail::ScratchArrays<T> shared_scratch = carve_aba_jvp_shared<T>(
+                workspace, robot_smem, model.njoints, model.nv, model.multi_dof_d_factor_size);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof> context {
+                model, workspace, v, nullptr, env, external_forces, nullptr, tau, a
+            };
+            context.scratch = shared_scratch;
+            detail::attach_contacts(context);
+            articulus::detail::algorithm_core::forward_velocities(context, exec);
+            articulus::detail::algorithm_core::initialize_aba(context, exec);
+            const bool ok = articulus::detail::algorithm_core::backward_aba(context, exec);
+            if (!ok) {
+                if (exec.is_leader()) {
+                    context.handle_aba_failure(0);
+                    context.poison(da);
+                }
+                return;
+            }
+            articulus::detail::algorithm_core::forward_aba(
+                context, detail::root_acceleration(model, env), exec);
+            if (exec.is_leader()) {
+                context.finish_aba();
+            }
+            exec.sync();
+
+            context.a_input = a;
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = nullptr;
+            context.external_force_tangents = external_force_tangents;
+            context.tau_output = da;
+            context.dtau_output = da;
+            context.ddq_output = da;
+            context.tau_input = dtau;
+            articulus::detail::algorithm_core::aba_jvp_tangent(context, exec);
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t mass_matvec_shared_bytes_per_robot(int n)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            return detail::align16(nb * sizeof(SpatialTransform<T>))
+                + detail::align16(nb * sizeof(SpatialMotion<T>))
+                + detail::align16(nb * sizeof(SpatialForce<T>));
+        }
+
+        template <class T, class Exec>
+        __global__ void mass_matvec_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t robot_bytes = mass_matvec_shared_bytes_per_robot<T>(model.njoints);
+            unsigned char* cursor
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.jvp_tangent_acceleration = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialMotion<T>));
+            s.jvp_tangent_force = reinterpret_cast<SpatialForce<T>*>(cursor);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = s;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            context.scratch = s;
+            context.da_input = x;
+            context.dtau_output = Mx;
+            articulus::detail::algorithm_core::mass_matrix_vector_product(context, exec);
+        }
+
+        template <class T>
+        __host__ __device__ std::size_t inverse_mass_matvec_shared_bytes_per_robot(
+            int n, int nv, int multi_dof_d_factor_size)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            const std::size_t persistent = detail::align16(nb * sizeof(SpatialTransform<T>))
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // articulated_U
+                + detail::align16(nvs * sizeof(T)) // articulated_u
+                + detail::align16(nb * sizeof(T)) // articulated_D_inverse_scalar
+                + detail::align16(static_cast<std::size_t>(multi_dof_d_factor_size) * sizeof(T));
+            const std::size_t phase1 = detail::align16(nb * sizeof(detail::SymmetricMatrix6<T>));
+            const std::size_t phase2 = detail::align16(nb * sizeof(SpatialMotion<T>))
+                + detail::align16(nb * sizeof(SpatialForce<T>));
+            return persistent + (phase1 > phase2 ? phase1 : phase2);
+        }
+
+        template <class T, class Exec, bool HasMultiDof = true>
+        __global__ void inverse_mass_matvec_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* z)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t nvs = static_cast<std::size_t>(model.nv);
+            const std::size_t robot_bytes = inverse_mass_matvec_shared_bytes_per_robot<T>(
+                model.njoints, model.nv, model.multi_dof_d_factor_size);
+            unsigned char* cursor
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_transform = nullptr;
+            s.world_subspace = nullptr;
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.articulated_U = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.articulated_u = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nvs * sizeof(T));
+            s.articulated_D_inverse_scalar = reinterpret_cast<T*>(cursor);
+            cursor += detail::align16(nb * sizeof(T));
+            if (model.multi_dof_d_factor_size > 0) {
+                s.articulated_D_factor = reinterpret_cast<T*>(cursor);
+                cursor += detail::align16(
+                    static_cast<std::size_t>(model.multi_dof_d_factor_size) * sizeof(T));
+            }
+            // Phase 1 / Phase 2 overlay: articulated_inertia_sym vs jvp_tangent_{acc, force}.
+            s.articulated_inertia = reinterpret_cast<SpatialMatrix6<T>*>(cursor);
+            s.jvp_tangent_acceleration = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            s.jvp_tangent_force = reinterpret_cast<SpatialForce<T>*>(
+                cursor + detail::align16(nb * sizeof(SpatialMotion<T>)));
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = s;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, true, HasMultiDof> context {
+                model, workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr
+            };
+            context.scratch = s;
+            articulus::detail::algorithm_core::initialize_aba_position_only(context, exec);
+            const bool ok
+                = articulus::detail::algorithm_core::backward_aba_position_only(context, exec);
+            if (!ok) {
+                if (exec.is_leader()) {
+                    context.poison(z);
+                }
+                return;
+            }
+            const std::size_t base = static_cast<std::size_t>(env) * model.nv;
+            exec.par_for(model.nv, [&](int dof) { z[base + dof] = x[base + dof]; });
+            exec.par_for(model.njoints,
+                [&](int body) { context.tangent_force(body) = SpatialForce<T> { }; });
+            exec.sync();
+            context.dtau_output = z;
+            context.ddq_output = z;
+            articulus::detail::algorithm_core::solve_mass_from_aba_factors(context, exec);
+        }
 
         // rnea_jvp(): one forward+backward tree pass on top of rnea() itself, in each
         // thread's own local frame (see detail/core/rnea_jvp.hpp). Mimic gets a
@@ -374,6 +703,42 @@ namespace articulus::cuda
         }
         articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot = rnea_jvp_shared_bytes_per_robot<T>(mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                rnea_jvp_multi_regime_kernel<T, detail::WarpExec>,
+                rnea_jvp_multi_regime_kernel<T, detail::BlockExec>, rnea_jvp_kernel<T>,
+                batch.workspace_view().has_contacts);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    rnea_jvp_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "RNEA-JVP warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(),
+                    batch.da_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+                    batch.tau_data(), batch.rnea_jvp_dtau_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    smem_per_robot, rnea_jvp_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "RNEA-JVP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(),
+                    batch.da_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+                    batch.tau_data(), batch.rnea_jvp_dtau_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+        }
         const auto kernel = mimic ? rnea_jvp_mimic_kernel<T> : rnea_jvp_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_rnea_jvp_threads_(batch), stream,
@@ -429,6 +794,33 @@ namespace articulus::cuda
         }
         articulus::cuda::detail::BatchAccess::ensure_jvp_scratch_storage(batch);
         const bool mimic = batch.model_view().nmimic > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot = mass_matvec_shared_bytes_per_robot<T>(mv.njoints);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                mass_matvec_multi_regime_kernel<T, detail::WarpExec>,
+                mass_matvec_multi_regime_kernel<T, detail::BlockExec>, mass_matvec_kernel<T>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    mass_matvec_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "mass-matvec warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.da_data(), batch.mass_matvec_Mx_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    smem_per_robot, mass_matvec_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "mass-matvec block kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.da_data(), batch.mass_matvec_Mx_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+        }
         const auto kernel = mimic ? mass_matvec_mimic_kernel<T> : mass_matvec_kernel<T>;
         detail::launch_kernel(batch, kernel,
             articulus::cuda::detail::BatchAccess::automatic_mass_matvec_threads_(batch), stream,
@@ -454,6 +846,49 @@ namespace articulus::cuda
             articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot
+                = aba_jvp_shared_bytes_per_robot<T>(mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
+            const auto warp_kernel = multi_dof
+                ? aba_jvp_multi_regime_kernel<T, detail::WarpExec, true>
+                : aba_jvp_multi_regime_kernel<T, detail::WarpExec, false>;
+            const auto block_kernel = multi_dof
+                ? aba_jvp_multi_regime_kernel<T, detail::BlockExec, true>
+                : aba_jvp_multi_regime_kernel<T, detail::BlockExec, false>;
+            const auto thread_kernel
+                = multi_dof ? aba_jvp_kernel<T, true, true> : aba_jvp_kernel<T, true, false>;
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::tree_sweep, std::is_same_v<T, double>, warp_kernel, block_kernel,
+                thread_kernel, batch.workspace_view().has_contacts);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel,
+                    stream, "ABA-JVP warp kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.v_data(), batch.tau_data(), batch.dq_data(),
+                    batch.dv_data(), batch.dtau_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+                    batch.a_data(), batch.aba_jvp_da_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::tree_sweep, mv.njoints),
+                    smem_per_robot, block_kernel, stream, "ABA-JVP block kernel launch", mv,
+                    batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
+                    batch.dq_data(), batch.dv_data(), batch.dtau_data(),
+                    articulus::cuda::detail::BatchAccess::external_forces_device(batch),
+                    articulus::cuda::detail::BatchAccess::external_force_tangent_device(batch),
+                    batch.a_data(), batch.aba_jvp_da_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                articulus::cuda::detail::BatchAccess::mark_generalized_accelerations(batch);
+                return;
+            }
+        }
         if (!mimic && batch.launch_config().block_scratch) {
             const auto scratch_kernel
                 = multi_dof ? aba_jvp_kernel<T, true, true> : aba_jvp_kernel<T, true, false>;
@@ -545,6 +980,40 @@ namespace articulus::cuda
             articulus::cuda::detail::BatchAccess::ensure_mimic_cluster_storage(batch);
         }
         const bool multi_dof = batch.model_view().multi_dof_d_factor_size > 0;
+        if (!mimic) {
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot = inverse_mass_matvec_shared_bytes_per_robot<T>(
+                mv.njoints, mv.nv, mv.multi_dof_d_factor_size);
+            const auto warp_kernel = multi_dof
+                ? inverse_mass_matvec_multi_regime_kernel<T, detail::WarpExec, true>
+                : inverse_mass_matvec_multi_regime_kernel<T, detail::WarpExec, false>;
+            const auto block_kernel = multi_dof
+                ? inverse_mass_matvec_multi_regime_kernel<T, detail::BlockExec, true>
+                : inverse_mass_matvec_multi_regime_kernel<T, detail::BlockExec, false>;
+            const auto thread_kernel = multi_dof ? inverse_mass_matvec_kernel<T, true>
+                                                 : inverse_mass_matvec_kernel<T, false>;
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>, warp_kernel,
+                block_kernel, thread_kernel);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel,
+                    stream, "inverse-mass-matvec warp kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.dtau_data(), batch.inverse_mass_matvec_z_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+            if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                    smem_per_robot, block_kernel, stream, "inverse-mass-matvec block kernel launch",
+                    mv, batch.workspace_view(), batch.q_data(), batch.dtau_data(),
+                    batch.inverse_mass_matvec_z_device());
+                articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
+                return;
+            }
+        }
         const auto kernel = mimic ? inverse_mass_matvec_mimic_kernel<T>
                                   : (multi_dof ? inverse_mass_matvec_kernel<T, true>
                                                : inverse_mass_matvec_kernel<T, false>);

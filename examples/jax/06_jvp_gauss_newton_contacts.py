@@ -198,14 +198,17 @@ def main():
 
     thigh_j = [common.coordinate_of(model, f"{l}_thigh") - 7 for l in ("FL", "FR", "RL", "RR")]
     calf_j = [common.coordinate_of(model, f"{l}_calf") - 7 for l in ("FL", "FR", "RL", "RR")]
-    q_ref_seq_np = np.repeat(q0_np[None], args.steps, axis=0)
-    for t in range(args.steps):
-        sq = 0.16 * (np.sin(np.pi * t / args.steps) ** 2)
-        for j in thigh_j:
-            q_ref_seq_np[t, :, 7 + j] += sq
-        for j in calf_j:
-            q_ref_seq_np[t, :, 7 + j] -= 2.0 * sq
-    q_ref_seq = jax.device_put(jnp.asarray(q_ref_seq_np), device)
+    def build_q_ref_seq(num_steps: int):
+        seq = np.repeat(q0_np[None], num_steps, axis=0)
+        for t in range(num_steps):
+            sq = 0.16 * (np.sin(np.pi * t / num_steps) ** 2)
+            for j in thigh_j:
+                seq[t, :, 7 + j] += sq
+            for j in calf_j:
+                seq[t, :, 7 + j] -= 2.0 * sq
+        return jax.device_put(jnp.asarray(seq), device)
+
+    q_ref_seq = build_q_ref_seq(args.steps)
 
     base_body = model.body_index("base")
     f_ext = jax.device_put(
@@ -230,8 +233,9 @@ def main():
     report = common.Report()
 
     # 1. Verify J^T r against finite differences on a short rollout
+    fd_steps = min(10, args.steps)
     fd_primal, fd_jvp = make_rollout_fns(
-        model, contacts, settings, q0, v0, q_ref_seq[:10], tau_eq, base_ref, f_ext[:10], k, args.dt, mu, threads=num_threads
+        model, contacts, settings, q0, v0, build_q_ref_seq(fd_steps), tau_eq, base_ref, f_ext[:fd_steps], k, args.dt, mu, threads=num_threads
     )
     _, _, JTr0 = fd_jvp(params)
     eps = 1e-6

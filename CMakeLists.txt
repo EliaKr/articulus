@@ -887,6 +887,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/allocation_tests.cpp
             tests/core/error_tests.cpp
             tests/core/parameter_derivatives_tests.cpp
+            tests/core/all_joints_tests.cpp
         LINK_LIBRARIES articulus
         LABELS "cpu")
 
@@ -923,7 +924,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp
-            tests/simd/umbrella_header_tests.cpp)
+            tests/simd/umbrella_header_tests.cpp
+            tests/simd/all_joints_tests.cpp)
         set(_articulus_simd_test_libs articulus)
         set(_articulus_simd_test_defs)
         if(TARGET articulus_io AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
@@ -989,7 +991,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/parameters_tests.cu
             tests/cuda/frame_kinematics_tests.cu
             tests/cuda/batch_tests.cu
-            tests/cuda/error_tests.cu)
+            tests/cuda/error_tests.cu
+            tests/cuda/regime_tests.cu)
         # Its reference is long double on the host; the HD templates instantiated with it never run
         # on the device.
         set_source_files_properties(tests/cuda/configuration_tests.cu PROPERTIES
@@ -1020,6 +1023,14 @@ if(ARTICULUS_BUILD_TESTS)
             LINK_LIBRARIES articulus::cuda
             SKIP_RETURN_CODE 77
             LABELS "cuda;structural")
+
+        articulus_configure_test(articulus_cuda_prod_smoke_tests
+            NO_VALIDATION
+            CUDA
+            SOURCES tests/cuda/prod_smoke_tests.cu
+            LINK_LIBRARIES articulus::cuda
+            SKIP_RETURN_CODE 77
+            LABELS "cuda;smoke")
     endif()
 
     # Installs this build tree to a temporary prefix and builds a separate project against it.

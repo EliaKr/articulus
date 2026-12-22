@@ -88,15 +88,16 @@ namespace articulus::detail::algorithm_core
     }
 
     // minv_world_transform() of every body, from the joint transforms.
-    template <class Context> ARTICULUS_HD void contact_world_transforms(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void contact_world_transforms(Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.parent(body);
             context.minv_world_transform(body) = parent < 0
                 ? context.xup(body)
                 : SpatialTransform<typename Context::value_type>::compose(
                       context.xup(body), context.minv_world_transform(parent));
-        }
+        });
     }
 
     // contact_wrench() of every body, the sum of its contacts' wrenches.

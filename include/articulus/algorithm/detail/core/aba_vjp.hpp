@@ -36,7 +36,8 @@ namespace articulus::detail::algorithm_core
     // context.acceleration_cotangent_data/velocity_cotangent_data/
     // force_cotangent_data zero-initialized at every body (as rnea_vjp_reverse
     // requires).
-    template <class Context> ARTICULUS_HD void aba_vjp_reverse(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void aba_vjp_reverse(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
 
@@ -49,32 +50,36 @@ namespace articulus::detail::algorithm_core
         // for how the public wrapper arranges this), and its contents (the
         // primal tau recompute) are discarded, a byproduct of needing
         // force(body) -- if this ran after the solve, it would clobber z.
-        initialize_rnea_forces(context);
-        propagate_rnea_forces(context);
+        initialize_rnea_forces(context, exec);
+        propagate_rnea_forces(context, exec);
 
         // z = M(q)^-1 . a_bar, reusing aba()'s cached U/D-factor/Dinv.
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.store_torque_tangent(body, column, context.acceleration_bar(body, column));
             }
             context.tangent_force(body) = SpatialForce<T> { };
-        }
-        solve_mass_from_aba_factors(context);
+        });
+        exec.sync();
+        solve_mass_from_aba_factors(context, exec);
 
         // tau_bar_input now aliases the same buffer ddq_output just wrote z
         // into (see aba_vjp.hpp for how the public wrapper arranges this).
-        rnea_vjp_reverse(context);
+        rnea_vjp_reverse(context, exec);
 
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
                 context.negate_q_bar(body, column);
                 context.negate_v_bar(body, column);
             }
+        });
+        if (exec.is_leader()) {
+            negate_contact_cotangents(context);
+            negate_parameter_cotangents_hook(context);
         }
-        negate_contact_cotangents(context);
-        negate_parameter_cotangents_hook(context);
+        exec.sync();
     }
 
 } // namespace articulus::detail::algorithm_core

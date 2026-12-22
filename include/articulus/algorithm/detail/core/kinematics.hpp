@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/exec.hpp>
 #include <articulus/config.hpp>
 #include <articulus/spatial/transform.hpp>
 
@@ -12,30 +13,46 @@ namespace articulus::detail::algorithm_core
     // transform/pose storage.  The tree traversal itself is shared by every
     // primal backend and remains suitable for later analytical derivative
     // passes.
-    template <class Context> ARTICULUS_HD void compute_transforms(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void compute_transforms(
+        Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             context.xup(body) = context.compose_joint_transform(body);
+        });
+        exec.sync();
+    }
+
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD void forward_kinematics(Context& context, const Exec& exec = { })
+    {
+        if constexpr (Exec::is_serial) {
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.xup(body) = context.compose_joint_transform(body);
+                const int parent = context.parent(body);
+                const auto local = context.xup(body).to_pose();
+                context.pose(body) = parent >= 0 ? context.pose(parent) * local : local;
+            }
+        } else {
+            compute_transforms(context, exec);
+            exec.dag_fwd(context, [&](int body) {
+                const int parent = context.parent(body);
+                const auto local = context.xup(body).to_pose();
+                context.pose(body) = parent >= 0 ? context.pose(parent) * local : local;
+            });
         }
     }
 
-    template <class Context> ARTICULUS_HD void forward_kinematics(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void update_frames(
+        Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
-            context.xup(body) = context.compose_joint_transform(body);
-            const int parent = context.parent(body);
-            const auto local = context.xup(body).to_pose();
-            context.pose(body) = parent >= 0 ? context.pose(parent) * local : local;
-        }
-    }
-
-    template <class Context> ARTICULUS_HD void update_frames(Context& context)
-    {
-        for (int frame = 0; frame < context.frame_count(); ++frame) {
+        exec.par_for(context.frame_count(), [&](int frame) ARTICULUS_HOST_LAMBDA_INLINE {
             const int parent = context.frame_parent(frame);
             context.frame_pose(frame)
                 = context.pose(parent) * context.frame_transform(frame).to_pose();
-        }
+        });
+        exec.sync();
     }
 
     // Compute only the target body's support path. This is the shared path

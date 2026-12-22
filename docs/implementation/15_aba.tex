@@ -87,7 +87,7 @@ wrapper \emph{throws} & an exception; NaN in the outputs\\
 SIMD & lanes are independent arithmetic, so the pass keeps going and records failed
 lanes in a mask; the failed lanes are overwritten with NaN at the end & no exception;
 NaN in the failed lanes only\\
-CUDA & a kernel cannot throw; the thread poisons its own robot's outputs and returns &
+CUDA & a kernel cannot throw; the thread (or cooperative warp/block via \code{any\_true}) poisons its own robot's outputs and returns &
 no exception (the host does not detect it); NaN for that robot\\
 \bottomrule
 \end{tabular}

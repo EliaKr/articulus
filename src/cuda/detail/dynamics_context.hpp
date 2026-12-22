@@ -33,7 +33,7 @@ namespace articulus::cuda::detail
     // models, dropping the 36-element local stack arrays from the ABA / Minv / JVP / VJP kernels.
     template <class T, bool HasMimic = false, bool PrecomputedInertia = false,
         bool WorkspaceScratch = false, bool CoordinateMajorMatrices = false,
-        bool CompactBlockScratch = false, bool HasMultiDof = true>
+        bool CompactBlockScratch = false, bool HasMultiDof = true, bool LocalMatrixOutput = false>
     struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
@@ -259,11 +259,20 @@ namespace articulus::cuda::detail
             }
         }
 
+        __device__ bool has_external_forces() const
+        {
+            return external_forces != nullptr || contact_set != nullptr;
+        }
+
         __device__ SpatialInertia<T>& crba_composite_inertia(int body)
         {
-            return workspace
-                .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
-                    + environment];
+            if constexpr (WorkspaceScratch) {
+                return workspace
+                    .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
+                        + environment];
+            } else {
+                return scratch.crba_composite_inertia[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ void set_crba_composite_inertia(int body, const SpatialInertia<T>& value)
@@ -419,6 +428,8 @@ namespace articulus::cuda::detail
         {
             if constexpr (CoordinateMajorMatrices) {
                 return element(base, index);
+            } else if constexpr (LocalMatrixOutput) {
+                return base[index];
             } else {
                 return base[robot_entry(index, static_cast<std::size_t>(model.nv) * model.nv)];
             }
@@ -455,42 +466,103 @@ namespace articulus::cuda::detail
 
         __device__ SpatialTransform<T>& minv_world_transform(int body)
         {
+            if constexpr (!WorkspaceScratch) {
+                if (scratch.world_transform != nullptr) {
+                    return scratch.world_transform[scratch.index(static_cast<std::size_t>(body))];
+                }
+            }
             return element(workspace.world_transform, body);
         }
 
         __device__ SpatialMotion<T>& world_subspace(int velocity_index)
         {
+            if constexpr (!WorkspaceScratch) {
+                if (scratch.world_subspace != nullptr) {
+                    return scratch
+                        .world_subspace[scratch.index(static_cast<std::size_t>(velocity_index))];
+                }
+            }
             return element(workspace.world_subspace, velocity_index);
         }
 
         __device__ SpatialForce<T>& crba_subtree_force(int body, int local_column)
         {
-            return element(workspace.subtree_force,
-                static_cast<std::size_t>(model.subtree_column_offset[body]) + local_column);
+            const std::size_t idx
+                = static_cast<std::size_t>(model.subtree_column_offset[body]) + local_column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.subtree_force, idx);
+            } else {
+                return scratch.subtree_force[scratch.index(idx)];
+            }
+        }
+
+        __device__ int crba_subtree_total() const
+        {
+            return model.subtree_column_offset[model.njoints];
+        }
+
+        __device__ void clear_crba_subtree_force_at(int index)
+        {
+            if constexpr (WorkspaceScratch) {
+                element(workspace.subtree_force, index) = SpatialForce<T> { };
+            } else {
+                scratch.subtree_force[scratch.index(static_cast<std::size_t>(index))]
+                    = SpatialForce<T> { };
+            }
         }
 
         __device__ void clear_crba_subtree_forces()
         {
-            const int total = model.subtree_column_offset[model.njoints];
+            const int total = crba_subtree_total();
             for (int index = 0; index < total; ++index) {
-                element(workspace.subtree_force, index) = SpatialForce<T> { };
+                clear_crba_subtree_force_at(index);
             }
         }
 
         __device__ SpatialForce<T>& minv_world_u(int velocity_index)
         {
-            return element(workspace.minv_u, velocity_index);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_u, velocity_index);
+            } else {
+                return scratch.minv_u[scratch.index(static_cast<std::size_t>(velocity_index))];
+            }
         }
 
         __device__ SpatialForce<T>& minv_world_udinv(int velocity_index)
         {
-            return element(workspace.minv_udinv, velocity_index);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_udinv, velocity_index);
+            } else {
+                return scratch.minv_udinv[scratch.index(static_cast<std::size_t>(velocity_index))];
+            }
         }
 
         __device__ SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return element(workspace.minv_fcrb,
-                static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column);
+            const std::size_t idx
+                = static_cast<std::size_t>(model.minv_carry_slot[body]) * model.nv + column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_fcrb, idx);
+            } else {
+                return scratch.minv_fcrb[scratch.index(idx)];
+            }
+        }
+
+        __device__ const articulus::detail::TreeScheduleView& tree_schedule() const
+        {
+            return *workspace.tree_schedule;
+        }
+
+        __device__ SpatialForce<T>& minv_fcrb_level(int body, int column)
+        {
+            const std::size_t idx
+                = static_cast<std::size_t>(workspace.tree_schedule->level_slot[body]) * model.nv
+                + column;
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.minv_fcrb, idx);
+            } else {
+                return scratch.minv_fcrb[scratch.index(idx)];
+            }
         }
 
         // Minv works directly in its output.
@@ -503,17 +575,39 @@ namespace articulus::cuda::detail
 
         __device__ void minv_finish(T*) const { }
 
-        __device__ SpatialMotion<T>& world_v(int body) { return element(workspace.world_v, body); }
-        __device__ SpatialMotion<T>& world_a(int body) { return element(workspace.world_a, body); }
+        __device__ SpatialMotion<T>& world_v(int body)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_v, body);
+            } else {
+                return scratch.world_v[scratch.index(static_cast<std::size_t>(body))];
+            }
+        }
+        __device__ SpatialMotion<T>& world_a(int body)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.world_a, body);
+            } else {
+                return scratch.world_a[scratch.index(static_cast<std::size_t>(body))];
+            }
+        }
 
         __device__ SpatialMatrix6<T>& inertia6(int body)
         {
-            return element(workspace.inertia6, body);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.inertia6, body);
+            } else {
+                return scratch.inertia6[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMatrix6<T>& coriolis6(int body)
         {
-            return element(workspace.coriolis6, body);
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coriolis6, body);
+            } else {
+                return scratch.coriolis6[scratch.index(static_cast<std::size_t>(body))];
+            }
         }
 
         __device__ SpatialMatrix6<T>& tangent_inertia6(int body)
@@ -526,9 +620,30 @@ namespace articulus::cuda::detail
             return element(workspace.tangent_coriolis6, body);
         }
 
-        __device__ SpatialMotion<T>& coord_c0(int k) { return element(workspace.coord_c0, k); }
-        __device__ SpatialMotion<T>& coord_dv(int k) { return element(workspace.coord_dv, k); }
-        __device__ SpatialMotion<T>& coord_e(int k) { return element(workspace.coord_e, k); }
+        __device__ SpatialMotion<T>& coord_c0(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_c0, k);
+            } else {
+                return scratch.coord_c0[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
+        __device__ SpatialMotion<T>& coord_dv(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_dv, k);
+            } else {
+                return scratch.coord_dv[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
+        __device__ SpatialMotion<T>& coord_e(int k)
+        {
+            if constexpr (WorkspaceScratch) {
+                return element(workspace.coord_e, k);
+            } else {
+                return scratch.coord_e[scratch.index(static_cast<std::size_t>(k))];
+            }
+        }
 
         __device__ void store_dtau_dq_entry(int row, int k, T value)
         {
@@ -634,6 +749,21 @@ namespace articulus::cuda::detail
             (void)body;
             (void)value;
             return true;
+#endif
+        }
+
+        template <int N = 0, class Get, class Set>
+        __device__ bool factor_joint_matrix_in_place(
+            int body, int dimension, Get&& get, Set&& set) const
+        {
+#if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            (void)body;
+            return articulus::detail::algorithm_core::unchecked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set);
+#else
+            return articulus::detail::algorithm_core::checked_factor_joint_matrix_in_place<T, N>(
+                dimension, get, set,
+                model.joint_inertia_tolerance[model.tolerance_index(body, environment)]);
 #endif
         }
 

@@ -1,7 +1,9 @@
+#include <articulus/algorithm/detail/tree_schedule.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 #include "detail/launch.hpp"
 
+#include <atomic>
 #include <limits>
 
 namespace articulus::cuda
@@ -542,6 +544,39 @@ namespace articulus::cuda
                 view_.multi_dof_d_factor_offset = upload_extra(d_factor_offset);
             }
         }
+        {
+            const articulus::detail::TreeSchedule schedule
+                = articulus::detail::build_tree_schedule(model, subtree);
+            articulus::detail::TreeScheduleView sched_view { };
+            sched_view.num_levels = schedule.num_levels;
+            sched_view.max_level_width = schedule.max_level_width;
+            sched_view.level_offsets = upload_extra(schedule.level_offsets);
+            if (!schedule.level_nodes.empty()) {
+                sched_view.level_nodes = upload_extra(schedule.level_nodes);
+            }
+            if (!schedule.level_slot.empty()) {
+                sched_view.level_slot = upload_extra(schedule.level_slot);
+            }
+            sched_view.bwd_level_color_offsets = upload_extra(schedule.bwd_level_color_offsets);
+            sched_view.bwd_color_offsets = upload_extra(schedule.bwd_color_offsets);
+            if (!schedule.bwd_color_nodes.empty()) {
+                sched_view.bwd_color_nodes = upload_extra(schedule.bwd_color_nodes);
+            }
+            sched_view.minv_pass2_level_offsets = upload_extra(schedule.minv_pass2_level_offsets);
+            if (!schedule.minv_pass2_body.empty()) {
+                sched_view.minv_pass2_body = upload_extra(schedule.minv_pass2_body);
+                sched_view.minv_pass2_local = upload_extra(schedule.minv_pass2_local);
+            }
+            sched_view.crba_pair_count = schedule.crba_pair_count;
+            if (!schedule.crba_pair_row.empty()) {
+                sched_view.crba_pair_row = upload_extra(schedule.crba_pair_row);
+                sched_view.crba_pair_col = upload_extra(schedule.crba_pair_col);
+            }
+            tree_schedule_max_level_width_ = schedule.max_level_width;
+            view_.tree_num_levels = std::max(1, schedule.num_levels);
+            tree_schedule_device_
+                = upload_extra(std::vector<articulus::detail::TreeScheduleView> { sched_view });
+        }
         if (!model.armature().empty()) {
             view_.armature = upload_extra(model.armature());
         }
@@ -934,6 +969,7 @@ namespace articulus::cuda
         view.constraint_dense = constraint_dense_;
         view.constraint_dense_size = constraint_dense_size_;
         view.contact_set_device = contact_view_device_;
+        view.tree_schedule = model_owner_->tree_schedule_device();
         return view;
     }
 
@@ -1469,11 +1505,9 @@ namespace articulus::cuda
     template <class T> void Batch<T>::upload_external_forces(const std::vector<T>& forces)
     {
         const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (forces.size() != count) {
             throw std::invalid_argument("CUDA external-force input has an incorrect size");
         }
-#endif
         ensure_external_force_storage();
         detail::copy_to_device(external_forces_, forces.data(), count);
         has_external_forces_ = count != 0;
@@ -1559,11 +1593,9 @@ namespace articulus::cuda
     template <class T> void Batch<T>::upload_external_force_tangent(const std::vector<T>& forces)
     {
         const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (forces.size() != count) {
             throw std::invalid_argument("CUDA external-force-tangent input has an incorrect size");
         }
-#endif
         ensure_external_force_tangent_storage();
         detail::copy_to_device(external_force_tangent_, forces.data(), count);
         has_external_force_tangent_ = count != 0;
@@ -1858,11 +1890,7 @@ namespace articulus::cuda
     template <class T> void Batch<T>::download_body_poses(std::vector<SE3<T>>& poses) const
     {
         const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (poses.size() != count) {
-            throw std::invalid_argument("Body pose output has an incorrect size");
-        }
-#endif
+        poses.resize(count);
         if (count == 0) {
             return;
         }
@@ -1880,11 +1908,7 @@ namespace articulus::cuda
     template <class T> void Batch<T>::download_frame_poses(std::vector<SE3<T>>& poses) const
     {
         const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (poses.size() != count) {
-            throw std::invalid_argument("Frame pose output has an incorrect size");
-        }
-#endif
+        poses.resize(count);
         if (count == 0) {
             return;
         }
@@ -1901,11 +1925,7 @@ namespace articulus::cuda
 
     template <class T> void Batch<T>::download_jacobian(std::vector<T>& output) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(6) * model_.nv * batch_size_) {
-            throw std::invalid_argument("Jacobian output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(6) * model_.nv * batch_size_);
         download_jacobian(output.data());
     }
 
@@ -1926,11 +1946,7 @@ namespace articulus::cuda
 
     template <class T> void Batch<T>::download_mass_matrix(std::vector<T>& output) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_) {
-            throw std::invalid_argument("Mass matrix output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
         download_mass_matrix(output.data());
     }
 
@@ -1953,11 +1969,7 @@ namespace articulus::cuda
     void Batch<T>::download_matrix(
         std::vector<T>& output, const T* source, bool valid, const char* label) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != matrix_count()) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(matrix_count());
         download_matrix(output.data(), source, valid, label);
     }
 
@@ -2462,15 +2474,10 @@ namespace articulus::cuda
     template <class T>
     void Batch<T>::require_coordinate_values(const std::vector<T>& values, const char* what) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (values.size() != static_cast<std::size_t>(model_.nv) * batch_size_) {
             throw std::invalid_argument(
                 std::string("CUDA ") + what + " input has an incorrect size");
         }
-#else
-        (void)values;
-        (void)what;
-#endif
     }
 
     template <class T>
@@ -2479,14 +2486,10 @@ namespace articulus::cuda
         if (contact_count_ == 0) {
             throw std::logic_error(std::string("CUDA ") + what + ": no contact set attached");
         }
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (values.size() != static_cast<std::size_t>(contact_dimension_) * batch_size_) {
             throw std::invalid_argument(
                 std::string("CUDA ") + what + " input has an incorrect size");
         }
-#else
-        (void)values;
-#endif
     }
 
     template <class T> void Batch<T>::ensure_external_force_storage()
@@ -3058,11 +3061,7 @@ namespace articulus::cuda
     void Batch<T>::download_center_of_mass_buffer(const T* source, int per_environment, bool valid,
         std::vector<T>& output, const char* label) const
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != static_cast<std::size_t>(per_environment) * batch_size_) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(static_cast<std::size_t>(per_environment) * batch_size_);
         download_center_of_mass_buffer(source, per_environment, valid, output.data(), label);
     }
 
@@ -3110,11 +3109,7 @@ namespace articulus::cuda
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(count);
         if (count == 0) {
             return;
         }
@@ -3162,11 +3157,7 @@ namespace articulus::cuda
         (void)label;
 #endif
         const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
-#endif
+        output.resize(count);
         if (count == 0) {
             return;
         }
@@ -3219,10 +3210,8 @@ namespace articulus::cuda
             ? ReferenceFrame::Local
             : (acceleration ? frame_acceleration_target_reference_
                             : frame_velocity_target_reference_);
+        output.resize(count);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (output.size() != count) {
-            throw std::invalid_argument(std::string(label) + " output has an incorrect size");
-        }
         const bool all_valid = acceleration ? frame_accelerations_valid_ : frame_velocities_valid_;
         const bool target_valid = acceleration
             ? frame_acceleration_target_valid_ && frame_acceleration_target_ == frame
@@ -3263,6 +3252,40 @@ namespace articulus::cuda
             }
             output[environment] = articulus::express_motion(local_motion, frame_pose, reference);
         }
+    }
+
+    namespace
+    {
+        std::atomic<int> g_default_regime { static_cast<int>(LaunchConfig::Regime::automatic) };
+        std::atomic<int> g_default_coop_batch_limit { 0 };
+        std::atomic<int> g_default_coop_block_threads { 0 };
+    } // namespace
+
+    void set_default_regime_config(const DefaultRegimeConfig& config) noexcept
+    {
+        g_default_regime.store(static_cast<int>(config.regime), std::memory_order_relaxed);
+        g_default_coop_batch_limit.store(
+            config.cooperative_batch_limit > 0 ? config.cooperative_batch_limit : 0,
+            std::memory_order_relaxed);
+        g_default_coop_block_threads.store(
+            config.cooperative_block_threads > 0 ? config.cooperative_block_threads : 0,
+            std::memory_order_relaxed);
+    }
+
+    DefaultRegimeConfig default_regime_config() noexcept
+    {
+        DefaultRegimeConfig cfg;
+        cfg.regime
+            = static_cast<LaunchConfig::Regime>(g_default_regime.load(std::memory_order_relaxed));
+        cfg.cooperative_batch_limit = g_default_coop_batch_limit.load(std::memory_order_relaxed);
+        cfg.cooperative_block_threads
+            = g_default_coop_block_threads.load(std::memory_order_relaxed);
+        return cfg;
+    }
+
+    void reset_default_regime_config() noexcept
+    {
+        set_default_regime_config(DefaultRegimeConfig { });
     }
 
     template class DeviceModel<float>;

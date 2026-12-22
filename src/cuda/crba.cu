@@ -3,6 +3,7 @@
 #include <articulus/algorithm/detail/core/crba.hpp>
 
 #include "detail/dynamics_context.hpp"
+#include "detail/exec_policy.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 #include "detail/mimic_tree.hpp"
@@ -12,6 +13,75 @@ namespace articulus::cuda
 {
     namespace
     {
+
+        template <class T>
+        __host__ __device__ std::size_t crba_shared_bytes_per_robot(int n, int nv)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            return 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
+                + detail::align16(nvs * sizeof(SpatialMotion<T>))
+                + detail::align16(nvs * sizeof(SpatialForce<T>)) // F_w (minv_u)
+                + detail::align16(nb * sizeof(SpatialInertia<T>))
+                + detail::align16(nvs * nvs * sizeof(T)); // s_M
+        }
+
+        template <class T>
+        __device__ detail::ScratchArrays<T> carve_crba_shared(
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
+            T*& s_M)
+        {
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            const std::size_t nb = static_cast<std::size_t>(n);
+            const std::size_t nvs = static_cast<std::size_t>(nv);
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_subspace = reinterpret_cast<SpatialMotion<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialMotion<T>));
+            s.minv_u = reinterpret_cast<SpatialForce<T>*>(cursor);
+            cursor += detail::align16(nvs * sizeof(SpatialForce<T>));
+            s.crba_composite_inertia = reinterpret_cast<SpatialInertia<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialInertia<T>));
+            s_M = reinterpret_cast<T*>(cursor);
+            return s;
+        }
+
+        template <class T, class Exec>
+        __global__ void crba_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, T* M, const int* only_if)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size || (only_if != nullptr && *only_if == 0)) {
+                return;
+            }
+
+            const std::size_t robot_bytes = crba_shared_bytes_per_robot<T>(model.njoints, model.nv);
+            unsigned char* robot_smem
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            T* s_M = nullptr;
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_crba_shared<T>(workspace, robot_smem, model.njoints, model.nv, s_M);
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = shared_scratch;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false, false, false, false, false, true, true> ctx { model,
+                workspace, nullptr, nullptr, env, nullptr, nullptr, nullptr, nullptr };
+            ctx.scratch = shared_scratch;
+            articulus::detail::algorithm_core::crba_world(ctx, s_M, exec);
+            exec.sync();
+
+            const int nv = model.nv;
+            T* robot_M = M + static_cast<std::size_t>(env) * nv * nv;
+            exec.par_for(nv * nv, [&](int idx) { robot_M[idx] = s_M[idx]; });
+        }
 
         // Staged: M in coordinate-major staging (detail/staged_matrices.hpp),
         // transposed after.
@@ -71,20 +141,41 @@ namespace articulus::cuda
                 only_if);
             detail::add_mimic_armature(batch.model_view(), batch.batch_size(),
                 batch.mass_matrix_device(), stream, only_if);
-        } else if (only_if != nullptr || !detail::stage_matrices(batch)) {
-            // In place: a conditional launch may skip the kernel, and a transpose would
-            // then overwrite M with a stale stage.
-            detail::launch_kernel(batch, crba_kernel<T, false>,
-                articulus::cuda::detail::BatchAccess::automatic_crba_threads_(batch), stream,
-                "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-                batch.mass_matrix_device(), only_if);
         } else {
-            T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
-            detail::launch_kernel(batch, crba_kernel<T, true>,
-                articulus::cuda::detail::BatchAccess::automatic_crba_staged_threads_(batch), stream,
-                "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
-                stage, only_if);
-            detail::stage_to_robot_major(batch, batch.mass_matrix_device(), stage, stream);
+            const ModelView<T> mv = batch.model_view();
+            const std::size_t smem_per_robot = crba_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
+            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                detail::WorkClass::dense_matrix, std::is_same_v<T, double>,
+                crba_multi_regime_kernel<T, detail::WarpExec>,
+                crba_multi_regime_kernel<T, detail::BlockExec>, crba_kernel<T, true>);
+            if (regime == detail::LaunchRegime::WarpPerItem) {
+                detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                    crba_multi_regime_kernel<T, detail::WarpExec>, stream,
+                    "CRBA warp kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.mass_matrix_device(), only_if);
+            } else if (regime == detail::LaunchRegime::BlockPerItem) {
+                detail::launch_block_per_item(batch.batch_size(),
+                    detail::effective_block_threads(
+                        batch.launch_config(), detail::WorkClass::dense_matrix, mv.njoints),
+                    smem_per_robot, crba_multi_regime_kernel<T, detail::BlockExec>, stream,
+                    "CRBA block kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.mass_matrix_device(), only_if);
+            } else if (only_if != nullptr || !detail::stage_matrices(batch)) {
+                // In place: a conditional launch may skip the kernel, and a transpose would
+                // then overwrite M with a stale stage.
+                detail::launch_kernel(batch, crba_kernel<T, false>,
+                    articulus::cuda::detail::BatchAccess::automatic_crba_threads_(batch), stream,
+                    "CRBA kernel launch", mv, batch.workspace_view(), batch.q_data(),
+                    batch.mass_matrix_device(), only_if);
+            } else {
+                T* stage = articulus::cuda::detail::BatchAccess::ensure_matrix_stage(batch);
+                detail::launch_kernel(batch, crba_kernel<T, true>,
+                    articulus::cuda::detail::BatchAccess::automatic_crba_staged_threads_(batch),
+                    stream, "CRBA kernel launch", mv, batch.workspace_view(), batch.q_data(), stage,
+                    only_if);
+                detail::stage_to_robot_major(batch, batch.mass_matrix_device(), stage, stream);
+            }
         }
         articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);
         if (only_if == nullptr) {

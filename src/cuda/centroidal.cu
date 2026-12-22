@@ -6,6 +6,7 @@
 #include <articulus/algorithm/detail/core/centroidal_derivatives.hpp>
 
 #include "detail/dynamics_products.hpp"
+#include "detail/exec_policy.hpp"
 
 namespace articulus::cuda
 {
@@ -16,6 +17,54 @@ namespace articulus::cuda
 
     namespace
     {
+
+        template <class T>
+        __host__ __device__ std::size_t centroidal_map_shared_bytes_per_robot(int n)
+        {
+            const std::size_t nb = static_cast<std::size_t>(n);
+            return 2 * detail::align16(nb * sizeof(SpatialTransform<T>))
+                + detail::align16(nb * sizeof(SpatialInertia<T>));
+        }
+
+        template <class T, class Exec>
+        __global__ void centroidal_map_world_multi_regime_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, T* map, T* inertia)
+        {
+            extern __shared__ unsigned char smem[];
+            const Exec exec;
+            const int env = exec.env_index();
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            const std::size_t nb = static_cast<std::size_t>(model.njoints);
+            const std::size_t robot_bytes = centroidal_map_shared_bytes_per_robot<T>(model.njoints);
+            unsigned char* cursor
+                = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
+            detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
+            s.stride = 1;
+            s.lane = 0;
+            s.world_subspace = nullptr;
+            s.Xup = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.world_transform = reinterpret_cast<SpatialTransform<T>*>(cursor);
+            cursor += detail::align16(nb * sizeof(SpatialTransform<T>));
+            s.crba_composite_inertia = reinterpret_cast<SpatialInertia<T>*>(cursor);
+
+            if (map != nullptr) {
+                const std::size_t base = static_cast<std::size_t>(env) * model.nv * 6;
+                exec.par_for(model.nv * 6, [&](int i) { map[base + i] = T(0); });
+            }
+
+            detail::KinematicsContext<T, false> kin { model, workspace, q, env };
+            kin.scratch = s;
+            articulus::detail::algorithm_core::compute_transforms(kin, exec);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr };
+            context.scratch = s;
+            context.frame_blocks = 1;
+            articulus::detail::algorithm_core::centroidal_map_world(context, map, inertia, exec);
+        }
 
         template <class T, bool HasMimic>
         __global__ void centroidal_map_columns_kernel(ModelView<T> model,
@@ -78,6 +127,36 @@ namespace articulus::cuda
         void launch_centroidal_map(Batch<T>& batch, int& threads, const T* direction, T* map,
             T* map_rate, T* inertia, T* inertia_rate, cudaStream_t stream)
         {
+            const bool mimic = batch.model_view().nmimic > 0;
+            const bool rates = map_rate != nullptr || inertia_rate != nullptr;
+            if (!mimic && !rates) {
+                const ModelView<T> mv = batch.model_view();
+                const std::size_t smem_per_robot
+                    = centroidal_map_shared_bytes_per_robot<T>(mv.njoints);
+                const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
+                    batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
+                    detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
+                    centroidal_map_world_multi_regime_kernel<T, detail::WarpExec>,
+                    centroidal_map_world_multi_regime_kernel<T, detail::BlockExec>,
+                    centroidal_map_columns_kernel<T, false>);
+                if (regime == detail::LaunchRegime::WarpPerItem) {
+                    detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
+                        centroidal_map_world_multi_regime_kernel<T, detail::WarpExec>, stream,
+                        "centroidal map warp kernel launch", mv, batch.workspace_view(),
+                        batch.q_data(), map, inertia);
+                    return;
+                }
+                if (regime == detail::LaunchRegime::BlockPerItem) {
+                    detail::launch_block_per_item(batch.batch_size(),
+                        detail::effective_block_threads(
+                            batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
+                        smem_per_robot,
+                        centroidal_map_world_multi_regime_kernel<T, detail::BlockExec>, stream,
+                        "centroidal map block kernel launch", mv, batch.workspace_view(),
+                        batch.q_data(), map, inertia);
+                    return;
+                }
+            }
             const std::size_t bytes = static_cast<std::size_t>(batch.model_view().nv) * 6
                 * batch.batch_size() * sizeof(T);
             if (map != nullptr) {
@@ -87,10 +166,8 @@ namespace articulus::cuda
                 detail::check(
                     cudaMemsetAsync(map_rate, 0, bytes, stream), "cudaMemsetAsync map rate");
             }
-            const bool mimic = batch.model_view().nmimic > 0;
             const auto kernel = mimic ? centroidal_map_columns_kernel<T, true>
                                       : centroidal_map_columns_kernel<T, false>;
-            const bool rates = map_rate != nullptr || inertia_rate != nullptr;
             detail::launch_kernel(batch, kernel, threads, stream, "centroidal map kernel launch",
                 batch.model_view(), batch.workspace_view(), batch.q_data(),
                 rates ? direction : static_cast<const T*>(nullptr), map, map_rate, inertia,

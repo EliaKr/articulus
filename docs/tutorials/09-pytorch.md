@@ -1,4 +1,4 @@
-# 9. PyTorch
+# 9. Train with PyTorch
 
 `articulus.torch` turns the batched algorithms into ordinary differentiable PyTorch operations, on CPU
 and CUDA tensors. Their gradients come from the analytical VJPs of [tutorial 6](06-jvp-vjp.md), not from

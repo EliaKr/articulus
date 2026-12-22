@@ -24,6 +24,7 @@ articulus_test::TestCases cuda_parameters_cases();
 articulus_test::TestCases cuda_frame_kinematics_cases();
 articulus_test::TestCases cuda_batch_cases();
 articulus_test::TestCases cuda_error_cases();
+articulus_test::TestCases cuda_regime_cases();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
 articulus_test::TestCases cuda_asset_cases();
 #endif
@@ -60,6 +61,7 @@ int main(int argc, char** argv)
             { "frame_kinematics", &cuda_frame_kinematics_cases },
             { "batch", &cuda_batch_cases },
             { "error", &cuda_error_cases },
+            { "regime", &cuda_regime_cases },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
             { "asset", &cuda_asset_cases },
 #endif

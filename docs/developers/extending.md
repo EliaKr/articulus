@@ -14,7 +14,7 @@ Write down:
 * motion $\boldsymbol{\mathcal{S}}(\boldsymbol{q})\,\boldsymbol{v}$ or constant subspace columns;
 * neutral/identity representation;
 * integration convention $\boldsymbol{q}\,\exp(\boldsymbol{v}\,dt)$ for group joints;
-* difference convention $\log(\boldsymbol{q}_{from}^{-1}\boldsymbol{q}_{to})$;
+* difference convention $\log(\boldsymbol{q}_{\mathrm{from}}^{-1}\boldsymbol{q}_{\mathrm{to}})$;
 * validity rules and any branch cuts; and
 * whether joint limits are Euclidean metadata or manifold-aware.
 
@@ -67,7 +67,16 @@ Use this pattern for a new algorithm that should share all backends.
 
 1. Put the equation-level recursion in a new or existing
    `include/articulus/algorithm/detail/core/*.hpp` file. Make it a template
-   over the smallest context interface it needs.
+   over the smallest context interface it needs and accept a trailing
+   `class Exec = SerialExec` (`const Exec& exec = {}`) from
+   `include/articulus/algorithm/detail/exec.hpp`. Express body loops through
+   `exec.par_for`, `exec.dag_fwd`, and `exec.dag_bwd_colored` with
+   `ARTICULUS_HOST_LAMBDA_INLINE` on each lambda so GCC early-inlines the
+   `SerialExec` path with zero host/SIMD overhead while CUDA can instantiate
+   the exact same recursion under `WarpExec` and `BlockExec`. Only branch on
+   `if constexpr (Exec::is_serial)` when there is a genuine algorithmic or
+   cache-locality difference (see
+   [Multi-regime CUDA scheduling](internals.md#multi-regime-cuda-scheduling)).
 2. Add the required storage to `Workspace<T>` only if it is reusable scratch
    and cannot be derived cheaply. If the scratch is expensive and optional,
    follow `DerivativeWorkspace<T>` or the SIMD lazy-storage pattern.
@@ -137,10 +146,18 @@ For a new CUDA algorithm:
    `src/cuda/*.cu`;
 3. ensure the device context has every pointer it needs and no host-only type;
 4. reuse the core recursion instead of copying equations into the `.cu` file;
+   for tree/matrix algorithms that benefit from intra-robot parallelism at
+   small/medium batch sizes, instantiate a `template <class T, class Exec>`
+   cooperative kernel carving per-robot shared memory and dispatch via
+   `detail::select_regime` (`WarpExec` / `BlockExec`, falling back to the
+   `ThreadPerItem` kernel for large batches or mimic models). Pure `O(nv)`
+   elementwise operations (like configuration-manifold ops) can stay
+   `ThreadPerItem`-only while still accepting `Exec = SerialExec` in their
+   `algorithm_core` signature for API consistency;
 5. define where results live and add download/device-pointer accessors to the
    batch API; and
-6. check stream ordering, launch configuration, zero-size models, and failure
-   propagation.
+6. check stream ordering, launch configuration, zero-size models, failure
+   propagation, and all three CUDA regimes (`ARTICULUS_CUDA_REGIME={auto,thread,warp,block}`).
 
 Do not call host allocation, exceptions, iostreams, or non-device math from a
 device path. Host wrappers may throw after checking CUDA status, but kernels
@@ -149,3 +166,43 @@ must leave an unambiguous result for the wrapper to report.
 CUDA batch dimensions follow the same state layout as SIMD. This is a feature:
 an application can choose a backend without rewriting its model or coordinate
 packing code.
+
+## Supporting mimic joints in a new algorithm
+
+Mimic bodies stay in the topological body list (`parent[child] < child`) and in
+kinematics, but own no public `q`/`v`/`tau` coordinates (`q_index == v_index == -1`).
+When adding an algorithm:
+
+* **Never assume every body owns coordinates:** test `is_mimic` and read implied
+  positions/rates from the source joint (`mimic_position` / `mimic_rate`).
+* **Dispatch with `HasMimic`:** contexts default to `HasMimic = false` and public
+  wrappers dispatch once on `model.nmimic > 0`, so mimic-free models pay zero
+  overhead. Either fuse mimic handling into the recursion (like kinematics, RNEA,
+  Jacobians, and cluster ABA/$\boldsymbol{M}^{-1}$) or run on `Model::independent_copy()`
+  and project back with $\boldsymbol{G}$ (like CRBA and dense derivatives).
+* **Test parity:** compare against `independent_copy()` in `tests/core/mimic_tests.cpp`
+  and add a `mimic<...>` case in the algorithm's SIMD and CUDA test suites using the
+  shared fixtures (`tests/support/simd_mimic_model.hpp`, `tests/support/cuda_mimic_batch.hpp`).
+
+## Adding Python, PyTorch, and JAX bindings
+
+The nanobind bindings in `python/src/` wrap the public scalar, SIMD, and CUDA C++ APIs
+(never `algorithm/detail/core`) and add no new mathematics:
+
+* **Core & SIMD (`articulus._core`):** normalizes NumPy dtype/layout and calls the C++
+  API directly, reading robot-major `(batch, dims)` arrays in place and returning views
+  of output buffers. Core bindings intentionally omit per-call shape/index validation so
+  the fast path stays fast (the optional viewer binding `_viz` may validate at its API
+  boundary).
+* **CUDA (`articulus._cuda`):** built as a separate extension so base installs never
+  require CUDA. It shares `Model` with `_core` via nanobind's type registry and links
+  `articulus_cuda` directly; any private C++ types registered in `_core` and `_cuda`
+  must have distinct names.
+* **PyTorch (`articulus.torch`):** operates on `(batch, dims)` tensors in place—directly
+  on CPU memory, and via `Batch.bind` (`cuda::BatchArray`) on CUDA.
+* **JAX (`articulus.jax`):** exposes XLA FFI capsules (`python/src/jax_ffi_{cpu,cuda}_*.cpp`)
+  with custom JVP/VJP rules that reuse saved forward state when available.
+* **Tests:** expose every new C++ algorithm in Python (and PyTorch/JAX where applicable)
+  together with a `pytest` identity or finite-difference check in the same change. See
+  [Python bindings](../guides/python.md), [PyTorch](../guides/pytorch.md), and
+  [JAX](../guides/jax.md).

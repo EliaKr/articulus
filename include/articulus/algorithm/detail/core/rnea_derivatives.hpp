@@ -69,80 +69,98 @@ namespace articulus::detail::algorithm_core
     //
     // with c0_k = -s_k x a_pk, and neither C nor dtau/dv is formed.
 
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void fill_coriolis_column(const SpatialMatrix6<T>& inertia,
+        const SpatialMotion<T>& v, const SpatialForce<T>& momentum, int j, SpatialMatrix6<T>& C)
+    {
+        SpatialMotion<T> basis { };
+        if (j < 3) {
+            basis.angular[j] = T(1);
+        } else {
+            basis.linear[j - 3] = T(1);
+        }
+        const SpatialForce<T> inertia_column { { inertia(0, j), inertia(1, j), inertia(2, j) },
+            { inertia(3, j), inertia(4, j), inertia(5, j) } };
+        // Column j of B - I [v x] (I is symmetric, so I x is a transpose_mul).
+        const SpatialForce<T> b_column
+            = cross_force(basis, momentum) + cross_force(v, inertia_column);
+        const SpatialForce<T> i_column = inertia.transpose_mul(cross_motion(v, basis));
+        // Stored TRANSPOSED (row j = column j of C), so that transpose_mul() applies C itself.
+        for (int row = 0; row < 3; ++row) {
+            C(j, row) = b_column.torque[row] - i_column.torque[row];
+            C(j, row + 3) = b_column.force[row] - i_column.force[row];
+        }
+    }
+
     // Forward pass over bodies: converts the local-frame velocity /
     // acceleration / force left in the context by the primal recursion into
     // the world frame and builds the per-body matrices and per-coordinate
     // constants. Requires compute_world_frame(), and initialize_rnea_forces()
     // having stored each body's local force.
-    template <bool AtRest = false, class Context>
-    ARTICULUS_HD void rnea_derivatives_forward(Context& context)
+    template <bool AtRest = false, class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_derivatives_forward(Context& context, const Exec& exec = { })
     {
         using T = typename Context::value_type;
-        for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            const int dimension = context.joint_dimension(body);
-            const int vi = context.velocity_index(body);
+        const int n = context.body_count();
+
+        exec.par_for(n, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             const auto& world = context.minv_world_transform(body);
-
-            const SpatialMotion<T> a = world.apply_motion_to_parent(context.acceleration(body));
-            context.world_a(body) = a;
+            context.world_a(body) = world.apply_motion_to_parent(context.acceleration(body));
             context.force(body) = world.apply_force_to_parent(context.force(body));
-            if constexpr (AtRest) {
-                if (context.ancestor_column_begin(body) != context.ancestor_column_end(body)) {
-                    context.inertia6(body)
-                        = context.inertia_matrix(body).transform_symmetric_to_parent(world);
-                }
-                if (dimension > 0) {
-                    const SpatialMotion<T> parent_a
-                        = parent >= 0 ? context.world_a(parent) : SpatialMotion<T> { };
-                    for (int column = 0; column < dimension; ++column) {
-                        const int k = vi + column;
-                        context.coord_c0(k) = -cross_motion(context.world_subspace(k), parent_a);
-                    }
-                }
-                continue;
+            if constexpr (!AtRest) {
+                context.world_v(body) = world.apply_motion_to_parent(context.velocity(body));
             }
-            const SpatialMotion<T> v = world.apply_motion_to_parent(context.velocity(body));
-            context.world_v(body) = v;
-
             // Bodies with no joint at or above them do not depend on any
             // coordinate, so their matrices are never needed.
             if (context.ancestor_column_begin(body) != context.ancestor_column_end(body)) {
-                const SpatialMatrix6<T> inertia
+                context.inertia6(body)
                     = context.inertia_matrix(body).transform_symmetric_to_parent(world);
-                context.inertia6(body) = inertia;
-                const SpatialForce<T> momentum = inertia.mul(v);
-                SpatialMatrix6<T> C;
-                for (int j = 0; j < 6; ++j) {
-                    SpatialMotion<T> basis { };
-                    if (j < 3) {
-                        basis.angular[j] = T(1);
-                    } else {
-                        basis.linear[j - 3] = T(1);
+                if constexpr (!AtRest && Exec::is_serial) {
+                    const SpatialMatrix6<T>& inertia = context.inertia6(body);
+                    const SpatialMotion<T>& v = context.world_v(body);
+                    const SpatialForce<T> momentum = inertia.mul(v);
+                    SpatialMatrix6<T> C;
+                    for (int j = 0; j < 6; ++j) {
+                        fill_coriolis_column(inertia, v, momentum, j, C);
                     }
-                    const SpatialForce<T> inertia_column { { inertia(0, j), inertia(1, j),
-                                                               inertia(2, j) },
-                        { inertia(3, j), inertia(4, j), inertia(5, j) } };
-                    // Column j of B - I [v x]  (I is symmetric, so I x is a
-                    // transpose_mul).
-                    const SpatialForce<T> b_column
-                        = cross_force(basis, momentum) + cross_force(v, inertia_column);
-                    const SpatialForce<T> i_column = inertia.transpose_mul(cross_motion(v, basis));
-                    // Stored TRANSPOSED (row j = column j of C), so that
-                    // transpose_mul() applies C itself.
-                    for (int row = 0; row < 3; ++row) {
-                        C(j, row) = b_column.torque[row] - i_column.torque[row];
-                        C(j, row + 3) = b_column.force[row] - i_column.force[row];
-                    }
+                    context.coriolis6(body) = C;
                 }
-                context.coriolis6(body) = C;
             }
+        });
+        exec.sync();
 
-            if (dimension > 0) {
+        if constexpr (!AtRest && !Exec::is_serial) {
+            exec.par_for(n * 6, [&](int idx) {
+                const int body = idx / 6;
+                const int j = idx % 6;
+                if (context.ancestor_column_begin(body) == context.ancestor_column_end(body)) {
+                    return;
+                }
+                const SpatialMatrix6<T>& inertia = context.inertia6(body);
+                const SpatialMotion<T>& v = context.world_v(body);
+                const SpatialForce<T> momentum = inertia.mul(v);
+                fill_coriolis_column(inertia, v, momentum, j, context.coriolis6(body));
+            });
+        }
+
+        exec.par_for(n, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            const int dimension = context.joint_dimension(body);
+            if (dimension == 0) {
+                return;
+            }
+            const int parent = context.parent(body);
+            const int vi = context.velocity_index(body);
+            const SpatialMotion<T> parent_a
+                = parent >= 0 ? context.world_a(parent) : SpatialMotion<T> { };
+            if constexpr (AtRest) {
+                for (int column = 0; column < dimension; ++column) {
+                    const int k = vi + column;
+                    context.coord_c0(k) = -cross_motion(context.world_subspace(k), parent_a);
+                }
+            } else {
                 const SpatialMotion<T> parent_v
                     = parent >= 0 ? context.world_v(parent) : SpatialMotion<T> { };
-                const SpatialMotion<T> parent_a
-                    = parent >= 0 ? context.world_a(parent) : SpatialMotion<T> { };
+                const SpatialMotion<T>& v = context.world_v(body);
                 for (int column = 0; column < dimension; ++column) {
                     const int k = vi + column;
                     const SpatialMotion<T> s = context.world_subspace(k);
@@ -152,7 +170,8 @@ namespace articulus::detail::algorithm_core
                     context.coord_e(k) = cross_motion(s, parent_v + v);
                 }
             }
-        }
+        });
+        exec.sync();
     }
 
     // One body of the backward pass at rest (see above): dtau/dq only.
@@ -188,82 +207,88 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Write all structurally nonzero derivative entries owned by `body`, given its
+    // finalized composite world inertia6, coriolis6, and subtree force.
+    template <bool AtRest = false, bool WithMass = false, class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void rnea_derivatives_write_body(Context& context, int body)
+    {
+        using T = typename Context::value_type;
+        const int begin = context.ancestor_column_begin(body);
+        const int end = context.ancestor_column_end(body);
+        if (begin == end) {
+            return;
+        }
+        if constexpr (AtRest) {
+            rnea_derivatives_backward_at_rest(context, body, begin, end);
+            return;
+        }
+        const int dimension = context.joint_dimension(body);
+        const int vi = context.velocity_index(body);
+        const int parent = context.parent(body);
+        const SpatialMatrix6<T>& inertia = context.inertia6(body);
+        const SpatialMatrix6<T>& coriolis = context.coriolis6(body); // holds C^T
+
+        // k at or above j (the body's own coordinates as j).
+        for (int column = 0; column < dimension; ++column) {
+            const int row = vi + column;
+            const SpatialMotion<T> s_j = context.world_subspace(row);
+            const SpatialForce<T> f_j = inertia.transpose_mul(s_j);
+            const SpatialForce<T> g_j = coriolis.mul(s_j); // C^T s_j (coriolis holds C^T)
+            for (int idx = begin; idx < end; ++idx) {
+                const int k = context.ancestor_column(idx);
+                const SpatialMotion<T>& c0 = context.coord_c0(k);
+                const SpatialMotion<T>& dv = context.coord_dv(k);
+                const SpatialMotion<T> s_k = context.world_subspace(k);
+                const SpatialMotion<T>& e = context.coord_e(k);
+                context.store_dtau_dq(
+                    body, column, k, motion_force_dot(c0, f_j) + motion_force_dot(dv, g_j));
+                context.store_dtau_dv(
+                    body, column, k, motion_force_dot(s_k, g_j) - motion_force_dot(e, f_j));
+                if constexpr (WithMass) {
+                    if (k <= row) {
+                        context.store_rnea_mass_entry(row, k, motion_force_dot(s_k, f_j));
+                    }
+                }
+            }
+        }
+
+        // k strictly below every higher joint j: one vector per k.
+        if (parent >= 0 && dimension > 0) {
+            const int parent_begin = context.ancestor_column_begin(parent);
+            const int parent_end = context.ancestor_column_end(parent);
+            if (parent_begin != parent_end) {
+                for (int column = 0; column < dimension; ++column) {
+                    const int k = vi + column;
+                    const SpatialMotion<T> s_k = context.world_subspace(k);
+                    const SpatialForce<T> h_q = inertia.transpose_mul(context.coord_c0(k))
+                        + coriolis.transpose_mul(context.coord_dv(k))
+                        + cross_force(s_k, context.force(body));
+                    const SpatialForce<T> c_s = coriolis.transpose_mul(s_k);
+                    const SpatialForce<T> i_e = inertia.transpose_mul(context.coord_e(k));
+                    const SpatialForce<T> h_v { c_s.torque - i_e.torque, c_s.force - i_e.force };
+                    for (int idx = parent_begin; idx < parent_end; ++idx) {
+                        const int j = context.ancestor_column(idx);
+                        const SpatialMotion<T> s_j = context.world_subspace(j);
+                        context.store_dtau_dq_entry(j, k, motion_force_dot(s_j, h_q));
+                        context.store_dtau_dv_entry(j, k, motion_force_dot(s_j, h_v));
+                    }
+                }
+            }
+        }
+    }
+
     // Backward pass (leaf -> root): accumulates the subtree sums of I and C,
     // writes every structurally nonzero dtau entry with 6-dot products, and
     // accumulates the subtree force F into force(parent). With WithMass, also
     // fills the symmetric mass matrix M = dtau/da from the same composite
     // world inertia and already-computed f_j = I^c s_j.
-    template <bool AtRest = false, bool WithMass = false, class Context>
-    ARTICULUS_HD void rnea_derivatives_backward(Context& context)
+    template <bool AtRest = false, bool WithMass = false, class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_derivatives_backward(Context& context, const Exec& exec = { })
     {
-        using T = typename Context::value_type;
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            const int vi = context.velocity_index(body);
+        auto accumulate_parent = [&](int body) {
             const int parent = context.parent(body);
-            const int begin = context.ancestor_column_begin(body);
-            const int end = context.ancestor_column_end(body);
-
-            if constexpr (AtRest) {
-                if (begin != end) {
-                    rnea_derivatives_backward_at_rest(context, body, begin, end);
-                }
-            } else if (begin != end) {
-                const SpatialMatrix6<T>& inertia = context.inertia6(body);
-                const SpatialMatrix6<T>& coriolis = context.coriolis6(body); // holds C^T
-
-                // k at or above j (the body's own coordinates as j).
-                for (int column = 0; column < dimension; ++column) {
-                    const int row = vi + column;
-                    const SpatialMotion<T> s_j = context.world_subspace(row);
-                    const SpatialForce<T> f_j = inertia.transpose_mul(s_j);
-                    const SpatialForce<T> g_j = coriolis.mul(s_j); // C^T s_j (coriolis holds C^T)
-                    for (int idx = begin; idx < end; ++idx) {
-                        const int k = context.ancestor_column(idx);
-                        const SpatialMotion<T>& c0 = context.coord_c0(k);
-                        const SpatialMotion<T>& dv = context.coord_dv(k);
-                        const SpatialMotion<T> s_k = context.world_subspace(k);
-                        const SpatialMotion<T>& e = context.coord_e(k);
-                        context.store_dtau_dq(
-                            body, column, k, motion_force_dot(c0, f_j) + motion_force_dot(dv, g_j));
-                        context.store_dtau_dv(
-                            body, column, k, motion_force_dot(s_k, g_j) - motion_force_dot(e, f_j));
-                        if constexpr (WithMass) {
-                            if (k <= row) {
-                                context.store_rnea_mass_entry(row, k, motion_force_dot(s_k, f_j));
-                            }
-                        }
-                    }
-                }
-
-                // k strictly below every higher joint j: one vector per k.
-                if (parent >= 0 && dimension > 0) {
-                    const int parent_begin = context.ancestor_column_begin(parent);
-                    const int parent_end = context.ancestor_column_end(parent);
-                    if (parent_begin != parent_end) {
-                        for (int column = 0; column < dimension; ++column) {
-                            const int k = vi + column;
-                            const SpatialMotion<T> s_k = context.world_subspace(k);
-                            const SpatialForce<T> h_q = inertia.transpose_mul(context.coord_c0(k))
-                                + coriolis.transpose_mul(context.coord_dv(k))
-                                + cross_force(s_k, context.force(body));
-                            const SpatialForce<T> c_s = coriolis.transpose_mul(s_k);
-                            const SpatialForce<T> i_e = inertia.transpose_mul(context.coord_e(k));
-                            const SpatialForce<T> h_v { c_s.torque - i_e.torque,
-                                c_s.force - i_e.force };
-                            for (int idx = parent_begin; idx < parent_end; ++idx) {
-                                const int j = context.ancestor_column(idx);
-                                const SpatialMotion<T> s_j = context.world_subspace(j);
-                                context.store_dtau_dq_entry(j, k, motion_force_dot(s_j, h_q));
-                                context.store_dtau_dv_entry(j, k, motion_force_dot(s_j, h_v));
-                            }
-                        }
-                    }
-                }
-            }
-
             if (parent < 0) {
-                continue;
+                return;
             }
             if (context.ancestor_column_begin(parent) != context.ancestor_column_end(parent)) {
                 context.inertia6(parent) += context.inertia6(body);
@@ -272,36 +297,54 @@ namespace articulus::detail::algorithm_core
                 }
             }
             context.force(parent) += context.force(body);
+        };
+
+        if constexpr (Exec::is_serial) {
+            for (int body = context.body_count() - 1; body >= 0; --body) {
+                rnea_derivatives_write_body<AtRest, WithMass>(context, body);
+                accumulate_parent(body);
+            }
+        } else {
+            exec.dag_bwd_colored(context, [](int) { }, accumulate_parent);
+            exec.par_for(context.body_count(),
+                [&](int body) { rnea_derivatives_write_body<AtRest, WithMass>(context, body); });
+            exec.sync();
         }
     }
 
     // Everything after the primal recursion (which must have left the
     // local-frame v / a / force in the context): world frame -> derivatives.
     // With AtRest, dtau/dv is not written (its output may be null).
-    template <bool AtRest = false, bool WithMass = false, class Context>
-    ARTICULUS_HD void rnea_derivatives_world_passes(Context& context)
+    template <bool AtRest = false, bool WithMass = false, class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_derivatives_world_passes(Context& context, const Exec& exec = { })
     {
-        rnea_derivatives_forward<AtRest>(context);
-        rnea_derivatives_backward<AtRest, WithMass>(context);
-        contact_derivatives_hook(context);
+        rnea_derivatives_forward<AtRest>(context, exec);
+        rnea_derivatives_backward<AtRest, WithMass>(context, exec);
+        if (exec.is_leader()) {
+            contact_derivatives_hook(context);
+        }
+        exec.sync();
         if constexpr (!AtRest) {
-            add_passive_slope_to_dtau_dv(context);
+            add_passive_slope_to_dtau_dv(context, exec);
         }
         if constexpr (WithMass) {
-            add_armature_to_rnea_mass(context);
+            add_armature_to_rnea_mass(context, exec);
         }
     }
 
     // AtRest: the context's v must be zero; only dtau/dq is written.
-    template <bool AtRest = false, bool WithMass = false, class Context>
-    ARTICULUS_HD void rnea_derivatives(
-        Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
+    template <bool AtRest = false, bool WithMass = false, class Context, class Exec = SerialExec>
+    ARTICULUS_HD void rnea_derivatives(Context& context,
+        const SpatialMotion<typename Context::value_type>& root_acceleration,
+        const Exec& exec = { })
     {
-        forward_velocities(context);
-        forward_accelerations(context, root_acceleration);
-        initialize_rnea_forces(context);
-        compute_world_frame(context);
-        rnea_derivatives_world_passes<AtRest, WithMass>(context);
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            forward_velocity_of_body(context, body);
+            forward_acceleration_of_body(context, body, root_acceleration);
+        });
+        initialize_rnea_forces(context, exec);
+        compute_world_frame(context, exec);
+        rnea_derivatives_world_passes<AtRest, WithMass>(context, exec);
     }
 
 } // namespace articulus::detail::algorithm_core

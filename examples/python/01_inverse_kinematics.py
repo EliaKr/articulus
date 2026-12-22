@@ -15,7 +15,7 @@ LWA = arti.ReferenceFrame.LOCAL_WORLD_ALIGNED
 def solve_ik(model, workspace, frame, target, position_only, q, tolerance, max_iterations, on_iteration):
     """Moves q so that `frame` reaches the 4x4 pose `target`. Returns (q, iterations, error norm, converged).
     on_iteration(q, error) is called after every update (printing, the viewer)."""
-    damping = 1e-3          # Levenberg-Marquardt: keeps the step bounded near singularities
+    damping = 1e-2          # Levenberg-Marquardt: keeps the step bounded near singularities
     lower, upper = model.lower_q_limits, model.upper_q_limits
     # --8<-- [start:ik_step]
     for iteration in range(max_iterations):
@@ -62,7 +62,7 @@ report = Report()
 converged = total_iterations = 0
 clock = [0.0]
 print(f"{args.robot}, frame '{frame_name}', {'position' if args.position_only else 'pose'} target, "
-      f"damped least squares (lambda = 1e-3)")
+      f"damped least squares (lambda = 1e-2)")
 for target in range(args.targets):
     # A reachable target: the pose of the frame at a random configuration (kept near the neutral one so
     # that plain Newton-Raphson from the neutral configuration is a fair test).

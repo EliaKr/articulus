@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/exec.hpp>
 #include <articulus/config.hpp>
 #include <articulus/spatial/transform.hpp>
 
@@ -62,11 +63,13 @@ namespace articulus::detail::algorithm_core
         context.c(body) = cross_motion(context.velocity(body), joint_velocity);
     }
 
-    template <class Context> ARTICULUS_HD void forward_velocities(Context& context)
+    template <class Context, class Exec = SerialExec>
+    ARTICULUS_HD ARTICULUS_HOST_FORCEINLINE void forward_velocities(
+        Context& context, const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
             forward_velocity_of_body(context, body);
-        }
+        });
     }
 
     template <class Context>
@@ -81,14 +84,14 @@ namespace articulus::detail::algorithm_core
             + joint_acceleration + context.c(body);
     }
 
-    template <class Context>
+    template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void forward_accelerations(Context& context,
         const SpatialMotion<typename Context::value_type>& root_acceleration
-        = SpatialMotion<typename Context::value_type> { })
+        = SpatialMotion<typename Context::value_type> { },
+        const Exec& exec = { })
     {
-        for (int body = 0; body < context.body_count(); ++body) {
-            forward_acceleration_of_body(context, body, root_acceleration);
-        }
+        exec.dag_fwd(
+            context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { forward_acceleration_of_body(context, body, root_acceleration); });
     }
 
     template <class Context> ARTICULUS_HD void update_frame_velocity(Context& context, int frame)

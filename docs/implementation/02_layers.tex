@@ -24,7 +24,7 @@ arrays into a context. The mathematical recursion runs below that boundary:
   \draw[arrow] (ctx)--(core);
   \draw[arrow] (core)--(store);
   \node[box] (simd) at (7,-3.6) {SIMD context\\packed independent lanes};
-  \node[box] (cuda) at (7,-5.4) {CUDA context\\environment-strided storage};
+  \node[box] (cuda) at (7,-5.4) {CUDA context\\shared-memory or env-strided};
   \draw[arrow,dashed] (ctx)--node[above]{same equations}(simd);
   \draw[arrow,dashed] (ctx)--node[above]{same equations}(cuda);
 \end{tikzpicture}
@@ -84,7 +84,7 @@ Public operation & Preparation & Core passes\\
 \code{body\_jacobian} & poses or target support path & clear, path transform, reference conversion\\
 \code{rnea} & local transforms and context & forward $\boldsymbol{\mathcal{V}}$, forward $\boldsymbol{\mathcal{A}}$, force init, reverse forces\\
 \code{aba} & local transforms and context & forward $\boldsymbol{\mathcal{V}}$, ABA backward, ABA forward\\
-\code{crba} & scalar and SIMD: world transforms and world subspaces; CUDA: local transforms & scalar and SIMD: compact composite merge, ancestor projection; CUDA: local-frame ancestor walk\\
+\code{crba} & scalar, SIMD, and CUDA cooperative regimes: world transforms and subspaces; CUDA \code{ThreadPerItem}: local transforms & scalar, SIMD, and CUDA cooperative: compact composite merge, ancestor projection; CUDA \code{ThreadPerItem}: local-frame ancestor walk\\
 \code{inverse\_mass\_matrix} & local transforms and position-only context & ABA position-only, three Minv passes\\
 \code{rnea\_derivatives} & RNEA primal quantities and world conversion & derivative forward and reverse passes\\
 \code{aba\_derivatives} & fused ABA quantities & derivative passes plus Minv and chain rule\\

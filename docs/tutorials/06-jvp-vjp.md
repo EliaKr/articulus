@@ -1,4 +1,4 @@
-# 6. JVPs and VJPs
+# 6. Skip the Matrix: JVPs & VJPs
 
 Most uses of a derivative multiply it with a vector. Articulus computes those products directly, in one
 or two passes over the robot, without ever forming the matrix:
