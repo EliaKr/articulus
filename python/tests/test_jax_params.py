@@ -3,8 +3,6 @@ vmap domain randomization (`sim_dr`), parameter-learning BPTT, dense regressors,
 
 from __future__ import annotations
 
-import pathlib
-
 import numpy as np
 import pytest
 
@@ -17,19 +15,23 @@ import articulus.batch as ab
 import articulus.jax as aj
 
 from conftest import make_tree
+from jax_helpers import (
+    ASSETS,
+    backends as _backends,
+    clear_caches,
+    put as _put,
+    sample_q as _sample_q,
+    wrap_q as _wrap_q,
+)
 
-ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
 _MODEL_CACHE: dict[str, tuple] = {}
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _cleanup_module_cache():
     yield
-    _MODEL_CACHE.clear()
-    aj.clear_traced_objects_cache()
+    clear_caches(_MODEL_CACHE)
 
-
-from jax_helpers import backends as _backends, put as _put, wrap_q as _wrap_q
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
@@ -60,10 +62,6 @@ def _make_model(name: str):
 def _make_contacts(name: str):
     _make_model(name)
     return _MODEL_CACHE[name][1]
-
-
-def _sample_q(model, B: int, seed: int):
-    return np.stack([arti.random_configuration(model, seed=seed + i) for i in range(B)])
 
 
 def _sample_physical_params(model, B: int, seed: int):

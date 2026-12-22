@@ -7,11 +7,10 @@ import pytest
 import articulus as arti
 
 torch = pytest.importorskip("torch")
+from torch_helpers import needs_cuda, torch_state  # noqa: E402
 
 cu = arti.cuda
-pytestmark = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+pytestmark = needs_cuda
 
 ROBOTS = 32
 
@@ -22,11 +21,7 @@ def go2(go2_path):
 
 
 def state(model, seed=0):
-    rng = np.random.default_rng(seed)
-    q = np.stack([np.asarray(arti.random_configuration(model, seed=seed + i)) for i in range(ROBOTS)])
-    as_tensor = lambda x: torch.tensor(x, dtype=torch.float64, device="cuda")
-    return (as_tensor(q), as_tensor(rng.uniform(-1, 1, (ROBOTS, model.nv))),
-            as_tensor(rng.uniform(-1, 1, (ROBOTS, model.nv))))
+    return torch_state(model, ROBOTS, device="cuda", seed=seed)
 
 
 def batch(model, q, v, x, key="tau"):

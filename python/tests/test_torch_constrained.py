@@ -7,11 +7,15 @@ torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 
 from test_constrained_dynamics import chain, legged, references  # noqa: E402
-from test_torch_dynamics import build_config, leaf  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    DEVICES,
+    build_floating_config as build_config,
+    leaf,
+    needs_cuda as cuda,
+    per_robot as _per_robot,
+)
 
 S = arti.ConstraintSolver
-cuda = pytest.mark.skipif(arti.cuda is None or not torch.cuda.is_available(), reason="needs CUDA")
-DEVICES = ["cpu", pytest.param("cuda", marks=cuda)]
 
 
 def inputs(model, batch, device, seed=0):
@@ -26,9 +30,7 @@ def stacked_references(model, contacts, q):
 
 
 def per_robot(function, *tensors):
-    arrays = [t.detach().cpu().numpy() for t in tensors]
-    results = [function(*(x[i] for x in arrays)) for i in range(arrays[0].shape[0])]
-    return [torch.tensor(np.stack([r[k] for r in results])) for k in range(2)]
+    return _per_robot(function, *tensors, outputs=2)
 
 
 @pytest.mark.parametrize("device", DEVICES)

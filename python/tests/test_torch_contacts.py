@@ -6,10 +6,16 @@ import articulus as arti
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 
-from test_torch_dynamics import build_config, fixed_base_model, floating_base_model, leaf  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    build_floating_config as build_config,
+    fixed_base_model,
+    floating_base_model,
+    leaf,
+    needs_cuda as cuda,
+    per_robot,
+)
 
 K, R = arti.ContactKind, arti.ReferenceFrame
-cuda = pytest.mark.skipif(arti.cuda is None or not torch.cuda.is_available(), reason="needs CUDA")
 
 
 def with_contacts(model):
@@ -27,11 +33,6 @@ def inputs(model, contacts, batch, device, seed=0):
     tensors = [leaf((batch, model.nv), seed + i).to(device).detach().requires_grad_() for i in range(3)]
     forces = leaf((batch, contacts.force_dimension), seed + 9).to(device).detach().requires_grad_()
     return tensors, forces
-
-
-def per_robot(function, *tensors):
-    arrays = [t.detach().cpu().numpy() for t in tensors]
-    return torch.tensor(np.stack([function(*(x[i] for x in arrays)) for i in range(arrays[0].shape[0])]))
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=cuda)])

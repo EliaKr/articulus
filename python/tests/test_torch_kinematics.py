@@ -1,5 +1,6 @@
 """articulus.torch frame kinematics and center of mass: values against the scalar library, and the
 analytical VJPs and JVPs against differences and against each other."""
+from functools import partial
 import numpy as np
 import pytest
 
@@ -8,12 +9,17 @@ import articulus as arti
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 import torch.autograd.forward_ad as fwad  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    DEVICES,
+    build_floating_config,
+    device_leaf,
+    fixed_base_model as _fixed_base_model,
+    floating_base_model,
+    needs_cuda,
+    to_numpy,
+)
 
 cu = arti.cuda
-needs_cuda = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
-DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_cuda)]
 CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cuda:0", marks=needs_cuda)]
 
 
@@ -30,51 +36,22 @@ def add_frames(model):
 
 
 def fixed_base_model(count=4):
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        parent = 0 if i == 0 else model.num_bodies - 1
-        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
-    return add_frames(model)
+    return add_frames(_fixed_base_model(count))
 
 
 def floating_model():
-    model = arti.Model()
-    base = model.add_free_floating_base(
-        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(2):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
-    return add_frames(model)
+    return add_frames(floating_base_model(2))
 
 
 def frames_of(model):
     return [model.num_frames - 2, model.num_frames - 1]
 
 
-def leaf(shape, device="cpu", seed=0):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-0.6, 0.6, shape), dtype=torch.float64, device=device,
-                        requires_grad=True)
+leaf = partial(device_leaf, bound=0.6)
 
 
 def config(model, xi, a0, a1):
-    configuration = at.Configuration(model)
-    configuration[1] = at.SE3.exp(xi)
-    configuration[2] = a0
-    configuration[3] = a1
-    return configuration
-
-
-def to_numpy(tensor):
-    return tensor.detach().cpu().numpy()
+    return build_floating_config(model, xi, (a0, a1))
 
 
 @pytest.mark.parametrize("device", DEVICES)

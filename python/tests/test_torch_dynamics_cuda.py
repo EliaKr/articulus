@@ -1,3 +1,4 @@
+from functools import partial
 import subprocess
 import sys
 
@@ -8,11 +9,16 @@ import articulus as arti
 
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    build_floating_config as build_config_cpu,
+    fixed_base_model,
+    floating_base_model,
+    leaf,
+    needs_cuda,
+)
 
 cu = arti.cuda
-pytestmark = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+pytestmark = needs_cuda
 
 # "No host round trip" is a property of the implementation (every value stays device-resident,
 # verifiable by code review or an nsys trace of python/src/cuda.cpp's "_cuda"-suffixed bindings),
@@ -20,50 +26,8 @@ pytestmark = pytest.mark.skipif(
 # CUDA path agrees with the CPU path, its gradient is right, and it is correctly ordered against
 # a caller's own CUDA stream.
 
-
-def fixed_base_model(count=3):
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        parent = 0 if i == 0 else model.num_bodies - 1
-        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
-    return model
-
-
-def floating_base_model(leg_count=0):
-    model = arti.Model()
-    base = model.add_free_floating_base(
-        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(leg_count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
-    return model
-
-
-def build_config_cpu(model, xi, angles):
-    config = at.Configuration(model)
-    config[1] = at.SE3.exp(xi)
-    for i, angle in enumerate(angles):
-        config[2 + i] = angle
-    return config
-
-
-def leaf_cuda(shape, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, device="cuda",
-                        requires_grad=True)
-
-
-def leaf_cpu(shape, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64)
+leaf_cuda = partial(leaf, device="cuda")
+leaf_cpu = partial(leaf, requires_grad=False)
 
 
 # ---- parity with the CPU path -------------------------------------------------------------------
@@ -167,7 +131,7 @@ def test_aba_cuda_on_a_non_default_stream():
 
 
 def test_aba_cuda_raises_for_a_manifold_model():
-    model = floating_base_model()
+    model = floating_base_model(0)
     n = 2
     q = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
     v = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import pathlib
-
 import numpy as np
 import pytest
 
 import articulus as arti
 import articulus.batch as ab
 import articulus.jax as aj
-from conftest import make_tree
 
 jax = pytest.importorskip("jax")
 jax.config.update("jax_enable_x64", True)
@@ -25,6 +22,7 @@ from jax_helpers import (
     make_config_from_tangent as _make_config_from_tangent,
     make_standard_model,
     put as _put,
+    sample_q as _sample_q,
     wrap_q as _wrap_q,
 )
 
@@ -44,7 +42,7 @@ def test_all_centroidal_ops_parity(model_name, dtype, platform):
     B = 4
     rng = np.random.default_rng(303)
     ws = ab.BatchWorkspace(model, B, threads=1)
-    q_np = np.stack([arti.random_configuration(model, seed=303 + i) for i in range(B)])
+    q_np = _sample_q(model, B, seed=303)
     v_np = rng.standard_normal((B, model.nv)) * 0.4
     a_np = rng.standard_normal((B, model.nv)) * 0.4
     x_np = rng.standard_normal((B, model.nv)) * 0.4

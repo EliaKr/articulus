@@ -5,11 +5,10 @@ import articulus as arti
 
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
+from torch_helpers import leaf, needs_cuda  # noqa: E402
 
 cu = arti.cuda
-pytestmark = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+pytestmark = needs_cuda
 
 # Gradient-correctness note: `torch.autograd.gradcheck` cannot be used directly on `SE3.exp`'s
 # own carrier -- its forward numerical content is deliberately meaningless garbage (see the
@@ -22,12 +21,6 @@ pytestmark = pytest.mark.skipif(
 # `xi.grad` against the same call on the CPU path -- a direct, meaningful correctness check of
 # the CUDA VJP (already independently verified against the CPU nanobind `se3_exp_vjp` at the
 # binding level too).
-
-
-def leaf(shape, seed, device="cpu"):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, device=device,
-                        requires_grad=True)
 
 
 def test_se3_exp_cuda_matches_cpu():

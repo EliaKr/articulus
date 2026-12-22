@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import pathlib
-
 import numpy as np
 import pytest
 
@@ -17,25 +15,25 @@ import articulus.batch as ab
 import articulus.jax as aj
 
 from conftest import make_tree
+from jax_helpers import (
+    ASSETS,
+    backends as _backends,
+    clear_caches,
+    make_config_from_tangent as _make_config_from_tangent,
+    put as _put,
+    sample_q as _sample_q,
+    wrap_q as _wrap_q,
+)
 from test_constrained_dynamics import chain as _make_chain, references as _scalar_refs
 
-ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
 _CACHE: dict[str, tuple] = {}
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _cleanup_module_cache():
     yield
-    _CACHE.clear()
-    aj.clear_traced_objects_cache()
+    clear_caches(_CACHE)
 
-
-from jax_helpers import (
-    backends as _backends,
-    make_config_from_tangent as _make_config_from_tangent,
-    put as _put,
-    wrap_q as _wrap_q,
-)
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
@@ -65,10 +63,6 @@ def _get_model_and_contacts(name: str):
         raise ValueError(name)
     _CACHE[name] = (model, contacts)
     return model, contacts
-
-
-def _sample_q(model, B: int, seed: int):
-    return np.stack([arti.random_configuration(model, seed=seed + i) for i in range(B)])
 
 
 @pytest.mark.parametrize("platform", _DEVICES)

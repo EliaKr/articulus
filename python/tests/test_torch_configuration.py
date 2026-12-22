@@ -10,10 +10,8 @@ torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 
 from test_constrained_dynamics import chain, legged  # noqa: E402
-from test_torch_dynamics import leaf  # noqa: E402
+from torch_helpers import DEVICES, leaf, needs_cuda as cuda  # noqa: E402
 
-cuda = pytest.mark.skipif(arti.cuda is None or not torch.cuda.is_available(), reason="needs CUDA")
-DEVICES = ["cpu", pytest.param("cuda", marks=cuda)]
 CHECK = dict(eps=1e-6, atol=1e-6, rtol=1e-5, check_forward_ad=True)
 
 

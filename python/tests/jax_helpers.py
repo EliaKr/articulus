@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import pathlib
-
 import jax
 import jax.numpy as jnp
 
 import articulus as arti
 import articulus.jax as aj
-from conftest import make_tree
+from conftest import ASSETS, make_tree, sample_q
 
-ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
+
+def clear_caches(*caches: dict) -> None:
+    """Clear local test model caches and articulus.jax traced-object cache."""
+    for cache in caches:
+        cache.clear()
+    aj.clear_traced_objects_cache()
 
 
 def backends() -> list[str]:

@@ -6,23 +6,18 @@ import articulus as arti
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 import torch.autograd.forward_ad as fwad  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    AVAILABLE_DEVICES as DEVICES,
+    device_leaf as leaf,
+    fixed_base_model as _fixed_base_model,
+    to_numpy,
+)
 
-DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
 COUNT = 3
 
 
 def fixed_base_model(massive_root=False):
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, -0.01, 0.02]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(3):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"link{i}", i, arti.Joint.revolute(axis), placement, inertia)
-    if massive_root:
-        model = model.with_inertia(0, arti.Inertia(5.0, np.array([0.3, 0.1, 0.2]), np.eye(3) * 0.1))
-    return model
+    return _fixed_base_model(3, com=(0.05, -0.01, 0.02), massive_root=massive_root)
 
 
 def mimic_model():
@@ -40,15 +35,6 @@ def mimic_model():
 
 
 MODELS = {"fixed": fixed_base_model, "massive_root": lambda: fixed_base_model(True), "mimic": mimic_model}
-
-
-def leaf(shape, device, seed, dtype=torch.float64):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=dtype, device=device, requires_grad=True)
-
-
-def to_numpy(tensor):
-    return tensor.detach().cpu().numpy()
 
 
 # name, the op, its extra inputs as (key, dimension), and the scalar reference of one robot.

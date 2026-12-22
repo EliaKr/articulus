@@ -120,7 +120,7 @@ def test_urdf_loading(go2_path):
     with open(go2_path) as handle:
         parsed = arti.parse_urdf(handle.read(), merge_fixed_joints=False)
     assert parsed.nv == 12 and parsed.num_bodies > model.num_bodies
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError):
         arti.load_urdf("/nonexistent/robot.urdf")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         arti.parse_urdf("<robot>")

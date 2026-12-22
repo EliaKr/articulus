@@ -3,20 +3,13 @@ import pytest
 
 import articulus as arti
 from articulus import batch
+from conftest import fixed_base_model
 
 COUNT = 5
 
 
 def model_of():
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, -0.01, 0.02]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(3):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"link{i}", i, arti.Joint.revolute(axis), placement, inertia)
-    return model
+    return fixed_base_model(3, com=(0.05, -0.01, 0.02))
 
 
 def state(model, seed=1):

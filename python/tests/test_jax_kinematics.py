@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pathlib
-
 import numpy as np
 import pytest
 
@@ -25,15 +23,12 @@ from jax_helpers import (
     make_config_from_tangent as _make_config_from_tangent,
     make_standard_model as _make_model,
     put as _put,
+    sample_q as _sample_q,
     wrap_q as _wrap_q,
 )
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
-
-
-def _sample_q(model, batch_size: int, seed: int):
-    return np.stack([arti.random_configuration(model, seed=seed + i) for i in range(batch_size)])
 
 
 def _sample_state(model, batch_size: int, seed: int):

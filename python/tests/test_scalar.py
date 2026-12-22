@@ -217,7 +217,7 @@ def test_aba_reports_a_non_positive_inertia():
     model = arti.Model()
     model.add_root()
     model.add_body("massless", 0, arti.Joint.revolute(np.array([0, 0, 1.0])), np.eye(4))
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         arti.aba(model, np.zeros(1), np.zeros(1), np.zeros(1))
 
 

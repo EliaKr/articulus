@@ -6,22 +6,13 @@ import pytest
 
 import articulus as arti
 import articulus.batch as batch
-from conftest import TREES, make_tree
+from conftest import TREES, batch_states, make_tree, per_robot
 
 TOL = dict(rtol=1e-9, atol=1e-9)
 
 
 def states(model, count, seed):
-    rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
-    return q, *(rng.uniform(-1, 1, (count, model.nv)) for _ in range(3))
-
-
-def stacked(results):
-    """Per-robot results (tuples or arrays) stacked on a first axis."""
-    if isinstance(results[0], tuple):
-        return tuple(stacked([r[k] for r in results]) for k in range(len(results[0])))
-    return np.stack([np.asarray(r) for r in results])
+    return batch_states(model, count, seed, num_vectors=3)
 
 
 def assert_close(got, expected):
@@ -70,7 +61,7 @@ def test_batch_matches_scalar(seed, floating, mimic):
     q1 = states(model, count, seed + 1)[0]
     rng = np.random.default_rng(seed)
     last = model.num_bodies - 1
-    robot = lambda function, *arrays: stacked([function(*(a[i] for a in arrays)) for i in range(count)])  # noqa: E731
+    robot = per_robot
 
     assert_close(batch.difference(ws, q, q1), robot(lambda x, y: arti.difference(model, x, y), q, q1))
     assert_close(batch.interpolate(ws, q, q1, 0.3), robot(lambda x, y: arti.interpolate(model, x, y, alpha=0.3), q, q1))
@@ -189,7 +180,10 @@ def test_cuda_matches_batch(seed, floating, mimic):
 
 
 def _needs_cuda():
-    torch = pytest.importorskip("torch")
+    try:
+        import torch
+    except ImportError:
+        return pytest.mark.skip(reason="torch is not installed")
     return pytest.mark.skipif(arti.cuda is None or not arti.cuda.is_available() or not torch.cuda.is_available(),
                               reason="no CUDA build or device available")
 

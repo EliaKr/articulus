@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import articulus as arti
-from conftest import TREES, make_tree, random_state
+from conftest import TREES, make_tree, per_robot, random_state
 
 K, R = arti.ContactKind, arti.ReferenceFrame
 
@@ -78,12 +78,6 @@ def test_scalar_identities_and_adjoints(seed, floating, mimic):
     _, along_q = arti.aba_jvp(model, q, v, tau, dq, np.zeros(n), np.zeros(n), **kw)
     np.testing.assert_allclose(Aq @ dq, along_q, atol=1e-7)
     np.testing.assert_allclose(acc, a, atol=1e-8)
-
-
-def per_robot(function, *arrays):
-    """Stacks function(robot's rows) over the first axis of each (batch, dims) array."""
-    count = arrays[0].shape[0]
-    return np.stack([function(*(x[i] for x in arrays)) for i in range(count)])
 
 
 @pytest.mark.parametrize("seed,floating,mimic", TREES[:4])

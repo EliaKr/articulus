@@ -10,14 +10,10 @@ torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 
 from test_constrained_dynamics import legged, references  # noqa: E402
+from torch_helpers import leaf  # noqa: E402
 
 R = arti.ReferenceFrame
 BATCH = 4
-
-
-def leaf(shape, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, requires_grad=True)
 
 
 def state(model, seed):

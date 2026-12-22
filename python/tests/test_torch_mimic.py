@@ -1,5 +1,6 @@
 """Mimic joints through articulus.torch and articulus.batch: every result must match the scalar
 library, which is itself checked against dense oracles in the C++ tests."""
+from functools import partial
 import numpy as np
 import pytest
 
@@ -9,12 +10,10 @@ import articulus.batch as batch
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 import torch.autograd.forward_ad as fwad  # noqa: E402
+from torch_helpers import DEVICES, device_leaf, needs_cuda, to_numpy  # noqa: E402
 
 cu = arti.cuda
-needs_cuda = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
-DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_cuda)]
+leaf = partial(device_leaf, bound=0.7)
 
 
 def mimic_model():
@@ -41,15 +40,6 @@ def mimic_model():
 def with_values(model):
     nv = model.nv
     return model.with_armature(np.full(nv, 0.1)).with_damping(np.full(nv, 0.2)).with_friction(np.full(nv, 0.1), 0.3)
-
-
-def leaf(shape, device, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-0.7, 0.7, shape), dtype=torch.float64, device=device, requires_grad=True)
-
-
-def to_numpy(tensor):
-    return tensor.detach().cpu().numpy()
 
 
 @pytest.mark.parametrize("values", [False, True], ids=["plain", "joint_values"])

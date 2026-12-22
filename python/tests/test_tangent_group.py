@@ -10,9 +10,20 @@ from torch.autograd import forward_ad
 import articulus
 import articulus.batch as ab
 import articulus.torch as at
+from conftest import sample_q
+from torch_helpers import AVAILABLE_DEVICES as DEVICES
 
-HAS_CUDA = torch.cuda.is_available() and hasattr(articulus, "cuda")
-DEVICES = ["cpu", "cuda"] if HAS_CUDA else ["cpu"]
+_REFS = (
+    articulus.ReferenceFrame.LOCAL,
+    articulus.ReferenceFrame.LOCAL_WORLD_ALIGNED,
+    articulus.ReferenceFrame.WORLD,
+)
+_SOLVERS = (articulus.ConstraintSolver.RECURSIVE, articulus.ConstraintSolver.DIRECT)
+_MANIFOLD_SPECS = [
+    (at.SE3, at.log6, 6, 9, 3),
+    (at.SO3, at.log3, 3, 6, 3),
+    (at.SE2, at.se2_log, 3, 4, 2),
+]
 
 
 def _make_model_and_contacts(floating: bool = False, dtype=np.float64):
@@ -31,8 +42,7 @@ def _make_model_and_contacts(floating: bool = False, dtype=np.float64):
         axis[i % 3] = 1.0
         inertia = articulus.Inertia(
             0.8 + 0.1 * i, np.array([0.05, -0.02, 0.01]), np.diag([0.02, 0.03, 0.015]))
-        parent = m.add_body(f"link_{i}", parent,
-                            articulus.Joint.revolute(axis), T, inertia)
+        parent = m.add_body(f"link_{i}", parent, articulus.Joint.revolute(axis), T, inertia)
     tip = np.eye(4)
     tip[:3, 3] = [0.05, 0.0, -0.02]
     m.add_frame("ee", parent, tip)
@@ -44,10 +54,9 @@ def _make_model_and_contacts(floating: bool = False, dtype=np.float64):
     return m, contacts
 
 
-def _upload_per_robot_params(ws, model, B, rng, dtype, device="cpu"):
-    """Upload all 5 per-robot parameter families (inertias, gravity, armature, damping, friction)."""
-    nb = model.num_bodies
-    nv = model.nv
+def _sample_per_robot_params(model, B: int, rng, dtype):
+    """Sample all 5 per-robot parameter families (inertias, gravity, armature, damping, friction)."""
+    nb, nv = model.num_bodies, model.nv
     mass = rng.uniform(0.5, 2.0, size=(B, nb)).astype(dtype)
     com = rng.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(dtype)
     inertia = np.zeros((B, nb, 3, 3), dtype=dtype)
@@ -60,6 +69,14 @@ def _upload_per_robot_params(ws, model, B, rng, dtype, device="cpu"):
     damp = rng.uniform(0.05, 0.25, size=(B, nv)).astype(dtype)
     fric = rng.uniform(0.02, 0.12, size=(B, nv)).astype(dtype)
     fvel = rng.uniform(0.1, 0.4, size=(B, nv)).astype(dtype)
+    return mass, com, inertia, gravity, arm, damp, fric, fvel
+
+
+def _upload_params(ws, params, dtype, device="cpu", repeat: int = 1):
+    """Upload all 5 per-robot parameter families to a SIMD or torch workspace."""
+    if repeat > 1:
+        params = tuple(np.repeat(arr, repeat, axis=0) for arr in params)
+    mass, com, inertia, gravity, arm, damp, fric, fvel = params
     if isinstance(ws, (ab.BatchWorkspace, ab.BatchWorkspace32)):
         ws.upload_inertias(mass, com, inertia)
         ws.upload_gravity(gravity)
@@ -68,1023 +85,40 @@ def _upload_per_robot_params(ws, model, B, rng, dtype, device="cpu"):
         ws.upload_friction(fric, fvel)
     else:
         tdtype = torch.float32 if dtype == np.float32 else torch.float64
-        at.upload_inertias(
-            ws,
-            torch.as_tensor(mass, dtype=tdtype, device=device),
-            torch.as_tensor(com, dtype=tdtype, device=device),
-            torch.as_tensor(inertia, dtype=tdtype, device=device))
-        at.upload_gravity(ws, torch.as_tensor(gravity, dtype=tdtype, device=device))
-        at.upload_armature(ws, torch.as_tensor(arm, dtype=tdtype, device=device))
-        at.upload_damping(ws, torch.as_tensor(damp, dtype=tdtype, device=device))
-        at.upload_friction(
-            ws,
-            torch.as_tensor(fric, dtype=tdtype, device=device),
-            torch.as_tensor(fvel, dtype=tdtype, device=device))
-
-
-@pytest.mark.parametrize("floating", [False, True])
-@pytest.mark.parametrize("count", [1, 4])
-def test_scalar_tangent_group_dynamics(floating, count):
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
-    rng = np.random.default_rng(42 + int(floating) * 10 + count)
-    q = articulus.random_configuration(model, seed=7)
-    nv = model.nv
-    nb = model.num_bodies
-    nc = contacts.force_dimension
-    v = rng.standard_normal(nv)
-    a = rng.standard_normal(nv)
-    tau = rng.standard_normal(nv)
-    dq = rng.standard_normal((count, nv))
-    dv = rng.standard_normal((count, nv))
-    da = rng.standard_normal((count, nv))
-    dtau = rng.standard_normal((count, nv))
-    ext = rng.standard_normal((nb, 6))
-    dext = rng.standard_normal((count, nb, 6))
-    cf = rng.standard_normal(nc)
-    dcf = rng.standard_normal((count, nc))
-
-    # rnea_jvp
-    p, t = articulus.rnea_jvp(
-        model, q, v, a, dq, dv, da,
-        external_forces=ext, external_force_tangents=dext,
-        contacts=contacts, contact_forces=cf, contact_force_tangents=dcf)
-    for j in range(count):
-        pj, tj = articulus.rnea_jvp(
-            model, q, v, a, dq[j], dv[j], da[j],
-            external_forces=ext, external_force_tangents=dext[j],
-            contacts=contacts, contact_forces=cf, contact_force_tangents=dcf[j])
-        np.testing.assert_allclose(p, pj, atol=1e-12, rtol=1e-12)
-        np.testing.assert_allclose(t[j], tj, atol=1e-12, rtol=1e-12)
-
-    # aba_jvp
-    p, t = articulus.aba_jvp(
-        model, q, v, tau, dq, dv, dtau,
-        external_forces=ext, external_force_tangents=dext,
-        contacts=contacts, contact_forces=cf, contact_force_tangents=dcf)
-    for j in range(count):
-        pj, tj = articulus.aba_jvp(
-            model, q, v, tau, dq[j], dv[j], dtau[j],
-            external_forces=ext, external_force_tangents=dext[j],
-            contacts=contacts, contact_forces=cf, contact_force_tangents=dcf[j])
-        np.testing.assert_allclose(p, pj, atol=1e-12, rtol=1e-12)
-        np.testing.assert_allclose(t[j], tj, atol=1e-12, rtol=1e-12)
-
-    # nonlinear_effects_jvp
-    p, t = articulus.nonlinear_effects_jvp(
-        model, q, v, dq, dv,
-        external_forces=ext, contacts=contacts, contact_forces=cf, contact_force_tangents=dcf)
-    for j in range(count):
-        pj, tj = articulus.nonlinear_effects_jvp(
-            model, q, v, dq[j], dv[j],
-            external_forces=ext, contacts=contacts, contact_forces=cf,
-            contact_force_tangents=dcf[j])
-        np.testing.assert_allclose(p, pj, atol=1e-12, rtol=1e-12)
-        np.testing.assert_allclose(t[j], tj, atol=1e-12, rtol=1e-12)
-
-    # generalized_gravity_jvp
-    p, t = articulus.generalized_gravity_jvp(model, q, dq)
-    for j in range(count):
-        pj, tj = articulus.generalized_gravity_jvp(model, q, dq[j])
-        np.testing.assert_allclose(p, pj, atol=1e-12, rtol=1e-12)
-        np.testing.assert_allclose(t[j], tj, atol=1e-12, rtol=1e-12)
-
-
-@pytest.mark.parametrize("floating", [False, True])
-@pytest.mark.parametrize("count", [1, 3, 5])
-def test_simd_batch_tangent_group_per_robot_params(floating, count):
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
-    B = 6
-    rng = np.random.default_rng(100 + int(floating) * 10 + count)
-    ws = ab.BatchWorkspace(model, B)
-    _upload_per_robot_params(ws, model, B, rng, np.float64)
-
-    q = np.stack([articulus.random_configuration(model, seed=10 + b) for b in range(B)])
-    nv, nb, nc = model.nv, model.num_bodies, contacts.force_dimension
-    v = rng.standard_normal((B, nv))
-    a = rng.standard_normal((B, nv))
-    tau = rng.standard_normal((B, nv))
-    dq = rng.standard_normal((B * count, nv))
-    dv = rng.standard_normal((B * count, nv))
-    da = rng.standard_normal((B * count, nv))
-    dtau = rng.standard_normal((B * count, nv))
-    ext = rng.standard_normal((B, nb, 6))
-    dext = rng.standard_normal((B * count, nb, 6))
-    cf = rng.standard_normal((B, nc))
-    dcf = rng.standard_normal((B * count, nc))
-
-    # Compare grouped against single-tangent calls for each j in 0..count-1
-    p_r, t_r = ab.rnea_jvp(
-        ws, q, v, a, dq, dv, da,
-        external_forces=ext, external_force_tangents=dext,
-        contacts=contacts, contact_forces=cf, contact_force_tangents=dcf,
-        tangent_group=count)
-    p_a, t_a = ab.aba_jvp(
-        ws, q, v, tau, dq, dv, dtau,
-        external_forces=ext, external_force_tangents=dext,
-        contacts=contacts, contact_forces=cf, contact_force_tangents=dcf,
-        tangent_group=count)
-    qn, vn, dqn, dvn = ab.step_jvp(
-        ws, q, v, tau, dq, dv, dtau, 0.01,
-        external_forces=ext, external_force_tangents=dext,
-        contacts=contacts, contact_forces=cf, contact_force_tangents=dcf,
-        tangent_group=count)
-    p_n, t_n = ab.nonlinear_effects_jvp(
-        ws, q, v, dq, dv,
-        external_forces=ext, contacts=contacts, contact_forces=cf, contact_force_tangents=dcf,
-        tangent_group=count)
-    p_g, t_g = ab.generalized_gravity_jvp(ws, q, dq, tangent_group=count)
-
-    for j in range(count):
-        sl = slice(j, B * count, count)
-        pr_j, tr_j = ab.rnea_jvp(
-            ws, q, v, a, dq[sl], dv[sl], da[sl],
-            external_forces=ext, external_force_tangents=dext[sl],
-            contacts=contacts, contact_forces=cf, contact_force_tangents=dcf[sl])
-        np.testing.assert_allclose(p_r, pr_j, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(t_r[sl], tr_j, atol=1e-11, rtol=1e-11)
-
-        pa_j, ta_j = ab.aba_jvp(
-            ws, q, v, tau, dq[sl], dv[sl], dtau[sl],
-            external_forces=ext, external_force_tangents=dext[sl],
-            contacts=contacts, contact_forces=cf, contact_force_tangents=dcf[sl])
-        np.testing.assert_allclose(p_a, pa_j, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(t_a[sl], ta_j, atol=1e-11, rtol=1e-11)
-
-        qnj, vnj, dqnj, dvnj = ab.step_jvp(
-            ws, q, v, tau, dq[sl], dv[sl], dtau[sl], 0.01,
-            external_forces=ext, external_force_tangents=dext[sl],
-            contacts=contacts, contact_forces=cf, contact_force_tangents=dcf[sl])
-        np.testing.assert_allclose(qn, qnj, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(vn, vnj, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(dqn[sl], dqnj, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(dvn[sl], dvnj, atol=1e-11, rtol=1e-11)
-
-        pn_j, tn_j = ab.nonlinear_effects_jvp(
-            ws, q, v, dq[sl], dv[sl],
-            external_forces=ext, contacts=contacts, contact_forces=cf,
-            contact_force_tangents=dcf[sl])
-        np.testing.assert_allclose(p_n, pn_j, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(t_n[sl], tn_j, atol=1e-11, rtol=1e-11)
-
-        pg_j, tg_j = ab.generalized_gravity_jvp(ws, q, dq[sl])
-        np.testing.assert_allclose(p_g, pg_j, atol=1e-11, rtol=1e-11)
-        np.testing.assert_allclose(t_g[sl], tg_j, atol=1e-11, rtol=1e-11)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-def test_torch_phase1_tangent_group(device, dtype, floating):
-    np_dtype = np.float32 if dtype == torch.float32 else np.float64
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 4, 3
-    rng = np.random.default_rng(200 + int(floating))
-    tol = 2e-4 if dtype == torch.float32 else 1e-10
-
-    ws_group = at.make_workspace(model, B, device=device)
-    _upload_per_robot_params(ws_group, model, B, rng, np_dtype, device=device)
-
-    # Also build a B*k workspace with each robot's parameters repeated k times as the k=1 oracle!
-    ws_full = at.make_workspace(model, B * k, device=device)
-    # Re-generate with same seed and repeat_interleave(k) for exact parity
-    rng_ref = np.random.default_rng(200 + int(floating))
-    nb, nv, nc = model.num_bodies, model.nv, contacts.force_dimension
-    mass = rng_ref.uniform(0.5, 2.0, size=(B, nb)).astype(np_dtype)
-    com = rng_ref.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(np_dtype)
-    inertia = np.zeros((B, nb, 3, 3), dtype=np_dtype)
-    for b in range(B):
-        for body in range(nb):
-            inertia[b, body] = np.diag(rng_ref.uniform(0.01, 0.08, size=3)).astype(np_dtype)
-    gravity = rng_ref.uniform(-10.0, -8.0, size=(B, 3)).astype(np_dtype)
-    gravity[:, :2] *= 0.05
-    arm = rng_ref.uniform(0.02, 0.15, size=(B, nv)).astype(np_dtype)
-    damp = rng_ref.uniform(0.05, 0.25, size=(B, nv)).astype(np_dtype)
-    fric = rng_ref.uniform(0.02, 0.12, size=(B, nv)).astype(np_dtype)
-    fvel = rng_ref.uniform(0.1, 0.4, size=(B, nv)).astype(np_dtype)
-    at.upload_inertias(
-        ws_full,
-        torch.as_tensor(np.repeat(mass, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(com, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(inertia, k, axis=0), dtype=dtype, device=device))
-    at.upload_gravity(ws_full, torch.as_tensor(np.repeat(gravity, k, axis=0), dtype=dtype, device=device))
-    at.upload_armature(ws_full, torch.as_tensor(np.repeat(arm, k, axis=0), dtype=dtype, device=device))
-    at.upload_damping(ws_full, torch.as_tensor(np.repeat(damp, k, axis=0), dtype=dtype, device=device))
-    at.upload_friction(
-        ws_full,
-        torch.as_tensor(np.repeat(fric, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(fvel, k, axis=0), dtype=dtype, device=device))
-
-    q_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=30 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q_p = q_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    x_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ext_p = torch.randn(B, nb, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    cf_p = torch.randn(B, nc, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    da = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dx = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dext = torch.randn(B * k, nb, 6, dtype=dtype, device=device)
-    dcf = torch.randn(B * k, nc, dtype=dtype, device=device)
-
-    xi_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    def make_q(with_tangent=True):
-        if floating:
-            cfg = at.Configuration(model)
-            xi = forward_ad.make_dual(xi_p, dxi) if with_tangent else xi_p
-            cfg[1] = at.SE3.exp(xi)
-            for i in range(4):
-                a_i = (forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
-                       if with_tangent else ang_p[:, i:i + 1])
-                cfg[2 + i] = a_i
-            return cfg
-        return forward_ad.make_dual(q_p, dq) if with_tangent else q_p
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        q_d = make_q(with_tangent=True)
-        v_d = forward_ad.make_dual(v_p, dv)
-        a_d = forward_ad.make_dual(a_p, da)
-        tau_d = forward_ad.make_dual(tau_p, dtau)
-        x_d = forward_ad.make_dual(x_p, dx)
-        ext_d = forward_ad.make_dual(ext_p, dext)
-        cf_d = forward_ad.make_dual(cf_p, dcf)
-
-        # 1. aba (plain and with external + contact forces)
-        assert_dual_close(
-            at.aba(model, q_d, v_d, tau_d, workspace=ws_group, tangent_group=k),
-            at.aba(model, q_d, v_d, tau_d, workspace=ws_full))
-        assert_dual_close(
-            at.aba(model, q_d, v_d, tau_d, external_forces=ext_d, contacts=contacts,
-                   contact_forces=cf_d, workspace=ws_group, tangent_group=k),
-            at.aba(model, q_d, v_d, tau_d, external_forces=ext_d, contacts=contacts,
-                   contact_forces=cf_d, workspace=ws_full))
-
-        # 2. rnea (plain and with external + contact forces)
-        assert_dual_close(
-            at.rnea(model, q_d, v_d, a_d, workspace=ws_group, tangent_group=k),
-            at.rnea(model, q_d, v_d, a_d, workspace=ws_full))
-        assert_dual_close(
-            at.rnea(model, q_d, v_d, a_d, external_forces=ext_d, contacts=contacts,
-                    contact_forces=cf_d, workspace=ws_group, tangent_group=k),
-            at.rnea(model, q_d, v_d, a_d, external_forces=ext_d, contacts=contacts,
-                    contact_forces=cf_d, workspace=ws_full))
-
-        # 3. step (plain and with external + contact forces)
-        qn_g, vn_g = at.step(
-            model, q_d, v_d, tau_d, 0.01, external_forces=ext_d, contacts=contacts,
-            contact_forces=cf_d, workspace=ws_group, tangent_group=k)
-        qn_r, vn_r = at.step(
-            model, q_d, v_d, tau_d, 0.01, external_forces=ext_d, contacts=contacts,
-            contact_forces=cf_d, workspace=ws_full)
-        assert_dual_close(vn_g, vn_r)
-        if floating:
-            torch.testing.assert_close(qn_g.assemble(), qn_r.assemble(), atol=tol, rtol=tol)
-            assert_dual_close(at._resolve_q(model, qn_g)[1], at._resolve_q(model, qn_r)[1])
-        else:
-            assert_dual_close(qn_g, qn_r)
-
-        # 4. nonlinear_effects (plain and with forces)
-        assert_dual_close(
-            at.nonlinear_effects(model, q_d, v_d, workspace=ws_group, tangent_group=k),
-            at.nonlinear_effects(model, q_d, v_d, workspace=ws_full))
-        assert_dual_close(
-            at.nonlinear_effects(model, q_d, v_d, external_forces=ext_d, contacts=contacts,
-                                 contact_forces=cf_d, workspace=ws_group, tangent_group=k),
-            at.nonlinear_effects(model, q_d, v_d, external_forces=ext_d, contacts=contacts,
-                                 contact_forces=cf_d, workspace=ws_full))
-
-        # 5. generalized_gravity
-        assert_dual_close(
-            at.generalized_gravity(model, q_d, workspace=ws_group, tangent_group=k),
-            at.generalized_gravity(model, q_d, workspace=ws_full))
-
-        # 6. mass_matvec & inverse_mass_matvec
-        assert_dual_close(
-            at.mass_matvec(model, q_d, x_d, workspace=ws_group, tangent_group=k),
-            at.mass_matvec(model, q_d, x_d, workspace=ws_full))
-        assert_dual_close(
-            at.inverse_mass_matvec(model, q_d, x_d, workspace=ws_group, tangent_group=k),
-            at.inverse_mass_matvec(model, q_d, x_d, workspace=ws_full))
-
-        # 7. All-None tangents inside dual_level() returns primal expanded to B*k
-        q_plain = make_q(with_tangent=False)
-        y_none = at.aba(model, q_plain, v_p, tau_p, workspace=ws_group, tangent_group=k)
-        y_ref = at.aba(model, q_plain, v_p, tau_p, workspace=ws_full)
-        torch.testing.assert_close(y_none, y_ref, atol=tol, rtol=tol)
-
-
-def test_torch_tangent_group_validation_errors():
-    model, _ = _make_model_and_contacts(floating=False, dtype=np.float64)
-    B, k, nv = 2, 3, model.nv
-    q = torch.randn(B * k, nv, dtype=torch.float64)
-    v = torch.randn(B * k, nv, dtype=torch.float64)
-    tau = torch.randn(B * k, nv, dtype=torch.float64)
-
-    with pytest.raises(ValueError, match=">= 1"):
-        at.aba(model, q, v, tau, tangent_group=0)
-
-    # Outside dual_level()
-    with pytest.raises(ValueError, match="forward mode only"):
-        at.aba(model, q, v, tau, tangent_group=k)
-
-    # Batch size not divisible by tangent_group
-    with torch.no_grad(), forward_ad.dual_level():
-        q_bad = forward_ad.make_dual(q[:5], torch.randn_like(q[:5]))
-        with pytest.raises(ValueError, match="multiple"):
-            at.aba(model, q_bad, v[:5], tau[:5], tangent_group=k)
-
-    # requires_grad=True under grad enabled
-    with forward_ad.dual_level():
-        q_rg = forward_ad.make_dual(q.clone().requires_grad_(True), torch.randn_like(q))
-        with pytest.raises(ValueError, match="requires_grad"):
-            at.aba(model, q_rg, v, tau, tangent_group=k)
-
-
-@pytest.mark.parametrize("floating", [False, True])
-@pytest.mark.parametrize("solver", [articulus.ConstraintSolver.RECURSIVE,
-                                    articulus.ConstraintSolver.DIRECT])
-def test_scalar_tangent_group_constrained_and_impulses(floating, solver):
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
-    rng = np.random.default_rng(300 + int(floating))
-    q = articulus.random_configuration(model, seed=19)
-    nv, nb = model.nv, model.num_bodies
-    count = 3
-    v = rng.standard_normal(nv)
-    tau = rng.standard_normal(nv)
-    dq = rng.standard_normal((count, nv))
-    dv = rng.standard_normal((count, nv))
-    dtau = rng.standard_normal((count, nv))
-    ext = rng.standard_normal((nb, 6))
-    dext = rng.standard_normal((count, nb, 6))
-    settings = articulus.ConstraintSettings(solver=solver)
-
-    a, lam, da, dlam, _ = articulus.constrained_aba_jvp(
-        model, contacts, q, v, tau, dq, dv, dtau, settings=settings,
-        external_forces=ext, external_force_tangents=dext)
-    for j in range(count):
-        aj, lamj, daj, dlamj, _ = articulus.constrained_aba_jvp(
-            model, contacts, q, v, tau, dq[j], dv[j], dtau[j], settings=settings,
-            external_forces=ext, external_force_tangents=dext[j])
-        np.testing.assert_allclose(a, aj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(lam, lamj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(da[j], daj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(dlam[j], dlamj, atol=1e-10, rtol=1e-10)
-
-    vp, imp, dvp, dimp, _ = articulus.impulse_dynamics_jvp(
-        model, contacts, q, v, dq, dv, restitution=0.3, settings=settings)
-    for j in range(count):
-        vpj, impj, dvpj, dimpj, _ = articulus.impulse_dynamics_jvp(
-            model, contacts, q, v, dq[j], dv[j], restitution=0.3, settings=settings)
-        np.testing.assert_allclose(vp, vpj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(imp, impj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(dvp[j], dvpj, atol=1e-10, rtol=1e-10)
-        np.testing.assert_allclose(dimp[j], dimpj, atol=1e-10, rtol=1e-10)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-@pytest.mark.parametrize("solver", [articulus.ConstraintSolver.RECURSIVE,
-                                    articulus.ConstraintSolver.DIRECT])
-def test_torch_phase2_constrained_tangent_group(device, dtype, floating, solver):
-    np_dtype = np.float64
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 3, 3
-    rng = np.random.default_rng(400 + int(floating))
-    tol = 1e-6
-    settings = articulus.ConstraintSettings(solver=solver)
-
-    ws_group = at.make_workspace(model, B, device=device)
-    _upload_per_robot_params(ws_group, model, B, rng, np_dtype, device=device)
-
-    ws_full = at.make_workspace(model, B * k, device=device)
-    rng_ref = np.random.default_rng(400 + int(floating))
-    nb, nv, nc = model.num_bodies, model.nv, contacts.force_dimension
-    mass = rng_ref.uniform(0.5, 2.0, size=(B, nb)).astype(np_dtype)
-    com = rng_ref.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(np_dtype)
-    inertia = np.zeros((B, nb, 3, 3), dtype=np_dtype)
-    for b in range(B):
-        for body in range(nb):
-            inertia[b, body] = np.diag(rng_ref.uniform(0.01, 0.08, size=3)).astype(np_dtype)
-    gravity = rng_ref.uniform(-10.0, -8.0, size=(B, 3)).astype(np_dtype)
-    gravity[:, :2] *= 0.05
-    arm = rng_ref.uniform(0.02, 0.15, size=(B, nv)).astype(np_dtype)
-    damp = rng_ref.uniform(0.05, 0.25, size=(B, nv)).astype(np_dtype)
-    fric = rng_ref.uniform(0.02, 0.12, size=(B, nv)).astype(np_dtype)
-    fvel = rng_ref.uniform(0.1, 0.4, size=(B, nv)).astype(np_dtype)
-    at.upload_inertias(
-        ws_full,
-        torch.as_tensor(np.repeat(mass, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(com, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(inertia, k, axis=0), dtype=dtype, device=device))
-    at.upload_gravity(ws_full, torch.as_tensor(np.repeat(gravity, k, axis=0), dtype=dtype, device=device))
-    at.upload_armature(ws_full, torch.as_tensor(np.repeat(arm, k, axis=0), dtype=dtype, device=device))
-    at.upload_damping(ws_full, torch.as_tensor(np.repeat(damp, k, axis=0), dtype=dtype, device=device))
-    at.upload_friction(
-        ws_full,
-        torch.as_tensor(np.repeat(fric, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(fvel, k, axis=0), dtype=dtype, device=device))
-
-    q_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=50 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q_p = q_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ext_p = torch.randn(B, nb, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    app_p = torch.randn(B, nc, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dext = torch.randn(B * k, nb, 6, dtype=dtype, device=device)
-    dapp = torch.randn(B * k, nc, dtype=dtype, device=device)
-
-    xi_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        if floating:
-            q_d = at.Configuration(model)
-            q_d[1] = at.SE3.exp(forward_ad.make_dual(xi_p, dxi))
-            for i in range(4):
-                q_d[2 + i] = forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
-        else:
-            q_d = forward_ad.make_dual(q_p, dq)
-        v_d = forward_ad.make_dual(v_p, dv)
-        tau_d = forward_ad.make_dual(tau_p, dtau)
-        ext_d = forward_ad.make_dual(ext_p, dext)
-        app_d = forward_ad.make_dual(app_p, dapp)
-
-        # 1. constrained_aba (with external forces + force tangents)
-        a_g, lam_g = at.constrained_aba(
-            model, contacts, q_d, v_d, tau_d, settings=settings, external_forces=ext_d,
-            workspace=ws_group, tangent_group=k)
-        a_r, lam_r = at.constrained_aba(
-            model, contacts, q_d, v_d, tau_d, settings=settings, external_forces=ext_d,
-            workspace=ws_full)
-        assert_dual_close(a_g, a_r)
-        assert_dual_close(lam_g, lam_r)
-
-        # 2. constrained_step (with external forces + applied forces)
-        qn_g, vn_g, l_g = at.constrained_step(
-            model, contacts, q_d, v_d, tau_d, 0.01, settings=settings, external_forces=ext_d,
-            applied=contacts, applied_forces=app_d, workspace=ws_group, tangent_group=k)
-        qn_r, vn_r, l_r = at.constrained_step(
-            model, contacts, q_d, v_d, tau_d, 0.01, settings=settings, external_forces=ext_d,
-            applied=contacts, applied_forces=app_d, workspace=ws_full)
-        assert_dual_close(vn_g, vn_r)
-        assert_dual_close(l_g, l_r)
-        if floating:
-            torch.testing.assert_close(qn_g.assemble(), qn_r.assemble(), atol=tol, rtol=tol)
-            assert_dual_close(at._resolve_q(model, qn_g)[1], at._resolve_q(model, qn_r)[1])
-        else:
-            assert_dual_close(qn_g, qn_r)
-
-        # 3. impulse_dynamics
-        vp_g, imp_g = at.impulse_dynamics(
-            model, contacts, q_d, v_d, restitution=0.25, settings=settings,
-            workspace=ws_group, tangent_group=k)
-        vp_r, imp_r = at.impulse_dynamics(
-            model, contacts, q_d, v_d, restitution=0.25, settings=settings, workspace=ws_full)
-        assert_dual_close(vp_g, vp_r)
-        assert_dual_close(imp_g, imp_r)
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-def test_torch_phase3_coriolis_centroidal_energy_tangent_group(device, dtype, floating):
-    np_dtype = np.float64
-    model, _ = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 3, 3
-    rng = np.random.default_rng(500 + int(floating))
-    tol = 1e-6
-
-    ws_group = at.make_workspace(model, B, device=device)
-    _upload_per_robot_params(ws_group, model, B, rng, np_dtype, device=device)
-
-    ws_full = at.make_workspace(model, B * k, device=device)
-    rng_ref = np.random.default_rng(500 + int(floating))
-    nb, nv = model.num_bodies, model.nv
-    mass = rng_ref.uniform(0.5, 2.0, size=(B, nb)).astype(np_dtype)
-    com = rng_ref.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(np_dtype)
-    inertia = np.zeros((B, nb, 3, 3), dtype=np_dtype)
-    for b in range(B):
-        for body in range(nb):
-            inertia[b, body] = np.diag(rng_ref.uniform(0.01, 0.08, size=3)).astype(np_dtype)
-    gravity = rng_ref.uniform(-10.0, -8.0, size=(B, 3)).astype(np_dtype)
-    gravity[:, :2] *= 0.05
-    arm = rng_ref.uniform(0.02, 0.15, size=(B, nv)).astype(np_dtype)
-    damp = rng_ref.uniform(0.05, 0.25, size=(B, nv)).astype(np_dtype)
-    fric = rng_ref.uniform(0.02, 0.12, size=(B, nv)).astype(np_dtype)
-    fvel = rng_ref.uniform(0.1, 0.4, size=(B, nv)).astype(np_dtype)
-    at.upload_inertias(
-        ws_full,
-        torch.as_tensor(np.repeat(mass, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(com, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(inertia, k, axis=0), dtype=dtype, device=device))
-    at.upload_gravity(ws_full, torch.as_tensor(np.repeat(gravity, k, axis=0), dtype=dtype, device=device))
-    at.upload_armature(ws_full, torch.as_tensor(np.repeat(arm, k, axis=0), dtype=dtype, device=device))
-    at.upload_damping(ws_full, torch.as_tensor(np.repeat(damp, k, axis=0), dtype=dtype, device=device))
-    at.upload_friction(
-        ws_full,
-        torch.as_tensor(np.repeat(fric, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(fvel, k, axis=0), dtype=dtype, device=device))
-
-    q_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=70 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q_p = q_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    x_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    f_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dx = torch.randn(B * k, nv, dtype=dtype, device=device)
-    df = torch.randn(B * k, 6, dtype=dtype, device=device)
-
-    xi_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        if floating:
-            q_d = at.Configuration(model)
-            q_d[1] = at.SE3.exp(forward_ad.make_dual(xi_p, dxi))
-            for i in range(4):
-                q_d[2 + i] = forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
-        else:
-            q_d = forward_ad.make_dual(q_p, dq)
-        v_d = forward_ad.make_dual(v_p, dv)
-        x_d = forward_ad.make_dual(x_p, dx)
-        f_d = forward_ad.make_dual(f_p, df)
-
-        # Energies
-        assert_dual_close(
-            at.potential_energy(model, q_d, workspace=ws_group, tangent_group=k),
-            at.potential_energy(model, q_d, workspace=ws_full))
-        assert_dual_close(
-            at.kinetic_energy(model, q_d, v_d, workspace=ws_group, tangent_group=k),
-            at.kinetic_energy(model, q_d, v_d, workspace=ws_full))
-
-        # Coriolis matvecs
-        assert_dual_close(
-            at.coriolis_matvec(model, q_d, v_d, x_d, workspace=ws_group, tangent_group=k),
-            at.coriolis_matvec(model, q_d, v_d, x_d, workspace=ws_full))
-        assert_dual_close(
-            at.coriolis_transpose_matvec(model, q_d, v_d, x_d, workspace=ws_group, tangent_group=k),
-            at.coriolis_transpose_matvec(model, q_d, v_d, x_d, workspace=ws_full))
-
-        # Centroidal matvecs
-        assert_dual_close(
-            at.centroidal_momentum(model, q_d, v_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_momentum(model, q_d, v_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_map_matvec(model, q_d, x_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map_matvec(model, q_d, x_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_map_transpose_matvec(model, q_d, f_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map_transpose_matvec(model, q_d, f_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_momentum_time_variation(model, q_d, v_d, x_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_momentum_time_variation(model, q_d, v_d, x_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_map_time_variation_matvec(model, q_d, v_d, x_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map_time_variation_matvec(model, q_d, v_d, x_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_map_time_variation_transpose_matvec(model, q_d, v_d, f_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map_time_variation_transpose_matvec(model, q_d, v_d, f_d, workspace=ws_full))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-def test_torch_phase4_kinematics_com_contacts_tangent_group(device, dtype, floating):
-    np_dtype = np.float64
-    model, contacts = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 3, 3
-    rng = np.random.default_rng(600 + int(floating))
-    tol = 1e-6
-
-    ws_group = at.make_workspace(model, B, device=device)
-    _upload_per_robot_params(ws_group, model, B, rng, np_dtype, device=device)
-
-    ws_full = at.make_workspace(model, B * k, device=device)
-    rng_ref = np.random.default_rng(600 + int(floating))
-    nb, nv, nc = model.num_bodies, model.nv, contacts.force_dimension
-    mass = rng_ref.uniform(0.5, 2.0, size=(B, nb)).astype(np_dtype)
-    com = rng_ref.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(np_dtype)
-    inertia = np.zeros((B, nb, 3, 3), dtype=np_dtype)
-    for b in range(B):
-        for body in range(nb):
-            inertia[b, body] = np.diag(rng_ref.uniform(0.01, 0.08, size=3)).astype(np_dtype)
-    gravity = rng_ref.uniform(-10.0, -8.0, size=(B, 3)).astype(np_dtype)
-    gravity[:, :2] *= 0.05
-    arm = rng_ref.uniform(0.02, 0.15, size=(B, nv)).astype(np_dtype)
-    damp = rng_ref.uniform(0.05, 0.25, size=(B, nv)).astype(np_dtype)
-    fric = rng_ref.uniform(0.02, 0.12, size=(B, nv)).astype(np_dtype)
-    fvel = rng_ref.uniform(0.1, 0.4, size=(B, nv)).astype(np_dtype)
-    at.upload_inertias(
-        ws_full,
-        torch.as_tensor(np.repeat(mass, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(com, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(inertia, k, axis=0), dtype=dtype, device=device))
-    at.upload_gravity(ws_full, torch.as_tensor(np.repeat(gravity, k, axis=0), dtype=dtype, device=device))
-    at.upload_armature(ws_full, torch.as_tensor(np.repeat(arm, k, axis=0), dtype=dtype, device=device))
-    at.upload_damping(ws_full, torch.as_tensor(np.repeat(damp, k, axis=0), dtype=dtype, device=device))
-    at.upload_friction(
-        ws_full,
-        torch.as_tensor(np.repeat(fric, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(fvel, k, axis=0), dtype=dtype, device=device))
-
-    q_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=90 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q_p = q_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    cf_p = torch.randn(B, nc, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    da = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dcf = torch.randn(B * k, nc, dtype=dtype, device=device)
-
-    xi_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    frames = [0, model.num_frames - 1] if model.num_frames > 1 else [0]
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        if floating:
-            q_d = at.Configuration(model)
-            q_d[1] = at.SE3.exp(forward_ad.make_dual(xi_p, dxi))
-            for i in range(4):
-                q_d[2 + i] = forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
-        else:
-            q_d = forward_ad.make_dual(q_p, dq)
-        v_d = forward_ad.make_dual(v_p, dv)
-        a_d = forward_ad.make_dual(a_p, da)
-        cf_d = forward_ad.make_dual(cf_p, dcf)
-
-        # Frame pose & placement (single & multi-frame)
-        p_g = at.frame_pose(model, q_d, frames[-1], workspace=ws_group, tangent_group=k)
-        p_r = at.frame_pose(model, q_d, frames[-1], workspace=ws_full)
-        torch.testing.assert_close(p_g.value, p_r.value, atol=tol, rtol=tol)
-        torch.testing.assert_close(
-            forward_ad.unpack_dual(p_g.carrier).tangent,
-            forward_ad.unpack_dual(p_r.carrier).tangent, atol=tol, rtol=tol)
-
-        R_g, t_g = at.frame_placement(model, q_d, frames, workspace=ws_group, tangent_group=k)
-        R_r, t_r = at.frame_placement(model, q_d, frames, workspace=ws_full)
-        assert_dual_close(R_g, R_r)
-        assert_dual_close(t_g, t_r)
-
-        # Frame kinematics across all ReferenceFrame modes
-        for ref in (articulus.ReferenceFrame.LOCAL,
-                    articulus.ReferenceFrame.LOCAL_WORLD_ALIGNED,
-                    articulus.ReferenceFrame.WORLD):
-            pose_g, vel_g, acc_g = at.frame_kinematics(
-                model, q_d, v_d, a_d, frames, reference=ref, workspace=ws_group, tangent_group=k)
-            pose_r, vel_r, acc_r = at.frame_kinematics(
-                model, q_d, v_d, a_d, frames, reference=ref, workspace=ws_full)
-            torch.testing.assert_close(pose_g.value, pose_r.value, atol=tol, rtol=tol)
-            torch.testing.assert_close(
-                forward_ad.unpack_dual(pose_g.carrier).tangent,
-                forward_ad.unpack_dual(pose_r.carrier).tangent, atol=tol, rtol=tol)
-            assert_dual_close(vel_g, vel_r)
-            assert_dual_close(acc_g, acc_r)
-
-        assert_dual_close(
-            at.frame_velocity(model, q_d, v_d, frames[-1], workspace=ws_group, tangent_group=k),
-            at.frame_velocity(model, q_d, v_d, frames[-1], workspace=ws_full))
-        assert_dual_close(
-            at.frame_acceleration(model, q_d, v_d, a_d, frames[-1], workspace=ws_group, tangent_group=k),
-            at.frame_acceleration(model, q_d, v_d, a_d, frames[-1], workspace=ws_full))
-
-        # Center of mass (pos, vel, acc)
-        assert_dual_close(
-            at.center_of_mass(model, q_d, workspace=ws_group, tangent_group=k),
-            at.center_of_mass(model, q_d, workspace=ws_full))
-        c_g, cv_g = at.center_of_mass(model, q_d, v_d, workspace=ws_group, tangent_group=k)
-        c_r, cv_r = at.center_of_mass(model, q_d, v_d, workspace=ws_full)
-        assert_dual_close(c_g, c_r)
-        assert_dual_close(cv_g, cv_r)
-        c_g, cv_g, ca_g = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_group, tangent_group=k)
-        c_r, cv_r, ca_r = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_full)
-        assert_dual_close(c_g, c_r)
-        assert_dual_close(cv_g, cv_r)
-        assert_dual_close(ca_g, ca_r)
-
-        # Contacts
-        assert_dual_close(
-            at.contact_acceleration(model, contacts, q_d, v_d, a_d, workspace=ws_group, tangent_group=k),
-            at.contact_acceleration(model, contacts, q_d, v_d, a_d, workspace=ws_full))
-        assert_dual_close(
-            at.contact_jacobian_transpose_matvec(model, contacts, q_d, cf_d, workspace=ws_group, tangent_group=k),
-            at.contact_jacobian_transpose_matvec(model, contacts, q_d, cf_d, workspace=ws_full))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-def test_torch_phase5_jacobians_and_dense_tangent_group(device, dtype, floating):
-    np_dtype = np.float64
-    model, _ = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 3, 3
-    rng = np.random.default_rng(700 + int(floating))
-    tol = 1e-6
-
-    ws_group = at.make_workspace(model, B, device=device)
-    _upload_per_robot_params(ws_group, model, B, rng, np_dtype, device=device)
-
-    ws_full = at.make_workspace(model, B * k, device=device)
-    rng_ref = np.random.default_rng(700 + int(floating))
-    nb, nv = model.num_bodies, model.nv
-    mass = rng_ref.uniform(0.5, 2.0, size=(B, nb)).astype(np_dtype)
-    com = rng_ref.uniform(-0.05, 0.05, size=(B, nb, 3)).astype(np_dtype)
-    inertia = np.zeros((B, nb, 3, 3), dtype=np_dtype)
-    for b in range(B):
-        for body in range(nb):
-            inertia[b, body] = np.diag(rng_ref.uniform(0.01, 0.08, size=3)).astype(np_dtype)
-    gravity = rng_ref.uniform(-10.0, -8.0, size=(B, 3)).astype(np_dtype)
-    gravity[:, :2] *= 0.05
-    arm = rng_ref.uniform(0.02, 0.15, size=(B, nv)).astype(np_dtype)
-    damp = rng_ref.uniform(0.05, 0.25, size=(B, nv)).astype(np_dtype)
-    fric = rng_ref.uniform(0.02, 0.12, size=(B, nv)).astype(np_dtype)
-    fvel = rng_ref.uniform(0.1, 0.4, size=(B, nv)).astype(np_dtype)
-    at.upload_inertias(
-        ws_full,
-        torch.as_tensor(np.repeat(mass, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(com, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(inertia, k, axis=0), dtype=dtype, device=device))
-    at.upload_gravity(ws_full, torch.as_tensor(np.repeat(gravity, k, axis=0), dtype=dtype, device=device))
-    at.upload_armature(ws_full, torch.as_tensor(np.repeat(arm, k, axis=0), dtype=dtype, device=device))
-    at.upload_damping(ws_full, torch.as_tensor(np.repeat(damp, k, axis=0), dtype=dtype, device=device))
-    at.upload_friction(
-        ws_full,
-        torch.as_tensor(np.repeat(fric, k, axis=0), dtype=dtype, device=device),
-        torch.as_tensor(np.repeat(fvel, k, axis=0), dtype=dtype, device=device))
-
-    q_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=110 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q_p = q_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    xi_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    frames = [0, model.num_frames - 1] if model.num_frames > 1 else [0]
-    bodies = [1, nb - 1]
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        if floating:
-            q_d = at.Configuration(model)
-            q_d[1] = at.SE3.exp(forward_ad.make_dual(xi_p, dxi))
-            for i in range(4):
-                q_d[2 + i] = forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
-        else:
-            q_d = forward_ad.make_dual(q_p, dq)
-        v_d = forward_ad.make_dual(v_p, dv)
-
-        for ref in (articulus.ReferenceFrame.LOCAL,
-                    articulus.ReferenceFrame.LOCAL_WORLD_ALIGNED,
-                    articulus.ReferenceFrame.WORLD):
-            assert_dual_close(
-                at.frame_jacobian(model, q_d, frames[-1], reference=ref, workspace=ws_group, tangent_group=k),
-                at.frame_jacobian(model, q_d, frames[-1], reference=ref, workspace=ws_full))
-            assert_dual_close(
-                at.frame_jacobian(model, q_d, frames, reference=ref, workspace=ws_group, tangent_group=k),
-                at.frame_jacobian(model, q_d, frames, reference=ref, workspace=ws_full))
-            assert_dual_close(
-                at.body_jacobian(model, q_d, bodies[-1], reference=ref, workspace=ws_group, tangent_group=k),
-                at.body_jacobian(model, q_d, bodies[-1], reference=ref, workspace=ws_full))
-            assert_dual_close(
-                at.body_jacobian(model, q_d, bodies, reference=ref, workspace=ws_group, tangent_group=k),
-                at.body_jacobian(model, q_d, bodies, reference=ref, workspace=ws_full))
-
-        assert_dual_close(
-            at.center_of_mass_jacobian(model, q_d, workspace=ws_group, tangent_group=k),
-            at.center_of_mass_jacobian(model, q_d, workspace=ws_full))
-        assert_dual_close(
-            at.coriolis_matrix(model, q_d, v_d, workspace=ws_group, tangent_group=k),
-            at.coriolis_matrix(model, q_d, v_d, workspace=ws_full))
-        assert_dual_close(
-            at.centroidal_map(model, q_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map(model, q_d, workspace=ws_full))
-        Ag, Ig, hg = at.centroidal_map(model, q_d, v_d, workspace=ws_group, tangent_group=k)
-        Ar, Ir, hr = at.centroidal_map(model, q_d, v_d, workspace=ws_full)
-        assert_dual_close(Ag, Ar)
-        assert_dual_close(Ig, Ir)
-        assert_dual_close(hg, hr)
-        assert_dual_close(
-            at.centroidal_map_time_variation(model, q_d, v_d, workspace=ws_group, tangent_group=k),
-            at.centroidal_map_time_variation(model, q_d, v_d, workspace=ws_full))
-
-
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64])
-@pytest.mark.parametrize("floating", [False, True])
-def test_torch_phase6_configuration_tangent_group(device, dtype, floating):
-    np_dtype = np.float64
-    model, _ = _make_model_and_contacts(floating=floating, dtype=np_dtype)
-    B, k = 3, 4
-    nv = model.nv
-    tol = 1e-6
-
+        t = lambda arr: torch.as_tensor(arr, dtype=tdtype, device=device)  # noqa: E731
+        at.upload_inertias(ws, t(mass), t(com), t(inertia))
+        at.upload_gravity(ws, t(gravity))
+        at.upload_armature(ws, t(arm))
+        at.upload_damping(ws, t(damp))
+        at.upload_friction(ws, t(fric), t(fvel))
+
+
+def _make_paired_workspaces(model, B: int, k: int, seed: int, np_dtype, device: str, with_params: bool = True):
+    """Create `(ws_group[B], ws_full[B*k])` with matching per-robot parameters repeated `k` times."""
     ws_group = at.make_workspace(model, B, device=device)
     ws_full = at.make_workspace(model, B * k, device=device)
-
-    q0_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=130 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q1_b = torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=150 + b) for b in range(B)]),
-        dtype=dtype, device=device)
-    q0_p = q0_b.repeat_interleave(k, dim=0)
-    q1_p = q1_b.repeat_interleave(k, dim=0)
-    v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq0 = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dq1 = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-
-    xi0_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0) * 0.2
-    xi1_p = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0) * 0.2
-    ang0_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    ang1_p = torch.randn(B, 4, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dxi0 = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dxi1 = torch.randn(B * k, 6, dtype=dtype, device=device)
-    dang0 = torch.randn(B * k, 4, dtype=dtype, device=device)
-    dang1 = torch.randn(B * k, 4, dtype=dtype, device=device)
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    def assert_cfg_close(got, ref):
-        if floating:
-            torch.testing.assert_close(got.assemble(), ref.assemble(), atol=tol, rtol=tol)
-            assert_dual_close(at._resolve_q(model, got)[1], at._resolve_q(model, ref)[1])
-        else:
-            assert_dual_close(got, ref)
-
-    with torch.no_grad(), forward_ad.dual_level():
-        if floating:
-            q0_d = at.Configuration(model)
-            q0_d[1] = at.SE3.exp(forward_ad.make_dual(xi0_p, dxi0))
-            q1_d = at.Configuration(model)
-            q1_d[1] = at.SE3.exp(forward_ad.make_dual(xi1_p, dxi1))
-            for i in range(4):
-                q0_d[2 + i] = forward_ad.make_dual(ang0_p[:, i:i + 1], dang0[:, i:i + 1])
-                q1_d[2 + i] = forward_ad.make_dual(ang1_p[:, i:i + 1], dang1[:, i:i + 1])
-        else:
-            q0_d = forward_ad.make_dual(q0_p, dq0)
-            q1_d = forward_ad.make_dual(q1_p, dq1)
-        v_d = forward_ad.make_dual(v_p, dv)
-        alpha_d = forward_ad.make_dual(
-            torch.tensor(0.35, dtype=dtype, device=device),
-            torch.tensor(0.2, dtype=dtype, device=device))
-
-        assert_cfg_close(
-            at.integrate(model, q0_d, v_d, 0.05, workspace=ws_group, tangent_group=k),
-            at.integrate(model, q0_d, v_d, 0.05, workspace=ws_full))
-        assert_dual_close(
-            at.difference(model, q0_d, q1_d, workspace=ws_group, tangent_group=k),
-            at.difference(model, q0_d, q1_d, workspace=ws_full))
-        assert_cfg_close(
-            at.interpolate(model, q0_d, q1_d, alpha_d, workspace=ws_group, tangent_group=k),
-            at.interpolate(model, q0_d, q1_d, alpha_d, workspace=ws_full))
+    if with_params:
+        params = _sample_per_robot_params(model, B, np.random.default_rng(seed), np_dtype)
+        _upload_params(ws_group, params, np_dtype, device=device, repeat=1)
+        _upload_params(ws_full, params, np_dtype, device=device, repeat=k)
+    return ws_group, ws_full
 
 
-@pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
-def test_torch_manifold_tangent_group(device, dtype):
-    """Multi-tangent JVP for SE3, SO3, and SE2 ops matches flat forward-mode AD."""
-    B, k = 5, 4
-    tol = 1e-11 if dtype == torch.float64 else 1e-4
-    torch.manual_seed(77)
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    def assert_pose_close(got, ref):
-        torch.testing.assert_close(got.value, ref.value, atol=tol, rtol=tol)
-        gt = forward_ad.unpack_dual(got.carrier).tangent
-        rt = forward_ad.unpack_dual(ref.carrier).tangent
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
-    specs = [
-        (at.SE3, at.log6, 6, 9, 3),
-        (at.SO3, at.log3, 3, 6, 3),
-        (at.SE2, at.se2_log, 3, 4, 2),
-    ]
-
-    for Cls, log_fn, D, Z, P in specs:
-        xi_a_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
-        xi_b_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
-        z_p = (torch.randn(B, Z, dtype=dtype, device=device) + 0.5).repeat_interleave(k, dim=0)
-        pt_p = torch.randn(B, P, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-
-        dxi_a = torch.randn(B * k, D, dtype=dtype, device=device)
-        dxi_b = torch.randn(B * k, D, dtype=dtype, device=device)
-        dz = torch.randn(B * k, Z, dtype=dtype, device=device)
-        dpt = torch.randn(B * k, P, dtype=dtype, device=device)
-
-        with torch.no_grad(), forward_ad.dual_level():
-            xi_a = forward_ad.make_dual(xi_a_p, dxi_a)
-            xi_b = forward_ad.make_dual(xi_b_p, dxi_b)
-            z = forward_ad.make_dual(z_p, dz)
-            pt = forward_ad.make_dual(pt_p, dpt)
-
-            # exp & gram_schmidt
-            a_grp = Cls.exp(xi_a, tangent_group=k)
-            a_ref = Cls.exp(xi_a)
-            assert_pose_close(a_grp, a_ref)
-
-            b_grp = Cls.exp(xi_b, tangent_group=k)
-            b_ref = Cls.exp(xi_b)
-            assert_pose_close(b_grp, b_ref)
-
-            gs_grp = Cls.from_gram_schmidt(z, tangent_group=k)
-            gs_ref = Cls.from_gram_schmidt(z)
-            assert_pose_close(gs_grp, gs_ref)
-
-            # compose, inverse, integrate, act, log (binary & unary)
-            assert_pose_close(a_grp.compose(b_grp, tangent_group=k), a_ref.compose(b_ref))
-            assert_pose_close(a_grp.inverse(tangent_group=k), a_ref.inverse())
-            assert_pose_close(a_grp.integrate(xi_b, tangent_group=k), a_ref.integrate(xi_b))
-            assert_dual_close(a_grp.act(pt, tangent_group=k), a_ref.act(pt))
-            assert_dual_close(log_fn(a_grp, b_grp, tangent_group=k), log_fn(a_ref, b_ref))
-            assert_dual_close(log_fn(a_grp, tangent_group=k), log_fn(a_ref))
-
-            # partial None tangents (constant second operand)
-            b_const = Cls.from_value(b_ref.value)
-            assert_pose_close(a_grp.compose(b_const, tangent_group=k), a_ref.compose(b_const))
-            assert_dual_close(log_fn(a_grp, b_const, tangent_group=k), log_fn(a_ref, b_const))
-            assert_dual_close(a_grp.act(pt_p, tangent_group=k), a_ref.act(pt_p))
-
-            # multi-dimensional leading batch shape (B, k, D)
-            xi_3d = forward_ad.make_dual(xi_a_p.reshape(B, k, D), dxi_a.reshape(B, k, D))
-            assert_pose_close(Cls.exp(xi_3d, tangent_group=k), Cls.exp(xi_3d))
+def _random_q(model, B: int, dtype, device: str, seed_base: int = 100):
+    return torch.as_tensor(sample_q(model, B, seed=seed_base), dtype=dtype, device=device)
 
 
-def _random_q(model, B, dtype, device, seed_base=100):
-    return torch.as_tensor(
-        np.stack([articulus.random_configuration(model, seed=seed_base + b) for b in range(B)]),
-        dtype=dtype, device=device)
+def _make_exp_config_q(model, q_p, dq, xi_p, dxi, ang_p, dang, floating: bool, with_tangent: bool = True):
+    if floating:
+        cfg = at.Configuration(model)
+        xi = forward_ad.make_dual(xi_p, dxi) if with_tangent else xi_p
+        cfg[1] = at.SE3.exp(xi)
+        for i in range(4):
+            a_i = (forward_ad.make_dual(ang_p[:, i:i + 1], dang[:, i:i + 1])
+                   if with_tangent else ang_p[:, i:i + 1])
+            cfg[2 + i] = a_i
+        return cfg
+    return forward_ad.make_dual(q_p, dq) if with_tangent else q_p
 
 
 def _make_dual_q(model, q_p, dq):
@@ -1104,6 +138,461 @@ def _make_dual_q(model, q_p, dq):
     return cfg
 
 
+def _assert_dual_close(got, ref, tol: float, model=None):
+    """Recursively verify primal and forward-AD tangent parity across tensors, poses, configs, and tuples."""
+    if isinstance(got, (tuple, list)):
+        assert type(got) is type(ref) and len(got) == len(ref)
+        for g, r in zip(got, ref):
+            _assert_dual_close(g, r, tol, model=model)
+        return
+    if isinstance(got, at.Configuration):
+        assert model is not None
+        torch.testing.assert_close(got.assemble(), ref.assemble(), atol=tol, rtol=tol)
+        _assert_dual_close(at._resolve_q(model, got)[1], at._resolve_q(model, ref)[1], tol)
+        return
+    if isinstance(got, (at.SE3, at.SO3, at.SE2)):
+        torch.testing.assert_close(got.value, ref.value, atol=tol, rtol=tol)
+        gt = forward_ad.unpack_dual(got.carrier).tangent
+        rt = forward_ad.unpack_dual(ref.carrier).tangent
+        if rt is None:
+            assert gt is None
+        else:
+            torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+        return
+    gp, gt = forward_ad.unpack_dual(got)
+    rp, rt = forward_ad.unpack_dual(ref)
+    torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
+    if rt is None:
+        assert gt is None
+    else:
+        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
+
+
+def _check_group_specs(specs, ws_group, ws_full, k: int, tol: float, model=None):
+    for fn in specs:
+        got = fn(workspace=ws_group, tangent_group=k)
+        ref = fn(workspace=ws_full)
+        _assert_dual_close(got, ref, tol, model=model)
+
+
+def _make_torch_bundle(model, contacts, B: int, k: int, dtype, device: str, seed_base: int, floating: bool):
+    """Build repeated primals and `(B*k)` tangents for all common torch op inputs."""
+    nb, nv, nc = model.num_bodies, model.nv, contacts.force_dimension
+    rep = lambda shape: torch.randn(*shape, dtype=dtype, device=device).repeat_interleave(k, dim=0)  # noqa: E731
+    tan = lambda shape: torch.randn(*shape, dtype=dtype, device=device)  # noqa: E731
+
+    q_p = _random_q(model, B, dtype, device, seed_base=seed_base).repeat_interleave(k, dim=0)
+    q1_p = _random_q(model, B, dtype, device, seed_base=seed_base + 20).repeat_interleave(k, dim=0)
+    v_p, a_p, tau_p, x_p = rep((B, nv)), rep((B, nv)), rep((B, nv)), rep((B, nv))
+    f_p = rep((B, 6))
+    ext_p = rep((B, nb, 6))
+    cf_p = rep((B, nc))
+    xi_p, xi1_p = rep((B, 6)) * 0.2, rep((B, 6)) * 0.2
+    ang_p, ang1_p = rep((B, 4)), rep((B, 4))
+
+    dq, dq1 = tan((B * k, nv)), tan((B * k, nv))
+    dv, da, dtau, dx = tan((B * k, nv)), tan((B * k, nv)), tan((B * k, nv)), tan((B * k, nv))
+    df, dext, dcf = tan((B * k, 6)), tan((B * k, nb, 6)), tan((B * k, nc))
+    dxi, dxi1, dang, dang1 = tan((B * k, 6)), tan((B * k, 6)), tan((B * k, 4)), tan((B * k, 4))
+
+    return dict(
+        q_p=q_p, q1_p=q1_p, v_p=v_p, a_p=a_p, tau_p=tau_p, x_p=x_p, f_p=f_p, ext_p=ext_p, cf_p=cf_p,
+        dq=dq, dq1=dq1, dv=dv, da=da, dtau=dtau, dx=dx, df=df, dext=dext, dcf=dcf,
+        xi_p=xi_p, xi1_p=xi1_p, ang_p=ang_p, ang1_p=ang1_p, dxi=dxi, dxi1=dxi1, dang=dang, dang1=dang1,
+        make_q=lambda with_tangent=True: _make_exp_config_q(
+            model, q_p, dq, xi_p, dxi, ang_p, dang, floating, with_tangent),
+        make_q1=lambda with_tangent=True: _make_exp_config_q(
+            model, q1_p, dq1, xi1_p, dxi1, ang1_p, dang1, floating, with_tangent),
+    )
+
+
+# ---- Scalar multi-tangent JVPs ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("count", [1, 4])
+@pytest.mark.parametrize("op", ["rnea", "aba", "nonlinear_effects", "generalized_gravity"])
+def test_scalar_tangent_group_dynamics(floating, count, op):
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    rng = np.random.default_rng(42 + int(floating) * 10 + count)
+    q = articulus.random_configuration(model, seed=7)
+    nv, nb, nc = model.nv, model.num_bodies, contacts.force_dimension
+    v, a, tau = rng.standard_normal(nv), rng.standard_normal(nv), rng.standard_normal(nv)
+    dq, dv = rng.standard_normal((count, nv)), rng.standard_normal((count, nv))
+    da, dtau = rng.standard_normal((count, nv)), rng.standard_normal((count, nv))
+    ext, dext = rng.standard_normal((nb, 6)), rng.standard_normal((count, nb, 6))
+    cf, dcf = rng.standard_normal(nc), rng.standard_normal((count, nc))
+
+    def call(idx=None):
+        sel = (lambda arr: arr) if idx is None else (lambda arr: arr[idx])
+        if op == "rnea":
+            return articulus.rnea_jvp(
+                model, q, v, a, sel(dq), sel(dv), sel(da),
+                external_forces=ext, external_force_tangents=sel(dext),
+                contacts=contacts, contact_forces=cf, contact_force_tangents=sel(dcf))
+        if op == "aba":
+            return articulus.aba_jvp(
+                model, q, v, tau, sel(dq), sel(dv), sel(dtau),
+                external_forces=ext, external_force_tangents=sel(dext),
+                contacts=contacts, contact_forces=cf, contact_force_tangents=sel(dcf))
+        if op == "nonlinear_effects":
+            return articulus.nonlinear_effects_jvp(
+                model, q, v, sel(dq), sel(dv),
+                external_forces=ext, contacts=contacts, contact_forces=cf,
+                contact_force_tangents=sel(dcf))
+        return articulus.generalized_gravity_jvp(model, q, sel(dq))
+
+    p, t = call()
+    for j in range(count):
+        pj, tj = call(j)
+        np.testing.assert_allclose(p, pj, atol=1e-12, rtol=1e-12)
+        np.testing.assert_allclose(t[j], tj, atol=1e-12, rtol=1e-12)
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("solver", _SOLVERS)
+@pytest.mark.parametrize("op", ["constrained_aba", "impulse_dynamics"])
+def test_scalar_tangent_group_constrained_and_impulses(floating, solver, op):
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    rng = np.random.default_rng(300 + int(floating))
+    q = articulus.random_configuration(model, seed=19)
+    nv, nb = model.nv, model.num_bodies
+    count = 3
+    v, tau = rng.standard_normal(nv), rng.standard_normal(nv)
+    dq, dv, dtau = (rng.standard_normal((count, nv)) for _ in range(3))
+    ext, dext = rng.standard_normal((nb, 6)), rng.standard_normal((count, nb, 6))
+    settings = articulus.ConstraintSettings(solver=solver)
+
+    def call(idx=None):
+        sel = (lambda arr: arr) if idx is None else (lambda arr: arr[idx])
+        if op == "constrained_aba":
+            return articulus.constrained_aba_jvp(
+                model, contacts, q, v, tau, sel(dq), sel(dv), sel(dtau), settings=settings,
+                external_forces=ext, external_force_tangents=sel(dext))[:4]
+        return articulus.impulse_dynamics_jvp(
+            model, contacts, q, v, sel(dq), sel(dv), restitution=0.3, settings=settings)[:4]
+
+    p0, p1, t0, t1 = call()
+    for j in range(count):
+        p0j, p1j, t0j, t1j = call(j)
+        np.testing.assert_allclose(p0, p0j, atol=1e-10, rtol=1e-10)
+        np.testing.assert_allclose(p1, p1j, atol=1e-10, rtol=1e-10)
+        np.testing.assert_allclose(t0[j], t0j, atol=1e-10, rtol=1e-10)
+        np.testing.assert_allclose(t1[j], t1j, atol=1e-10, rtol=1e-10)
+
+
+# ---- SIMD batch multi-tangent JVPs --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("count", [1, 3, 5])
+@pytest.mark.parametrize("op", ["rnea", "aba", "step", "nonlinear_effects", "generalized_gravity"])
+def test_simd_batch_tangent_group_per_robot_params(floating, count, op):
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    B = 6
+    rng = np.random.default_rng(100 + int(floating) * 10 + count)
+    ws = ab.BatchWorkspace(model, B)
+    _upload_params(ws, _sample_per_robot_params(model, B, rng, np.float64), np.float64)
+
+    q = sample_q(model, B, seed=10)
+    nv, nb, nc = model.nv, model.num_bodies, contacts.force_dimension
+    v, a, tau = (rng.standard_normal((B, nv)) for _ in range(3))
+    dq, dv, da, dtau = (rng.standard_normal((B * count, nv)) for _ in range(4))
+    ext, dext = rng.standard_normal((B, nb, 6)), rng.standard_normal((B * count, nb, 6))
+    cf, dcf = rng.standard_normal((B, nc)), rng.standard_normal((B * count, nc))
+
+    def call(sl=None, tg=None):
+        sel = (lambda arr: arr) if sl is None else (lambda arr: arr[sl])
+        kw = {} if tg is None else {"tangent_group": tg}
+        if op == "rnea":
+            p, t = ab.rnea_jvp(
+                ws, q, v, a, sel(dq), sel(dv), sel(da),
+                external_forces=ext, external_force_tangents=sel(dext),
+                contacts=contacts, contact_forces=cf, contact_force_tangents=sel(dcf), **kw)
+            return (p,), (t,)
+        if op == "aba":
+            p, t = ab.aba_jvp(
+                ws, q, v, tau, sel(dq), sel(dv), sel(dtau),
+                external_forces=ext, external_force_tangents=sel(dext),
+                contacts=contacts, contact_forces=cf, contact_force_tangents=sel(dcf), **kw)
+            return (p,), (t,)
+        if op == "step":
+            qn, vn, dqn, dvn = ab.step_jvp(
+                ws, q, v, tau, sel(dq), sel(dv), sel(dtau), 0.01,
+                external_forces=ext, external_force_tangents=sel(dext),
+                contacts=contacts, contact_forces=cf, contact_force_tangents=sel(dcf), **kw)
+            return (qn, vn), (dqn, dvn)
+        if op == "nonlinear_effects":
+            p, t = ab.nonlinear_effects_jvp(
+                ws, q, v, sel(dq), sel(dv),
+                external_forces=ext, contacts=contacts, contact_forces=cf,
+                contact_force_tangents=sel(dcf), **kw)
+            return (p,), (t,)
+        p, t = ab.generalized_gravity_jvp(ws, q, sel(dq), **kw)
+        return (p,), (t,)
+
+    primals, tangents = call(tg=count)
+    for j in range(count):
+        sl = slice(j, B * count, count)
+        pj, tj = call(sl=sl)
+        for p, p_ref in zip(primals, pj):
+            np.testing.assert_allclose(p, p_ref, atol=1e-11, rtol=1e-11)
+        for t, t_ref in zip(tangents, tj):
+            np.testing.assert_allclose(t[sl], t_ref, atol=1e-11, rtol=1e-11)
+
+
+# ---- PyTorch forward-mode multi-tangent JVPs ----------------------------------------------------
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize("floating", [False, True])
+def test_torch_phase1_tangent_group(device, dtype, floating):
+    np_dtype = np.float32 if dtype == torch.float32 else np.float64
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np_dtype)
+    B, k = 4, 3
+    tol = 2e-4 if dtype == torch.float32 else 1e-10
+    ws_group, ws_full = _make_paired_workspaces(model, B, k, 200 + int(floating), np_dtype, device)
+    b = _make_torch_bundle(model, contacts, B, k, dtype, device, seed_base=30, floating=floating)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_d = b["make_q"](True)
+        v_d = forward_ad.make_dual(b["v_p"], b["dv"])
+        a_d = forward_ad.make_dual(b["a_p"], b["da"])
+        tau_d = forward_ad.make_dual(b["tau_p"], b["dtau"])
+        x_d = forward_ad.make_dual(b["x_p"], b["dx"])
+        ext_d = forward_ad.make_dual(b["ext_p"], b["dext"])
+        cf_d = forward_ad.make_dual(b["cf_p"], b["dcf"])
+        forces = dict(external_forces=ext_d, contacts=contacts, contact_forces=cf_d)
+
+        specs = [
+            lambda **kw: at.aba(model, q_d, v_d, tau_d, **kw),
+            lambda **kw: at.aba(model, q_d, v_d, tau_d, **forces, **kw),
+            lambda **kw: at.rnea(model, q_d, v_d, a_d, **kw),
+            lambda **kw: at.rnea(model, q_d, v_d, a_d, **forces, **kw),
+            lambda **kw: at.step(model, q_d, v_d, tau_d, 0.01, **forces, **kw),
+            lambda **kw: at.nonlinear_effects(model, q_d, v_d, **kw),
+            lambda **kw: at.nonlinear_effects(model, q_d, v_d, **forces, **kw),
+            lambda **kw: at.generalized_gravity(model, q_d, **kw),
+            lambda **kw: at.mass_matvec(model, q_d, x_d, **kw),
+            lambda **kw: at.inverse_mass_matvec(model, q_d, x_d, **kw),
+        ]
+        _check_group_specs(specs, ws_group, ws_full, k, tol, model=model)
+
+        # All-None tangents inside dual_level() returns primal expanded to B*k
+        q_plain = b["make_q"](False)
+        y_none = at.aba(model, q_plain, b["v_p"], b["tau_p"], workspace=ws_group, tangent_group=k)
+        y_ref = at.aba(model, q_plain, b["v_p"], b["tau_p"], workspace=ws_full)
+        torch.testing.assert_close(y_none, y_ref, atol=tol, rtol=tol)
+
+
+def test_torch_tangent_group_validation_errors():
+    model, _ = _make_model_and_contacts(floating=False, dtype=np.float64)
+    B, k, nv = 2, 3, model.nv
+    q = torch.randn(B * k, nv, dtype=torch.float64)
+    v = torch.randn(B * k, nv, dtype=torch.float64)
+    tau = torch.randn(B * k, nv, dtype=torch.float64)
+
+    with pytest.raises(ValueError, match=">= 1"):
+        at.aba(model, q, v, tau, tangent_group=0)
+
+    with pytest.raises(ValueError, match="forward mode only"):
+        at.aba(model, q, v, tau, tangent_group=k)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_bad = forward_ad.make_dual(q[:5], torch.randn_like(q[:5]))
+        with pytest.raises(ValueError, match="multiple"):
+            at.aba(model, q_bad, v[:5], tau[:5], tangent_group=k)
+
+    with forward_ad.dual_level():
+        q_rg = forward_ad.make_dual(q.clone().requires_grad_(True), torch.randn_like(q))
+        with pytest.raises(ValueError, match="requires_grad"):
+            at.aba(model, q_rg, v, tau, tangent_group=k)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float64])
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("solver", _SOLVERS)
+def test_torch_phase2_constrained_tangent_group(device, dtype, floating, solver):
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    B, k, tol = 3, 3, 1e-6
+    settings = articulus.ConstraintSettings(solver=solver)
+    ws_group, ws_full = _make_paired_workspaces(model, B, k, 400 + int(floating), np.float64, device)
+    b = _make_torch_bundle(model, contacts, B, k, dtype, device, seed_base=50, floating=floating)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_d = b["make_q"](True)
+        v_d = forward_ad.make_dual(b["v_p"], b["dv"])
+        tau_d = forward_ad.make_dual(b["tau_p"], b["dtau"])
+        ext_d = forward_ad.make_dual(b["ext_p"], b["dext"])
+        app_d = forward_ad.make_dual(b["cf_p"], b["dcf"])
+
+        specs = [
+            lambda **kw: at.constrained_aba(
+                model, contacts, q_d, v_d, tau_d, settings=settings, external_forces=ext_d, **kw),
+            lambda **kw: at.constrained_step(
+                model, contacts, q_d, v_d, tau_d, 0.01, settings=settings, external_forces=ext_d,
+                applied=contacts, applied_forces=app_d, **kw),
+            lambda **kw: at.impulse_dynamics(
+                model, contacts, q_d, v_d, restitution=0.25, settings=settings, **kw),
+        ]
+        _check_group_specs(specs, ws_group, ws_full, k, tol, model=model)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float64])
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize(
+    "phase",
+    [
+        "coriolis_centroidal_energy",
+        "kinematics_com_contacts",
+        "jacobians_and_dense",
+        "configuration",
+    ],
+)
+def test_torch_algorithm_families_tangent_group(device, dtype, floating, phase):
+    model, contacts = _make_model_and_contacts(floating=floating, dtype=np.float64)
+    B = 3
+    k = 4 if phase == "configuration" else 3
+    tol = 1e-6
+    seed_map = {
+        "coriolis_centroidal_energy": (500, 70),
+        "kinematics_com_contacts": (600, 90),
+        "jacobians_and_dense": (700, 110),
+        "configuration": (800, 130),
+    }
+    param_seed, q_seed = seed_map[phase]
+    ws_group, ws_full = _make_paired_workspaces(
+        model, B, k, param_seed + int(floating), np.float64, device,
+        with_params=(phase != "configuration"),
+    )
+    b = _make_torch_bundle(model, contacts, B, k, dtype, device, seed_base=q_seed, floating=floating)
+    frames = [0, model.num_frames - 1] if model.num_frames > 1 else [0]
+    bodies = [1, model.num_bodies - 1]
+
+    with torch.no_grad(), forward_ad.dual_level():
+        q_d = b["make_q"](True)
+        v_d = forward_ad.make_dual(b["v_p"], b["dv"])
+        a_d = forward_ad.make_dual(b["a_p"], b["da"])
+        x_d = forward_ad.make_dual(b["x_p"], b["dx"])
+        f_d = forward_ad.make_dual(b["f_p"], b["df"])
+        cf_d = forward_ad.make_dual(b["cf_p"], b["dcf"])
+
+        if phase == "coriolis_centroidal_energy":
+            specs = [
+                lambda **kw: at.potential_energy(model, q_d, **kw),
+                lambda **kw: at.kinetic_energy(model, q_d, v_d, **kw),
+                lambda **kw: at.coriolis_matvec(model, q_d, v_d, x_d, **kw),
+                lambda **kw: at.coriolis_transpose_matvec(model, q_d, v_d, x_d, **kw),
+                lambda **kw: at.centroidal_momentum(model, q_d, v_d, **kw),
+                lambda **kw: at.centroidal_map_matvec(model, q_d, x_d, **kw),
+                lambda **kw: at.centroidal_map_transpose_matvec(model, q_d, f_d, **kw),
+                lambda **kw: at.centroidal_momentum_time_variation(model, q_d, v_d, x_d, **kw),
+                lambda **kw: at.centroidal_map_time_variation_matvec(model, q_d, v_d, x_d, **kw),
+                lambda **kw: at.centroidal_map_time_variation_transpose_matvec(model, q_d, v_d, f_d, **kw),
+            ]
+        elif phase == "kinematics_com_contacts":
+            specs = [
+                lambda **kw: at.frame_pose(model, q_d, frames[-1], **kw),
+                lambda **kw: at.frame_placement(model, q_d, frames, **kw),
+                *[
+                    (lambda ref=ref, **kw: at.frame_kinematics(model, q_d, v_d, a_d, frames, reference=ref, **kw))
+                    for ref in _REFS
+                ],
+                lambda **kw: at.frame_velocity(model, q_d, v_d, frames[-1], **kw),
+                lambda **kw: at.frame_acceleration(model, q_d, v_d, a_d, frames[-1], **kw),
+                lambda **kw: at.center_of_mass(model, q_d, **kw),
+                lambda **kw: at.center_of_mass(model, q_d, v_d, **kw),
+                lambda **kw: at.center_of_mass(model, q_d, v_d, a_d, **kw),
+                lambda **kw: at.contact_acceleration(model, contacts, q_d, v_d, a_d, **kw),
+                lambda **kw: at.contact_jacobian_transpose_matvec(model, contacts, q_d, cf_d, **kw),
+            ]
+        elif phase == "jacobians_and_dense":
+            specs = [
+                *[
+                    op
+                    for ref in _REFS
+                    for op in (
+                        lambda ref=ref, **kw: at.frame_jacobian(model, q_d, frames[-1], reference=ref, **kw),
+                        lambda ref=ref, **kw: at.frame_jacobian(model, q_d, frames, reference=ref, **kw),
+                        lambda ref=ref, **kw: at.body_jacobian(model, q_d, bodies[-1], reference=ref, **kw),
+                        lambda ref=ref, **kw: at.body_jacobian(model, q_d, bodies, reference=ref, **kw),
+                    )
+                ],
+                lambda **kw: at.center_of_mass_jacobian(model, q_d, **kw),
+                lambda **kw: at.coriolis_matrix(model, q_d, v_d, **kw),
+                lambda **kw: at.centroidal_map(model, q_d, **kw),
+                lambda **kw: at.centroidal_map(model, q_d, v_d, **kw),
+                lambda **kw: at.centroidal_map_time_variation(model, q_d, v_d, **kw),
+            ]
+        else:
+            q1_d = b["make_q1"](True)
+            alpha_d = forward_ad.make_dual(
+                torch.tensor(0.35, dtype=dtype, device=device),
+                torch.tensor(0.2, dtype=dtype, device=device),
+            )
+            specs = [
+                lambda **kw: at.integrate(model, q_d, v_d, 0.05, **kw),
+                lambda **kw: at.difference(model, q_d, q1_d, **kw),
+                lambda **kw: at.interpolate(model, q_d, q1_d, alpha_d, **kw),
+            ]
+
+        _check_group_specs(specs, ws_group, ws_full, k, tol, model=model)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+@pytest.mark.parametrize("cls_spec", _MANIFOLD_SPECS, ids=["se3", "so3", "se2"])
+def test_torch_manifold_tangent_group(device, dtype, cls_spec):
+    """Multi-tangent JVP for SE3, SO3, and SE2 ops matches flat forward-mode AD."""
+    Cls, log_fn, D, Z, P = cls_spec
+    B, k = 5, 4
+    tol = 1e-11 if dtype == torch.float64 else 1e-4
+    torch.manual_seed(77)
+
+    xi_a_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
+    xi_b_p = (0.5 * torch.randn(B, D, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
+    z_p = (torch.randn(B, Z, dtype=dtype, device=device) + 0.5).repeat_interleave(k, dim=0)
+    pt_p = torch.randn(B, P, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+
+    dxi_a = torch.randn(B * k, D, dtype=dtype, device=device)
+    dxi_b = torch.randn(B * k, D, dtype=dtype, device=device)
+    dz = torch.randn(B * k, Z, dtype=dtype, device=device)
+    dpt = torch.randn(B * k, P, dtype=dtype, device=device)
+
+    with torch.no_grad(), forward_ad.dual_level():
+        xi_a = forward_ad.make_dual(xi_a_p, dxi_a)
+        xi_b = forward_ad.make_dual(xi_b_p, dxi_b)
+        z = forward_ad.make_dual(z_p, dz)
+        pt = forward_ad.make_dual(pt_p, dpt)
+
+        a_grp, a_ref = Cls.exp(xi_a, tangent_group=k), Cls.exp(xi_a)
+        b_grp, b_ref = Cls.exp(xi_b, tangent_group=k), Cls.exp(xi_b)
+        _assert_dual_close(a_grp, a_ref, tol)
+        _assert_dual_close(b_grp, b_ref, tol)
+        _assert_dual_close(Cls.from_gram_schmidt(z, tangent_group=k), Cls.from_gram_schmidt(z), tol)
+
+        # compose, inverse, integrate, act, log (binary & unary)
+        _assert_dual_close(a_grp.compose(b_grp, tangent_group=k), a_ref.compose(b_ref), tol)
+        _assert_dual_close(a_grp.inverse(tangent_group=k), a_ref.inverse(), tol)
+        _assert_dual_close(a_grp.integrate(xi_b, tangent_group=k), a_ref.integrate(xi_b), tol)
+        _assert_dual_close(a_grp.act(pt, tangent_group=k), a_ref.act(pt), tol)
+        _assert_dual_close(log_fn(a_grp, b_grp, tangent_group=k), log_fn(a_ref, b_ref), tol)
+        _assert_dual_close(log_fn(a_grp, tangent_group=k), log_fn(a_ref), tol)
+
+        # partial None tangents (constant second operand)
+        b_const = Cls.from_value(b_ref.value)
+        _assert_dual_close(a_grp.compose(b_const, tangent_group=k), a_ref.compose(b_const), tol)
+        _assert_dual_close(log_fn(a_grp, b_const, tangent_group=k), log_fn(a_ref, b_const), tol)
+        _assert_dual_close(a_grp.act(pt_p, tangent_group=k), a_ref.act(pt_p), tol)
+
+        # multi-dimensional leading batch shape (B, k, D)
+        xi_3d = forward_ad.make_dual(xi_a_p.reshape(B, k, D), dxi_a.reshape(B, k, D))
+        _assert_dual_close(Cls.exp(xi_3d, tangent_group=k), Cls.exp(xi_3d), tol)
+
+
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("floating", [False, True])
 def test_torch_tangent_group_context_manager(device, floating):
@@ -1113,27 +602,18 @@ def test_torch_tangent_group_context_manager(device, floating):
     dtype = torch.float64
     tol = 1e-11
     torch.manual_seed(123)
-    nq, nv = model.nq, model.nv
+    nv = model.nv
 
     ws_group = at.make_workspace(model, B, device=device)
     ws_full = at.make_workspace(model, B * k, device=device)
 
-    q_p = _random_q(model, B, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    q_p = _random_q(model, B, dtype, device).repeat_interleave(k, dim=0)
     v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
     a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
     tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    da = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dq, dv, da, dtau = (torch.randn(B * k, nv, dtype=dtype, device=device) for _ in range(4))
     xi_p = (0.3 * torch.randn(B, 6, dtype=dtype, device=device)).repeat_interleave(k, dim=0)
     dxi = torch.randn(B * k, 6, dtype=dtype, device=device)
-
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
 
     with torch.no_grad(), forward_ad.dual_level():
         q_d = _make_dual_q(model, q_p, dq)
@@ -1142,49 +622,38 @@ def test_torch_tangent_group_context_manager(device, floating):
         tau_d = forward_ad.make_dual(tau_p, dtau)
         xi_d = forward_ad.make_dual(xi_p, dxi)
 
-        # Flat reference (outside context manager)
         ref_aba = at.aba(model, q_d, v_d, tau_d, workspace=ws_full)
         ref_rnea = at.rnea(model, q_d, v_d, a_d, workspace=ws_full)
         ref_com = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_full)
         ref_pose = at.frame_pose(model, q_d, 0, workspace=ws_full)
-        ref_delta = at.SE3.exp(xi_d)
-        ref_comp = ref_pose @ ref_delta
-        ref_log = at.log6(ref_comp, ref_pose)
+        ref_log = at.log6(ref_pose @ at.SE3.exp(xi_d), ref_pose)
 
-        # Inside `with at.tangent_group(k):` — no explicit `tangent_group=` needed, including `@`
         with at.tangent_group(k):
             got_aba = at.aba(model, q_d, v_d, tau_d, workspace=ws_group)
             got_rnea = at.rnea(model, q_d, v_d, a_d, workspace=ws_group)
             got_com = at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_group)
             got_pose = at.frame_pose(model, q_d, 0, workspace=ws_group)
-            got_delta = at.SE3.exp(xi_d)
-            got_comp = got_pose @ got_delta
-            got_log = at.log6(got_comp, got_pose)
-
-            # Explicit override `tangent_group=1` inside the context block
+            got_log = at.log6(got_pose @ at.SE3.exp(xi_d), got_pose)
             got_override = at.aba(model, q_d, v_d, tau_d, workspace=ws_full, tangent_group=1)
-
-            # Nested context manager
             with at.tangent_group(1):
                 got_nested = at.rnea(model, q_d, v_d, a_d, workspace=ws_full)
-
-            # Outer context restored after nested block
             got_after_nested = at.aba(model, q_d, v_d, tau_d, workspace=ws_group)
 
-        assert_dual_close(got_aba, ref_aba)
-        assert_dual_close(got_rnea, ref_rnea)
-        for g, r in zip(got_com, ref_com):
-            assert_dual_close(g, r)
-        assert_dual_close(got_log, ref_log)
-        assert_dual_close(got_override, ref_aba)
-        assert_dual_close(got_nested, ref_rnea)
-        assert_dual_close(got_after_nested, ref_aba)
+        for got, ref in (
+            (got_aba, ref_aba),
+            (got_rnea, ref_rnea),
+            (got_com, ref_com),
+            (got_log, ref_log),
+            (got_override, ref_aba),
+            (got_nested, ref_rnea),
+            (got_after_nested, ref_aba),
+        ):
+            _assert_dual_close(got, ref, tol)
 
-        # Exception safety: context resets to 1 if an exception is raised inside the block
         with pytest.raises(RuntimeError):
             with at.tangent_group(k):
                 raise RuntimeError("boom")
-        assert_dual_close(at.aba(model, q_d, v_d, tau_d, workspace=ws_full), ref_aba)
+        _assert_dual_close(at.aba(model, q_d, v_d, tau_d, workspace=ws_full), ref_aba, tol)
 
     for bad in (0, -1, True):
         with pytest.raises(ValueError):
@@ -1195,100 +664,67 @@ def test_torch_tangent_group_context_manager(device, floating):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
 def test_torch_tangent_group_edge_cases(device, dtype):
-    """Edge cases: B=1, k=1, all-None tangents, partial-None tangents, zero tangents, NaN GS."""
+    """Edge cases: B=1, k=5, all-None tangents, partial-None tangents, zero tangents, NaN GS."""
     np_dtype = np.float32 if dtype == torch.float32 else np.float64
     model, _ = _make_model_and_contacts(floating=True, dtype=np_dtype)
     tol = 1e-11 if dtype == torch.float64 else 1e-4
     torch.manual_seed(999)
     nv = model.nv
 
-    def assert_dual_close(got, ref):
-        gp, gt = forward_ad.unpack_dual(got)
-        rp, rt = forward_ad.unpack_dual(ref)
-        torch.testing.assert_close(gp, rp, atol=tol, rtol=tol)
-        if rt is None:
-            assert gt is None
-        else:
-            torch.testing.assert_close(gt, rt, atol=tol, rtol=tol)
-
     # 1. B=1, k=5 (sub-width SIMD pack & single-robot CUDA)
     B, k = 1, 5
     ws1 = at.make_workspace(model, B, device=device)
     ws_full = at.make_workspace(model, B * k, device=device)
-    q_p = _random_q(model, B, dtype=dtype, device=device).repeat_interleave(k, dim=0)
+    q_p = _random_q(model, B, dtype, device).repeat_interleave(k, dim=0)
     v_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
     a_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
     tau_p = torch.randn(B, nv, dtype=dtype, device=device).repeat_interleave(k, dim=0)
-    dq = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dv = torch.randn(B * k, nv, dtype=dtype, device=device)
-    da = torch.randn(B * k, nv, dtype=dtype, device=device)
-    dtau = torch.randn(B * k, nv, dtype=dtype, device=device)
+    dq, dv, da, dtau = (torch.randn(B * k, nv, dtype=dtype, device=device) for _ in range(4))
 
     with torch.no_grad(), forward_ad.dual_level():
         q_d = _make_dual_q(model, q_p, dq)
         v_d = forward_ad.make_dual(v_p, dv)
         a_d = forward_ad.make_dual(a_p, da)
         tau_d = forward_ad.make_dual(tau_p, dtau)
+        q_const = _make_dual_q(model, q_p, None)
 
         with at.tangent_group(k):
-            assert_dual_close(
-                at.aba(model, q_d, v_d, tau_d, workspace=ws1),
-                at.aba(model, q_d, v_d, tau_d, workspace=ws_full, tangent_group=1))
-            assert_dual_close(
-                at.rnea(model, q_d, v_d, a_d, workspace=ws1),
-                at.rnea(model, q_d, v_d, a_d, workspace=ws_full, tangent_group=1))
-            for g, r in zip(
-                at.center_of_mass(model, q_d, v_d, a_d, workspace=ws1),
-                at.center_of_mass(model, q_d, v_d, a_d, workspace=ws_full, tangent_group=1),
+            for fn in (
+                lambda **kw: at.aba(model, q_d, v_d, tau_d, **kw),
+                lambda **kw: at.rnea(model, q_d, v_d, a_d, **kw),
+                lambda **kw: at.center_of_mass(model, q_d, v_d, a_d, **kw),
+                lambda **kw: at.coriolis_matrix(model, q_d, v_d, **kw),
+                lambda **kw: at.centroidal_map(model, q_d, **kw),
+                # 2. All-None tangents inside `with at.tangent_group(k):` (must NOT recurse infinitely)
+                lambda **kw: at.aba(model, q_const, v_p, tau_p, **kw),
+                lambda **kw: at.rnea(model, q_const, v_p, a_p, **kw),
+                lambda **kw: at.center_of_mass(model, q_const, v_p, a_p, **kw),
+                lambda **kw: at.frame_jacobian(model, q_const, 0, **kw),
+                lambda **kw: at.coriolis_matrix(model, q_const, v_p, **kw),
+                # 3. Partial-None tangents (only tau has a tangent)
+                lambda **kw: at.aba(model, q_const, v_p, tau_d, **kw),
             ):
-                assert_dual_close(g, r)
-            assert_dual_close(
-                at.coriolis_matrix(model, q_d, v_d, workspace=ws1),
-                at.coriolis_matrix(model, q_d, v_d, workspace=ws_full, tangent_group=1))
-            assert_dual_close(
-                at.centroidal_map(model, q_d, workspace=ws1),
-                at.centroidal_map(model, q_d, workspace=ws_full, tangent_group=1))
+                _assert_dual_close(fn(workspace=ws1), fn(workspace=ws_full, tangent_group=1), tol)
 
-            # 2. All-None tangents inside `with at.tangent_group(k):` (must NOT recurse infinitely)
-            q_const = _make_dual_q(model, q_p, None)
-            assert_dual_close(
-                at.aba(model, q_const, v_p, tau_p, workspace=ws1),
-                at.aba(model, q_const, v_p, tau_p, workspace=ws_full, tangent_group=1))
-            assert_dual_close(
-                at.rnea(model, q_const, v_p, a_p, workspace=ws1),
-                at.rnea(model, q_const, v_p, a_p, workspace=ws_full, tangent_group=1))
-            for g, r in zip(
-                at.center_of_mass(model, q_const, v_p, a_p, workspace=ws1),
-                at.center_of_mass(model, q_const, v_p, a_p, workspace=ws_full, tangent_group=1),
-            ):
-                assert_dual_close(g, r)
-            assert_dual_close(
-                at.frame_jacobian(model, q_const, 0, workspace=ws1),
-                at.frame_jacobian(model, q_const, 0, workspace=ws_full, tangent_group=1))
-            assert_dual_close(
-                at.coriolis_matrix(model, q_const, v_p, workspace=ws1),
-                at.coriolis_matrix(model, q_const, v_p, workspace=ws_full, tangent_group=1))
             xi_const = torch.randn(B, 6, dtype=dtype, device=device).repeat_interleave(k, dim=0)
             p_const = at.SE3.exp(xi_const)
             p_ref = at.SE3.exp(xi_const, tangent_group=1)
             torch.testing.assert_close(p_const.value, p_ref.value, atol=tol, rtol=tol)
 
-            # 3. Partial-None tangents (only tau has a tangent)
-            assert_dual_close(
-                at.aba(model, q_const, v_p, tau_d, workspace=ws1),
-                at.aba(model, q_const, v_p, tau_d, workspace=ws_full, tangent_group=1))
-
             # 4. Zero tangents
             z_zero = torch.zeros_like(dq)
-            q_zero = _make_dual_q(model, q_p, z_zero)
-            v_zero = forward_ad.make_dual(v_p, z_zero)
-            tau_zero = forward_ad.make_dual(tau_p, z_zero)
-            out_zero = at.aba(model, q_zero, v_zero, tau_zero, workspace=ws1)
+            out_zero = at.aba(
+                model,
+                _make_dual_q(model, q_p, z_zero),
+                forward_ad.make_dual(v_p, z_zero),
+                forward_ad.make_dual(tau_p, z_zero),
+                workspace=ws1,
+            )
             _, t_zero = forward_ad.unpack_dual(out_zero)
             torch.testing.assert_close(t_zero, torch.zeros_like(t_zero), atol=tol, rtol=tol)
 
             # 5. Degenerate Gram-Schmidt -> NaN parity on SE3, SO3, SE2
-            for Cls, Z in ((at.SE3, 9), (at.SO3, 6), (at.SE2, 4)):
+            for Cls, _, _, Z, _ in _MANIFOLD_SPECS:
                 z_deg = torch.zeros(B * k, Z, dtype=dtype, device=device)
                 dz_deg = torch.randn(B * k, Z, dtype=dtype, device=device)
                 zd = forward_ad.make_dual(z_deg, dz_deg)
@@ -1315,63 +751,56 @@ def test_python_batch_and_manifold_parity_with_scalar():
     """Direct Python `articulus.batch` and `articulus.manifold` parity vs scalar `articulus`."""
     model, _ = _make_model_and_contacts(floating=True, dtype=np.float64)
     B, k = 3, 4
-    nq, nv = model.nq, model.nv
+    nv = model.nv
     rng = np.random.default_rng(2026)
 
-    q = np.zeros((B, nq), dtype=np.float64)
-    for b in range(B):
-        q[b] = _random_q(model, 1, dtype=torch.float64, device="cpu").numpy()[0]
-    v = rng.standard_normal((B, nv))
-    a = rng.standard_normal((B, nv))
-    tau = rng.standard_normal((B, nv))
-    dq = rng.standard_normal((B * k, nv))
-    dv = rng.standard_normal((B * k, nv))
-    da = rng.standard_normal((B * k, nv))
-    dtau = rng.standard_normal((B * k, nv))
+    q = sample_q(model, B, seed=100)
+    v, a, tau = (rng.standard_normal((B, nv)) for _ in range(3))
+    dq, dv, da, dtau = (rng.standard_normal((B * k, nv)) for _ in range(4))
 
     ws_b = articulus.batch.BatchWorkspace(model, B)
     ws_s = articulus.Workspace(model)
 
-    # Dynamics parity: batch(tangent_group=k) vs scalar per-robot per-tangent
-    tau_b, dtau_b = articulus.batch.rnea_jvp(ws_b, q, v, a, dq, dv, da, tangent_group=k)
-    a_b, da_b = articulus.batch.aba_jvp(ws_b, q, v, tau, dq, dv, dtau, tangent_group=k)
-    g_b, dg_b = articulus.batch.generalized_gravity_jvp(ws_b, q, dq, tangent_group=k)
-    nle_b, dnle_b = articulus.batch.nonlinear_effects_jvp(ws_b, q, v, dq, dv, tangent_group=k)
-
-    for b in range(B):
-        for j in range(k):
-            row = b * k + j
-            ts, dts = articulus.rnea_jvp(
-                model, q[b], v[b], a[b], dq[row], dv[row], da[row], workspace=ws_s)
-            as_, das = articulus.aba_jvp(
-                model, q[b], v[b], tau[b], dq[row], dv[row], dtau[row], workspace=ws_s)
-            gs, dgs = articulus.generalized_gravity_jvp(model, q[b], dq[row], workspace=ws_s)
-            ns, dns = articulus.nonlinear_effects_jvp(
-                model, q[b], v[b], dq[row], dv[row], workspace=ws_s)
-            np.testing.assert_allclose(tau_b[b], ts, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(dtau_b[row], dts, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(a_b[b], as_, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(da_b[row], das, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(g_b[b], gs, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(dg_b[row], dgs, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(nle_b[b], ns, atol=1e-11, rtol=1e-11)
-            np.testing.assert_allclose(dnle_b[row], dns, atol=1e-11, rtol=1e-11)
+    pairs = [
+        (
+            articulus.batch.rnea_jvp(ws_b, q, v, a, dq, dv, da, tangent_group=k),
+            lambda b, row: articulus.rnea_jvp(
+                model, q[b], v[b], a[b], dq[row], dv[row], da[row], workspace=ws_s),
+        ),
+        (
+            articulus.batch.aba_jvp(ws_b, q, v, tau, dq, dv, dtau, tangent_group=k),
+            lambda b, row: articulus.aba_jvp(
+                model, q[b], v[b], tau[b], dq[row], dv[row], dtau[row], workspace=ws_s),
+        ),
+        (
+            articulus.batch.generalized_gravity_jvp(ws_b, q, dq, tangent_group=k),
+            lambda b, row: articulus.generalized_gravity_jvp(model, q[b], dq[row], workspace=ws_s),
+        ),
+        (
+            articulus.batch.nonlinear_effects_jvp(ws_b, q, v, dq, dv, tangent_group=k),
+            lambda b, row: articulus.nonlinear_effects_jvp(
+                model, q[b], v[b], dq[row], dv[row], workspace=ws_s),
+        ),
+    ]
+    for (p_b, t_b), scalar_fn in pairs:
+        for b in range(B):
+            for j in range(k):
+                row = b * k + j
+                ps, ts = scalar_fn(b, row)
+                np.testing.assert_allclose(p_b[b], ps, atol=1e-11, rtol=1e-11)
+                np.testing.assert_allclose(t_b[row], ts, atol=1e-11, rtol=1e-11)
 
     # Fused CoM parity (levels 0, 1, 2): batch(tangent_group=k) vs batch(tangent_group=1)
     ws_flat = articulus.batch.BatchWorkspace(model, B * k)
-    q_rep = np.repeat(q, k, axis=0)
-    v_rep = np.repeat(v, k, axis=0)
-    a_rep = np.repeat(a, k, axis=0)
-    (com_g, vel_g, acc_g), (dcom_g, dvel_g, dacc_g) = articulus.batch.center_of_mass_jvp(
+    q_rep, v_rep, a_rep = (np.repeat(arr, k, axis=0) for arr in (q, v, a))
+    prim_g, tan_g = articulus.batch.center_of_mass_jvp(
         ws_b, q, dq, v=v, a=a, dv=dv, da=da, tangent_group=k)
-    (com_f, vel_f, acc_f), (dcom_f, dvel_f, dacc_f) = articulus.batch.center_of_mass_jvp(
+    prim_f, tan_f = articulus.batch.center_of_mass_jvp(
         ws_flat, q_rep, dq, v=v_rep, a=a_rep, dv=dv, da=da, tangent_group=1)
-    np.testing.assert_allclose(np.repeat(com_g, k, axis=0), com_f, atol=1e-12)
-    np.testing.assert_allclose(np.repeat(vel_g, k, axis=0), vel_f, atol=1e-12)
-    np.testing.assert_allclose(np.repeat(acc_g, k, axis=0), acc_f, atol=1e-12)
-    np.testing.assert_allclose(dcom_g, dcom_f, atol=1e-12)
-    np.testing.assert_allclose(dvel_g, dvel_f, atol=1e-12)
-    np.testing.assert_allclose(dacc_g, dacc_f, atol=1e-12)
+    for pg, pf in zip(prim_g, prim_f):
+        np.testing.assert_allclose(np.repeat(pg, k, axis=0), pf, atol=1e-12)
+    for tg, tf in zip(tan_g, tan_f):
+        np.testing.assert_allclose(tg, tf, atol=1e-12)
 
     # Manifold `_jvp_group` parity vs single-tangent `articulus.manifold.*`
     xi = 0.4 * rng.standard_normal((B, 6))

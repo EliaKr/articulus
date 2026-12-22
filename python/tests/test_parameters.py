@@ -5,10 +5,16 @@ import pytest
 
 import articulus as arti
 import articulus.batch as batch
-from conftest import TREES, make_tree
+from conftest import (
+    TREES,
+    batch_states as states,
+    fixed_base_model,
+    floating_base_model as floating_model,
+    make_tree,
+    needs_cuda,
+)
 
 cu = arti.cuda
-needs_cuda = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no CUDA build or device")
 
 
 def parameters(model, count, seed=0):
@@ -30,12 +36,6 @@ def robot_model(model, mass, com, inertia_com, gravity, robot):
     inertias = [inertia(mass[robot, body], com[robot, body], inertia_com[robot, body])
                 for body in range(model.num_bodies)]
     return model.with_inertias(inertias).with_gravity(gravity[robot])
-
-
-def states(model, count, seed=0):
-    rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
-    return q, rng.uniform(-1, 1, (count, model.nv)), rng.uniform(-1, 1, (count, model.nv))
 
 
 def expected_dynamics(models, q, v, a, tau):
@@ -314,24 +314,12 @@ def test_float32():
 
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
-
-needs_torch_cuda = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
-DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_torch_cuda)]
-
-
-def fixed_base_model(count=3):
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        parent = 0 if i == 0 else model.num_bodies - 1
-        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
-    return model
+from torch_helpers import (  # noqa: E402
+    DEVICES,
+    build_floating_config as floating_config,
+    needs_cuda as needs_torch_cuda,
+    to_numpy as cpu_array,
+)
 
 
 def tensors(model, count, device, seed=0):
@@ -342,10 +330,6 @@ def tensors(model, count, device, seed=0):
 
 def as_tensors(*arrays):
     return tuple(torch.as_tensor(array) for array in arrays)
-
-
-def cpu_array(tensor):
-    return tensor.detach().cpu().numpy()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -539,27 +523,6 @@ def test_torch_configuration_with_workspace():
             rtol=1e-9, atol=1e-9)
     acceleration.sum().backward()
     assert xi.grad is not None
-
-
-def floating_model():
-    model = arti.Model()
-    base = model.add_free_floating_base(
-        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(2):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
-    return model
-
-
-def floating_config(model, xi, angles):
-    config = at.Configuration(model)
-    config[1] = at.SE3.exp(xi)
-    for i, angle in enumerate(angles):
-        config[2 + i] = angle
-    return config
 
 
 def floating_leaves(model, count, device, xi_device, seed=0):

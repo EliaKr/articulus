@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 import articulus as arti
+from conftest import per_robot, random_state as state
 
 K, R = arti.ContactKind, arti.ReferenceFrame
 S = arti.ConstraintSolver
@@ -42,12 +43,6 @@ def legged():
 
 
 MODELS = [chain, legged]
-
-
-def state(model, seed):
-    rng = np.random.default_rng(seed)
-    q = arti.random_configuration(model, seed=seed)
-    return q, rng.uniform(-1, 1, model.nv), rng.uniform(-1, 1, model.nv)
 
 
 def references(model, contacts, q, seed):
@@ -161,10 +156,6 @@ def test_derivatives(make, solver):
     dense = arti.impulse_dynamics_derivatives(model, contacts, q, v, **kw)
     np.testing.assert_allclose(dense[0] @ dq + dense[1] @ dv, dv_plus, atol=1e-8)
     np.testing.assert_allclose(dense[2] @ dq + dense[3] @ dv, dimpulse, atol=1e-8)
-
-
-def per_robot(function, *arrays):
-    return np.stack([function(*(x[i] for x in arrays)) for i in range(arrays[0].shape[0])])
 
 
 @pytest.mark.parametrize("make", MODELS)

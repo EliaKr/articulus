@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 
 import articulus as arti
+from conftest import ASSETS
 
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
+from torch_helpers import AVAILABLE_DEVICES as DEVICES, HAS_CUDA, torch_state  # noqa: E402
 
 cu = arti.cuda
-HAS_CUDA = cu is not None and cu.is_available() and torch.cuda.is_available()
-DEVICES = ["cpu"] + (["cuda"] if HAS_CUDA else [])
 ROBOTS = 16
 
 
@@ -20,19 +20,14 @@ def panda(path):
 
 @pytest.fixture(scope="module")
 def model():
-    import pathlib
-    path = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf" / "panda" / "panda.urdf"
+    path = ASSETS / "panda" / "panda.urdf"
     if not path.exists() or not arti.has_urdf:
         pytest.skip("the URDF assets or the URDF loader are not available")
     return panda(path)
 
 
 def state(model, device):
-    rng = np.random.default_rng(0)
-    q = np.stack([np.asarray(arti.random_configuration(model, seed=i)) for i in range(ROBOTS)])
-    as_tensor = lambda x: torch.tensor(x, dtype=torch.float64, device=device)
-    return as_tensor(q), as_tensor(rng.uniform(-1, 1, (ROBOTS, model.nv))), \
-        as_tensor(rng.uniform(-1, 1, (ROBOTS, model.nv)))
+    return torch_state(model, ROBOTS, device=device, seed=0)
 
 
 @pytest.mark.parametrize("device", DEVICES)

@@ -2,21 +2,14 @@ import numpy as np
 import pytest
 
 import articulus as arti
-from conftest import TREES, make_tree, needs_validation
+from conftest import TREES, batch_states, make_tree, needs_cuda, needs_validation, per_robot
 
 cu = arti.cuda
-pytestmark = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no CUDA build or device")
-
-
-def per_robot(function, *arrays):
-    return np.stack([function(*(a[i] for a in arrays)) for i in range(arrays[0].shape[0])])
+pytestmark = needs_cuda
 
 
 def make_batch(model, count, seed=0):
-    rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
-    v = rng.uniform(-1, 1, (count, model.nv))
-    a = rng.uniform(-1, 1, (count, model.nv))
+    q, v, a = batch_states(model, count, seed)
     if isinstance(model, arti.Model32):
         q, v, a = (x.astype(np.float32) for x in (q, v, a))
     device = cu.DeviceModel32(model) if isinstance(model, arti.Model32) else cu.DeviceModel(model)

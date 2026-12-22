@@ -1,5 +1,6 @@
 """articulus.torch manifold operations on every device, in both modes: reverse against differences
 (gradcheck) and forward as the adjoint of reverse, including through at.Configuration."""
+from functools import partial
 import numpy as np
 import pytest
 
@@ -8,22 +9,21 @@ import articulus as arti
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
 import torch.autograd.forward_ad as fwad  # noqa: E402
+from torch_helpers import (  # noqa: E402
+    DEVICES,
+    build_floating_config,
+    device_leaf,
+    floating_base_model,
+    needs_cuda,
+)
 
 cu = arti.cuda
-needs_cuda = pytest.mark.skipif(
-    cu is None or not cu.is_available() or not torch.cuda.is_available(),
-    reason="no CUDA build or device available (for articulus, or for PyTorch)")
-DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_cuda)]
 
 # (group, tangent dimension, point dimension, log, a value-shape element)
 GROUPS = [(at.SE3, 6, 3, at.log6), (at.SO3, 3, 3, at.log3), (at.SE2, 3, 2, at.se2_log)]
 IDS = ["se3", "so3", "se2"]
 
-
-def leaf(shape, device, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-0.7, 0.7, shape), dtype=torch.float64, device=device,
-                        requires_grad=True)
+leaf = partial(device_leaf, bound=0.7)
 
 
 def operations(group, log):
@@ -128,15 +128,9 @@ def test_raw_cuda_adjoint(group, dims, point_dims, log, value_dims):
 
 
 def floating_model():
-    model = arti.Model()
-    base = model.add_free_floating_base(
-        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    model = floating_base_model(2)
     placement = np.eye(4)
     placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(2):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
     model.add_frame("tip", model.num_bodies - 1, placement)
     return model
 
@@ -144,11 +138,7 @@ def floating_model():
 def config(model, xi, a0, a1, build="per_body"):
     if build == "from_blocks":
         return at.Configuration.from_blocks(model, at.SE3.exp(xi), torch.cat([a0, a1], dim=-1))
-    configuration = at.Configuration(model)
-    configuration[1] = at.SE3.exp(xi)
-    configuration[2] = a0
-    configuration[3] = a1
-    return configuration
+    return build_floating_config(model, xi, (a0, a1))
 
 
 BUILDS = ["per_body", "from_blocks"]

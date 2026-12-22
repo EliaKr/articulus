@@ -12,76 +12,9 @@ import pytest
 
 import articulus
 import articulus.batch as abatch
+from conftest import HAS_CUDA, make_three_link_model as _make_model, random_batch_state as _random_state
 
-try:
-    import articulus.cuda as acuda
-    HAS_CUDA = acuda.is_available()
-except Exception:
-    acuda = None
-    HAS_CUDA = False
-
-
-def _make_model(dtype=np.float64, mimic=False):
-    m = articulus.Model()
-    root = m.add_root()
-    T1 = np.eye(4)
-    T1[:3, 3] = [0.0, 0.0, 0.2]
-    b1 = m.add_body(
-        "link1",
-        root,
-        articulus.Joint.revolute(np.array([0.0, 0.0, 1.0])),
-        T1,
-        articulus.Inertia(1.5, np.array([0.1, -0.05, 0.08]), np.diag([0.04, 0.05, 0.03])),
-    )
-    T2 = np.eye(4)
-    T2[:3, 3] = [0.25, 0.0, 0.0]
-    b2 = m.add_body(
-        "link2",
-        b1,
-        articulus.Joint.revolute(np.array([0.0, 1.0, 0.0])),
-        T2,
-        articulus.Inertia(1.2, np.array([0.08, 0.03, -0.04]), np.diag([0.03, 0.02, 0.04])),
-    )
-    T3 = np.eye(4)
-    T3[:3, 3] = [0.2, 0.05, -0.05]
-    b3 = m.add_body(
-        "link3",
-        b2,
-        articulus.Joint.revolute(np.array([1.0, 0.0, 0.0])),
-        T3,
-        articulus.Inertia(0.9, np.array([0.05, -0.02, 0.06]), np.diag([0.02, 0.03, 0.025])),
-    )
-    if mimic:
-        T4 = np.eye(4)
-        T4[:3, 3] = [0.15, 0.0, 0.0]
-        m.add_mimic_body(
-            "link4_mimic",
-            b3,
-            articulus.Joint.revolute(np.array([0.0, 0.0, 1.0])),
-            T4,
-            b1,
-            0.5,
-            0.1,
-            articulus.Inertia(0.7, np.array([0.04, 0.01, -0.02]), np.diag([0.015, 0.02, 0.01])),
-        )
-    Tf1 = np.eye(4)
-    Tf1[:3, 3] = [0.12, -0.03, 0.04]
-    f1 = m.add_frame("ee1", b3, Tf1)
-    Tf2 = np.eye(4)
-    Tf2[:3, 3] = [0.05, 0.07, -0.02]
-    f2 = m.add_frame("ee2", b2, Tf2)
-    if dtype == np.float32:
-        m = m.to_float32()
-    return m, [f1, f2], b3
-
-
-def _random_state(model, batch, seed=42, dtype=np.float64):
-    rng = np.random.default_rng(seed)
-    q = np.stack([articulus.random_configuration(model, seed=seed + i) for i in range(batch)]).astype(dtype)
-    v = (rng.standard_normal((batch, model.nv)) * 0.5).astype(dtype)
-    a = (rng.standard_normal((batch, model.nv)) * 0.5).astype(dtype)
-    tau = (rng.standard_normal((batch, model.nv)) * 0.5).astype(dtype)
-    return q, v, a, tau
+acuda = articulus.cuda if HAS_CUDA else None
 
 
 # ---------------------------------------------------------------------------

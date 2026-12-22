@@ -8,45 +8,12 @@ import articulus as arti
 
 torch = pytest.importorskip("torch")
 import articulus.torch as at  # noqa: E402
-
-
-def floating_base_model(leg_count=2):
-    model = arti.Model()
-    base = model.add_free_floating_base(
-        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(leg_count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
-    return model
-
-
-def fixed_base_model(count=3):
-    model = arti.Model()
-    model.add_root()
-    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
-    placement = np.eye(4)
-    placement[:3, 3] = [0.1, 0.0, 0.1]
-    for i in range(count):
-        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
-        parent = 0 if i == 0 else model.num_bodies - 1
-        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
-    return model
-
-
-def leaf(shape, seed):
-    rng = np.random.default_rng(seed)
-    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, requires_grad=True)
-
-
-def build_config(model, xi, angles):
-    config = at.Configuration(model)
-    config[1] = at.SE3.exp(xi)
-    for i, angle in enumerate(angles):
-        config[2 + i] = angle
-    return config
+from torch_helpers import (  # noqa: E402
+    build_floating_config as build_config,
+    fixed_base_model,
+    floating_base_model,
+    leaf,
+)
 
 
 # ---- Configuration bookkeeping -----------------------------------------------------------------

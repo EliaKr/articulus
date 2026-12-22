@@ -3,19 +3,7 @@ import pytest
 
 import articulus as arti
 import articulus.batch as batch
-from conftest import TREES, make_tree, needs_validation
-
-
-def states(model, count, seed=0):
-    """q (count, nq), v and a (count, nv): the batch is the first axis."""
-    rng = np.random.default_rng(seed)
-    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)])
-    return q, rng.uniform(-1, 1, (count, model.nv)), rng.uniform(-1, 1, (count, model.nv))
-
-
-def per_robot(function, *arrays):
-    """Apply a scalar function to every robot (first axis) and stack the results on a first axis."""
-    return np.stack([function(*(a[i] for a in arrays)) for i in range(arrays[0].shape[0])])
+from conftest import TREES, batch_states as states, make_tree, needs_validation, per_robot
 
 
 # Every tree at one batch size (a partial trailing pack), and one tree at the pack-boundary sizes.
