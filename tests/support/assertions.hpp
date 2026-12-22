@@ -57,6 +57,29 @@ namespace articulus_test
         expect(correct_exception, message);
     }
 
+    template <class Exception, class Function>
+    void expect_throws_with(
+        Function&& function, const std::string& expected_substring, const std::string& message)
+    {
+        bool matched = false;
+        std::string actual_what;
+        bool threw = false;
+        try {
+            function();
+        } catch (const Exception& ex) {
+            threw = true;
+            actual_what = ex.what();
+            matched = actual_what.find(expected_substring) != std::string::npos;
+        } catch (...) {
+            threw = true;
+            actual_what = "<unexpected exception type>";
+        }
+        if (!matched) {
+            throw std::runtime_error(message + " (expected substring \"" + expected_substring
+                + "\", got " + (threw ? ("\"" + actual_what + "\"") : "no exception") + ")");
+        }
+    }
+
     template <class Function>
     void expect_parse_failure(Function&& function, const std::string& message)
     {

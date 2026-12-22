@@ -152,7 +152,8 @@ namespace articulus_test::simd_aba
             }
         }
 
-        expect_throws([&] { (void)make_model(T(-1)); }, "SIMD: negative mass accepted by add_body");
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)make_model(T(-1)); }, "SIMD: negative mass accepted by add_body");
         {
             // An indefinite rotational inertia (positive mass) reaches the multi-DoF block.
             articulus::Model<T> model;
@@ -160,7 +161,8 @@ namespace articulus_test::simd_aba
             model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
-                    articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
+                    articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
+                articulus::JointInfo<T> { }, false);
             articulus::BatchState<T> state(model, batch_size);
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
             for (T& value : state.a) {

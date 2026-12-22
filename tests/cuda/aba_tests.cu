@@ -316,7 +316,8 @@ template <class T> void test_cuda_aba_positive_definite_edge_cases()
         model.add_body("indefinite_rotation", 0, articulus::JointModel<T>::so3(),
             articulus::SE3<T>::identity(),
             articulus::SpatialInertia<T>::from_com(T(1), { 0, 0, 0 },
-                articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
+                articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
+            articulus::JointInfo<T> { }, false);
         const std::vector<T> acceleration = run(model);
         for (const T value : acceleration) {
             if (std::isfinite(value)) {

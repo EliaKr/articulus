@@ -39,61 +39,62 @@ namespace articulus_test::simd_errors
         std::vector<T> tau(model.nv() * batch_size, T(0));
         std::mt19937 generator(42);
 
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::forward_kinematics(
                     model, workspace, static_cast<const T*>(nullptr));
             },
-            "SIMD FK accepts a null configuration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "SIMD FK accepts a null configuration");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::forward_velocities(
                     model, workspace, q.data(), static_cast<const T*>(nullptr));
             },
-            "SIMD velocity FK accepts a null velocity");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "SIMD velocity FK accepts a null velocity");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::forward_accelerations(
                     model, workspace, q.data(), v.data(), static_cast<const T*>(nullptr));
             },
-            "SIMD acceleration FK accepts a null acceleration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "SIMD acceleration FK accepts a null acceleration");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::rnea(
                     model, workspace, q.data(), v.data(), a.data(), static_cast<T*>(nullptr));
             },
-            "SIMD RNEA accepts null output storage");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "SIMD RNEA accepts null output storage");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::aba(model, workspace, q.data(), v.data(),
                     static_cast<const T*>(nullptr), tau.data());
             },
-            "SIMD ABA accepts null torque storage");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "SIMD ABA accepts null torque storage");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::integrate(model, workspace, q.data(), v.data(),
                     std::numeric_limits<T>::quiet_NaN(), tau.data());
             },
-            "SIMD integration accepts a non-finite timestep");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite", "SIMD integration accepts a non-finite timestep");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::interpolate(model, workspace, q.data(), q.data(),
                     std::numeric_limits<T>::infinity(), tau.data());
             },
-            "SIMD interpolation accepts a non-finite parameter");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite", "SIMD interpolation accepts a non-finite parameter");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::random_configuration(
                     model, workspace, generator, tau.data(), T(0));
             },
+            "must be finite and positive",
             "SIMD random configuration accepts a non-positive range");
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::simd::forward_velocities(model, workspace, q.data(), v.data(),
                     static_cast<articulus::SpatialMotion<T>*>(nullptr),
                     static_cast<articulus::ReferenceFrame>(255));
             },
-            "SIMD kinematics accepts an invalid reference frame");
+            "Unknown reference frame", "SIMD kinematics accepts an invalid reference frame");
 
         expect_throws_as<std::logic_error>(
             [&] { articulus::simd::update_frames(model, workspace); },

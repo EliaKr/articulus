@@ -318,38 +318,57 @@ namespace articulus_test::scalar_math
         articulus::Mat3<double> inf_mat = id;
         inf_mat.v[2] = inf;
 
-        expect_throws(
-            [&] { expect_matrix_near(nan_mat, id, 1e-3, "nan"); }, "expect_matrix_near rejects NaN");
-        expect_throws([&] { expect_matrix_near(all_nan, id, 1e-3, "all nan"); },
+        expect_throws_as<std::runtime_error>([&] { expect_matrix_near(nan_mat, id, 1e-3, "nan"); },
+            "expect_matrix_near rejects NaN");
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_matrix_near(all_nan, id, 1e-3, "all nan"); },
             "expect_matrix_near rejects all-NaN");
-        expect_throws(
-            [&] { expect_matrix_near(inf_mat, id, 1e-3, "inf"); }, "expect_matrix_near rejects Inf");
-        expect_throws([&] { expect_identity(nan_mat, 1e-3); }, "expect_identity rejects NaN");
-        expect_throws([&] { expect_identity(inf_mat, 1e-3); }, "expect_identity rejects Inf");
+        expect_throws_as<std::runtime_error>([&] { expect_matrix_near(inf_mat, id, 1e-3, "inf"); },
+            "expect_matrix_near rejects Inf");
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_identity(nan_mat, 1e-3); }, "expect_identity rejects NaN");
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_identity(inf_mat, 1e-3); }, "expect_identity rejects Inf");
 
         const articulus::SE3<double> id_pose = articulus::SE3<double>::identity();
         const articulus::SE3<double> nan_rot_pose { articulus::SO3<double>(nan_mat),
             articulus::Vec3<double> { } };
         const articulus::SE3<double> inf_rot_pose { articulus::SO3<double>(inf_mat),
             articulus::Vec3<double> { } };
-        expect_throws([&] { expect_pose_near(nan_rot_pose, id_pose, 1e-3, "nan pose"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_pose_near(nan_rot_pose, id_pose, 1e-3, "nan pose"); },
             "expect_pose_near rejects NaN rotation");
-        expect_throws([&] { expect_pose_near(inf_rot_pose, id_pose, 1e-3, "inf pose"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_pose_near(inf_rot_pose, id_pose, 1e-3, "inf pose"); },
             "expect_pose_near rejects Inf rotation");
 
         const std::vector<double> ok_v { 1.0, 2.0, 3.0 };
         const std::vector<double> nan_v { 1.0, nan, 3.0 };
         const std::vector<double> inf_v { 1.0, inf, 3.0 };
         expect_all_near_relative(ok_v, ok_v, 1e-12, "identical vectors");
-        expect_throws([&] { expect_all_near_relative(nan_v, ok_v, 1e-3, "nan actual"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_all_near_relative(nan_v, ok_v, 1e-3, "nan actual"); },
             "expect_all_near_relative rejects NaN actual");
-        expect_throws([&] { expect_all_near_relative(ok_v, nan_v, 1e-3, "nan expected"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_all_near_relative(ok_v, nan_v, 1e-3, "nan expected"); },
             "expect_all_near_relative rejects NaN expected");
-        expect_throws([&] { expect_all_near_relative(inf_v, ok_v, 1e-3, "inf actual"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_all_near_relative(inf_v, ok_v, 1e-3, "inf actual"); },
             "expect_all_near_relative rejects Inf actual");
-        expect_throws([&] { expect_all_near_relative(ok_v, inf_v, 1e-3, "inf expected"); },
+        expect_throws_as<std::runtime_error>(
+            [&] { expect_all_near_relative(ok_v, inf_v, 1e-3, "inf expected"); },
             "expect_all_near_relative rejects Inf expected");
         expect(std::isnan(max_abs_error(nan_v, ok_v)), "max_abs_error propagates NaN");
+
+        expect_throws_with<std::invalid_argument>(
+            [] { throw std::invalid_argument("expected diagnostic text"); }, "diagnostic",
+            "expect_throws_with matches substring");
+        expect_throws_as<std::runtime_error>(
+            [] {
+                expect_throws_with<std::invalid_argument>(
+                    [] { throw std::invalid_argument("other text"); }, "diagnostic", "mismatch");
+            },
+            "expect_throws_with rejects wrong message");
     }
 
     TestCases cases()

@@ -36,76 +36,86 @@ namespace articulus_test::scalar_errors
         T q_output[1] { };
         T v_output[1] { };
 
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::forward_kinematics(model, workspace, static_cast<const T*>(nullptr));
             },
-            "scalar FK accepts a null configuration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "scalar FK accepts a null configuration");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::forward_velocities(model, workspace, q, static_cast<const T*>(nullptr));
             },
-            "scalar velocity FK accepts a null velocity");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "scalar velocity FK accepts a null velocity");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::forward_accelerations(
                     model, workspace, q, v, static_cast<const T*>(nullptr));
             },
-            "scalar acceleration FK accepts a null acceleration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "scalar acceleration FK accepts a null acceleration");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::rnea(model, workspace, q, v, a, static_cast<T*>(nullptr)); },
-            "scalar RNEA accepts null output storage");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "scalar RNEA accepts null output storage");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::aba(model, workspace, q, v, static_cast<const T*>(nullptr), output); },
-            "scalar ABA accepts null input/output storage");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "scalar ABA accepts null input/output storage");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::integrate(model, q, v, std::numeric_limits<T>::quiet_NaN(), q_output);
             },
-            "integration accepts a non-finite timestep");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite", "integration accepts a non-finite timestep");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::integrate(model, static_cast<const T*>(nullptr), v, 0.1, q_output); },
-            "integration accepts a null configuration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "integration accepts a null configuration");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::interpolate(model, q, q, std::numeric_limits<T>::infinity(), q_output);
             },
-            "interpolation accepts a non-finite parameter");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite", "interpolation accepts a non-finite parameter");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::difference(model, q, static_cast<const T*>(nullptr), v_output); },
-            "difference accepts a null target configuration");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "difference accepts a null target configuration");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::distance(model, static_cast<const T*>(nullptr), q); },
-            "distance accepts a null configuration");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::zero(model, static_cast<T*>(nullptr)); },
+            "must not be null", "distance accepts a null configuration");
+        expect_throws_with<std::invalid_argument>(
+            [&] { articulus::zero(model, static_cast<T*>(nullptr)); }, "must not be null",
             "zero configuration accepts null output storage");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::neutral(model, static_cast<T*>(nullptr)); },
+        expect_throws_with<std::invalid_argument>(
+            [&] { articulus::neutral(model, static_cast<T*>(nullptr)); }, "must not be null",
             "neutral configuration accepts null output storage");
 
         std::mt19937 generator(42);
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::random_configuration(model, generator, static_cast<T*>(nullptr)); },
-            "random configuration accepts null output storage");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "random configuration accepts null output storage");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::random_configuration(model, generator, q_output, 0.0); },
-            "random configuration accepts a non-positive range");
-        expect_throws_as<std::invalid_argument>(
+            "must be positive", "random configuration accepts a non-positive range");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::is_configuration_valid(model, static_cast<const T*>(nullptr)); },
-            "configuration validity accepts a null input");
-        expect_throws_as<std::invalid_argument>(
+            "must not be null", "configuration validity accepts a null input");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::is_configuration_valid(model, q, std::numeric_limits<T>::quiet_NaN());
             },
-            "configuration validity accepts a non-finite tolerance");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite", "configuration validity accepts a non-finite tolerance");
+        expect_throws_with<std::invalid_argument>(
             [&] {
                 articulus::forward_velocities(model, workspace, q, v,
                     static_cast<articulus::SpatialMotion<T>*>(nullptr),
                     static_cast<articulus::ReferenceFrame>(255));
             },
-            "scalar kinematics accepts an invalid reference frame");
+            "Unknown reference frame", "scalar kinematics accepts an invalid reference frame");
+
+        const T q_nan[] = { std::numeric_limits<T>::quiet_NaN() };
+        const T v_inf[] = { std::numeric_limits<T>::infinity() };
+        T tau_out[1] { };
+        expect_throws_with<std::invalid_argument>(
+            [&] { articulus::rnea(model, workspace, q_nan, v, a, tau_out); }, "must be finite",
+            "scalar RNEA accepts non-finite configuration");
+        expect_throws_with<std::invalid_argument>(
+            [&] { articulus::aba(model, workspace, q, v_inf, a, tau_out); }, "must be finite",
+            "scalar ABA accepts non-finite velocity");
     }
 
     void test_workspace_state_and_indices()
@@ -422,13 +432,12 @@ namespace articulus_test::scalar_errors
         expect_throws_as<std::invalid_argument>(
             [&] { articulus::crba(model, ws, q_nan, M); }, "crba rejects NaN q");
         expect_throws_as<std::invalid_argument>(
-            [&] { articulus::step(model, ws, q_nan, v, tau, 0.01, qn, vn); },
-            "step rejects NaN q");
+            [&] { articulus::step(model, ws, q_nan, v, tau, 0.01, qn, vn); }, "step rejects NaN q");
 
         // Negative dt rejected; dt == 0 returns input state.
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::step(model, ws, q, v, tau, -0.01, qn, vn); },
-            "step rejects negative dt");
+            "must be finite and non-negative", "step rejects negative dt");
         articulus::step(model, ws, q, v, tau, 0.0, qn, vn);
         expect_near(qn[0], q[0], 1e-15, "step(dt=0) preserves q");
         expect_near(vn[0], v[0], 1e-15, "step(dt=0) preserves v");
@@ -438,12 +447,12 @@ namespace articulus_test::scalar_errors
             { { 0, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
         const articulus::ConstraintSettings<T> settings { };
         T imp[3] { };
-        expect_throws_as<std::invalid_argument>(
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::impulse_dynamics(model, ws, set, q, v, -0.1, settings, vn, imp); },
-            "impulse_dynamics rejects e < 0");
-        expect_throws_as<std::invalid_argument>(
+            "must be finite and in [0, 1]", "impulse_dynamics rejects e < 0");
+        expect_throws_with<std::invalid_argument>(
             [&] { articulus::impulse_dynamics(model, ws, set, q, v, 1.1, settings, vn, imp); },
-            "impulse_dynamics rejects e > 1");
+            "must be finite and in [0, 1]", "impulse_dynamics rejects e > 1");
 
         // Non-unit and zero quaternions on SO(3) and SE(3) free joints.
         articulus::Model<T> free_ball;
@@ -482,7 +491,8 @@ namespace articulus_test::scalar_errors
         // Zero quaternion normalizes to identity in RNEA.
         std::vector<T> q_id_free = q_zero_free;
         q_id_free[0] = T(1);
-        articulus::rnea(free_ball, fb_ws, q_id_free.data(), v_fb.data(), tau_fb.data(), out1.data());
+        articulus::rnea(
+            free_ball, fb_ws, q_id_free.data(), v_fb.data(), tau_fb.data(), out1.data());
         articulus::rnea(
             free_ball, fb_ws, q_zero_free.data(), v_fb.data(), tau_fb.data(), out2.data());
         expect_all_near_relative(out2, out1, 1e-12, "RNEA normalizes zero quaternion to identity");

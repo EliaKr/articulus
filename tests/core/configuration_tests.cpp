@@ -156,7 +156,8 @@ namespace articulus_test::scalar_configuration
         expect(!articulus::is_configuration_valid(model, q.data()),
             "zero quaternion accepted as a configuration");
 
-        expect_throws([&] { articulus::random_configuration(model, generator, q.data(), T(0)); },
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::random_configuration(model, generator, q.data(), T(0)); },
             "non-positive unbounded random range accepted");
 
         articulus::Model<T> empty;
