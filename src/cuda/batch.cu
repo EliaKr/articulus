@@ -468,8 +468,9 @@ namespace articulus::cuda
         const articulus::detail::SubtreeColumns subtree
             = articulus::detail::build_subtree_columns(model);
         subtree_total_ = subtree.offset.back();
-        const std::size_t ancestor_total
-            = static_cast<std::size_t>(host.ancestor_column_offset[njoints_]);
+        const std::size_t ancestor_total = (njoints_ > 0 && host.ancestor_column_offset != nullptr)
+            ? static_cast<std::size_t>(host.ancestor_column_offset[njoints_])
+            : 0u;
         d_ancestor_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
         d_ancestor_columns_ = detail::allocate_buffer<std::int32_t>(ancestor_total);
         d_subtree_column_offset_ = detail::allocate_buffer<std::int32_t>(njoints_ + 1);
@@ -477,8 +478,13 @@ namespace articulus::cuda
         d_subtree_child_offset_ = detail::allocate_buffer<std::int32_t>(njoints_);
         d_minv_carry_slot_ = detail::allocate_buffer<std::int32_t>(njoints_);
         minv_carry_slots_ = subtree.carry_slots;
-        detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
-            static_cast<std::size_t>(njoints_) + 1);
+        if (host.ancestor_column_offset != nullptr) {
+            detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
+                static_cast<std::size_t>(njoints_) + 1);
+        } else {
+            const std::int32_t zero = 0;
+            detail::copy_to_device(d_ancestor_column_offset_, &zero, 1);
+        }
         detail::copy_to_device(d_ancestor_columns_, host.ancestor_columns, ancestor_total);
         detail::copy_to_device(d_subtree_column_offset_, subtree.offset.data(),
             static_cast<std::size_t>(njoints_) + 1);

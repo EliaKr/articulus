@@ -149,6 +149,9 @@ namespace articulus::detail::algorithm_core
         Context& context, const typename Context::scalar_type* input)
     {
         using value_type = typename Context::value_type;
+        if (context.body_count() == 0) {
+            return SpatialForce<value_type> { };
+        }
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
             context.velocity(body)
@@ -313,6 +316,9 @@ namespace articulus::detail::algorithm_core
             }
         }
         if constexpr (ReturnWorldMomentum) {
+            if (context.body_count() == 0) {
+                return SpatialForce<value_type> { };
+            }
             return context.xup(0).apply_force_to_parent(as_force(context.c(0)));
         } else {
             return SpatialForce<value_type> { };
@@ -371,6 +377,9 @@ namespace articulus::detail::algorithm_core
     template <class Context>
     ARTICULUS_HD SpatialForce<typename Context::value_type> world_momentum_rate(Context& context)
     {
+        if (context.body_count() == 0) {
+            return SpatialForce<typename Context::value_type> { };
+        }
         forward_velocities(context);
         forward_accelerations(context);
         initialize_rnea_forces(context);
@@ -386,6 +395,9 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD SpatialForce<typename Context::value_type> world_momentum_rate_tangent(
         Context& context)
     {
+        if (context.body_count() == 0) {
+            return SpatialForce<typename Context::value_type> { };
+        }
         forward_velocities_jvp(context);
         forward_accelerations_jvp(context);
         initialize_rnea_forces_jvp(context);

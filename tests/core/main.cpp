@@ -104,6 +104,10 @@ namespace articulus_test::scalar_physics
 {
     TestCases cases();
 }
+namespace articulus_test::scalar_degenerate_models
+{
+    TestCases cases();
+}
 
 // Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
 int main(int argc, char** argv)
@@ -136,6 +140,7 @@ int main(int argc, char** argv)
             { "parameter_derivatives", &articulus_test::parameter_derivatives::cases },
             { "all_joints", &articulus_test::scalar_all_joints::cases },
             { "physics", &articulus_test::scalar_physics::cases },
+            { "degenerate_models", &articulus_test::scalar_degenerate_models::cases },
         },
         argc, argv);
 }

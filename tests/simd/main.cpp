@@ -96,6 +96,10 @@ namespace articulus_test::simd_physics
 {
     TestCases cases();
 }
+namespace articulus_test::simd_degenerate_models
+{
+    TestCases cases();
+}
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
 namespace articulus_test::simd_assets
 {
@@ -132,6 +136,7 @@ int main(int argc, char** argv)
             { "umbrella_header", &articulus_test::simd_umbrella_header::cases },
             { "all_joints", &articulus_test::simd_all_joints::cases },
             { "physics", &articulus_test::simd_physics::cases },
+            { "degenerate_models", &articulus_test::simd_degenerate_models::cases },
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
             { "asset", &articulus_test::simd_assets::cases },
 #endif
