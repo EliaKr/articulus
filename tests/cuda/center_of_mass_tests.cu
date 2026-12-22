@@ -263,5 +263,83 @@ articulus_test::TestCases cuda_center_of_mass_cases()
         [] { test_center_of_mass_vjp<double>(models::branching_tree<double>()); } });
     cases.push_back({ "center_of_mass_vjp_mimic<double>",
         [] { test_center_of_mass_vjp<double>(cuda_mimic::make_mimic_model<double>(false)); } });
+    cases.push_back({ "center_of_mass_vel_acc_vjp<double>", [] {
+                         const auto model = models::floating_hinge<double>();
+                         constexpr int batch_size = 13;
+                         const int nq = model.nq(), nv = model.nv();
+                         const Inputs<double> in(model, batch_size, 1);
+                         std::vector<double> com_bar(batch_size * 3), vel_bar(batch_size * 3),
+                             acc_bar(batch_size * 3);
+                         for (int i = 0; i < batch_size * 3; ++i) {
+                             com_bar[i] = 0.2 * static_cast<double>((i % 7) - 3);
+                             vel_bar[i] = -0.15 * static_cast<double>((i % 5) - 2);
+                             acc_bar[i] = 0.25 * static_cast<double>((i % 9) - 4);
+                         }
+                         articulus::cuda::DeviceModel<double> device(model);
+                         articulus::cuda::Batch<double> batch(device, batch_size);
+                         articulus::BatchState<double> state(model, batch_size);
+                         state.q = in.q;
+                         state.v = in.v;
+                         state.a = in.a;
+                         batch.upload_state(state);
+                         DeviceArray<double> d_cb(com_bar), d_vb(vel_bar), d_ab(acc_bar);
+                         const std::size_t n = static_cast<std::size_t>(batch_size) * nv;
+                         std::vector<double> q_bar(n), v_bar(n), a_bar(n);
+                         std::vector<double> r_qb(n), r_vb(n), r_ab(n);
+                         articulus::Workspace<double> ws(model);
+                         articulus::VjpWorkspace<double> vjp_ws(model);
+
+                         // center_of_mass_velocity_vjp
+                         articulus::cuda::center_of_mass_velocity_vjp(
+                             device, batch, d_cb.data, d_vb.data, nullptr);
+                         articulus::cuda::detail::check(cudaDeviceSynchronize(), "sync com vel vjp");
+                         articulus::cuda::detail::check(
+                             cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
+                                 n * sizeof(double), cudaMemcpyDeviceToHost),
+                             "dl q_bar");
+                         articulus::cuda::detail::check(
+                             cudaMemcpy(v_bar.data(), batch.rnea_vjp_v_bar_device(),
+                                 n * sizeof(double), cudaMemcpyDeviceToHost),
+                             "dl v_bar");
+                         for (int r = 0; r < batch_size; ++r) {
+                             articulus::center_of_mass_vjp(model, ws, in.q.data() + r * nq,
+                                 in.v.data() + r * nv, com_bar.data() + r * 3,
+                                 vel_bar.data() + r * 3, r_qb.data() + r * nv,
+                                 r_vb.data() + r * nv);
+                         }
+                         articulus_test::expect_all_near_relative(
+                             q_bar, r_qb, 1e-10, "cuda center_of_mass_velocity_vjp q_bar");
+                         articulus_test::expect_all_near_relative(
+                             v_bar, r_vb, 1e-10, "cuda center_of_mass_velocity_vjp v_bar");
+
+                         // center_of_mass_acceleration_vjp
+                         articulus::cuda::center_of_mass_acceleration_vjp(
+                             device, batch, d_cb.data, d_vb.data, d_ab.data, nullptr);
+                         articulus::cuda::detail::check(cudaDeviceSynchronize(), "sync com acc vjp");
+                         articulus::cuda::detail::check(
+                             cudaMemcpy(q_bar.data(), batch.rnea_vjp_q_bar_device(),
+                                 n * sizeof(double), cudaMemcpyDeviceToHost),
+                             "dl q_bar");
+                         articulus::cuda::detail::check(
+                             cudaMemcpy(v_bar.data(), batch.rnea_vjp_v_bar_device(),
+                                 n * sizeof(double), cudaMemcpyDeviceToHost),
+                             "dl v_bar");
+                         articulus::cuda::detail::check(
+                             cudaMemcpy(a_bar.data(), batch.rnea_vjp_a_bar_device(),
+                                 n * sizeof(double), cudaMemcpyDeviceToHost),
+                             "dl a_bar");
+                         for (int r = 0; r < batch_size; ++r) {
+                             articulus::center_of_mass_vjp(model, ws, vjp_ws, in.q.data() + r * nq,
+                                 in.v.data() + r * nv, in.a.data() + r * nv, com_bar.data() + r * 3,
+                                 vel_bar.data() + r * 3, acc_bar.data() + r * 3,
+                                 r_qb.data() + r * nv, r_vb.data() + r * nv, r_ab.data() + r * nv);
+                         }
+                         articulus_test::expect_all_near_relative(
+                             q_bar, r_qb, 1e-10, "cuda center_of_mass_acceleration_vjp q_bar");
+                         articulus_test::expect_all_near_relative(
+                             v_bar, r_vb, 1e-10, "cuda center_of_mass_acceleration_vjp v_bar");
+                         articulus_test::expect_all_near_relative(
+                             a_bar, r_ab, 1e-10, "cuda center_of_mass_acceleration_vjp a_bar");
+                     } });
     return cases;
 }

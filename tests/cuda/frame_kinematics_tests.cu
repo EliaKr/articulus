@@ -1,4 +1,5 @@
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/frame_kinematics_derivatives.hpp>
 #include <articulus/cuda.hpp>
 
 #include <stdexcept>
@@ -377,6 +378,48 @@ articulus_test::TestCases cuda_frame_kinematics_cases()
             [] { test_matches_scalar<double>(cuda_mimic::make_mimic_model<double>(false)); } },
         { "matches_scalar_mimic_floating<double>",
             [] { test_matches_scalar<double>(cuda_mimic::make_mimic_model<double>(true)); } },
+        { "frame_acceleration_derivatives<double>",
+            [] {
+                const auto model = with_frames(models::branching_tree<double>());
+                constexpr int batch_size = 13;
+                const std::vector<int> frames { model.num_frames() - 1, model.num_frames() - 2 };
+                const int fc = static_cast<int>(frames.size()), nv = model.nv(), nq = model.nq();
+                const Inputs<double> in(model, batch_size, fc);
+                articulus::cuda::DeviceModel<double> device(model);
+                articulus::cuda::Batch<double> batch(device, batch_size);
+                articulus::BatchState<double> state(model, batch_size);
+                state.q = in.q;
+                state.v = in.v;
+                state.a = in.a;
+                batch.upload_state(state);
+                articulus::Workspace<double> ws(model);
+                const std::size_t per_robot = static_cast<std::size_t>(fc) * nv * 6;
+                for (const auto ref : { articulus::ReferenceFrame::Local,
+                         articulus::ReferenceFrame::LocalWorldAligned,
+                         articulus::ReferenceFrame::World }) {
+                    DeviceArray<double> d_acc(batch_size * fc * 6),
+                        d_dq(batch_size * per_robot), d_dv(batch_size * per_robot),
+                        d_da(batch_size * per_robot);
+                    articulus::cuda::frame_acceleration_derivatives(device, batch, frames,
+                        d_dq.data, d_dv.data, d_da.data, d_acc.data, ref, nullptr);
+                    std::vector<double> r_acc(batch_size * fc * 6), r_dq(batch_size * per_robot),
+                        r_dv(batch_size * per_robot), r_da(batch_size * per_robot);
+                    for (int r = 0; r < batch_size; ++r) {
+                        articulus::frame_acceleration_derivatives(model, ws, in.q.data() + r * nq,
+                            in.v.data() + r * nv, in.a.data() + r * nv, frames.data(), fc,
+                            r_dq.data() + r * per_robot, r_dv.data() + r * per_robot,
+                            r_da.data() + r * per_robot, r_acc.data() + r * fc * 6, ref);
+                    }
+                    expect_all_near_relative(
+                        d_acc.download(), r_acc, 1e-10, "cuda frame_acceleration_derivatives acc");
+                    expect_all_near_relative(
+                        d_dq.download(), r_dq, 1e-10, "cuda frame_acceleration_derivatives da_dq");
+                    expect_all_near_relative(
+                        d_dv.download(), r_dv, 1e-10, "cuda frame_acceleration_derivatives da_dv");
+                    expect_all_near_relative(
+                        d_da.download(), r_da, 1e-10, "cuda frame_acceleration_derivatives da_da");
+                }
+            } },
         { "frame_jacobian<double>",
             [] { test_frame_jacobian<double>(models::branching_tree<double>()); } },
         { "frame_jacobian_mimic<double>",

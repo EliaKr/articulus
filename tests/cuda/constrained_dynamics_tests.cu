@@ -1,6 +1,7 @@
 #include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -966,6 +967,125 @@ namespace
         cases.push_back({ "direct_kept_per_robot" + suffix, [] {
                              test_direct_kept_factors_per_robot<T>(
                                  models::branching_tree<double>().template cast<T>(), 7);
+                         } });
+        cases.push_back({ "step_and_constrained_step_derivatives" + suffix, [] {
+                             auto model = models::floating_hinge<double>().template cast<T>();
+                             const int foot = model.add_frame("foot_csd", model.num_bodies() - 1,
+                                 articulus::SE3<T> {
+                                     articulus::SO3<T>::identity(), { T(0), T(0), T(-0.1) } });
+                             const articulus::ContactSet<T> set(model,
+                                 { { foot, ContactKind::Point,
+                                     ReferenceFrame::LocalWorldAligned } });
+                             constexpr int size = 11;
+                             const int nq = model.nq(), nv = model.nv(), mc = set.force_dimension();
+                             const std::size_t N = static_cast<std::size_t>(nv),
+                                               M = static_cast<std::size_t>(mc);
+                             const T dt = T(0.01);
+                             const ContactInputs<T> in(model, size, mc, 7401);
+                             cu::DeviceModel<T> device(model);
+                             cu::Batch<T> batch(device, size);
+                             articulus::BatchState<T> state(model, size);
+                             state.q = in.base.q;
+                             state.v = in.base.v;
+                             state.tau = in.tau;
+                             batch.upload_state(state);
+                             batch.upload_tau(state);
+
+                             DeviceArray<T> d_qn(static_cast<std::size_t>(size) * nq),
+                                 d_vn(static_cast<std::size_t>(size) * nv),
+                                 d_lam(static_cast<std::size_t>(size) * mc);
+                             DeviceArray<T> d_dqq(size * N * N), d_dqv(size * N * N),
+                                 d_dqt(size * N * N), d_dvq(size * N * N), d_dvv(size * N * N),
+                                 d_dvt(size * N * N);
+                             cu::step_derivatives(device, batch, dt, d_qn.data, d_vn.data,
+                                 d_dqq.data, d_dqv.data, d_dqt.data, d_dvq.data, d_dvv.data,
+                                 d_dvt.data);
+
+                             articulus::Workspace<T> ws(model);
+                             articulus::DerivativeWorkspace<T> dws(model);
+                             articulus::JvpWorkspace<T> jws(model);
+                             std::vector<T> r_qn(static_cast<std::size_t>(size) * nq),
+                                 r_vn(static_cast<std::size_t>(size) * nv);
+                             std::vector<T> r_dqq(size * N * N), r_dqv(size * N * N),
+                                 r_dqt(size * N * N), r_dvq(size * N * N), r_dvv(size * N * N),
+                                 r_dvt(size * N * N);
+                             for (int r = 0; r < size; ++r) {
+                                 articulus::step_derivatives(model, ws, dws,
+                                     in.base.q.data() + r * nq, in.base.v.data() + r * nv,
+                                     in.tau.data() + r * nv, dt, r_qn.data() + r * nq,
+                                     r_vn.data() + r * nv, r_dqq.data() + r * N * N,
+                                     r_dqv.data() + r * N * N, r_dqt.data() + r * N * N,
+                                     r_dvq.data() + r * N * N, r_dvv.data() + r * N * N,
+                                     r_dvt.data() + r * N * N);
+                             }
+                             const double tol = std::is_same_v<T, float> ? 1e-3 : 1e-10;
+                             expect_all_near_relative(
+                                 d_qn.download(), r_qn, tol, "cuda step_derivatives q_next");
+                             expect_all_near_relative(
+                                 d_vn.download(), r_vn, tol, "cuda step_derivatives v_next");
+                             expect_all_near_relative(
+                                 d_dqq.download(), r_dqq, tol, "cuda step_derivatives dq_dq");
+                             expect_all_near_relative(
+                                 d_dqv.download(), r_dqv, tol, "cuda step_derivatives dq_dv");
+                             expect_all_near_relative(
+                                 d_dqt.download(), r_dqt, tol, "cuda step_derivatives dq_dtau");
+                             expect_all_near_relative(
+                                 d_dvq.download(), r_dvq, tol, "cuda step_derivatives dv_dq");
+                             expect_all_near_relative(
+                                 d_dvv.download(), r_dvv, tol, "cuda step_derivatives dv_dv");
+                             expect_all_near_relative(
+                                 d_dvt.download(), r_dvt, tol, "cuda step_derivatives dv_dtau");
+
+                             batch.upload_contacts(set);
+                             batch.upload_state(state);
+                             batch.upload_tau(state);
+                             articulus::ConstraintSettings<T> settings;
+                             settings.solver = articulus::ConstraintSolver::Direct;
+                             DeviceArray<T> d_dlq(size * M * N), d_dlv(size * M * N),
+                                 d_dlt(size * M * N);
+                             cu::constrained_step_derivatives(device, batch, settings, dt,
+                                 d_qn.data, d_vn.data, d_lam.data, d_dqq.data, d_dqv.data,
+                                 d_dqt.data, d_dvq.data, d_dvv.data, d_dvt.data, d_dlq.data,
+                                 d_dlv.data, d_dlt.data);
+                             std::vector<T> r_lam(static_cast<std::size_t>(size) * mc),
+                                 r_dlq(size * M * N), r_dlv(size * M * N), r_dlt(size * M * N);
+                             for (int r = 0; r < size; ++r) {
+                                 articulus::constrained_step_derivatives(model, ws, dws, jws, set,
+                                     in.base.q.data() + r * nq, in.base.v.data() + r * nv,
+                                     in.tau.data() + r * nv, dt, settings, r_qn.data() + r * nq,
+                                     r_vn.data() + r * nv, r_lam.data() + r * mc,
+                                     r_dqq.data() + r * N * N, r_dqv.data() + r * N * N,
+                                     r_dqt.data() + r * N * N, r_dvq.data() + r * N * N,
+                                     r_dvv.data() + r * N * N, r_dvt.data() + r * N * N,
+                                     r_dlq.data() + r * M * N, r_dlv.data() + r * M * N,
+                                     r_dlt.data() + r * M * N);
+                             }
+                             const double ctol = std::is_same_v<T, float> ? 5e-3 : 1e-9;
+                             expect_all_near_relative(d_qn.download(), r_qn, ctol,
+                                 "cuda constrained_step_derivatives q_next");
+                             expect_all_near_relative(d_vn.download(), r_vn, ctol,
+                                 "cuda constrained_step_derivatives v_next");
+                             expect_all_near_relative(d_lam.download(), r_lam, ctol,
+                                 "cuda constrained_step_derivatives lambda");
+                             expect_all_near_relative(d_dqq.download(), r_dqq, ctol,
+                                 "cuda constrained_step_derivatives dq_dq");
+                             expect_all_near_relative(d_dqv.download(), r_dqv, ctol,
+                                 "cuda constrained_step_derivatives dq_dv");
+                             expect_all_near_relative(d_dqt.download(), r_dqt, ctol,
+                                 "cuda constrained_step_derivatives dq_dtau");
+                             expect_all_near_relative(d_dvq.download(), r_dvq, ctol,
+                                 "cuda constrained_step_derivatives dv_dq");
+                             expect_all_near_relative(d_dvv.download(), r_dvv, ctol,
+                                 "cuda constrained_step_derivatives dv_dv");
+                             expect_all_near_relative(d_dvt.download(), r_dvt, ctol,
+                                 "cuda constrained_step_derivatives dv_dtau");
+                             expect_all_near_relative(d_dlq.download(), r_dlq, ctol,
+                                 "cuda constrained_step_derivatives dlam_dq");
+                             expect_all_near_relative(d_dlv.download(), r_dlv, ctol,
+                                 "cuda constrained_step_derivatives dlam_dv");
+                             expect_all_near_relative(d_dlt.download(), r_dlt, ctol,
+                                 "cuda constrained_step_derivatives dlam_dtau");
+                             batch.clear_contacts();
                          } });
     }
 

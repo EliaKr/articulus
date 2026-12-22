@@ -1,4 +1,5 @@
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/frame_kinematics_vjp.hpp>
 #include <articulus/articulus.hpp>
@@ -447,6 +448,59 @@ namespace articulus_test::frame_kinematics
             "frame out of range");
     }
 
+    // frame_acceleration_derivatives matches frame_kinematics_jvp column-by-column across all
+    // three reference frames.
+    void test_frame_acceleration_derivatives(const articulus::Model<double>& original)
+    {
+        const articulus::Model<double> model = with_frames(original);
+        const int nv = model.nv();
+        const std::vector<int> frames { model.num_frames() - 1, model.num_frames() - 2 };
+        const int fc = static_cast<int>(frames.size());
+        const Point pt = make_point(model, 411);
+        articulus::Workspace<double> ws(model);
+        articulus::JvpWorkspace<double> jws(model);
+        const std::size_t mat_size = static_cast<std::size_t>(fc) * nv * 6;
+
+        for (const auto ref : { articulus::ReferenceFrame::Local,
+                 articulus::ReferenceFrame::LocalWorldAligned,
+                 articulus::ReferenceFrame::World }) {
+            std::vector<double> acc(static_cast<std::size_t>(fc) * 6);
+            std::vector<double> da_dq(mat_size), da_dv(mat_size), da_da(mat_size);
+            articulus::frame_acceleration_derivatives(model, ws, pt.q.data(), pt.v.data(),
+                pt.a.data(), frames.data(), fc, da_dq.data(), da_dv.data(), da_da.data(),
+                acc.data(), ref);
+
+            std::vector<double> zeros(static_cast<std::size_t>(nv), 0.0);
+            std::vector<double> e(static_cast<std::size_t>(nv), 0.0);
+            std::vector<double> jvp_acc(static_cast<std::size_t>(fc) * 6);
+            for (int col = 0; col < nv; ++col) {
+                std::fill(e.begin(), e.end(), 0.0);
+                e[static_cast<std::size_t>(col)] = 1.0;
+
+                auto check_col = [&](const std::vector<double>& dq, const std::vector<double>& dv,
+                                     const std::vector<double>& da,
+                                     const std::vector<double>& mat, const char* what) {
+                    articulus::frame_kinematics_jvp(model, ws, jws, pt.q.data(), pt.v.data(),
+                        pt.a.data(), dq.data(), dv.data(), da.data(), frames.data(), fc,
+                        static_cast<double*>(nullptr), static_cast<double*>(nullptr),
+                        jvp_acc.data(), static_cast<double*>(nullptr),
+                        static_cast<double*>(nullptr), static_cast<double*>(nullptr), ref);
+                    for (int f = 0; f < fc; ++f) {
+                        for (int k = 0; k < 6; ++k) {
+                            const double got
+                                = mat[(static_cast<std::size_t>(f) * nv + col) * 6 + k];
+                            const double want = jvp_acc[static_cast<std::size_t>(f) * 6 + k];
+                            expect_near(got, want, 1e-10 * std::max(1.0, std::abs(want)), what);
+                        }
+                    }
+                };
+                check_col(e, zeros, zeros, da_dq, "frame_acceleration_derivatives da_dq");
+                check_col(zeros, e, zeros, da_dv, "frame_acceleration_derivatives da_dv");
+                check_col(zeros, zeros, e, da_da, "frame_acceleration_derivatives da_da");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -456,6 +510,10 @@ namespace articulus_test::frame_kinematics
                 [] { test_against_differences(simd_mimic::make_model<double>()); } },
             { "against_differences_mimic_floating",
                 [] { test_against_differences(simd_mimic::make_model<double>(true)); } },
+            { "frame_acceleration_derivatives",
+                [] { test_frame_acceleration_derivatives(models::branching_tree<double>()); } },
+            { "frame_acceleration_derivatives_mimic_floating",
+                [] { test_frame_acceleration_derivatives(simd_mimic::make_model<double>(true)); } },
             { "frame_jacobian", [] { test_frame_jacobian(models::branching_tree<double>()); } },
             { "frame_jacobian_mimic",
                 [] { test_frame_jacobian(simd_mimic::make_model<double>()); } },

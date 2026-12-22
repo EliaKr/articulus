@@ -1,4 +1,6 @@
+#include <articulus/algorithm/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
+#include <articulus/algorithm/simd/frame_kinematics_derivatives.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>
 #include <articulus/simd.hpp>
@@ -357,6 +359,43 @@ namespace articulus_test::simd_frame_kinematics
                 [] {
                     test_multi_body_jacobian<double, double_width>(
                         simd_mimic::make_model<double>(true));
+                } },
+            { "frame_acceleration_derivatives<double, native>",
+                [] {
+                    const auto model = with_frames(models::branching_tree<double>());
+                    const int batch = 2 * double_width + 1;
+                    const std::vector<int> frames { model.num_frames() - 1, model.num_frames() - 2 };
+                    const int fc = static_cast<int>(frames.size()), nv = model.nv(), nq = model.nq();
+                    const Inputs<double> in(model, batch, fc);
+                    articulus::simd::Workspace<double, double_width> sws(model, batch, 2);
+                    articulus::Workspace<double> ws(model);
+                    const std::size_t per_robot = static_cast<std::size_t>(fc) * nv * 6;
+                    for (const auto ref : { articulus::ReferenceFrame::Local,
+                             articulus::ReferenceFrame::LocalWorldAligned,
+                             articulus::ReferenceFrame::World }) {
+                        std::vector<double> acc(batch * fc * 6), da_dq(batch * per_robot),
+                            da_dv(batch * per_robot), da_da(batch * per_robot);
+                        articulus::simd::frame_acceleration_derivatives(model, sws, in.q.data(),
+                            in.v.data(), in.a.data(), frames.data(), fc, da_dq.data(), da_dv.data(),
+                            da_da.data(), acc.data(), ref);
+                        std::vector<double> r_acc(batch * fc * 6), r_dq(batch * per_robot),
+                            r_dv(batch * per_robot), r_da(batch * per_robot);
+                        for (int r = 0; r < batch; ++r) {
+                            articulus::frame_acceleration_derivatives(model, ws,
+                                in.q.data() + r * nq, in.v.data() + r * nv, in.a.data() + r * nv,
+                                frames.data(), fc, r_dq.data() + r * per_robot,
+                                r_dv.data() + r * per_robot, r_da.data() + r * per_robot,
+                                r_acc.data() + r * fc * 6, ref);
+                        }
+                        expect_all_near_relative(
+                            acc, r_acc, 1e-10, "simd frame_acceleration_derivatives acc");
+                        expect_all_near_relative(
+                            da_dq, r_dq, 1e-10, "simd frame_acceleration_derivatives da_dq");
+                        expect_all_near_relative(
+                            da_dv, r_dv, 1e-10, "simd frame_acceleration_derivatives da_dv");
+                        expect_all_near_relative(
+                            da_da, r_da, 1e-10, "simd frame_acceleration_derivatives da_da");
+                    }
                 } },
             { "invalid_frame<double, native>", [] { test_invalid_frame<double, double_width>(); } },
         };

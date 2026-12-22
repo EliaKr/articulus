@@ -1,5 +1,7 @@
 #include <articulus/algorithm/simd/detail/step_factors.hpp>
 #include <articulus/algorithm/simd/step.hpp>
+#include <articulus/algorithm/simd/step_derivatives.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -473,12 +475,102 @@ namespace articulus_test::simd_step
             with_contact_frames(simd_mimic::make_model<T>(true)), threads);
     }
 
+    // simd::step_derivatives and simd::constrained_step_derivatives match scalar lane-by-lane.
+    template <class T, int Width> void test_step_derivatives_parity()
+    {
+        namespace simd = articulus::simd;
+        auto model = models::floating_hinge<T>();
+        const int foot = model.add_frame("foot_sd", model.num_bodies() - 1,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0), T(-0.1) } });
+        const articulus::ContactSet<T> set(
+            model, { { foot, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const int batch = 2 * Width + 1;
+        const int nq = model.nq(), nv = model.nv(), mc = set.force_dimension();
+        const std::size_t N = static_cast<std::size_t>(nv), M = static_cast<std::size_t>(mc);
+        const T dt = T(0.01);
+
+        std::mt19937_64 rng(7301);
+        std::uniform_real_distribution<T> dist(T(-0.5), T(0.5));
+        std::vector<T> q(static_cast<std::size_t>(batch) * nq),
+            v(static_cast<std::size_t>(batch) * nv), tau(static_cast<std::size_t>(batch) * nv);
+        for (int r = 0; r < batch; ++r) {
+            articulus::random_configuration(model, rng, q.data() + r * nq);
+        }
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            v[i] = dist(rng);
+            tau[i] = dist(rng);
+        }
+
+        simd::Workspace<T, Width> sws(model, batch, 2);
+        std::vector<T> qn(q.size()), vn(v.size()), lam(static_cast<std::size_t>(batch) * mc);
+        std::vector<T> dqq(batch * N * N), dqv(batch * N * N), dqt(batch * N * N);
+        std::vector<T> dvq(batch * N * N), dvv(batch * N * N), dvt(batch * N * N);
+        simd::step_derivatives(model, sws, q.data(), v.data(), tau.data(), dt, qn.data(),
+            vn.data(), dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(), dvt.data());
+
+        articulus::Workspace<T> ws(model);
+        articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
+        std::vector<T> r_qn(q.size()), r_vn(v.size());
+        std::vector<T> r_dqq(batch * N * N), r_dqv(batch * N * N), r_dqt(batch * N * N);
+        std::vector<T> r_dvq(batch * N * N), r_dvv(batch * N * N), r_dvt(batch * N * N);
+        for (int r = 0; r < batch; ++r) {
+            articulus::step_derivatives(model, ws, dws, q.data() + r * nq, v.data() + r * nv,
+                tau.data() + r * nv, dt, r_qn.data() + r * nq, r_vn.data() + r * nv,
+                r_dqq.data() + r * N * N, r_dqv.data() + r * N * N, r_dqt.data() + r * N * N,
+                r_dvq.data() + r * N * N, r_dvv.data() + r * N * N, r_dvt.data() + r * N * N);
+        }
+        const double tol = std::is_same_v<T, float> ? 5e-4 : 1e-10;
+        expect_all_near_relative(qn, r_qn, tol, "simd step_derivatives q_next");
+        expect_all_near_relative(vn, r_vn, tol, "simd step_derivatives v_next");
+        expect_all_near_relative(dqq, r_dqq, tol, "simd step_derivatives dq_dq");
+        expect_all_near_relative(dqv, r_dqv, tol, "simd step_derivatives dq_dv");
+        expect_all_near_relative(dqt, r_dqt, tol, "simd step_derivatives dq_dtau");
+        expect_all_near_relative(dvq, r_dvq, tol, "simd step_derivatives dv_dq");
+        expect_all_near_relative(dvv, r_dvv, tol, "simd step_derivatives dv_dv");
+        expect_all_near_relative(dvt, r_dvt, tol, "simd step_derivatives dv_dtau");
+
+        articulus::ConstraintSettings<T> settings;
+        settings.solver = articulus::ConstraintSolver::Direct;
+        std::vector<T> dlq(batch * M * N), dlv(batch * M * N), dlt(batch * M * N);
+        std::vector<T> r_lam(lam.size()), r_dlq(batch * M * N), r_dlv(batch * M * N),
+            r_dlt(batch * M * N);
+        simd::constrained_step_derivatives(model, sws, set, q.data(), v.data(), tau.data(), dt,
+            settings, qn.data(), vn.data(), lam.data(), dqq.data(), dqv.data(), dqt.data(),
+            dvq.data(), dvv.data(), dvt.data(), dlq.data(), dlv.data(), dlt.data());
+        for (int r = 0; r < batch; ++r) {
+            articulus::constrained_step_derivatives(model, ws, dws, jws, set, q.data() + r * nq,
+                v.data() + r * nv, tau.data() + r * nv, dt, settings, r_qn.data() + r * nq,
+                r_vn.data() + r * nv, r_lam.data() + r * mc, r_dqq.data() + r * N * N,
+                r_dqv.data() + r * N * N, r_dqt.data() + r * N * N, r_dvq.data() + r * N * N,
+                r_dvv.data() + r * N * N, r_dvt.data() + r * N * N, r_dlq.data() + r * M * N,
+                r_dlv.data() + r * M * N, r_dlt.data() + r * M * N);
+        }
+        const double ctol = std::is_same_v<T, float> ? 2e-3 : 1e-9;
+        expect_all_near_relative(qn, r_qn, ctol, "simd constrained_step_derivatives q_next");
+        expect_all_near_relative(vn, r_vn, ctol, "simd constrained_step_derivatives v_next");
+        expect_all_near_relative(lam, r_lam, ctol, "simd constrained_step_derivatives lambda");
+        expect_all_near_relative(dqq, r_dqq, ctol, "simd constrained_step_derivatives dq_dq");
+        expect_all_near_relative(dqv, r_dqv, ctol, "simd constrained_step_derivatives dq_dv");
+        expect_all_near_relative(dqt, r_dqt, ctol, "simd constrained_step_derivatives dq_dtau");
+        expect_all_near_relative(dvq, r_dvq, ctol, "simd constrained_step_derivatives dv_dq");
+        expect_all_near_relative(dvv, r_dvv, ctol, "simd constrained_step_derivatives dv_dv");
+        expect_all_near_relative(dvt, r_dvt, ctol, "simd constrained_step_derivatives dv_dtau");
+        expect_all_near_relative(dlq, r_dlq, ctol, "simd constrained_step_derivatives dlam_dq");
+        expect_all_near_relative(dlv, r_dlv, ctol, "simd constrained_step_derivatives dlam_dv");
+        expect_all_near_relative(dlt, r_dlt, ctol, "simd constrained_step_derivatives dlam_dtau");
+    }
+
     TestCases cases()
     {
         constexpr int float_width = articulus::simd::native_width_v<float>;
         constexpr int double_width = articulus::simd::native_width_v<double>;
         return {
             { "step<double, native>", [] { test_all<double, double_width>(1); } },
+            { "step_derivatives<double, native>",
+                [] { test_step_derivatives_parity<double, double_width>(); } },
+            { "step_derivatives<float, native>",
+                [] { test_step_derivatives_parity<float, float_width>(); } },
             { "step_from_factors<double, native, 3 threads>",
                 [] { test_step_from_factors_models<double, double_width>(3); } },
             { "step_from_factors<double, 1>", [] { test_step_from_factors_models<double, 1>(1); } },

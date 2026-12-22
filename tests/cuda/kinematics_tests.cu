@@ -14,7 +14,9 @@
 
 #include "../support/assertions.hpp"
 #include "../support/cuda_ball_free_chain.hpp"
+#include "../support/cuda_device_array.hpp"
 #include "../support/cuda_mimic_batch.hpp"
+#include "../support/models.hpp"
 #include "../support/principal_axis_model.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect;
@@ -578,6 +580,83 @@ articulus_test::TestCases cuda_kinematics_cases()
         { "velocities<double>", [] { test_cuda_velocities<double>(); } },
         { "accelerations<float>", [] { test_cuda_accelerations<float>(); } },
         { "accelerations<double>", [] { test_cuda_accelerations<double>(); } },
+        { "body_states<double>",
+            [] {
+                const auto model = articulus_test::models::floating_hinge<double>();
+                constexpr int batch_size = 9;
+                const int nb = model.num_bodies(), nq = model.nq(), nv = model.nv();
+                articulus::BatchState<double> state(model, batch_size);
+                std::mt19937_64 rng(7409);
+                std::uniform_real_distribution<double> dist(-0.6, 0.6);
+                for (int r = 0; r < batch_size; ++r) {
+                    articulus::random_configuration(model, rng, state.q.data() + r * nq);
+                }
+                for (double& x : state.v) {
+                    x = dist(rng);
+                }
+                for (double& x : state.a) {
+                    x = dist(rng);
+                }
+                articulus::cuda::DeviceModel<double> device(model);
+                articulus::cuda::Batch<double> batch(device, batch_size);
+                batch.upload_state(state);
+                articulus::cuda::forward_kinematics(device, batch);
+                articulus::cuda::forward_velocities(device, batch);
+                articulus::cuda::forward_accelerations(device, batch);
+                articulus::Workspace<double> ws(model);
+                for (const auto ref : { articulus::ReferenceFrame::Local,
+                         articulus::ReferenceFrame::LocalWorldAligned,
+                         articulus::ReferenceFrame::World }) {
+                    articulus_test::DeviceArray<double> d_pose(batch_size * nb * 12),
+                        d_vel(batch_size * nb * 6), d_acc(batch_size * nb * 6);
+                    articulus::cuda::body_states(
+                        device, batch, d_pose.data, d_vel.data, d_acc.data, ref, nullptr);
+                    std::vector<double> r_pose(batch_size * nb * 12), r_vel(batch_size * nb * 6),
+                        r_acc(batch_size * nb * 6);
+                    std::vector<articulus::SpatialMotion<double>> b_vels(
+                        static_cast<std::size_t>(nb)),
+                        b_accs(static_cast<std::size_t>(nb));
+                    for (int r = 0; r < batch_size; ++r) {
+                        articulus::forward_kinematics(model, ws, state.q.data() + r * nq);
+                        articulus::forward_velocities(model, ws, state.q.data() + r * nq,
+                            state.v.data() + r * nv, b_vels.data(), ref);
+                        articulus::forward_accelerations(model, ws, state.q.data() + r * nq,
+                            state.v.data() + r * nv, state.a.data() + r * nv, b_accs.data(), ref);
+                        for (int b = 0; b < nb; ++b) {
+                            const auto& p = ws.pose[static_cast<std::size_t>(b)];
+                            const auto R = p.rotation.matrix();
+                            const std::size_t pb = static_cast<std::size_t>(r * nb + b) * 12;
+                            for (int k = 0; k < 9; ++k) {
+                                r_pose[pb + k] = R.v[k];
+                            }
+                            r_pose[pb + 9] = p.translation.x;
+                            r_pose[pb + 10] = p.translation.y;
+                            r_pose[pb + 11] = p.translation.z;
+                            const auto& v_b = b_vels[static_cast<std::size_t>(b)];
+                            const auto& a_b = b_accs[static_cast<std::size_t>(b)];
+                            const std::size_t mb = static_cast<std::size_t>(r * nb + b) * 6;
+                            r_vel[mb + 0] = v_b.angular.x;
+                            r_vel[mb + 1] = v_b.angular.y;
+                            r_vel[mb + 2] = v_b.angular.z;
+                            r_vel[mb + 3] = v_b.linear.x;
+                            r_vel[mb + 4] = v_b.linear.y;
+                            r_vel[mb + 5] = v_b.linear.z;
+                            r_acc[mb + 0] = a_b.angular.x;
+                            r_acc[mb + 1] = a_b.angular.y;
+                            r_acc[mb + 2] = a_b.angular.z;
+                            r_acc[mb + 3] = a_b.linear.x;
+                            r_acc[mb + 4] = a_b.linear.y;
+                            r_acc[mb + 5] = a_b.linear.z;
+                        }
+                    }
+                    articulus_test::expect_all_near_relative(
+                        d_pose.download(), r_pose, 1e-10, "cuda body_states pose");
+                    articulus_test::expect_all_near_relative(
+                        d_vel.download(), r_vel, 1e-10, "cuda body_states velocity");
+                    articulus_test::expect_all_near_relative(
+                        d_acc.download(), r_acc, 1e-10, "cuda body_states acceleration");
+                }
+            } },
         { "world_reference_frame<float>", [] { test_cuda_world_reference_frame<float>(); } },
         { "world_reference_frame<double>", [] { test_cuda_world_reference_frame<double>(); } },
         { "batch_matches_tilted<float>", [] { check_batch_matches_tilted<float>(2e-3); } },
