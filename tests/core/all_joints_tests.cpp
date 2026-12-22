@@ -1,9 +1,13 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/centroidal.hpp>
+#include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -172,6 +176,227 @@ namespace articulus_test::scalar_all_joints
                 expect_near(prod, v_com[r], tol, "all_joints v_com == J_com * v");
             }
         }
+
+        // Independent central finite-difference oracle on the manifold for every built-in joint
+        // type (SE3, Revolute, ContinuousRotation, Prismatic, Fixed, Screw, Cylindrical, SE2,
+        // Translation3, SO3).
+        void test_all_joints_finite_differences()
+        {
+            const auto model = make_all_joints_model<double>();
+            const int nq = model.nq(), nv = model.nv();
+            const std::size_t Q = static_cast<std::size_t>(nq), N = static_cast<std::size_t>(nv);
+            const double eps = 1e-6;
+            const double fd_tol = 2e-5;
+
+            std::vector<double> q0(Q), q(Q), v_step(N), v(N), a(N), tau(N);
+            articulus::neutral(model, q0.data());
+            for (int i = 0; i < nv; ++i) {
+                const double k = static_cast<double>(i + 1);
+                v_step[i] = 0.18 * std::sin(k * 0.41);
+                v[i] = 0.14 * std::cos(k * 0.31);
+                a[i] = 0.11 * std::sin(k * 0.53);
+            }
+            articulus::integrate(model, q0.data(), v_step.data(), 1.0, q.data());
+
+            articulus::Workspace<double> ws(model);
+            articulus::DerivativeWorkspace<double> dws(model);
+            articulus::rnea(model, ws, q.data(), v.data(), a.data(), tau.data());
+
+            // 1. rnea_derivatives & aba_derivatives vs central FD
+            std::vector<double> dtau_dq(N * N), dtau_dv(N * N), dtau_da(N * N);
+            articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(),
+                dtau_dq.data(), dtau_dv.data(), dtau_da.data());
+
+            std::vector<double> da_dq(N * N), da_dv(N * N), da_dtau(N * N);
+            articulus::aba_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), da_dq.data(),
+                da_dv.data(), da_dtau.data());
+
+            // 2. step_derivatives vs central FD
+            const double dt = 0.01;
+            std::vector<double> qn(Q), vn(N);
+            std::vector<double> dqq(N * N), dqv(N * N), dqt(N * N);
+            std::vector<double> dvq(N * N), dvv(N * N), dvt(N * N);
+            articulus::step_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), dt,
+                qn.data(), vn.data(), dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(),
+                dvt.data());
+
+            // 3. Body Jacobian, Frame Jacobian, COM Jacobian vs central FD
+            const int target_body = model.num_bodies() - 1;
+            const int tip_a = model.frame_index("tip_a");
+            const int tip_b = model.frame_index("tip_b");
+            std::vector<double> J_body(6 * N), J_tip_a(6 * N), J_tip_b(6 * N), J_com(3 * N);
+            articulus::body_jacobian(
+                model, ws, q.data(), target_body, J_body.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(
+                model, ws, q.data(), tip_a, J_tip_a.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(
+                model, ws, q.data(), tip_b, J_tip_b.data(), articulus::ReferenceFrame::Local);
+            articulus::center_of_mass_jacobian(model, ws, q.data(), J_com.data());
+
+            std::vector<double> e(N, 0.0), qp(Q), qm(Q), vp(N), vm(N), ap(N), am(N), taup(N),
+                taum(N);
+            std::vector<double> r_p(N), r_m(N), qnp(Q), qnm(Q), vnp(N), vnm(N), dq_fd(N);
+
+            for (int col = 0; col < nv; ++col) {
+                std::fill(e.begin(), e.end(), 0.0);
+                e[col] = 1.0;
+
+                // Perturb q
+                articulus::integrate(model, q.data(), e.data(), eps, qp.data());
+                articulus::integrate(model, q.data(), e.data(), -eps, qm.data());
+
+                articulus::rnea(model, ws, qp.data(), v.data(), a.data(), r_p.data());
+                articulus::rnea(model, ws, qm.data(), v.data(), a.data(), r_m.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (r_p[row] - r_m[row]) / (2.0 * eps);
+                    expect_near(dtau_dq[row * nv + col], fd, fd_tol * std::max(1.0, std::abs(fd)),
+                        "all_joints dtau/dq FD");
+                }
+
+                articulus::aba(model, ws, qp.data(), v.data(), tau.data(), r_p.data());
+                articulus::aba(model, ws, qm.data(), v.data(), tau.data(), r_m.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (r_p[row] - r_m[row]) / (2.0 * eps);
+                    expect_near(da_dq[row * nv + col], fd, fd_tol * std::max(1.0, std::abs(fd)),
+                        "all_joints da/dq FD");
+                }
+
+                articulus::step(
+                    model, ws, qp.data(), v.data(), tau.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, qm.data(), v.data(), tau.data(), dt, qnm.data(), vnm.data());
+                articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double qfd = dq_fd[row] / (2.0 * eps);
+                    const double vfd = (vnp[row] - vnm[row]) / (2.0 * eps);
+                    expect_near(dqq[row * nv + col], qfd, fd_tol * std::max(1.0, std::abs(qfd)),
+                        "all_joints step dq/dq FD");
+                    expect_near(dvq[row * nv + col], vfd, fd_tol * std::max(1.0, std::abs(vfd)),
+                        "all_joints step dv/dq FD");
+                }
+
+                // Body/frame local Jacobians vs pose log FD
+                articulus::forward_kinematics(model, ws, qp.data());
+                articulus::update_frames(model, ws);
+                const auto bp_p = ws.pose[target_body];
+                const auto fa_p = ws.frame_pose[tip_a];
+                const auto fb_p = ws.frame_pose[tip_b];
+                articulus::forward_kinematics(model, ws, qm.data());
+                articulus::update_frames(model, ws);
+                const auto bp_m = ws.pose[target_body];
+                const auto fa_m = ws.frame_pose[tip_a];
+                const auto fb_m = ws.frame_pose[tip_b];
+
+                auto check_jac_col = [&](const articulus::SE3<double>& pm,
+                                         const articulus::SE3<double>& pp,
+                                         const std::vector<double>& J, const char* what) {
+                    const auto tw = (pm.inverse() * pp).log();
+                    const double vals[6] = { tw.angular.x, tw.angular.y, tw.angular.z, tw.linear.x,
+                        tw.linear.y, tw.linear.z };
+                    for (int k = 0; k < 6; ++k) {
+                        const double fd = vals[k] / (2.0 * eps);
+                        expect_near(J[col * 6 + k], fd, fd_tol * std::max(1.0, std::abs(fd)), what);
+                    }
+                };
+                check_jac_col(bp_m, bp_p, J_body, "all_joints body_jacobian FD");
+                check_jac_col(fa_m, fa_p, J_tip_a, "all_joints frame_jacobian tip_a FD");
+                check_jac_col(fb_m, fb_p, J_tip_b, "all_joints frame_jacobian tip_b FD");
+
+                // COM Jacobian vs COM FD
+                articulus::Vec3<double> com_p, com_m;
+                articulus::center_of_mass(model, ws, qp.data(), &com_p);
+                articulus::center_of_mass(model, ws, qm.data(), &com_m);
+                const double cfd[3] = { (com_p.x - com_m.x) / (2.0 * eps),
+                    (com_p.y - com_m.y) / (2.0 * eps), (com_p.z - com_m.z) / (2.0 * eps) };
+                for (int k = 0; k < 3; ++k) {
+                    expect_near(J_com[col * 3 + k], cfd[k],
+                        fd_tol * std::max(1.0, std::abs(cfd[k])), "all_joints J_com FD");
+                }
+
+                // Perturb v (rnea, aba, step)
+                vp = v;
+                vm = v;
+                vp[col] += eps;
+                vm[col] -= eps;
+                articulus::rnea(model, ws, q.data(), vp.data(), a.data(), r_p.data());
+                articulus::rnea(model, ws, q.data(), vm.data(), a.data(), r_m.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (r_p[row] - r_m[row]) / (2.0 * eps);
+                    expect_near(dtau_dv[row * nv + col], fd, fd_tol * std::max(1.0, std::abs(fd)),
+                        "all_joints dtau/dv FD");
+                }
+                articulus::aba(model, ws, q.data(), vp.data(), tau.data(), r_p.data());
+                articulus::aba(model, ws, q.data(), vm.data(), tau.data(), r_m.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (r_p[row] - r_m[row]) / (2.0 * eps);
+                    expect_near(da_dv[row * nv + col], fd, fd_tol * std::max(1.0, std::abs(fd)),
+                        "all_joints da/dv FD");
+                }
+                articulus::step(
+                    model, ws, q.data(), vp.data(), tau.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, q.data(), vm.data(), tau.data(), dt, qnm.data(), vnm.data());
+                articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double qfd = dq_fd[row] / (2.0 * eps);
+                    const double vfd = (vnp[row] - vnm[row]) / (2.0 * eps);
+                    expect_near(dqv[row * nv + col], qfd, fd_tol * std::max(1.0, std::abs(qfd)),
+                        "all_joints step dq/dv FD");
+                    expect_near(dvv[row * nv + col], vfd, fd_tol * std::max(1.0, std::abs(vfd)),
+                        "all_joints step dv/dv FD");
+                }
+
+                // Perturb tau (aba, step)
+                taup = tau;
+                taum = tau;
+                taup[col] += eps;
+                taum[col] -= eps;
+                articulus::aba(model, ws, q.data(), v.data(), taup.data(), r_p.data());
+                articulus::aba(model, ws, q.data(), v.data(), taum.data(), r_m.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double fd = (r_p[row] - r_m[row]) / (2.0 * eps);
+                    expect_near(da_dtau[row * nv + col], fd, fd_tol * std::max(1.0, std::abs(fd)),
+                        "all_joints da/dtau FD");
+                }
+                articulus::step(
+                    model, ws, q.data(), v.data(), taup.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, q.data(), v.data(), taum.data(), dt, qnm.data(), vnm.data());
+                articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
+                for (int row = 0; row < nv; ++row) {
+                    const double qfd = dq_fd[row] / (2.0 * eps);
+                    const double vfd = (vnp[row] - vnm[row]) / (2.0 * eps);
+                    expect_near(dqt[row * nv + col], qfd, fd_tol * std::max(1.0, std::abs(qfd)),
+                        "all_joints step dq/dtau FD");
+                    expect_near(dvt[row * nv + col], vfd, fd_tol * std::max(1.0, std::abs(vfd)),
+                        "all_joints step dv/dtau FD");
+                }
+            }
+
+            // 4. Jacobian time derivative & Centroidal map time variation along v vs central FD
+            articulus::integrate(model, q.data(), v.data(), eps, qp.data());
+            articulus::integrate(model, q.data(), v.data(), -eps, qm.data());
+            std::vector<double> dJ_tip(6 * N), Jp(6 * N), Jm(6 * N), dJ_fd(6 * N);
+            articulus::frame_jacobian_time_derivative(
+                model, ws, q.data(), v.data(), tip_b, dJ_tip.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(
+                model, ws, qp.data(), tip_b, Jp.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(
+                model, ws, qm.data(), tip_b, Jm.data(), articulus::ReferenceFrame::Local);
+            for (std::size_t i = 0; i < 6 * N; ++i) {
+                dJ_fd[i] = (Jp[i] - Jm[i]) / (2.0 * eps);
+            }
+            expect_all_near_relative(dJ_tip, dJ_fd, fd_tol, "all_joints frame dJ/dt FD");
+
+            std::vector<double> dAg(6 * N), Ag_p(6 * N), Ag_m(6 * N), dAg_fd(6 * N);
+            articulus::centroidal_map_time_variation(model, ws, q.data(), v.data(), dAg.data());
+            articulus::centroidal_map(model, ws, qp.data(), Ag_p.data());
+            articulus::centroidal_map(model, ws, qm.data(), Ag_m.data());
+            for (std::size_t i = 0; i < 6 * N; ++i) {
+                dAg_fd[i] = (Ag_p[i] - Ag_m[i]) / (2.0 * eps);
+            }
+            expect_all_near_relative(dAg, dAg_fd, fd_tol, "all_joints centroidal dA_G/dt FD");
+        }
     } // namespace
 
     TestCases cases()
@@ -179,6 +404,7 @@ namespace articulus_test::scalar_all_joints
         return {
             { "identities<float>", [] { test_all_joints_identities<float>(); } },
             { "identities<double>", [] { test_all_joints_identities<double>(); } },
+            { "finite_differences<double>", test_all_joints_finite_differences },
         };
     }
 
