@@ -85,7 +85,13 @@ namespace articulus_test
     {
         T result { };
         for (int entry = 0; entry < 9; ++entry) {
-            result = std::max(result, std::abs(actual.v[entry] - expected.v[entry]));
+            const T error = std::abs(actual.v[entry] - expected.v[entry]);
+            if (std::isnan(error)) {
+                return error;
+            }
+            if (error > result) {
+                result = error;
+            }
         }
         return result;
     }
@@ -94,7 +100,7 @@ namespace articulus_test
     void expect_matrix_near(const articulus::Mat3<T>& actual, const articulus::Mat3<T>& expected,
         T tolerance, const std::string& message)
     {
-        if (max_matrix_error(actual, expected) > tolerance) {
+        if (!(max_matrix_error(actual, expected) <= tolerance)) {
             throw std::runtime_error(message);
         }
     }

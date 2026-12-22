@@ -306,6 +306,38 @@ namespace articulus_test::scalar_math
             "NaN Quaternion propagates NaN on normalize");
     }
 
+    void test_assertion_nan_rejection()
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        const auto id = articulus::Mat3<double>::identity();
+
+        articulus::Mat3<double> nan_mat = id;
+        nan_mat.v[4] = nan;
+        articulus::Mat3<double> all_nan { nan, nan, nan, nan, nan, nan, nan, nan, nan };
+        articulus::Mat3<double> inf_mat = id;
+        inf_mat.v[2] = inf;
+
+        expect_throws(
+            [&] { expect_matrix_near(nan_mat, id, 1e-3, "nan"); }, "expect_matrix_near rejects NaN");
+        expect_throws([&] { expect_matrix_near(all_nan, id, 1e-3, "all nan"); },
+            "expect_matrix_near rejects all-NaN");
+        expect_throws(
+            [&] { expect_matrix_near(inf_mat, id, 1e-3, "inf"); }, "expect_matrix_near rejects Inf");
+        expect_throws([&] { expect_identity(nan_mat, 1e-3); }, "expect_identity rejects NaN");
+        expect_throws([&] { expect_identity(inf_mat, 1e-3); }, "expect_identity rejects Inf");
+
+        const articulus::SE3<double> id_pose = articulus::SE3<double>::identity();
+        const articulus::SE3<double> nan_rot_pose { articulus::SO3<double>(nan_mat),
+            articulus::Vec3<double> { } };
+        const articulus::SE3<double> inf_rot_pose { articulus::SO3<double>(inf_mat),
+            articulus::Vec3<double> { } };
+        expect_throws([&] { expect_pose_near(nan_rot_pose, id_pose, 1e-3, "nan pose"); },
+            "expect_pose_near rejects NaN rotation");
+        expect_throws([&] { expect_pose_near(inf_rot_pose, id_pose, 1e-3, "inf pose"); },
+            "expect_pose_near rejects Inf rotation");
+    }
+
     TestCases cases()
     {
         return {
@@ -317,6 +349,7 @@ namespace articulus_test::scalar_math
             { "vectors_and_matrices", [] { test_vectors_and_matrices(); } },
             { "spatial_identities", [] { test_spatial_identities(); } },
             { "nan_propagation", [] { test_nan_propagation(); } },
+            { "assertion_nan_rejection", [] { test_assertion_nan_rejection(); } },
         };
     }
 

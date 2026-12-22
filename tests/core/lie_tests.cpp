@@ -556,7 +556,10 @@ namespace articulus_test::scalar_lie
             T worst = std::fabs(R.determinant() - T(1));
             for (int i = 0; i < 3; ++i) {
                 for (int j = 0; j < 3; ++j) {
-                    worst = std::max(worst, std::fabs(gram(i, j) - (i == j ? T(1) : T(0))));
+                    const T err = std::fabs(gram(i, j) - (i == j ? T(1) : T(0)));
+                    if (std::isnan(err) || (!std::isnan(worst) && err > worst)) {
+                        worst = err;
+                    }
                 }
             }
             // Orthogonality is lost like eps |b| / |c|, c the part of b off a's direction.
