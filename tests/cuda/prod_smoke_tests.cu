@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/all_joints_model.hpp"
@@ -21,12 +23,38 @@ namespace
 {
     namespace cu = articulus::cuda;
 
+    struct DefaultRegimeConfigGuard
+    {
+        explicit DefaultRegimeConfigGuard(const cu::DefaultRegimeConfig& config)
+        {
+            cu::set_default_regime_config(config);
+        }
+
+        DefaultRegimeConfigGuard(const DefaultRegimeConfigGuard&) = delete;
+        DefaultRegimeConfigGuard& operator=(const DefaultRegimeConfigGuard&) = delete;
+
+        ~DefaultRegimeConfigGuard() { cu::reset_default_regime_config(); }
+    };
+
+    template <class T>
+    void verify_poses_near(const std::vector<articulus::SE3<T>>& actual,
+        const std::vector<articulus::SE3<T>>& expected, T tol, const std::string& label)
+    {
+        articulus_test::expect(actual.size() == expected.size(), label + ": size mismatch");
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            articulus_test::expect_pose_near(
+                actual[i], expected[i], tol, label + "[" + std::to_string(i) + "]");
+        }
+    }
+
     template <class T> void test_production_cuda_smoke()
     {
         const auto model = articulus_test::make_all_joints_model<T>();
         constexpr int B = 5;
         const int nq = model.nq();
         const int nv = model.nv();
+        const int nb = model.num_bodies();
+        const int nf = model.num_frames();
         const T tol = std::is_same_v<T, float> ? T(5e-3) : T(1e-9);
 
         articulus::BatchState<T> state(model, B);
@@ -46,14 +74,33 @@ namespace
             }
         }
 
-        // Scalar CPU reference for env 0
+        // Scalar CPU references for all B environments (robot-major layout).
         articulus::Workspace<T> ws(model);
-        std::vector<T> ref_M(static_cast<std::size_t>(nv) * nv);
-        std::vector<T> ref_Minv(static_cast<std::size_t>(nv) * nv);
-        std::vector<T> ref_tau(static_cast<std::size_t>(nv));
-        articulus::crba(model, ws, state.q_of(0), ref_M.data());
-        articulus::inverse_mass_matrix(model, ws, state.q_of(0), ref_Minv.data());
-        articulus::rnea(model, ws, state.q_of(0), state.v_of(0), state.a_of(0), ref_tau.data());
+        const std::size_t body_stride = static_cast<std::size_t>(nb);
+        const std::size_t frame_stride = static_cast<std::size_t>(nf);
+        const std::size_t mat_stride = static_cast<std::size_t>(nv) * nv;
+        const std::size_t vec_stride = static_cast<std::size_t>(nv);
+        const std::size_t jcom_stride = static_cast<std::size_t>(3) * nv;
+
+        std::vector<articulus::SE3<T>> ref_body_poses(static_cast<std::size_t>(B) * body_stride);
+        std::vector<articulus::SE3<T>> ref_frame_poses(static_cast<std::size_t>(B) * frame_stride);
+        std::vector<T> ref_M(static_cast<std::size_t>(B) * mat_stride);
+        std::vector<T> ref_Minv(static_cast<std::size_t>(B) * mat_stride);
+        std::vector<T> ref_tau(static_cast<std::size_t>(B) * vec_stride);
+        std::vector<T> ref_jcom(static_cast<std::size_t>(B) * jcom_stride);
+        for (int env = 0; env < B; ++env) {
+            const auto e = static_cast<std::size_t>(env);
+            articulus::forward_kinematics(
+                model, ws, state.q_of(env), ref_body_poses.data() + e * body_stride);
+            articulus::update_frames(model, ws, ref_frame_poses.data() + e * frame_stride);
+            articulus::crba(model, ws, state.q_of(env), ref_M.data() + e * mat_stride);
+            articulus::inverse_mass_matrix(
+                model, ws, state.q_of(env), ref_Minv.data() + e * mat_stride);
+            articulus::rnea(model, ws, state.q_of(env), state.v_of(env), state.a_of(env),
+                ref_tau.data() + e * vec_stride);
+            articulus::center_of_mass_jacobian(
+                model, ws, state.q_of(env), ref_jcom.data() + e * jcom_stride);
+        }
 
         cu::DeviceModel<T> device_model(model);
 
@@ -84,43 +131,29 @@ namespace
             std::vector<articulus::SE3<T>> frame_poses;
             batch.download_body_poses(body_poses);
             batch.download_frame_poses(frame_poses);
-            articulus_test::expect(
-                body_poses.size() == static_cast<std::size_t>(B) * model.num_bodies(),
-                "prod CUDA download_body_poses size");
-            articulus_test::expect(
-                frame_poses.size() == static_cast<std::size_t>(B) * model.num_frames(),
-                "prod CUDA download_frame_poses size");
+            verify_poses_near(body_poses, ref_body_poses, tol, "prod CUDA body_poses parity");
+            verify_poses_near(frame_poses, ref_frame_poses, tol, "prod CUDA frame_poses parity");
 
             cu::crba(device_model, batch);
             std::vector<T> M;
             batch.download_mass_matrix(M);
-            articulus_test::expect(M.size() == static_cast<std::size_t>(B) * nv * nv,
-                "prod CUDA download_mass_matrix size");
-            for (int i = 0; i < nv * nv; ++i) {
-                articulus_test::expect_near(M[i], ref_M[i], tol, "prod CUDA CRBA parity");
-            }
+            articulus_test::verify_vector_near(M, ref_M, tol, "prod CUDA CRBA parity");
 
             cu::inverse_mass_matrix(device_model, batch);
             std::vector<T> Minv;
             batch.download_inverse_mass_matrix(Minv);
-            articulus_test::expect(Minv.size() == static_cast<std::size_t>(B) * nv * nv,
-                "prod CUDA download_inverse_mass_matrix size");
-            for (int i = 0; i < nv * nv; ++i) {
-                articulus_test::expect_near(Minv[i], ref_Minv[i], tol, "prod CUDA Minv parity");
-            }
+            articulus_test::verify_vector_near(Minv, ref_Minv, tol, "prod CUDA Minv parity");
 
             cu::rnea(device_model, batch);
             std::vector<T> tau(static_cast<std::size_t>(B) * nv);
             batch.download_tau(tau.data());
-            for (int i = 0; i < nv; ++i) {
-                articulus_test::expect_near(tau[i], ref_tau[i], tol, "prod CUDA RNEA parity");
-            }
+            articulus_test::verify_vector_near(tau, ref_tau, tol, "prod CUDA RNEA parity");
 
             cu::center_of_mass_jacobian(device_model, batch);
             std::vector<T> jcom;
             batch.download_center_of_mass_jacobian(jcom);
-            articulus_test::expect(jcom.size() == static_cast<std::size_t>(B) * 3 * nv,
-                "prod CUDA download_center_of_mass_jacobian size");
+            articulus_test::verify_vector_near(
+                jcom, ref_jcom, tol, "prod CUDA center_of_mass_jacobian parity");
         }
 
         // Exercise per-Batch LaunchConfig crossover/block-thread overrides and
@@ -134,10 +167,8 @@ namespace
             cu::rnea(device_model, batch);
             std::vector<T> tau(static_cast<std::size_t>(B) * nv);
             batch.download_tau(tau.data());
-            for (int i = 0; i < nv; ++i) {
-                articulus_test::expect_near(
-                    tau[i], ref_tau[i], tol, "prod CUDA cooperative_batch_limit=1 RNEA");
-            }
+            articulus_test::verify_vector_near(
+                tau, ref_tau, tol, "prod CUDA cooperative_batch_limit=1 RNEA");
 
             // Flip on the fly to cooperative BlockPerItem with custom block_threads
             cfg.regime = cu::LaunchConfig::Regime::block;
@@ -146,32 +177,30 @@ namespace
             batch.set_launch_config(cfg);
             cu::rnea(device_model, batch);
             batch.download_tau(tau.data());
-            for (int i = 0; i < nv; ++i) {
-                articulus_test::expect_near(
-                    tau[i], ref_tau[i], tol, "prod CUDA cooperative_block_threads=128 RNEA");
-            }
+            articulus_test::verify_vector_near(
+                tau, ref_tau, tol, "prod CUDA cooperative_block_threads=128 RNEA");
 
             // Process-wide DefaultRegimeConfig round-trip + automatic Batch pickup
-            cu::DefaultRegimeConfig global_cfg;
-            global_cfg.regime = cu::LaunchConfig::Regime::warp;
-            global_cfg.cooperative_batch_limit = 256;
-            global_cfg.cooperative_block_threads = 96;
-            cu::set_default_regime_config(global_cfg);
-            const auto got = cu::default_regime_config();
-            articulus_test::expect(got.regime == cu::LaunchConfig::Regime::warp
-                    && got.cooperative_batch_limit == 256 && got.cooperative_block_threads == 96,
-                "default_regime_config round-trip");
+            {
+                cu::DefaultRegimeConfig global_cfg;
+                global_cfg.regime = cu::LaunchConfig::Regime::warp;
+                global_cfg.cooperative_batch_limit = 256;
+                global_cfg.cooperative_block_threads = 96;
+                const DefaultRegimeConfigGuard guard(global_cfg);
+                const auto got = cu::default_regime_config();
+                articulus_test::expect(got.regime == cu::LaunchConfig::Regime::warp
+                        && got.cooperative_batch_limit == 256
+                        && got.cooperative_block_threads == 96,
+                    "default_regime_config round-trip");
 
-            cu::Batch<T> auto_batch(device_model, B, cu::LaunchConfig::automatic_config());
-            auto_batch.upload_state(state);
-            auto_batch.upload_tau(state);
-            cu::rnea(device_model, auto_batch);
-            auto_batch.download_tau(tau.data());
-            for (int i = 0; i < nv; ++i) {
-                articulus_test::expect_near(
-                    tau[i], ref_tau[i], tol, "prod CUDA global DefaultRegimeConfig RNEA");
+                cu::Batch<T> auto_batch(device_model, B, cu::LaunchConfig::automatic_config());
+                auto_batch.upload_state(state);
+                auto_batch.upload_tau(state);
+                cu::rnea(device_model, auto_batch);
+                auto_batch.download_tau(tau.data());
+                articulus_test::verify_vector_near(
+                    tau, ref_tau, tol, "prod CUDA global DefaultRegimeConfig RNEA");
             }
-            cu::reset_default_regime_config();
             const auto reset_got = cu::default_regime_config();
             articulus_test::expect(reset_got.regime == cu::LaunchConfig::Regime::automatic
                     && reset_got.cooperative_batch_limit == 0

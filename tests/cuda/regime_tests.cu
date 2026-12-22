@@ -12,6 +12,7 @@
 
 #include "../support/all_joints_model.hpp"
 #include "../support/assertions.hpp"
+#include "../support/cuda_device_array.hpp"
 #include "../support/test_runner.hpp"
 
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
@@ -136,21 +137,16 @@ namespace
         }
     }
 
-    template <class T>
-    void expect_vectors_near(const std::vector<T>& actual, const std::vector<T>& expected, T tol,
-        const std::string& label)
-    {
-        articulus_test::expect(actual.size() == expected.size(), label + " size mismatch");
-        for (std::size_t i = 0; i < actual.size(); ++i) {
-            articulus_test::expect_near(
-                actual[i], expected[i], tol, label + " mismatch at index " + std::to_string(i));
-        }
-    }
-
     template <class T> std::vector<T> copy_device(const T* device_ptr, std::size_t count)
     {
+        cu::detail::check(cudaGetLastError(), "cudaGetLastError before copy_device");
+        cu::detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize before copy_device");
         std::vector<T> host(count);
-        cudaMemcpy(host.data(), device_ptr, count * sizeof(T), cudaMemcpyDeviceToHost);
+        if (count > 0) {
+            cu::detail::check(
+                cudaMemcpy(host.data(), device_ptr, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy in copy_device");
+        }
         return host;
     }
 
@@ -294,40 +290,25 @@ namespace
             batch.download_center_of_mass_jacobian_time_derivative(got_com_jac_dot);
 
             // 11. Centroidal AG
-            std::vector<T> got_ag(b_nv * 6);
-            {
-                T* d_ag = nullptr;
-                cudaMalloc(&d_ag, got_ag.size() * sizeof(T));
-                cu::centroidal_map_columns(
-                    device_model, batch, d_ag, static_cast<T*>(nullptr), static_cast<T*>(nullptr));
-                cudaMemcpy(got_ag.data(), d_ag, got_ag.size() * sizeof(T), cudaMemcpyDeviceToHost);
-                cudaFree(d_ag);
-            }
+            articulus_test::DeviceArray<T> d_ag(b_nv * 6);
+            cu::centroidal_map_columns(
+                device_model, batch, d_ag.data, static_cast<T*>(nullptr), static_cast<T*>(nullptr));
+            const std::vector<T> got_ag = copy_device(d_ag.data, d_ag.size);
 
             // 12. RNEA gravity Jacobian
-            std::vector<T> got_reg_grav(b_nv * 3);
-            {
-                T* d_g = nullptr;
-                cudaMalloc(&d_g, got_reg_grav.size() * sizeof(T));
-                cu::rnea_gravity_jacobian(device_model, batch, d_g);
-                cudaMemcpy(got_reg_grav.data(), d_g, got_reg_grav.size() * sizeof(T),
-                    cudaMemcpyDeviceToHost);
-                cudaFree(d_g);
-            }
+            articulus_test::DeviceArray<T> d_g(b_nv * 3);
+            cu::rnea_gravity_jacobian(device_model, batch, d_g.data);
+            const std::vector<T> got_reg_grav = copy_device(d_g.data, d_g.size);
 
             // 13. Constrained ABA (Recursive) when contacts are present
             std::vector<T> got_caba;
             if (!contact_forces.empty()) {
                 articulus::ConstraintSettings<T> settings;
                 settings.solver = articulus::ConstraintSolver::Recursive;
-                T* d_a = nullptr;
-                T* d_lam = nullptr;
-                cudaMalloc(&d_a, b_nv * sizeof(T));
-                cudaMalloc(&d_lam, contact_forces.size() * sizeof(T));
-                cu::constrained_aba(device_model, batch, settings, d_a, d_lam);
-                got_caba = copy_device(d_a, b_nv);
-                cudaFree(d_a);
-                cudaFree(d_lam);
+                articulus_test::DeviceArray<T> d_a(b_nv);
+                articulus_test::DeviceArray<T> d_lam(contact_forces.size());
+                cu::constrained_aba(device_model, batch, settings, d_a.data, d_lam.data);
+                got_caba = copy_device(d_a.data, d_a.size);
             }
 
             if (r == 0) {
@@ -351,28 +332,38 @@ namespace
                 ref_reg_grav = got_reg_grav;
                 ref_caba = got_caba;
             } else {
-                expect_vectors_near(got_rnea, ref_rnea, tol, rtag + " rnea");
-                expect_vectors_near(got_aba, ref_aba, tol, rtag + " aba");
-                expect_vectors_near(got_crba, ref_crba, tol, rtag + " crba");
-                expect_vectors_near(got_minv, ref_minv, tol, rtag + " minv");
-                expect_vectors_near(got_coriolis, ref_coriolis, tol, rtag + " coriolis");
-                expect_vectors_near(got_nle, ref_nle, tol, rtag + " nle");
-                expect_vectors_near(got_rnea_jvp, ref_rnea_jvp, tol, rtag + " rnea_jvp");
-                expect_vectors_near(got_aba_jvp, ref_aba_jvp, tol, rtag + " aba_jvp");
-                expect_vectors_near(got_rnea_vjp_q, ref_rnea_vjp_q, tol, rtag + " rnea_vjp");
-                expect_vectors_near(got_aba_vjp_q, ref_aba_vjp_q, tol, rtag + " aba_vjp");
-                expect_vectors_near(got_m_mv, ref_m_mv, tol, rtag + " mass_matvec");
-                expect_vectors_near(got_minv_mv, ref_minv_mv, tol, rtag + " inverse_mass_matvec");
-                expect_vectors_near(got_m_vjp_q, ref_m_vjp_q, tol, rtag + " mass_matvec_vjp");
-                expect_vectors_near(
+                articulus_test::verify_vector_near(got_rnea, ref_rnea, tol, rtag + " rnea");
+                articulus_test::verify_vector_near(got_aba, ref_aba, tol, rtag + " aba");
+                articulus_test::verify_vector_near(got_crba, ref_crba, tol, rtag + " crba");
+                articulus_test::verify_vector_near(got_minv, ref_minv, tol, rtag + " minv");
+                articulus_test::verify_vector_near(
+                    got_coriolis, ref_coriolis, tol, rtag + " coriolis");
+                articulus_test::verify_vector_near(got_nle, ref_nle, tol, rtag + " nle");
+                articulus_test::verify_vector_near(
+                    got_rnea_jvp, ref_rnea_jvp, tol, rtag + " rnea_jvp");
+                articulus_test::verify_vector_near(
+                    got_aba_jvp, ref_aba_jvp, tol, rtag + " aba_jvp");
+                articulus_test::verify_vector_near(
+                    got_rnea_vjp_q, ref_rnea_vjp_q, tol, rtag + " rnea_vjp");
+                articulus_test::verify_vector_near(
+                    got_aba_vjp_q, ref_aba_vjp_q, tol, rtag + " aba_vjp");
+                articulus_test::verify_vector_near(got_m_mv, ref_m_mv, tol, rtag + " mass_matvec");
+                articulus_test::verify_vector_near(
+                    got_minv_mv, ref_minv_mv, tol, rtag + " inverse_mass_matvec");
+                articulus_test::verify_vector_near(
+                    got_m_vjp_q, ref_m_vjp_q, tol, rtag + " mass_matvec_vjp");
+                articulus_test::verify_vector_near(
                     got_minv_vjp_q, ref_minv_vjp_q, tol, rtag + " inverse_mass_matvec_vjp");
-                expect_vectors_near(got_com_jac, ref_com_jac, tol, rtag + " com_jacobian");
-                expect_vectors_near(
+                articulus_test::verify_vector_near(
+                    got_com_jac, ref_com_jac, tol, rtag + " com_jacobian");
+                articulus_test::verify_vector_near(
                     got_com_jac_dot, ref_com_jac_dot, tol, rtag + " com_jacobian_dot");
-                expect_vectors_near(got_ag, ref_ag, tol, rtag + " centroidal_ag");
-                expect_vectors_near(got_reg_grav, ref_reg_grav, tol, rtag + " gravity_jacobian");
+                articulus_test::verify_vector_near(got_ag, ref_ag, tol, rtag + " centroidal_ag");
+                articulus_test::verify_vector_near(
+                    got_reg_grav, ref_reg_grav, tol, rtag + " gravity_jacobian");
                 if (!contact_forces.empty()) {
-                    expect_vectors_near(got_caba, ref_caba, tol, rtag + " constrained_aba");
+                    articulus_test::verify_vector_near(
+                        got_caba, ref_caba, tol, rtag + " constrained_aba");
                 }
             }
         }
@@ -401,7 +392,7 @@ namespace
             if (ref.empty()) {
                 ref = got;
             } else {
-                expect_vectors_near(got, ref, tol, "mimic rnea regime parity");
+                articulus_test::verify_vector_near(got, ref, tol, "mimic rnea regime parity");
             }
         }
 
@@ -416,7 +407,7 @@ namespace
             cu::rnea(device_model, batch);
             std::vector<T> got(static_cast<std::size_t>(B) * model.nv());
             batch.download_tau(got.data());
-            expect_vectors_near(got, ref, tol, "mimic rnea block_scratch=false");
+            articulus_test::verify_vector_near(got, ref, tol, "mimic rnea block_scratch=false");
         }
     }
 
