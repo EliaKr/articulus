@@ -998,7 +998,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/error_tests.cu
             tests/cuda/regime_tests.cu
             tests/cuda/physics_tests.cu
-            tests/cuda/degenerate_models_tests.cu)
+            tests/cuda/degenerate_models_tests.cu
+            tests/cuda/all_joints_tests.cu)
         # Its reference is long double on the host; the HD templates instantiated with it never run
         # on the device.
         set_source_files_properties(tests/cuda/configuration_tests.cu PROPERTIES

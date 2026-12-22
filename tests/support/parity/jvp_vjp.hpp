@@ -26,7 +26,7 @@ namespace articulus_test::parity
     using articulus_test::verify_vector_near;
 
     // Scalar oracle for rnea_jvp, aba_jvp, mass_matvec, and inverse_mass_matvec on a
-    // BranchingTreeBatch. When `with_external` is true, applies an external force + tangent on
+    // ParityBatch. When `with_external` is true, applies an external force + tangent on
     // the last body; `rnea_a`, `rnea_da`, `mass_x`, and `inv_mass_x` allow matching each
     // backend's input buffer bindings.
     template <class T> struct JvpOracle
@@ -34,7 +34,7 @@ namespace articulus_test::parity
         std::vector<T> external, external_tangent;
         std::vector<T> tau, dtau, a, da, Mx, z;
 
-        JvpOracle(const BranchingTreeBatch<T>& in, const std::vector<T>& rnea_a,
+        JvpOracle(const ParityBatch<T>& in, const std::vector<T>& rnea_a,
             const std::vector<T>& rnea_da, const std::vector<T>& mass_x,
             const std::vector<T>& inv_mass_x, bool with_external) :
             tau(static_cast<std::size_t>(in.nv) * in.batch_size),
@@ -93,13 +93,13 @@ namespace articulus_test::parity
         }
     };
 
-    // Scalar oracle for rnea_vjp and aba_vjp on a BranchingTreeBatch.
+    // Scalar oracle for rnea_vjp and aba_vjp on a ParityBatch.
     template <class T> struct VjpOracle
     {
         std::vector<T> tau, rnea_q_bar, rnea_v_bar, rnea_a_bar;
         std::vector<T> a, aba_tau_bar, aba_q_bar, aba_v_bar;
 
-        VjpOracle(const BranchingTreeBatch<T>& in, const std::vector<T>& rnea_a) :
+        VjpOracle(const ParityBatch<T>& in, const std::vector<T>& rnea_a) :
             tau(static_cast<std::size_t>(in.nv) * in.batch_size),
             rnea_q_bar(tau.size()),
             rnea_v_bar(tau.size()),
@@ -124,12 +124,12 @@ namespace articulus_test::parity
         }
     };
 
-    // Scalar oracle for mass_matvec_vjp and inverse_mass_matvec_vjp on a BranchingTreeBatch.
+    // Scalar oracle for mass_matvec_vjp and inverse_mass_matvec_vjp on a ParityBatch.
     template <class T> struct MassMatvecVjpOracle
     {
         std::vector<T> y, q_bar, x_bar, z, qz_bar, xz_bar;
 
-        explicit MassMatvecVjpOracle(const BranchingTreeBatch<T>& in) :
+        explicit MassMatvecVjpOracle(const ParityBatch<T>& in) :
             y(static_cast<std::size_t>(in.nv) * in.batch_size),
             q_bar(y.size()),
             x_bar(y.size()),

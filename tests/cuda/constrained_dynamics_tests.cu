@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
 
 #include <cuda_runtime_api.h>
 
@@ -889,8 +890,158 @@ namespace
         expect_failed("CUDA impulse_dynamics");
     }
 
+    // Direct CUDA vs scalar parity for constrained_step_jvp (both single-tangent and TangentGroup
+    // overloads) across Recursive & Direct solvers, Baumgarte stabilization, and plain/mimic
+    // floating models.
+    template <class T> void test_constrained_step_jvp()
+    {
+        constexpr int size = 11;
+        constexpr int K = 3;
+        const T dt = T(0.01);
+        const double tol = std::is_same_v<T, float> ? 8e-3 : 1e-9;
+
+        const auto run_case = [&](const articulus::Model<T>& base_model,
+                                  const std::vector<articulus::Contact>& contacts,
+                                  articulus::ConstraintSolver solver, bool baumgarte, unsigned seed,
+                                  const std::string& label) {
+            const articulus::ContactSet<T> set(base_model, contacts);
+            const int nq = base_model.nq();
+            const int nv = base_model.nv();
+            const int mc = set.force_dimension();
+            const std::size_t Q = static_cast<std::size_t>(nq);
+            const std::size_t N = static_cast<std::size_t>(nv);
+            const std::size_t M = static_cast<std::size_t>(mc);
+
+            const ContactInputs<T> in(base_model, size, mc, seed);
+            const std::vector<T> refs
+                = references_of<T>(size, static_cast<int>(contacts.size()), seed + 77);
+            const ConstraintSettings<T> settings = settings_of<T>(baumgarte, solver);
+
+            cu::DeviceModel<T> device(base_model);
+            cu::Batch<T> batch(device, size);
+            articulus::BatchState<T> state(base_model, size);
+            state.q = in.base.q;
+            state.v = in.base.v;
+            state.tau = in.tau;
+            batch.upload_state(state);
+            batch.upload_tau(state);
+            batch.upload_contacts(set);
+            batch.upload_dq(in.base.dq);
+            batch.upload_dv(in.base.dv);
+            batch.upload_dtau(in.dtau);
+
+            DeviceArray<T> d_refs(refs);
+            const T* d_refs_ptr = baumgarte ? d_refs.data : nullptr;
+
+            // 1. Single-tangent constrained_step_jvp
+            DeviceArray<T> d_qn(size * Q), d_vn(size * N), d_lam(size * M);
+            DeviceArray<T> d_dqn(size * N), d_dvn(size * N), d_dlam(size * M);
+            cu::constrained_step_jvp(device, batch, settings, dt, d_qn.data, d_vn.data, d_lam.data,
+                d_dqn.data, d_dvn.data, d_dlam.data, d_refs_ptr);
+
+            articulus::Workspace<T> ws(base_model);
+            articulus::JvpWorkspace<T> jws(base_model);
+            std::vector<T> r_qn(size * Q), r_vn(size * N), r_lam(size * M);
+            std::vector<T> r_dqn(size * N), r_dvn(size * N), r_dlam(size * M);
+            for (int r = 0; r < size; ++r) {
+                const T* ref_r = baumgarte
+                    ? refs.data() + static_cast<std::size_t>(r) * contacts.size() * 7
+                    : nullptr;
+                articulus::constrained_step_jvp(base_model, ws, jws, set, in.base.q.data() + r * Q,
+                    in.base.v.data() + r * N, in.tau.data() + r * N, in.base.dq.data() + r * N,
+                    in.base.dv.data() + r * N, in.dtau.data() + r * N, dt, settings,
+                    r_qn.data() + r * Q, r_vn.data() + r * N, r_lam.data() + r * M,
+                    r_dqn.data() + r * N, r_dvn.data() + r * N, r_dlam.data() + r * M, ref_r);
+            }
+            expect_all_near_relative(d_qn.download(), r_qn, tol, label + " q_next");
+            expect_all_near_relative(d_vn.download(), r_vn, tol, label + " v_next");
+            expect_all_near_relative(d_lam.download(), r_lam, tol, label + " lambda");
+            expect_all_near_relative(d_dqn.download(), r_dqn, tol, label + " dq_next");
+            expect_all_near_relative(d_dvn.download(), r_dvn, tol, label + " dv_next");
+            expect_all_near_relative(d_dlam.download(), r_dlam, tol, label + " dlambda");
+
+            // 2. TangentGroup constrained_step_jvp
+            const std::size_t BK = static_cast<std::size_t>(size) * K;
+            std::vector<T> g_dq(BK * N), g_dv(BK * N), g_dtau(BK * N);
+            for (int r = 0; r < size; ++r) {
+                for (int k = 0; k < K; ++k) {
+                    const T scale = T(1) + T(0.35) * T(k);
+                    const std::size_t dst = (static_cast<std::size_t>(r) * K + k) * N;
+                    const std::size_t src = static_cast<std::size_t>(r) * N;
+                    for (std::size_t d = 0; d < N; ++d) {
+                        const T sign = ((d + static_cast<std::size_t>(k)) % 2 == 0) ? T(1) : T(-1);
+                        g_dq[dst + d] = sign * scale * in.base.dq[src + d];
+                        g_dv[dst + d] = scale * in.base.dv[src + d];
+                        g_dtau[dst + d] = -sign * scale * in.dtau[src + d];
+                    }
+                }
+            }
+            DeviceArray<T> d_gdq(g_dq), d_gdv(g_dv), d_gdtau(g_dtau);
+            DeviceArray<T> d_gda(BK * N), d_gdqn(BK * N), d_gdvn(BK * N), d_gdlam(BK * M);
+            batch.upload_state(state);
+            batch.upload_tau(state);
+            const auto tg_dev = articulus::TangentGroup<T>(K)
+                                    .with_dq(d_gdq.data)
+                                    .with_dv(d_gdv.data)
+                                    .with_dtau(d_gdtau.data);
+            cu::constrained_step_jvp(device, batch, settings, dt, tg_dev, d_qn.data, d_vn.data,
+                d_lam.data, d_gda.data, d_gdqn.data, d_gdvn.data, d_gdlam.data, d_refs_ptr);
+
+            std::vector<T> r_gdqn(BK * N), r_gdvn(BK * N), r_gdlam(BK * M), r_gda(BK * N);
+            for (int r = 0; r < size; ++r) {
+                const std::size_t g_off = static_cast<std::size_t>(r) * K * N;
+                const T* ref_r = baumgarte
+                    ? refs.data() + static_cast<std::size_t>(r) * contacts.size() * 7
+                    : nullptr;
+                const auto tg_r = articulus::TangentGroup<T>(K)
+                                      .with_dq(g_dq.data() + g_off)
+                                      .with_dv(g_dv.data() + g_off)
+                                      .with_dtau(g_dtau.data() + g_off);
+                articulus::constrained_step_jvp(base_model, ws, jws, set, in.base.q.data() + r * Q,
+                    in.base.v.data() + r * N, in.tau.data() + r * N, tg_r, dt, settings,
+                    r_qn.data() + r * Q, r_vn.data() + r * N, r_lam.data() + r * M,
+                    r_gdqn.data() + g_off, r_gdvn.data() + g_off,
+                    r_gdlam.data() + static_cast<std::size_t>(r) * K * M, ref_r);
+                for (std::size_t i = 0; i < static_cast<std::size_t>(K) * N; ++i) {
+                    r_gda[g_off + i] = (r_gdvn[g_off + i] - g_dv[g_off + i]) / dt;
+                }
+            }
+            expect_all_near_relative(d_qn.download(), r_qn, tol, label + " TG q_next");
+            expect_all_near_relative(d_vn.download(), r_vn, tol, label + " TG v_next");
+            expect_all_near_relative(d_lam.download(), r_lam, tol, label + " TG lambda");
+            expect_all_near_relative(d_gdqn.download(), r_gdqn, tol, label + " TG dq_next");
+            expect_all_near_relative(d_gdvn.download(), r_gdvn, tol, label + " TG dv_next");
+            expect_all_near_relative(d_gdlam.download(), r_gdlam, tol, label + " TG dlambda");
+            expect_all_near_relative(d_gda.download(), r_gda, tol, label + " TG da");
+            batch.clear_contacts();
+        };
+
+        const auto floating
+            = with_contact_frames(models::floating_hinge<double>().template cast<T>());
+        const std::vector<articulus::Contact> floating_contacts = {
+            { floating.frame_index("contact_tip"), ContactKind::Point,
+                ReferenceFrame::LocalWorldAligned },
+            { floating.frame_index("contact_middle"), ContactKind::Point, ReferenceFrame::Local },
+        };
+        run_case(floating, floating_contacts, articulus::ConstraintSolver::Recursive, false, 7501,
+            "cuda constrained_step_jvp floating recursive");
+        run_case(floating, floating_contacts, articulus::ConstraintSolver::Direct, true, 7519,
+            "cuda constrained_step_jvp floating direct+baumgarte");
+
+        const auto mimic
+            = with_contact_frames(cuda_mimic::make_mimic_model<double>(true).template cast<T>());
+        const std::vector<articulus::Contact> mimic_contacts = {
+            { mimic.frame_index("contact_tip"), ContactKind::Point, ReferenceFrame::World },
+            { mimic.frame_index("contact_middle"), ContactKind::Wrench, ReferenceFrame::Local },
+        };
+        run_case(mimic, mimic_contacts, articulus::ConstraintSolver::Direct, true, 7547,
+            "cuda constrained_step_jvp mimic direct+baumgarte");
+    }
+
     template <class T> void add_cases(TestCases& cases, const std::string& suffix)
     {
+        cases.push_back(
+            { "constrained_step_jvp" + suffix, [] { test_constrained_step_jvp<T>(); } });
         cases.push_back({ "indefinite_inertia_is_poisoned" + suffix,
             [] { test_indefinite_inertia_is_poisoned<T>(); } });
         cases.push_back({ "warm_start" + suffix,

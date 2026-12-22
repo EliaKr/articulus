@@ -27,6 +27,7 @@ articulus_test::TestCases cuda_error_cases();
 articulus_test::TestCases cuda_regime_cases();
 articulus_test::TestCases cuda_physics_cases();
 articulus_test::TestCases cuda_degenerate_models_cases();
+articulus_test::TestCases cuda_all_joints_cases();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
 articulus_test::TestCases cuda_asset_cases();
 #endif
@@ -66,6 +67,7 @@ int main(int argc, char** argv)
             { "regime", &cuda_regime_cases },
             { "physics", &cuda_physics_cases },
             { "degenerate_models", &cuda_degenerate_models_cases },
+            { "all_joints", &cuda_all_joints_cases },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
             { "asset", &cuda_asset_cases },
 #endif

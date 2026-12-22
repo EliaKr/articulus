@@ -14,10 +14,19 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
+#include <articulus/algorithm/step_vjp.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <string>
+#include <type_traits>
 #include <vector>
 
+#include "../support/all_joints_model.hpp"
 #include "../support/assertions.hpp"
 #include "../support/random_scalar_models.hpp"
 #include "../support/test_runner.hpp"
@@ -627,52 +636,406 @@ namespace articulus_test::scalar_vjp
         expect_near(atau_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP tau_bar=1/M");
     }
 
-    void test_kept_factors_public_api()
+    template <class T> articulus::Model<T> with_test_joint_dynamics(const articulus::Model<T>& m)
     {
-        using T = double;
-        const articulus::Model<T> model = make_jvp_test_model();
-        const int nq = model.nq();
-        const int nv = model.nv();
-        articulus::Workspace<T> ws(model);
-        articulus::VjpWorkspace<T> vjp(model);
-
-        std::vector<T> q(static_cast<std::size_t>(nq));
-        articulus::neutral(model, q.data());
-        std::vector<T> v(static_cast<std::size_t>(nv)), tau(static_cast<std::size_t>(nv)),
-            a_bar(static_cast<std::size_t>(nv));
-        for (int i = 0; i < nv; ++i) {
-            v[static_cast<std::size_t>(i)] = T(0.15) * T((i * 5) % 7 - 3);
-            tau[static_cast<std::size_t>(i)] = T(0.25) * T((i * 3 + 1) % 9 - 4);
-            a_bar[static_cast<std::size_t>(i)] = T(0.2) * T((i * 7 + 2) % 11 - 5);
+        const std::size_t n = static_cast<std::size_t>(m.nv());
+        std::vector<T> armature(n), damping(n), friction(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            armature[i] = T(0.08) + T(0.02) * static_cast<T>(i % 5);
+            damping[i] = T(0.15) + T(0.05) * static_cast<T>(i % 4);
+            friction[i] = T(0.12) + T(0.03) * static_cast<T>(i % 3);
         }
+        return m.with_armature(armature).with_damping(damping).with_friction(friction, T(0.05));
+    }
 
-        std::vector<T> a_ref(nv), tau_bar_ref(nv), q_bar_ref(nv), v_bar_ref(nv);
-        articulus::aba_vjp(model, ws, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
-            a_ref.data(), tau_bar_ref.data(), q_bar_ref.data(), v_bar_ref.data());
-
-        articulus::AbaFactors<T> factors(ws);
-        expect(factors.nv() == static_cast<std::size_t>(nv), "AbaFactors::nv() mismatch");
-        std::vector<T> a_kept(nv), tau_bar_kept(nv), q_bar_kept(nv), v_bar_kept(nv);
-        articulus::aba_keep_factors(
-            model, ws, factors, q.data(), v.data(), tau.data(), a_kept.data());
-        for (int i = 0; i < nv; ++i) {
-            expect_near(factors.acceleration()[i], a_ref[static_cast<std::size_t>(i)], T(1e-12),
-                "public AbaFactors saved acceleration");
-            expect_near(a_kept[static_cast<std::size_t>(i)], a_ref[static_cast<std::size_t>(i)],
-                T(1e-12), "public aba_keep_factors a");
+    template <class T>
+    std::vector<articulus::SpatialForce<T>> random_external_forces(
+        const articulus::Model<T>& model, Random& random)
+    {
+        std::vector<articulus::SpatialForce<T>> forces(
+            static_cast<std::size_t>(model.num_bodies()));
+        for (auto& force : forces) {
+            force.torque = { static_cast<T>(random.uniform(-0.8, 0.8)),
+                static_cast<T>(random.uniform(-0.8, 0.8)),
+                static_cast<T>(random.uniform(-0.8, 0.8)) };
+            force.force = { static_cast<T>(random.uniform(-0.8, 0.8)),
+                static_cast<T>(random.uniform(-0.8, 0.8)),
+                static_cast<T>(random.uniform(-0.8, 0.8)) };
         }
-        articulus::aba_vjp_from_factors(model, ws, vjp, factors, q.data(), v.data(), tau.data(),
-            a_bar.data(), tau_bar_kept.data(), q_bar_kept.data(), v_bar_kept.data());
-        for (int i = 0; i < nv; ++i) {
-            expect_near(tau_bar_kept[static_cast<std::size_t>(i)],
-                tau_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
-                "public aba_vjp_from_factors tau_bar");
-            expect_near(q_bar_kept[static_cast<std::size_t>(i)],
-                q_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
-                "public aba_vjp_from_factors q_bar");
-            expect_near(v_bar_kept[static_cast<std::size_t>(i)],
-                v_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
-                "public aba_vjp_from_factors v_bar");
+        return forces;
+    }
+
+    // Dedicated state-VJP checks for articulus::step_vjp: verifies both the adjoint dot-product
+    // identity against step_jvp and exact transpose parity against dense step_derivatives across
+    // null-cotangent subsets, external forces, contact forces, joint dynamics, mimic, and all
+    // built-in joint types.
+    template <class T> void test_step_vjp()
+    {
+        Random random(0x4f91d2b3ULL);
+        const double tol = std::is_same_v<T, float> ? 3e-3 : 1e-9;
+        const T dt = T(0.015);
+
+        const auto check = [&](const articulus::Model<T>& model, bool with_external,
+                               bool with_contacts, const std::string& label) {
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const std::size_t N = static_cast<std::size_t>(nv);
+            const std::size_t Q = static_cast<std::size_t>(nq);
+
+            std::vector<T> q(Q), v(N), tau(N), dq(N), dv(N), dtau(N), q_next_bar(N), v_next_bar(N);
+            articulus::random_configuration(model, random.generator, q.data());
+            for (auto* vec : { &v, &tau, &dq, &dv, &dtau, &q_next_bar, &v_next_bar }) {
+                for (T& x : *vec) {
+                    x = static_cast<T>(random.uniform(-0.8, 0.8));
+                }
+            }
+
+            const auto ext_vec = random_external_forces(model, random);
+            const articulus::SpatialForce<T>* ext = with_external ? ext_vec.data() : nullptr;
+
+            std::vector<articulus::Contact> contacts;
+            if (with_contacts && model.num_frames() > 0) {
+                contacts.push_back(
+                    { 0, articulus::ContactKind::Point, articulus::ReferenceFrame::Local });
+                if (model.num_frames() > 1) {
+                    contacts.push_back({ 1, articulus::ContactKind::Wrench,
+                        articulus::ReferenceFrame::LocalWorldAligned });
+                }
+            }
+            const articulus::ContactSet<T> contact_set(model, contacts);
+            const std::size_t mc = static_cast<std::size_t>(contact_set.force_dimension());
+            std::vector<T> f_c(mc), df_c(mc), f_c_bar(mc);
+            for (std::size_t i = 0; i < mc; ++i) {
+                f_c[i] = static_cast<T>(random.uniform(-0.6, 0.6));
+                df_c[i] = static_cast<T>(random.uniform(-0.6, 0.6));
+            }
+            articulus::ContactForces<T> cf_jvp { &contact_set, f_c.data(), df_c.data(), nullptr };
+            articulus::ContactForces<T> cf_vjp { &contact_set, f_c.data(), nullptr,
+                f_c_bar.data() };
+            const articulus::ContactForces<T>* cf_jvp_ptr = mc > 0 ? &cf_jvp : nullptr;
+            const articulus::ContactForces<T>* cf_vjp_ptr = mc > 0 ? &cf_vjp : nullptr;
+            const articulus::SpatialForce<T>* no_ext_tangent = nullptr;
+
+            articulus::Workspace<T> ws(model);
+            articulus::JvpWorkspace<T> jws(model);
+            articulus::VjpWorkspace<T> vws(model);
+            articulus::DerivativeWorkspace<T> dws(model);
+
+            std::vector<T> q_next(Q), v_next(N), dq_next(N), dv_next(N);
+            articulus::step_jvp(model, ws, jws, q.data(), v.data(), tau.data(), dq.data(),
+                dv.data(), dtau.data(), dt, ext, no_ext_tangent, cf_jvp_ptr, q_next.data(),
+                v_next.data(), dq_next.data(), dv_next.data());
+
+            std::vector<T> q_next_d(Q), v_next_d(N);
+            std::vector<T> dqq(N * N), dqv(N * N), dqt(N * N), dvq(N * N), dvv(N * N), dvt(N * N);
+            articulus::step_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), dt, ext,
+                cf_vjp_ptr, q_next_d.data(), v_next_d.data(), dqq.data(), dqv.data(), dqt.data(),
+                dvq.data(), dvv.data(), dvt.data());
+
+            // Check full (q_next_bar, v_next_bar) and each single-seed (null-partner) case.
+            for (const int mode : { 0, 1, 2 }) {
+                const T* qb_in = (mode == 2) ? nullptr : q_next_bar.data();
+                const T* vb_in = (mode == 1) ? nullptr : v_next_bar.data();
+                std::fill(f_c_bar.begin(), f_c_bar.end(), T(0));
+                std::vector<T> q_bar(N), v_bar(N), tau_bar(N);
+                articulus::step_vjp(model, ws, vws, q.data(), v.data(), tau.data(), dt,
+                    v_next.data(), qb_in, vb_in, ext, cf_vjp_ptr, q_bar.data(), v_bar.data(),
+                    tau_bar.data());
+
+                // 1. Dense Jacobian transpose parity
+                std::vector<T> exp_q(N, T(0)), exp_v(N, T(0)), exp_tau(N, T(0));
+                for (std::size_t col = 0; col < N; ++col) {
+                    for (std::size_t row = 0; row < N; ++row) {
+                        const std::size_t idx = row * N + col;
+                        if (qb_in != nullptr) {
+                            exp_q[col] += dqq[idx] * qb_in[row];
+                            exp_v[col] += dqv[idx] * qb_in[row];
+                            exp_tau[col] += dqt[idx] * qb_in[row];
+                        }
+                        if (vb_in != nullptr) {
+                            exp_q[col] += dvq[idx] * vb_in[row];
+                            exp_v[col] += dvv[idx] * vb_in[row];
+                            exp_tau[col] += dvt[idx] * vb_in[row];
+                        }
+                    }
+                }
+                const std::string tag = label + " mode=" + std::to_string(mode);
+                expect_all_near_relative(q_bar, exp_q, tol, tag + " q_bar vs dense^T");
+                expect_all_near_relative(v_bar, exp_v, tol, tag + " v_bar vs dense^T");
+                expect_all_near_relative(tau_bar, exp_tau, tol, tag + " tau_bar vs dense^T");
+
+                // 2. Adjoint dot-product identity against step_jvp
+                double lhs = 0.0, rhs = 0.0;
+                for (std::size_t i = 0; i < N; ++i) {
+                    if (qb_in != nullptr) {
+                        lhs += static_cast<double>(qb_in[i]) * static_cast<double>(dq_next[i]);
+                    }
+                    if (vb_in != nullptr) {
+                        lhs += static_cast<double>(vb_in[i]) * static_cast<double>(dv_next[i]);
+                    }
+                    rhs += static_cast<double>(q_bar[i]) * static_cast<double>(dq[i])
+                        + static_cast<double>(v_bar[i]) * static_cast<double>(dv[i])
+                        + static_cast<double>(tau_bar[i]) * static_cast<double>(dtau[i]);
+                }
+                for (std::size_t i = 0; i < mc; ++i) {
+                    rhs += static_cast<double>(f_c_bar[i]) * static_cast<double>(df_c[i]);
+                }
+                expect_near(lhs, rhs, tol * std::max(1.0, std::abs(lhs)),
+                    tag + " step_vjp/step_jvp adjoint identity");
+            }
+        };
+
+        const auto chain = make_scalar_chain().cast<T>();
+        check(chain, false, false, "step_vjp chain");
+        check(with_test_joint_dynamics(chain), true, true, "step_vjp chain+dyn+ext+contacts");
+        check(make_jvp_test_model().cast<T>(), true, false, "step_vjp mimic+ext");
+        check(with_test_joint_dynamics(make_all_joints_model<T>()), true, true,
+            "step_vjp all_joints+dyn+ext+contacts");
+    }
+
+    // Dedicated state-VJP checks for articulus::constrained_step_vjp: verifies primal lambda,
+    // dense constrained_step_derivatives Jacobian transpose parity, and adjoint dot-product
+    // identity against constrained_step_jvp across Recursive & Direct solvers, Baumgarte
+    // stabilization, external forces, joint dynamics, mimic, and all built-in joint types.
+    template <class T> void test_constrained_step_vjp()
+    {
+        Random random(0x7c3e5a11ULL);
+        const double tol = std::is_same_v<T, float> ? 8e-3 : 1e-8;
+        const T dt = T(0.01);
+
+        const auto check = [&](const articulus::Model<T>& model,
+                               const std::vector<articulus::Contact>& contacts,
+                               articulus::ConstraintSolver solver, bool baumgarte,
+                               bool with_external, const std::string& label) {
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const std::size_t N = static_cast<std::size_t>(nv);
+            const std::size_t Q = static_cast<std::size_t>(nq);
+            const articulus::ContactSet<T> set(model, contacts);
+            const std::size_t M = static_cast<std::size_t>(set.force_dimension());
+
+            std::vector<T> q(Q), v(N), tau(N), dq(N), dv(N), dtau(N);
+            std::vector<T> q_next_bar(N), v_next_bar(N), lambda_bar(M);
+            articulus::random_configuration(model, random.generator, q.data());
+            for (auto* vec : { &v, &tau, &dq, &dv, &dtau, &q_next_bar, &v_next_bar, &lambda_bar }) {
+                for (T& x : *vec) {
+                    x = static_cast<T>(random.uniform(-0.6, 0.6));
+                }
+            }
+
+            std::vector<T> refs;
+            const T* refs_ptr = nullptr;
+            if (baumgarte) {
+                refs.resize(contacts.size() * 7);
+                for (std::size_t c = 0; c < contacts.size(); ++c) {
+                    const auto qrot
+                        = articulus::Quaternion<T>::exp({ static_cast<T>(random.uniform(-0.5, 0.5)),
+                            static_cast<T>(random.uniform(-0.5, 0.5)),
+                            static_cast<T>(random.uniform(-0.5, 0.5)) });
+                    refs[c * 7 + 0] = qrot.w;
+                    refs[c * 7 + 1] = qrot.x;
+                    refs[c * 7 + 2] = qrot.y;
+                    refs[c * 7 + 3] = qrot.z;
+                    refs[c * 7 + 4] = static_cast<T>(random.uniform(-0.3, 0.3));
+                    refs[c * 7 + 5] = static_cast<T>(random.uniform(-0.3, 0.3));
+                    refs[c * 7 + 6] = static_cast<T>(random.uniform(-0.3, 0.3));
+                }
+                refs_ptr = refs.data();
+            }
+
+            const auto ext_vec = random_external_forces(model, random);
+            const articulus::SpatialForce<T>* ext = with_external ? ext_vec.data() : nullptr;
+
+            articulus::ConstraintSettings<T> settings { };
+            settings.solver = solver;
+            if (solver == articulus::ConstraintSolver::Recursive) {
+                settings.mu = T(1e-3);
+                settings.mu_min = settings.mu;
+                settings.tolerance = T(0);
+                settings.max_iterations = std::is_same_v<T, float> ? 120 : 30;
+            }
+            if (baumgarte) {
+                settings.Kp = T(3);
+                settings.Kd = T(1.5);
+            }
+
+            articulus::Workspace<T> ws(model);
+            articulus::JvpWorkspace<T> jws(model);
+            articulus::VjpWorkspace<T> vws(model);
+            articulus::DerivativeWorkspace<T> dws(model);
+
+            const articulus::ContactForces<T>* no_applied = nullptr;
+            const articulus::SpatialForce<T>* no_ext_tangent = nullptr;
+            std::vector<T> q_next(Q), v_next(N), lam_jvp(M), dq_next(N), dv_next(N), dlam(M);
+            articulus::constrained_step_jvp(model, ws, jws, set, q.data(), v.data(), tau.data(),
+                dq.data(), dv.data(), dtau.data(), dt, settings, q_next.data(), v_next.data(),
+                lam_jvp.data(), dq_next.data(), dv_next.data(), dlam.data(), refs_ptr, no_applied,
+                ext, no_ext_tangent);
+
+            std::vector<T> q_next_d(Q), v_next_d(N), lam_d(M);
+            std::vector<T> dqq(N * N), dqv(N * N), dqt(N * N);
+            std::vector<T> dvq(N * N), dvv(N * N), dvt(N * N);
+            std::vector<T> dlq(M * N), dlv(M * N), dlt(M * N);
+            articulus::constrained_step_derivatives(model, ws, dws, jws, set, q.data(), v.data(),
+                tau.data(), dt, settings, q_next_d.data(), v_next_d.data(), lam_d.data(),
+                dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(), dvt.data(), dlq.data(),
+                dlv.data(), dlt.data(), refs_ptr, ext);
+
+            // Check full cotangents plus single-output cotangent subsets.
+            for (const int mode : { 0, 1, 2, 3 }) {
+                const T* qb_in = (mode == 0 || mode == 1) ? q_next_bar.data() : nullptr;
+                const T* vb_in = (mode == 0 || mode == 2) ? v_next_bar.data() : nullptr;
+                const T* lb_in = (mode == 0 || mode == 3) ? lambda_bar.data() : nullptr;
+
+                std::vector<T> lam_vjp(M), q_bar(N), v_bar(N), tau_bar(N);
+                articulus::constrained_step_vjp(model, ws, vws, set, q.data(), v.data(), tau.data(),
+                    dt, v_next.data(), qb_in, vb_in, lb_in, settings, lam_vjp.data(), q_bar.data(),
+                    v_bar.data(), tau_bar.data(), refs_ptr, no_applied, ext);
+
+                const std::string tag = label + " mode=" + std::to_string(mode);
+                expect_all_near_relative(lam_vjp, lam_jvp, tol, tag + " primal lambda");
+
+                // 1. Dense Jacobian transpose parity
+                std::vector<T> exp_q(N, T(0)), exp_v(N, T(0)), exp_tau(N, T(0));
+                for (std::size_t col = 0; col < N; ++col) {
+                    for (std::size_t row = 0; row < N; ++row) {
+                        const std::size_t idx = row * N + col;
+                        if (qb_in != nullptr) {
+                            exp_q[col] += dqq[idx] * qb_in[row];
+                            exp_v[col] += dqv[idx] * qb_in[row];
+                            exp_tau[col] += dqt[idx] * qb_in[row];
+                        }
+                        if (vb_in != nullptr) {
+                            exp_q[col] += dvq[idx] * vb_in[row];
+                            exp_v[col] += dvv[idx] * vb_in[row];
+                            exp_tau[col] += dvt[idx] * vb_in[row];
+                        }
+                    }
+                    if (lb_in != nullptr) {
+                        for (std::size_t row = 0; row < M; ++row) {
+                            const std::size_t idx = row * N + col;
+                            exp_q[col] += dlq[idx] * lb_in[row];
+                            exp_v[col] += dlv[idx] * lb_in[row];
+                            exp_tau[col] += dlt[idx] * lb_in[row];
+                        }
+                    }
+                }
+                expect_all_near_relative(q_bar, exp_q, tol, tag + " q_bar vs dense^T");
+                expect_all_near_relative(v_bar, exp_v, tol, tag + " v_bar vs dense^T");
+                expect_all_near_relative(tau_bar, exp_tau, tol, tag + " tau_bar vs dense^T");
+
+                // 2. Adjoint dot-product identity against constrained_step_jvp
+                double lhs = 0.0, rhs = 0.0;
+                for (std::size_t i = 0; i < N; ++i) {
+                    if (qb_in != nullptr) {
+                        lhs += static_cast<double>(qb_in[i]) * static_cast<double>(dq_next[i]);
+                    }
+                    if (vb_in != nullptr) {
+                        lhs += static_cast<double>(vb_in[i]) * static_cast<double>(dv_next[i]);
+                    }
+                    rhs += static_cast<double>(q_bar[i]) * static_cast<double>(dq[i])
+                        + static_cast<double>(v_bar[i]) * static_cast<double>(dv[i])
+                        + static_cast<double>(tau_bar[i]) * static_cast<double>(dtau[i]);
+                }
+                if (lb_in != nullptr) {
+                    for (std::size_t i = 0; i < M; ++i) {
+                        lhs += static_cast<double>(lb_in[i]) * static_cast<double>(dlam[i]);
+                    }
+                }
+                expect_near(lhs, rhs, tol * std::max(1.0, std::abs(lhs)),
+                    tag + " constrained_step_vjp/jvp adjoint identity");
+            }
+        };
+
+        const auto all_joints = with_test_joint_dynamics(make_all_joints_model<T>());
+        const std::vector<articulus::Contact> all_contacts = {
+            { all_joints.frame_index("tip_a"), articulus::ContactKind::Point,
+                articulus::ReferenceFrame::LocalWorldAligned },
+            { all_joints.frame_index("tip_b"), articulus::ContactKind::Point,
+                articulus::ReferenceFrame::Local },
+        };
+        check(all_joints, all_contacts, articulus::ConstraintSolver::Recursive, false, false,
+            "constrained_step_vjp all_joints recursive");
+        check(all_joints, all_contacts, articulus::ConstraintSolver::Direct, true, true,
+            "constrained_step_vjp all_joints direct+baumgarte+ext");
+
+        auto mimic = make_jvp_test_model().cast<T>();
+        const int tip_frame = mimic.add_frame("mimic_tip", mimic.num_bodies() - 1,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.05), T(-0.04), T(0.03) } });
+        const std::vector<articulus::Contact> mimic_contacts
+            = { { tip_frame, articulus::ContactKind::Wrench, articulus::ReferenceFrame::World } };
+        check(with_test_joint_dynamics(mimic), mimic_contacts, articulus::ConstraintSolver::Direct,
+            true, true, "constrained_step_vjp mimic direct+baumgarte+ext");
+    }
+
+    template <class T> void test_kept_factors_public_api()
+    {
+        Random random(0x9a4b71e3ULL);
+        const double tol = std::is_same_v<T, float> ? 3e-3 : 1e-11;
+
+        const auto check = [&](const articulus::Model<T>& model, bool with_forces,
+                               const std::string& label) {
+            const int nq = model.nq();
+            const int nv = model.nv();
+            const std::size_t Q = static_cast<std::size_t>(nq);
+            const std::size_t N = static_cast<std::size_t>(nv);
+            articulus::Workspace<T> ws(model);
+            articulus::VjpWorkspace<T> vjp(model);
+
+            // Non-neutral configurations well away from identity, plus a distinct state to
+            // overwrite workspace buffers between aba_keep_factors and aba_vjp_from_factors.
+            std::vector<T> q(Q), q_other(Q), q_neutral(Q);
+            articulus::neutral(model, q_neutral.data());
+            articulus::random_configuration(model, random.generator, q.data());
+            articulus::random_configuration(model, random.generator, q_other.data());
+            expect(max_abs_error(q, q_neutral) > 1e-2, label + ": expected non-neutral q");
+
+            std::vector<T> v(N), tau(N), a_bar(N), v_other(N), tau_other(N);
+            for (auto* vec : { &v, &tau, &a_bar, &v_other, &tau_other }) {
+                for (T& val : *vec) {
+                    val = static_cast<T>(random.uniform(-0.9, 0.9));
+                }
+            }
+            const auto forces = random_external_forces(model, random);
+            const articulus::SpatialForce<T>* external = with_forces ? forces.data() : nullptr;
+
+            std::vector<T> a_ref(N), tau_bar_ref(N), q_bar_ref(N), v_bar_ref(N);
+            articulus::aba_vjp(model, ws, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
+                external, a_ref.data(), tau_bar_ref.data(), q_bar_ref.data(), v_bar_ref.data());
+
+            articulus::AbaFactors<T> factors(ws);
+            expect(factors.nv() == N, label + ": AbaFactors::nv() mismatch");
+            std::vector<T> a_kept(N), a_other(N), tau_bar_kept(N), q_bar_kept(N), v_bar_kept(N);
+            articulus::aba_keep_factors(
+                model, ws, factors, q.data(), v.data(), tau.data(), a_kept.data(), external);
+
+            // Overwrite workspace with an unrelated ABA evaluation to verify backward uses only
+            // saved factors.
+            articulus::aba(
+                model, ws, q_other.data(), v_other.data(), tau_other.data(), a_other.data());
+
+            const std::vector<T> saved_a(factors.acceleration(), factors.acceleration() + N);
+            expect_all_near_relative(saved_a, a_ref, tol, label + " saved acceleration");
+            expect_all_near_relative(a_kept, a_ref, tol, label + " aba_keep_factors a");
+
+            articulus::aba_vjp_from_factors(model, ws, vjp, factors, q.data(), v.data(), tau.data(),
+                a_bar.data(), tau_bar_kept.data(), q_bar_kept.data(), v_bar_kept.data(), external);
+            expect_all_near_relative(
+                tau_bar_kept, tau_bar_ref, tol, label + " aba_vjp_from_factors tau_bar");
+            expect_all_near_relative(
+                q_bar_kept, q_bar_ref, tol, label + " aba_vjp_from_factors q_bar");
+            expect_all_near_relative(
+                v_bar_kept, v_bar_ref, tol, label + " aba_vjp_from_factors v_bar");
+        };
+
+        const auto plain = make_jvp_test_model_no_mimic().cast<T>();
+        const auto mimic = make_jvp_test_model().cast<T>();
+        for (const bool with_forces : { false, true }) {
+            const std::string ext_tag = with_forces ? "+ext" : "";
+            check(plain, with_forces, "kept_factors plain" + ext_tag);
+            check(with_test_joint_dynamics(plain), with_forces, "kept_factors plain+dyn" + ext_tag);
+            check(mimic, with_forces, "kept_factors mimic" + ext_tag);
+            check(with_test_joint_dynamics(mimic), with_forces, "kept_factors mimic+dyn" + ext_tag);
         }
     }
 
@@ -689,7 +1052,12 @@ namespace articulus_test::scalar_vjp
             { "centroidal_momentum_vjp_from_center",
                 [] { test_centroidal_momentum_vjp_from_center(); } },
             { "root_gravity_pullback", [] { test_root_gravity_pullback(); } },
-            { "kept_factors_public_api", [] { test_kept_factors_public_api(); } },
+            { "step_vjp<float>", [] { test_step_vjp<float>(); } },
+            { "step_vjp<double>", [] { test_step_vjp<double>(); } },
+            { "constrained_step_vjp<float>", [] { test_constrained_step_vjp<float>(); } },
+            { "constrained_step_vjp<double>", [] { test_constrained_step_vjp<double>(); } },
+            { "kept_factors_public_api<float>", [] { test_kept_factors_public_api<float>(); } },
+            { "kept_factors_public_api<double>", [] { test_kept_factors_public_api<double>(); } },
         };
     }
 

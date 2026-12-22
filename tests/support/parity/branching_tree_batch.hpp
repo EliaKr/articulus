@@ -6,6 +6,7 @@
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/articulus.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -14,7 +15,7 @@
 namespace articulus_test::parity
 {
 
-    template <class T> struct BranchingTreeBatch
+    template <class T> struct ParityBatch
     {
         articulus::Model<T> model;
         int batch_size { 0 };
@@ -23,8 +24,8 @@ namespace articulus_test::parity
         articulus::BatchState<T> state;
         std::vector<T> dq, dv, da, dtau, x, tau_bar, a_bar, y_bar;
 
-        explicit BranchingTreeBatch(int batch_size_in) :
-            model(models::branching_tree<T>()),
+        ParityBatch(articulus::Model<T> model_in, int batch_size_in, bool populate_q = true) :
+            model(std::move(model_in)),
             batch_size(batch_size_in),
             nq(model.nq()),
             nv(model.nv()),
@@ -38,28 +39,21 @@ namespace articulus_test::parity
             a_bar(dq.size()),
             y_bar(dq.size())
         {
+            std::vector<T> q0(static_cast<std::size_t>(nq));
+            std::vector<T> v_step(static_cast<std::size_t>(nv));
+            if (populate_q) {
+                articulus::neutral(model, q0.data());
+            }
             for (int env = 0; env < batch_size; ++env) {
-                const T scale = T(env % 9 + 1);
-                T* q_env = state.q_of(env);
-                articulus::neutral(model, q_env);
-                const auto ball_rotation = articulus::Quaternion<T>::exp(
-                    { T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
-                const auto free_rotation = articulus::Quaternion<T>::exp(
-                    { T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
-                q_env[0] = T(0.1) * scale;
-                q_env[1] = ball_rotation.w;
-                q_env[2] = ball_rotation.x;
-                q_env[3] = ball_rotation.y;
-                q_env[4] = ball_rotation.z;
-                q_env[5] = free_rotation.w;
-                q_env[6] = free_rotation.x;
-                q_env[7] = free_rotation.y;
-                q_env[8] = free_rotation.z;
-                q_env[9] = T(0.03) * scale;
-                q_env[10] = T(-0.02) * scale;
-                q_env[11] = T(0.01) * scale;
-                q_env[12] = T(-0.2) * scale;
-                q_env[13] = T(0.15) * scale;
+                if (populate_q) {
+                    const T phase = T(env + 1) / T(batch_size + 1);
+                    const T amp = (env % 5 == 0) ? T(1.1) : T(0.22);
+                    for (int dof = 0; dof < nv; ++dof) {
+                        v_step[static_cast<std::size_t>(dof)]
+                            = amp * std::sin(T(dof + 1) * T(0.39) + phase * T(2.5));
+                    }
+                    articulus::integrate(model, q0.data(), v_step.data(), T(1), state.q_of(env));
+                }
 
                 T* v_env = state.v_of(env);
                 T* a_env = state.a_of(env);
@@ -104,6 +98,37 @@ namespace articulus_test::parity
         const T* y_bar_of(int env) const
         {
             return y_bar.data() + static_cast<std::size_t>(env) * nv;
+        }
+    };
+
+    template <class T> struct BranchingTreeBatch : ParityBatch<T>
+    {
+        explicit BranchingTreeBatch(int batch_size_in) :
+            ParityBatch<T>(models::branching_tree<T>(), batch_size_in, false)
+        {
+            for (int env = 0; env < this->batch_size; ++env) {
+                const T scale = T(env % 9 + 1);
+                T* q_env = this->state.q_of(env);
+                articulus::neutral(this->model, q_env);
+                const auto ball_rotation = articulus::Quaternion<T>::exp(
+                    { T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
+                const auto free_rotation = articulus::Quaternion<T>::exp(
+                    { T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
+                q_env[0] = T(0.1) * scale;
+                q_env[1] = ball_rotation.w;
+                q_env[2] = ball_rotation.x;
+                q_env[3] = ball_rotation.y;
+                q_env[4] = ball_rotation.z;
+                q_env[5] = free_rotation.w;
+                q_env[6] = free_rotation.x;
+                q_env[7] = free_rotation.y;
+                q_env[8] = free_rotation.z;
+                q_env[9] = T(0.03) * scale;
+                q_env[10] = T(-0.02) * scale;
+                q_env[11] = T(0.01) * scale;
+                q_env[12] = T(-0.2) * scale;
+                q_env[13] = T(0.15) * scale;
+            }
         }
     };
 
