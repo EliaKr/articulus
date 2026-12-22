@@ -16,23 +16,10 @@ import articulus.jax as aj
 from conftest import make_tree
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import backends as _backends, put as _to_dev
 
 BACKENDS = _backends()
 DTYPES = [jnp.float32, jnp.float64]
-
-
-def _to_dev(arr, backend: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), jax.devices(backend)[0])
 
 
 def _make_revolute_chain(count=6):

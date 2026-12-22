@@ -19,16 +19,7 @@ from conftest import make_tree
 ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import backends as _backends, put as _to_dev, wrap_q as _wrap_q
 
 BACKENDS = _backends()
 DTYPES = [jnp.float32, jnp.float64]
@@ -54,16 +45,6 @@ def _load_models():
 
 
 MODELS = _load_models()
-
-
-def _to_dev(arr, backend: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), jax.devices(backend)[0])
-
-
-def _wrap_q(model, q_dev):
-    if any(k in ("se3", "so3", "se2") for k in model.joint_kinds):
-        return aj.Configuration.from_q(model, q_dev)
-    return q_dev
 
 
 def _prec_model_and_ws(model, batch_size, dtype):

@@ -17,69 +17,23 @@ jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 from jax.test_util import check_grads
 
-ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
-
-
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import (
+    ASSETS,
+    backends as _backends,
+    get_device as _get_device,
+    is_manifold as _is_manifold,
+    make_config_from_tangent as _make_config_from_tangent,
+    make_standard_model,
+    put as _put,
+    wrap_q as _wrap_q,
+)
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
 
 
-def _get_device(platform: str):
-    return jax.devices(platform)[0]
-
-
-def _put(arr, platform: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), _get_device(platform))
-
-
-def _is_manifold(model) -> bool:
-    return any(k in ("se3", "so3", "se2") for k in model.joint_kinds)
-
-
-def _wrap_q(model, q_arr):
-    return aj.Configuration.from_q(model, q_arr) if _is_manifold(model) else q_arr
-
-
 def _make_model(name: str):
-    if name == "tree_fixed_mimic":
-        return make_tree(floating=False, mimic=True, seed=19)
-    if name == "tree_floating_mimic":
-        return make_tree(floating=True, mimic=True, seed=23)
-    if name == "panda":
-        return arti.load_urdf(str(ASSETS / "panda/panda.urdf"), constrain_mimic_joints=True)
-    if name == "go2":
-        return arti.load_urdf(str(ASSETS / "go2/go2.urdf"), free_floating_base=True)
-    raise ValueError(name)
-
-
-def _make_config_from_tangent(model, q0_np, dq):
-    ref = aj._ffi.get_model_ref(model)
-    blocks = []
-    for kind, q_off, nq_s, v_off, nv_s in ref.layout.segments:
-        q_sl = jnp.asarray(q0_np[..., q_off : q_off + nq_s], dtype=dq.dtype)
-        dq_sl = dq[..., v_off : v_off + nv_s]
-        if kind == "se3":
-            blocks.append(aj.SE3.from_value(q_sl).integrate(dq_sl))
-        elif kind == "so3":
-            blocks.append(aj.SO3.from_value(q_sl).integrate(dq_sl))
-        elif kind == "se2":
-            blocks.append(aj.SE2.from_value(q_sl).integrate(dq_sl))
-        else:
-            blocks.append(q_sl + dq_sl)
-    if not ref.layout.requires_configuration:
-        return blocks[0] if len(blocks) == 1 else jnp.concatenate(blocks, axis=-1)
-    return aj.Configuration.from_blocks(model, *blocks)
+    return make_standard_model(name, fixed_seed=19, floating_seed=23)
 
 
 @pytest.mark.parametrize("platform", _DEVICES)

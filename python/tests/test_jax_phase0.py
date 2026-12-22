@@ -20,27 +20,15 @@ from conftest import make_tree
 ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets" / "urdf"
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import (
+    backends as _backends,
+    get_device as _device_for,
+    put as _to_device,
+    wrap_q as _wrap_q,
+)
 
 BACKENDS = _backends()
 DTYPES = [jnp.float32, jnp.float64]
-
-
-def _device_for(backend: str):
-    return jax.devices(backend)[0]
-
-
-def _to_device(arr, backend: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), _device_for(backend))
 
 
 def _ref_rnea(model, q, v, a, external_forces=None):
@@ -87,12 +75,6 @@ def _load_models():
 
 
 MODELS = _load_models()
-
-
-def _wrap_q(model, q_dev):
-    if any(k in ("se3", "so3", "se2") for k in model.joint_kinds):
-        return aj.Configuration.from_q(model, q_dev)
-    return q_dev
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

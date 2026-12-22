@@ -29,29 +29,10 @@ def _cleanup_module_cache():
     aj.clear_traced_objects_cache()
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import backends as _backends, put as _put, wrap_q as _wrap_q
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
-
-
-def _put(arr, platform: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), jax.devices(platform)[0])
-
-
-def _wrap_q(model, q_dev):
-    if aj._ffi.get_model_ref(model).layout.requires_configuration:
-        return aj.Configuration.from_q(model, q_dev)
-    return q_dev
 
 
 def _make_model(name: str):

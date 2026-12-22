@@ -17,43 +17,14 @@ from articulus.jax._ffi import get_model_ref
 from conftest import make_tree
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import (
+    backends as _backends,
+    make_config_from_tangent as _make_config_from_tangent,
+    put as _to_dev,
+)
 
 BACKENDS = _backends()
 DTYPES = [jnp.float32, jnp.float64]
-
-
-def _to_dev(arr, backend: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), jax.devices(backend)[0])
-
-
-def _make_config_from_tangent(model, q0_np, dq_vec):
-    """Build a differentiable Configuration at `q0 (+) dq_vec` for end-to-end AD checking."""
-    ref = get_model_ref(model)
-    blocks = []
-    for m_kind, q_off, nq_s, v_off, nv_s in ref.layout.segments:
-        q_sl = jnp.asarray(q0_np[..., q_off : q_off + nq_s], dtype=dq_vec.dtype)
-        dq_sl = dq_vec[..., v_off : v_off + nv_s]
-        if m_kind == "se3":
-            blocks.append(aj.SE3.from_value(q_sl).integrate(dq_sl))
-        elif m_kind == "so3":
-            blocks.append(aj.SO3.from_value(q_sl).integrate(dq_sl))
-        elif m_kind == "se2":
-            blocks.append(aj.SE2.from_value(q_sl).integrate(dq_sl))
-        else:
-            blocks.append(q_sl + dq_sl)
-    if ref.layout.requires_configuration:
-        return aj.Configuration.from_blocks(model, *blocks)
-    return blocks[0]
 
 
 MODELS = [

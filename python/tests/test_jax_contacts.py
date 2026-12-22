@@ -30,29 +30,15 @@ def _cleanup_module_cache():
     aj.clear_traced_objects_cache()
 
 
-def _backends():
-    backends = ["cpu"]
-    if arti.cuda is not None and arti.cuda.is_available():
-        try:
-            if jax.devices("gpu"):
-                backends.append("gpu")
-        except RuntimeError:
-            pass
-    return backends
-
+from jax_helpers import (
+    backends as _backends,
+    make_config_from_tangent as _make_config_from_tangent,
+    put as _put,
+    wrap_q as _wrap_q,
+)
 
 _DEVICES = _backends()
 _DTYPES = [np.float32, np.float64]
-
-
-def _put(arr, platform: str, dtype):
-    return jax.device_put(jnp.asarray(arr, dtype=dtype), jax.devices(platform)[0])
-
-
-def _wrap_q(model, q_dev):
-    if aj._ffi.get_model_ref(model).layout.requires_configuration:
-        return aj.Configuration.from_q(model, q_dev)
-    return q_dev
 
 
 def _get_model_and_contacts(name: str):
@@ -79,25 +65,6 @@ def _get_model_and_contacts(name: str):
         raise ValueError(name)
     _CACHE[name] = (model, contacts)
     return model, contacts
-
-
-def _make_config_from_tangent(model, q0_np, dq):
-    ref = aj._ffi.get_model_ref(model)
-    blocks = []
-    for kind, q_off, nq_s, v_off, nv_s in ref.layout.segments:
-        q_sl = jnp.asarray(q0_np[..., q_off : q_off + nq_s], dtype=dq.dtype)
-        dq_sl = dq[..., v_off : v_off + nv_s]
-        if kind == "se3":
-            blocks.append(aj.SE3.from_value(q_sl).integrate(dq_sl))
-        elif kind == "so3":
-            blocks.append(aj.SO3.from_value(q_sl).integrate(dq_sl))
-        elif kind == "se2":
-            blocks.append(aj.SE2.from_value(q_sl).integrate(dq_sl))
-        else:
-            blocks.append(q_sl + dq_sl)
-    if not ref.layout.requires_configuration:
-        return blocks[0] if len(blocks) == 1 else jnp.concatenate(blocks, axis=-1)
-    return aj.Configuration.from_blocks(model, *blocks)
 
 
 def _sample_q(model, B: int, seed: int):
