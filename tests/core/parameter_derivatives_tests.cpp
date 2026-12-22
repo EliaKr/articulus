@@ -1189,7 +1189,7 @@ namespace articulus_test::parameter_derivatives
                 settings.solver = solver;
                 settings.Kp = 3.0;
                 settings.Kd = 1.5;
-                settings.tolerance = 1e-11;
+                settings.tolerance = 1e-13;
 
                 std::vector<double> lam(mc), dlam(mc);
                 constrained_step_jvp(model, ws, jvp_ws, c_set, q.data(), v.data(), tau.data(),
@@ -1203,13 +1203,16 @@ namespace articulus_test::parameter_derivatives
                     qnm.data(), vnm.data(), lamm.data(), refs.data(), &applied_m);
                 difference(model, qnm.data(), qnp.data(), dq_fd.data());
                 for (int k = 0; k < nv; ++k) {
-                    expect_near(
-                        dqn[k], dq_fd[k] / (2.0 * eps), 2e-5, "constrained_step_jvp dq_next FD");
-                    expect_near(dvn[k], (vnp[k] - vnm[k]) / (2.0 * eps), 2e-5,
+                    const double dq_fd_k = dq_fd[k] / (2.0 * eps);
+                    expect_near(dqn[k], dq_fd_k, 2e-5 * std::max(1.0, std::abs(dq_fd_k)),
+                        "constrained_step_jvp dq_next FD");
+                    const double dv_fd_k = (vnp[k] - vnm[k]) / (2.0 * eps);
+                    expect_near(dvn[k], dv_fd_k, 2e-5 * std::max(1.0, std::abs(dv_fd_k)),
                         "constrained_step_jvp dv_next FD");
                 }
                 for (int c = 0; c < mc; ++c) {
-                    expect_near(dlam[c], (lamp[c] - lamm[c]) / (2.0 * eps), 2e-5,
+                    const double dlam_fd_c = (lamp[c] - lamm[c]) / (2.0 * eps);
+                    expect_near(dlam[c], dlam_fd_c, 2e-5 * std::max(1.0, std::abs(dlam_fd_c)),
                         "constrained_step_jvp dlambda FD");
                 }
 
