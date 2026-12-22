@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/backend_parity.hpp"
 #include "../support/frame_kinematics_cases.hpp"
 #include "../support/models.hpp"
 #include "../support/random_tree_model.hpp"
@@ -62,55 +63,31 @@ namespace articulus_test::simd_center_of_mass
                 name + " rate-cached COM Jacobian derivative");
         }
 
-        articulus::Workspace<T> scalar(model);
+        const parity::ComForwardOracle<T> oracle(model, state.q, state.v, state.a);
         for (int robot = 0; robot < batch_size; ++robot) {
             const auto r = static_cast<std::size_t>(robot);
-            articulus::Vec3<T> c, vc, ac;
-            articulus::center_of_mass(model, scalar, state.q[r].data(), state.v[r].data(),
-                state.a[r].data(), &c, &vc, &ac);
             const std::string label = name + " robot " + std::to_string(robot);
             for (int i = 0; i < 3; ++i) {
-                expect_near(com[r][i], c[i], tolerance, label + " COM");
-                expect_near(vcom[r][i], vc[i], tolerance, label + " COM velocity");
-                expect_near(acom[r][i], ac[i], tolerance, label + " COM acceleration");
-                expect_near(com_only[r][i], c[i], tolerance, label + " COM overload");
-                expect_near(com2[r][i], c[i], tolerance, label + " COM (q, v) overload");
-                expect_near(vcom2[r][i], vc[i], tolerance, label + " COM velocity overload");
-            }
-            std::vector<T> j(static_cast<std::size_t>(3) * nv), dj(j.size());
-            articulus::center_of_mass_jacobian(model, scalar, state.q[r].data(), j.data());
-            articulus::center_of_mass_jacobian_time_derivative(
-                model, scalar, state.q[r].data(), state.v[r].data(), dj.data());
-            for (int column = 0; column < nv; ++column) {
-                for (int row = 0; row < 3; ++row) {
-                    const std::size_t index
-                        = static_cast<std::size_t>(robot) * 3 * nv + 3 * column + row;
-                    expect_near(jacobian[index], j[static_cast<std::size_t>(3 * column + row)],
-                        tolerance, label + " COM Jacobian");
-                    expect_near(derivative[index], dj[static_cast<std::size_t>(3 * column + row)],
-                        tolerance, label + " COM Jacobian derivative");
-                }
+                expect_near(com[r][i], oracle.com[r][i], tolerance, label + " COM");
+                expect_near(vcom[r][i], oracle.vcom[r][i], tolerance, label + " COM velocity");
+                expect_near(acom[r][i], oracle.acom[r][i], tolerance, label + " COM acceleration");
+                expect_near(com_only[r][i], oracle.com[r][i], tolerance, label + " COM overload");
+                expect_near(
+                    com2[r][i], oracle.com[r][i], tolerance, label + " COM (q, v) overload");
+                expect_near(
+                    vcom2[r][i], oracle.vcom[r][i], tolerance, label + " COM velocity overload");
             }
         }
+        oracle.verify_jacobians(jacobian, derivative, tolerance, name);
     }
 
     template <int Width> void run_width()
     {
-        for (const bool floating : { false, true }) {
-            for (unsigned seed = 1; seed <= 4; ++seed) {
-                const auto tree
-                    = random_tree::make_random_tree(50 * seed + (floating ? 3 : 0), floating, 8);
-                for (const bool constrained : { false, true }) {
-                    const articulus::Model<double> model
-                        = random_tree::build_random(tree, constrained);
-                    const std::string name = std::string("Width ") + std::to_string(Width)
-                        + (floating ? " floating " : " fixed ") + (constrained ? "mimic " : "free ")
-                        + std::to_string(seed);
-                    check_parity<double, Width>(model, seed, name + " double");
-                    check_parity<float, Width>(model.cast<float>(), seed, name + " float");
-                }
-            }
-        }
+        parity::for_each_random_tree("Width " + std::to_string(Width),
+            [](const articulus::Model<double>& model, unsigned seed, const std::string& name) {
+                check_parity<double, Width>(model, seed, name + " double");
+                check_parity<float, Width>(model.cast<float>(), seed, name + " float");
+            });
     }
 
     using frame_kinematics_cases::Inputs;
@@ -122,26 +99,11 @@ namespace articulus_test::simd_center_of_mass
         const int batch = 2 * Width + 1;
         const Inputs<T> in(model, batch, 1);
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        std::vector<T> com_bar(3 * static_cast<std::size_t>(batch)), q_bar(nv * batch),
-            expected(nv * batch);
+        std::vector<T> com_bar(3 * static_cast<std::size_t>(batch)), q_bar(nv * batch);
         for (std::size_t i = 0; i < com_bar.size(); ++i) {
             com_bar[i] = T(0.2) + T(0.1) * T(i % 7);
         }
-        articulus::Workspace<T> scalar(model);
-        for (int robot = 0; robot < batch; ++robot) {
-            std::vector<T> q(static_cast<std::size_t>(model.nq())), bar(3), out(nv);
-            for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)]
-                    = in.q[static_cast<std::size_t>(robot) * model.nq() + i];
-            }
-            for (int i = 0; i < 3; ++i) {
-                bar[static_cast<std::size_t>(i)] = com_bar[static_cast<std::size_t>(robot) * 3 + i];
-            }
-            articulus::center_of_mass_vjp(model, scalar, q.data(), bar.data(), out.data());
-            for (std::size_t i = 0; i < nv; ++i) {
-                expected[robot * nv + i] = out[i];
-            }
-        }
+        const std::vector<T> expected = parity::com_vjp_oracle(model, in.q, com_bar, batch);
         articulus::simd::Workspace<T, Width> workspace(model, batch, 2);
         articulus::simd::center_of_mass_vjp(
             model, workspace, in.q.data(), com_bar.data(), q_bar.data());
