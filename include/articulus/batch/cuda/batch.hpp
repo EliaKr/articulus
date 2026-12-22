@@ -762,7 +762,8 @@ namespace articulus::cuda
          * mass is negative.
          */
         // clang-format on
-        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias);
+        void upload_inertias(
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true);
 
         // clang-format off
         /**
@@ -776,8 +777,8 @@ namespace articulus::cuda
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
-        void upload_inertias(
-            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias);
+        void upload_inertias(const std::vector<int>& robots,
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true);
 
         // clang-format off
         /**

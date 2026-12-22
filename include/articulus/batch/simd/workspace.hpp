@@ -592,14 +592,15 @@ namespace articulus::simd
          * mass is negative.
          */
         // clang-format on
-        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+        void upload_inertias(
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true)
         {
             const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
             if (inertias.size() != bodies * batch_size_) {
                 throw std::invalid_argument("SIMD inertias need one entry per body and robot");
             }
             for (const SpatialInertia<T>& inertia : inertias) {
-                articulus::detail::check_body_inertia(inertia);
+                articulus::detail::check_body_inertia(inertia, validate_physical);
             }
             ensure_inertia_overrides();
             const int full_packs = batch_size_ / Width;
@@ -669,15 +670,15 @@ namespace articulus::simd
          * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
-        void upload_inertias(
-            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+        void upload_inertias(const std::vector<int>& robots,
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true)
         {
             const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
             if (inertias.size() != bodies * robots.size()) {
                 throw std::invalid_argument("SIMD inertias need one entry per body and robot");
             }
             for (const SpatialInertia<T>& inertia : inertias) {
-                articulus::detail::check_body_inertia(inertia);
+                articulus::detail::check_body_inertia(inertia, validate_physical);
             }
             check_robots(robots);
             ensure_inertia_overrides();

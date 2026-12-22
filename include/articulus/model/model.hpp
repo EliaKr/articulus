@@ -358,7 +358,8 @@ namespace articulus
     {
 
         // The checks of Model::with_inertia and of the per-robot uploads.
-        template <class T> void check_body_inertia(const SpatialInertia<T>& inertia)
+        template <class T>
+        void check_body_inertia(const SpatialInertia<T>& inertia, bool check_physical = true)
         {
             bool finite = std::isfinite(inertia.mass) && std::isfinite(inertia.center.x)
                 && std::isfinite(inertia.center.y) && std::isfinite(inertia.center.z);
@@ -381,6 +382,56 @@ namespace articulus
             if (std::abs(I.v[1] - I.v[3]) > tolerance || std::abs(I.v[2] - I.v[6]) > tolerance
                 || std::abs(I.v[5] - I.v[7]) > tolerance) {
                 throw std::invalid_argument("Articulus body inertia must be symmetric");
+            }
+            if (!check_physical) {
+                return;
+            }
+            // Closed-form eigenvalues of a 3x3 symmetric matrix (Cardano/trigonometric form).
+            const double a = static_cast<double>(I.v[0]);
+            const double b = static_cast<double>(I.v[4]);
+            const double c = static_cast<double>(I.v[8]);
+            const double d = 0.5 * (static_cast<double>(I.v[1]) + static_cast<double>(I.v[3]));
+            const double e = 0.5 * (static_cast<double>(I.v[2]) + static_cast<double>(I.v[6]));
+            const double f = 0.5 * (static_cast<double>(I.v[5]) + static_cast<double>(I.v[7]));
+            const double q = (a + b + c) / 3.0;
+            const double p1 = d * d + e * e + f * f;
+            double eig_min = 0.0;
+            double eig_max = 0.0;
+            if (p1 == 0.0) {
+                eig_min = std::min({ a, b, c });
+                eig_max = std::max({ a, b, c });
+            } else {
+                const double a_q = a - q;
+                const double b_q = b - q;
+                const double c_q = c - q;
+                const double p2 = a_q * a_q + b_q * b_q + c_q * c_q + 2.0 * p1;
+                const double p = std::sqrt(p2 / 6.0);
+                const double b00 = a_q / p;
+                const double b11 = b_q / p;
+                const double b22 = c_q / p;
+                const double b01 = d / p;
+                const double b02 = e / p;
+                const double b12 = f / p;
+                const double detB = b00 * (b11 * b22 - b12 * b12)
+                    - b01 * (b01 * b22 - b12 * b02) + b02 * (b01 * b12 - b11 * b02);
+                const double r = std::clamp(0.5 * detB, -1.0, 1.0);
+                const double phi = std::acos(r) / 3.0;
+                constexpr double two_pi_over_3 = 2.0943951023931954923;
+                eig_max = q + 2.0 * p * std::cos(phi);
+                eig_min = q + 2.0 * p * std::cos(phi + two_pi_over_3);
+            }
+            const double phys_scale
+                = std::max({ 1.0, std::abs(a + b + c), static_cast<double>(scale) });
+            const double phys_tol = std::max(
+                1e-6, std::sqrt(static_cast<double>(std::numeric_limits<T>::epsilon())))
+                * phys_scale;
+            if (eig_min < -phys_tol) {
+                throw std::invalid_argument(
+                    "Articulus body inertia must be positive semi-definite");
+            }
+            if (2.0 * eig_max > (a + b + c) + phys_tol) {
+                throw std::invalid_argument(
+                    "Articulus body inertia violates the triangle inequality");
             }
         }
 
@@ -542,7 +593,7 @@ namespace articulus
         // clang-format on
         int add_free_floating_base(std::string name = "base",
             const SpatialInertia<T>& base_inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             if (!parent_.empty()) {
                 throw std::logic_error("Articulus models may only have one root");
@@ -553,11 +604,11 @@ namespace articulus
                 throw std::invalid_argument(name.empty() ? "Articulus body name must not be empty"
                                                          : "Duplicate Articulus body: " + name);
             }
-            detail::check_body_inertia(base_inertia);
+            detail::check_body_inertia(base_inertia, validate_physical);
             validate_joint_info(JointModel<T>::se3().view(), joint_info);
             const int universe = add_root();
             return add_body(std::move(name), universe, JointModel<T>::se3(), SE3<T>::identity(),
-                base_inertia, std::move(joint_info));
+                base_inertia, std::move(joint_info), validate_physical);
         }
 
         // clang-format off
@@ -591,14 +642,14 @@ namespace articulus
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
             }
             return add_body_internal(std::move(name), parent, joint.view(),
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
-                std::move(joint_info));
+                std::move(joint_info), -1, T(1), T(0), validate_physical);
         }
 
         // clang-format off
@@ -607,14 +658,14 @@ namespace articulus
         int add_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
             }
             return add_body_internal(std::move(name), parent, joint,
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
-                std::move(joint_info));
+                std::move(joint_info), -1, T(1), T(0), validate_physical);
         }
 
         // clang-format off
@@ -624,10 +675,10 @@ namespace articulus
         int add_body(std::string name, int parent, const Joint& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             return add_body(std::move(name), parent, JointModel<T> { joint },
-                child_to_parent_at_zero, inertia, std::move(joint_info));
+                child_to_parent_at_zero, inertia, std::move(joint_info), validate_physical);
         }
 
         // clang-format off
@@ -666,10 +717,10 @@ namespace articulus
         int add_mimic_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero, int source_body, T multiplier, T offset,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             return add_mimic_body(std::move(name), parent, joint.view(), child_to_parent_at_zero,
-                source_body, multiplier, offset, inertia, std::move(joint_info));
+                source_body, multiplier, offset, inertia, std::move(joint_info), validate_physical);
         }
 
         // clang-format off
@@ -678,7 +729,7 @@ namespace articulus
         int add_mimic_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero, int source_body, T multiplier, T offset,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
-            JointInfo<T> joint_info = JointInfo<T> { })
+            JointInfo<T> joint_info = JointInfo<T> { }, bool validate_physical = true)
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
@@ -706,7 +757,8 @@ namespace articulus
             }
             const int index = add_body_internal(std::move(name), parent, joint,
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
-                std::move(joint_info), resolved_source, resolved_multiplier, resolved_offset);
+                std::move(joint_info), resolved_source, resolved_multiplier, resolved_offset,
+                validate_physical);
             register_mimic_cluster(index, resolved_source, resolved_multiplier);
             return index;
         }
@@ -741,12 +793,13 @@ namespace articulus
          * @throws std::invalid_argument When the inertia is not finite or its mass is negative.
          */
         // clang-format on
-        [[nodiscard]] Model<T> with_inertia(int body, const SpatialInertia<T>& inertia) const
+        [[nodiscard]] Model<T> with_inertia(
+            int body, const SpatialInertia<T>& inertia, bool validate_physical = true) const
         {
             if (body < 0 || body >= num_bodies()) {
                 throw std::out_of_range("Articulus body index is out of range");
             }
-            detail::check_body_inertia(inertia);
+            detail::check_body_inertia(inertia, validate_physical);
             T old_mass { };
             for (int index = 1; index < num_bodies(); ++index) {
                 old_mass += inertia_[static_cast<std::size_t>(index)].mass;
@@ -772,13 +825,14 @@ namespace articulus
          * mass is negative.
          */
         // clang-format on
-        [[nodiscard]] Model<T> with_inertias(const std::vector<SpatialInertia<T>>& inertias) const
+        [[nodiscard]] Model<T> with_inertias(
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true) const
         {
             if (inertias.size() != inertia_.size()) {
                 throw std::invalid_argument("Articulus inertias need one entry per body");
             }
             for (const SpatialInertia<T>& inertia : inertias) {
-                detail::check_body_inertia(inertia);
+                detail::check_body_inertia(inertia, validate_physical);
             }
             T old_mass { };
             T new_mass { };
@@ -1679,7 +1733,7 @@ namespace articulus
         int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
             const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia,
             JointInfo<T> joint_info, int mimic_source = -1, T mimic_multiplier = T(1),
-            T mimic_offset = T(0))
+            T mimic_offset = T(0), bool validate_physical = true)
         {
             if (name.empty()) {
                 throw std::invalid_argument("Articulus body name must not be empty");
@@ -1691,7 +1745,7 @@ namespace articulus
             validate_joint_info(joint, joint_info);
             detail::check_joint_axes(joint);
             detail::check_placement(xtree, "Articulus joint placement");
-            detail::check_body_inertia(inertia);
+            detail::check_body_inertia(inertia, validate_physical);
             const int index = num_bodies();
             const bool is_mimic = mimic_source >= 0;
             const int tree_nq = joint.nq();

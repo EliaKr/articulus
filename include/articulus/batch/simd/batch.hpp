@@ -284,19 +284,20 @@ namespace articulus::simd
         }
 
         /** @copydoc Workspace::upload_inertias(const std::vector<SpatialInertia<T>>&) */
-        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+        void upload_inertias(
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true)
         {
-            workspace_.upload_inertias(inertias);
+            workspace_.upload_inertias(inertias, validate_physical);
             generalized_accelerations_valid_ = false;
         }
 
         // clang-format off
         /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const std::vector<SpatialInertia<T>>&) */
         // clang-format on
-        void upload_inertias(
-            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+        void upload_inertias(const std::vector<int>& robots,
+            const std::vector<SpatialInertia<T>>& inertias, bool validate_physical = true)
         {
-            workspace_.upload_inertias(robots, inertias);
+            workspace_.upload_inertias(robots, inertias, validate_physical);
             generalized_accelerations_valid_ = false;
         }
 

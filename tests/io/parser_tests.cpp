@@ -344,10 +344,16 @@ namespace articulus_test::urdf_parser
                     "ixx=\"1\" ixy=\"0.6\" ixz=\"0.6\" iyy=\"1\" iyz=\"-0.6\" izz=\"1\""));
             },
             "an inertia with positive 2x2 minors but a negative determinant must fail");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::urdf::parse(
+                    link_with("ixx=\"1\" ixy=\"1\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"0.5\""));
+            },
+            "a PSD inertia violating the triangle inequality must fail");
         articulus::urdf::parse(
-            link_with("ixx=\"1\" ixy=\"1\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"0.5\""));
+            link_with("ixx=\"1\" ixy=\"1\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"2\""));
         articulus::urdf::parse(
-            link_with("ixx=\"0.25\" ixy=\"0.5000001\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"0.5\""));
+            link_with("ixx=\"0.25\" ixy=\"0.5000001\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"1.25\""));
         articulus::urdf::parse(
             link_with("ixx=\"0\" ixy=\"0\" ixz=\"0\" iyy=\"0\" iyz=\"0\" izz=\"0\""));
     }

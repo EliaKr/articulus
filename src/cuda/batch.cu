@@ -1179,14 +1179,15 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void Batch<T>::upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+    void Batch<T>::upload_inertias(
+        const std::vector<SpatialInertia<T>>& inertias, bool validate_physical)
     {
         const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
         if (inertias.size() != bodies * batch_size_) {
             throw std::invalid_argument("CUDA inertias need one entry per body and robot");
         }
         for (const SpatialInertia<T>& inertia : inertias) {
-            articulus::detail::check_body_inertia(inertia);
+            articulus::detail::check_body_inertia(inertia, validate_physical);
         }
         ensure_inertia_overrides();
         std::vector<CompactInertia<T>> compact(inertias.size());
@@ -1214,15 +1215,15 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void Batch<T>::upload_inertias(
-        const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+    void Batch<T>::upload_inertias(const std::vector<int>& robots,
+        const std::vector<SpatialInertia<T>>& inertias, bool validate_physical)
     {
         const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
         if (inertias.size() != bodies * robots.size()) {
             throw std::invalid_argument("CUDA inertias need one entry per body and robot");
         }
         for (const SpatialInertia<T>& inertia : inertias) {
-            articulus::detail::check_body_inertia(inertia);
+            articulus::detail::check_body_inertia(inertia, validate_physical);
         }
         check_robots(robots);
         ensure_inertia_overrides();
