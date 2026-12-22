@@ -64,13 +64,16 @@ equivalence between algorithms.
 | `crba` | CRBA against RNEA columns and symmetry, the empty model, a branching tree, and a 20-body chain. |
 | `contacts` | Point and wrench contact sets, contact Jacobians, Delassus matrix, and contact-force RNEA/ABA/derivatives/JVPs/VJPs. |
 | `constrained_dynamics` | Recursive proximal and direct constrained ABA, Baumgarte stabilization, impulse dynamics, and their dense derivatives, JVPs, and VJPs. |
-| `derivatives` | `rnea_derivatives` (chain, branching tree with a dirtied workspace and stale outputs, Euler homogeneity, external forces), the `inverse_mass_matrix` inverse mass matrix (chain, branching tree, fixed body mid-chain), and `aba_derivatives` (chain, branching tree, a wide `float` chain crossing the AVX2/FMA block boundary), against finite differences and exact identities. |
+| `derivatives` | `rnea_derivatives` (chain, branching tree with a dirtied workspace and stale outputs, Euler homogeneity, external forces), `inverse_mass_matrix`, `aba_derivatives`, and `step_derivatives` / `constrained_step_derivatives` against finite differences and exact identities. |
 | `jvp` | `rnea_jvp`, `mass_matvec`, `aba_jvp` and `inverse_mass_matvec` against the dense analytical Jacobians, finite differences and exact identities, with and without mimic joints. |
-| `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp` and `inverse_mass_matvec_vjp` against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
+| `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp`, `inverse_mass_matvec_vjp`, and public `kept_factors.hpp` wrappers against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
 | `parameter_derivatives` | Analytical parameter JVPs/VJPs (`rnea`, `aba`, `constrained_aba`, `impulse_dynamics`, `step`, `constrained_step`), dense RNEA parameter regressors (`joint_torque_regressor`, `rnea_gravity_jacobian`, `rnea_joint_dynamics_jacobian`), and Log-Cholesky conversions and derivatives against finite differences. |
 | `mimic` | Mimic-joint semantics: no public coordinates and resolved chains; kinematics, RNEA ($G^T\mathrm{RNEA}_{\mathrm{full}}$), Jacobians ($J_{\mathrm{full}}G$), ABA and $M^{-1}$ against the reduced dynamics of the independent-joint model; complex clusters and random trees through CRBA, the derivatives and the JVPs; casting keeps the mimic table. |
+| `all_joints` | End-to-end coverage across all joint types (revolute, prismatic, screw, cylindrical, planar, translation3, spherical/SO(3), free/SE(3)), including manifold central finite-difference checks for kinematics and dynamics derivatives. |
+| `physics` | Standalone physical laws and analytical invariants: simple-pendulum and double-pendulum energy conservation, free-body momentum and angular-momentum conservation, Euler's equations for torque-free asymmetric rigid bodies (Dzhanibekov/intermediate-axis), contact impulse momentum transfer and kinetic-energy bounds, Baumgarte drift damping, and exact Lagrange-multiplier consistency. |
+| `degenerate_models` | Empty (0-body), single-fixed-body, zero-DoF, and massless-body models across kinematics, centroidal, CRBA, RNEA, ABA, and step routines. |
 | `allocation` | No algorithm call allocates, in `float` and `double`, including the inverse mass matrix, the derivatives, the JVPs and VJPs, and the mass-matrix products, with and without mimic joints. |
-| `error` | Null and non-finite inputs, workspace/state ownership and indices, predicates and model metadata, and the center-of-mass and derivative argument checks, with runtime validation on. |
+| `error` | Null and non-finite inputs, diagnostic message checks (`expect_throws_with`), workspace/state ownership and indices, predicates and model metadata, center-of-mass and derivative argument checks, and input-validation policies (`dt >= 0`, `e in [0, 1]`, finite state buffers, quaternion normalization), with runtime validation on. |
 
 ## SIMD batch backend (`articulus_simd_tests`, [`simd/`](simd))
 
@@ -96,7 +99,9 @@ threads, fixed and floating base).
 | `batch` / `thread_team` | The owning `Batch` facade, non-owning views, zero/short/exact-width/tail batch sizes, and `ExternalThreadTeam` dispatch. |
 | `umbrella_header` | Verifies that `<articulus/algorithm/simd.hpp>` compiles standalone and exposes the SIMD algorithm family. |
 | `allocation` | No call allocates, across thread counts. |
-| `error` | Null buffers and invalid parameters, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
+| `error` | Null buffers and invalid parameters with diagnostic message checks, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
+| `physics` | Batched pendulum energy conservation, free-body momentum conservation, and contact impulse invariants across multiple lanes. |
+| `degenerate_models` | Empty (0-body) and zero-DoF batched models across kinematics, RNEA, ABA, CRBA, and step routines. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
 
 ## CUDA backend (`articulus_cuda_tests`, [`cuda/`](cuda))
@@ -123,6 +128,8 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `parameters` | The same per-robot parameter checks as the SIMD family, on the device. |
 | `batch` | Zero, short and launch-boundary batch sizes. |
 | `error` | Buffers, parameters and the download lifecycle; center-of-mass argument checks. |
+| `physics` | Batched pendulum energy conservation, free-body momentum conservation, and contact impulse invariants on the device. |
+| `degenerate_models` | Empty (0-body) and zero-DoF device models across `DeviceModel`, `Batch`, kinematics, RNEA, ABA, CRBA, and step routines. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |
 
 ## I/O: URDF and MJCF (`articulus_io_tests`, [`io/`](io))
@@ -131,7 +138,7 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | --- | --- |
 | `parser` | Rejection of malformed XML, missing or duplicate links, invalid roots and cycles, unsupported joints, invalid axes, limits, vectors and inertials, and missing files; mimic joints declared before their source. |
 | `model` | URDF topology and FK, explicit and synthesized free-floating bases, joint-family selection, limits and dynamics metadata, casting, fixed-joint merging (and opting out), link/visual/collision/inertial frames, and the anchor of a merged fixed-joint component. |
-| `mjcf` | MuJoCo XML (MJCF) parsing, `<default>` inheritance, `<include>` resolution, `inertiafromgeom`, `<equality><joint>` mimic constraints, actuators/limits, and parity against the bundled URDF robots. |
+| `mjcf` | MuJoCo XML (MJCF) parsing, `<default>` inheritance, `<include>` resolution and path security, `inertiafromgeom`, `<equality><joint>` mimic constraints, actuators/limits, malformed-input rejection and unnamed body/joint auto-naming, and parity against the bundled URDF robots. |
 
 ## Browser viewer (`articulus_viz_tests`, [`viz/`](viz))
 
@@ -179,6 +186,28 @@ checks are independent of it. Each prints the macro value it was built with.
 - CUDA (`articulus_cuda_structural_tests`, links the production backend) checks a
   negative batch size and a negative or over-limit block size, and that valid
   fixed and automatic launch configurations still work.
+
+## Input validation policies
+
+- **Physical inertias (always on by default, opt-out available):** `Model::add_body`,
+  `Model::add_mimic_body`, `Model::add_free_floating_base`, `Model::set_body_inertia`, and host
+  `upload_inertias` reject negative masses, non-PSD `inertia_com` tensors, and tensors violating
+  the principal-moment triangle inequality ($I_a + I_b \ge I_c$, within URDF/MJCF rounding
+  tolerance). Callers that intentionally construct non-physical test models may pass
+  `validate_physical = false`; device-to-device GPU `upload_inertias_device` remains zero-overhead.
+- **Step size and restitution (`ARTICULUS_ENABLE_RUNTIME_VALIDATION`):** `step` and
+  `constrained_step` reject `dt < 0` (`dt == 0` preserves `(q, v)`); `impulse_dynamics` rejects
+  `restitution` outside `[0, 1]` or non-finite.
+- **Non-finite state buffers (`ARTICULUS_ENABLE_RUNTIME_VALIDATION`):** `rnea`, `aba`, `crba`,
+  `step`, and `constrained_dynamics` reject `NaN`/`Inf` entries in `q`, `v`, `a`, and `tau`.
+  Non-unit quaternions are normalized on the fly (zero quaternions map to identity) and reported
+  invalid by `is_configuration_valid`.
+
+## Coverage
+
+Source-based Clang coverage is available via the `dev-coverage` preset in `CMakePresets.json` and
+[`../scripts/coverage.sh`](../scripts/coverage.sh) (pass `--html` to emit an HTML report under
+`build/dev-coverage/html`).
 
 ## Pinocchio comparisons (`articulus_pinocchio_tests`, [`pinocchio/`](pinocchio))
 
