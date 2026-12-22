@@ -8,6 +8,7 @@
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/articulus.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <random>
@@ -78,16 +79,28 @@ namespace articulus_test::parity
                     source.q_of(env)[c] = q[static_cast<std::size_t>(c)];
                 }
                 const T scale = T(env + 1) / T(batch_size + 1);
+                const bool high_velocity = batch_size >= 2 && env == batch_size - 1;
                 for (int c = 0; c < nv; ++c) {
-                    source.v_of(env)[c] = T(0.025) * std::sin(T(c + 1) * T(0.31) + scale);
-                    source.a_of(env)[c] = T(0.018) * std::cos(T(c + 1) * T(0.27) - scale);
-                    source.tau_of(env)[c] = T(0.06) * std::sin(T(c + 1) * T(0.19) + scale);
+                    if (high_velocity) {
+                        // Exercise significant Coriolis/centrifugal forces (|v| in [1.5, 3.5]).
+                        const T sign = (c % 2 == 0) ? T(1) : T(-1);
+                        source.v_of(env)[c]
+                            = sign * (T(1.5) + T(2.0) * std::abs(std::sin(T(c + 1) * T(0.73))));
+                        source.a_of(env)[c] = T(2.0) * std::cos(T(c + 1) * T(0.41));
+                        source.tau_of(env)[c] = T(4.0) * std::sin(T(c + 1) * T(0.29));
+                    } else {
+                        source.v_of(env)[c] = T(0.025) * std::sin(T(c + 1) * T(0.31) + scale);
+                        source.a_of(env)[c] = T(0.018) * std::cos(T(c + 1) * T(0.27) - scale);
+                        source.tau_of(env)[c] = T(0.06) * std::sin(T(c + 1) * T(0.19) + scale);
+                    }
                 }
+                const T ext_scale = high_velocity ? T(10) : T(1);
                 for (int body = 0; body < body_count; ++body) {
                     set_batched_external_force(external, body, batch_size, env,
-                        { { T(0.0008) * scale * T(body + 1), T(-0.0005) * scale,
-                              T(0.0003) * T(body + 1) },
-                            { T(-0.001) * scale, T(0.0007) * T(body + 1), T(0.0004) } });
+                        { { ext_scale * T(0.0008) * scale * T(body + 1),
+                              ext_scale * T(-0.0005) * scale, ext_scale * T(0.0003) * T(body + 1) },
+                            { ext_scale * T(-0.001) * scale, ext_scale * T(0.0007) * T(body + 1),
+                                ext_scale * T(0.0004) } });
                 }
                 expect(articulus::is_configuration_valid(model, q.data()),
                     name + " asset configuration is invalid");
@@ -136,31 +149,37 @@ namespace articulus_test::parity
                 articulus::forward_frame_accelerations(model, ws, q, v, a, exp_wba.data(),
                     exp_wfa.data(), articulus::ReferenceFrame::LocalWorldAligned);
 
+                const auto motion_limit = [&](const articulus::SpatialMotion<T>& m) {
+                    const T mag = std::max(
+                        { T(1), std::abs(m.angular.x), std::abs(m.angular.y), std::abs(m.angular.z),
+                            std::abs(m.linear.x), std::abs(m.linear.y), std::abs(m.linear.z) });
+                    return motion_tolerance * mag;
+                };
                 for (int b = 0; b < body_count; ++b) {
                     const std::size_t idx = static_cast<std::size_t>(env) * body_count + b;
                     expect_pose_near(actual.body_poses[idx], exp_bp[b], pose_tolerance,
                         tag + " body FK mismatch");
-                    expect_motion_near(actual.body_velocities[idx], exp_bv[b], motion_tolerance,
-                        tag + " body velocity mismatch");
+                    expect_motion_near(actual.body_velocities[idx], exp_bv[b],
+                        motion_limit(exp_bv[b]), tag + " body velocity mismatch");
                     expect_motion_near(actual.world_body_velocities[idx], exp_wbv[b],
-                        motion_tolerance, tag + " world body velocity mismatch");
-                    expect_motion_near(actual.body_accelerations[idx], exp_ba[b], motion_tolerance,
-                        tag + " body acceleration mismatch");
+                        motion_limit(exp_wbv[b]), tag + " world body velocity mismatch");
+                    expect_motion_near(actual.body_accelerations[idx], exp_ba[b],
+                        motion_limit(exp_ba[b]), tag + " body acceleration mismatch");
                     expect_motion_near(actual.world_body_accelerations[idx], exp_wba[b],
-                        motion_tolerance, tag + " world body acceleration mismatch");
+                        motion_limit(exp_wba[b]), tag + " world body acceleration mismatch");
                 }
                 for (int f = 0; f < frame_count; ++f) {
                     const std::size_t idx = static_cast<std::size_t>(env) * frame_count + f;
                     expect_pose_near(actual.frame_poses[idx], exp_fp[f], pose_tolerance,
                         tag + " frame FK mismatch");
-                    expect_motion_near(actual.frame_velocities[idx], exp_fv[f], motion_tolerance,
-                        tag + " frame velocity mismatch");
+                    expect_motion_near(actual.frame_velocities[idx], exp_fv[f],
+                        motion_limit(exp_fv[f]), tag + " frame velocity mismatch");
                     expect_motion_near(actual.world_frame_velocities[idx], exp_wfv[f],
-                        motion_tolerance, tag + " world frame velocity mismatch");
-                    expect_motion_near(actual.frame_accelerations[idx], exp_fa[f], motion_tolerance,
-                        tag + " frame acceleration mismatch");
+                        motion_limit(exp_wfv[f]), tag + " world frame velocity mismatch");
+                    expect_motion_near(actual.frame_accelerations[idx], exp_fa[f],
+                        motion_limit(exp_fa[f]), tag + " frame acceleration mismatch");
                     expect_motion_near(actual.world_frame_accelerations[idx], exp_wfa[f],
-                        motion_tolerance, tag + " world frame acceleration mismatch");
+                        motion_limit(exp_wfa[f]), tag + " world frame acceleration mismatch");
                 }
             }
         }
@@ -181,10 +200,11 @@ namespace articulus_test::parity
                 articulus::aba(model, ws, source.q_of(env), source.v_of(env), source.tau_of(env),
                     forces.data(), exp_a.data());
                 for (int c = 0; c < nv; ++c) {
-                    expect_near(actual_rnea.tau_of(env)[c], exp_tau[static_cast<std::size_t>(c)],
-                        tolerance, tag + " RNEA mismatch");
-                    expect_near(actual_aba.a_of(env)[c], exp_a[static_cast<std::size_t>(c)],
-                        tolerance, tag + " ABA mismatch");
+                    const std::size_t k = static_cast<std::size_t>(c);
+                    expect_near(actual_rnea.tau_of(env)[c], exp_tau[k],
+                        tolerance * std::max(T(1), std::abs(exp_tau[k])), tag + " RNEA mismatch");
+                    expect_near(actual_aba.a_of(env)[c], exp_a[k],
+                        tolerance * std::max(T(1), std::abs(exp_a[k])), tag + " ABA mismatch");
                 }
             }
         }

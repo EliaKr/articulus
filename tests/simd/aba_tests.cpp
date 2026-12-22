@@ -16,6 +16,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/models.hpp"
+#include "../support/per_robot_parameters.hpp"
 #include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
@@ -340,6 +341,128 @@ namespace articulus_test::simd_aba
         }
     }
 
+    // Mixed failing + healthy lanes in the same SIMD pack via per-robot inertia overrides:
+    // failing robots receive a singular (massless) leaf inertia, while neighboring lanes inside
+    // the same SIMD pack keep varied valid inertias and must match scalar ABA cleanly.
+    template <class T, int Width> void test_aba_mixed_pack_singular_inertia()
+    {
+        const auto model = make_three_link_chain<T>();
+        const int bodies = model.num_bodies();
+        const int batch = 2 * Width + 3;
+        std::vector<int> bad = { 0, Width + 1, batch - 1 };
+        if (Width > 1) {
+            bad.push_back(1);
+        }
+        const auto is_bad
+            = [&](int robot) { return std::find(bad.begin(), bad.end(), robot) != bad.end(); };
+
+        articulus::BatchState<T> state(model, batch);
+        std::vector<articulus::SpatialInertia<T>> inertias(
+            static_cast<std::size_t>(bodies) * batch);
+        std::vector<std::vector<T>> reference(static_cast<std::size_t>(batch));
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int c = 0; c < 3; ++c) {
+                state.q_of(robot)[c] = T(0.15) * T(c + 1) + T(0.02) * T(robot);
+                state.v_of(robot)[c] = T(0.2) * T(c + 1) - T(0.03) * T(robot);
+                state.tau_of(robot)[c] = T(0.6) - T(0.04) * T(robot) + T(0.1) * T(c);
+                state.a_of(robot)[c] = T(555);
+            }
+            std::vector<articulus::SpatialInertia<T>> own(static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                own[static_cast<std::size_t>(body)]
+                    = per_robot::varied_inertia(model.inertia()[body], body, robot);
+                if (is_bad(robot) && body == bodies - 1) {
+                    own[static_cast<std::size_t>(body)] = articulus::SpatialInertia<T> { };
+                }
+                inertias[static_cast<std::size_t>(robot) * bodies + body]
+                    = own[static_cast<std::size_t>(body)];
+            }
+            if (!is_bad(robot)) {
+                const articulus::Model<T> robot_model = model.with_inertias(own);
+                articulus::Workspace<T> scalar_ws(robot_model);
+                std::vector<T> a(3);
+                articulus::aba(robot_model, scalar_ws, state.q_of(robot), state.v_of(robot),
+                    state.tau_of(robot), a.data());
+                reference[static_cast<std::size_t>(robot)] = a;
+            }
+        }
+
+        const T relative = std::is_same_v<T, float> ? T(1e-4) : T(1e-10);
+        std::vector<T> first_run;
+        for (const int threads : { 1, 2, 3 }) {
+            articulus::BatchState<T> run = state;
+            articulus::simd::Workspace<T, Width> workspace(model, batch, threads);
+            workspace.upload_inertias(inertias);
+            articulus::simd::aba(
+                model, workspace, run.q.data(), run.v.data(), run.tau.data(), run.a.data());
+            for (int robot = 0; robot < batch; ++robot) {
+                for (int c = 0; c < 3; ++c) {
+                    const T value = run.a_of(robot)[c];
+                    if (is_bad(robot)) {
+                        expect(std::isnan(value),
+                            "SIMD singular-inertia robot has a non-NaN acceleration");
+                    } else {
+                        const T expected = reference[static_cast<std::size_t>(robot)][c];
+                        expect_near(value, expected, relative * (T(1) + std::abs(expected)),
+                            "SIMD healthy neighbor corrupted by singular-inertia lane");
+                    }
+                }
+            }
+            if (first_run.empty()) {
+                first_run = run.a;
+            }
+            for (std::size_t i = 0; i < run.a.size(); ++i) {
+                expect(std::isnan(run.a[i]) == std::isnan(first_run[i])
+                        && (std::isnan(run.a[i]) || run.a[i] == first_run[i]),
+                    "SIMD mixed-pack singular ABA result depends on thread count");
+            }
+        }
+    }
+
+    // High mass-ratio (1e4:1) chain with eccentric off-diagonal inertias at non-zero velocity.
+    template <class T, int Width> void test_aba_high_mass_ratio_nonzero_velocity()
+    {
+        const auto model = models::high_mass_ratio_chain<T>();
+        const int batch = Width + 3;
+        articulus::BatchState<T> state(model, batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            const T s = T(robot + 1);
+            state.q_of(robot)[0] = T(0.35) + T(0.08) * s;
+            state.q_of(robot)[1] = T(-0.45) + T(0.06) * s;
+            state.q_of(robot)[2] = T(0.25) - T(0.05) * s;
+            state.v_of(robot)[0] = T(1.2) - T(0.15) * s;
+            state.v_of(robot)[1] = T(-1.8) + T(0.2) * s;
+            state.v_of(robot)[2] = T(2.4) - T(0.25) * s;
+            state.tau_of(robot)[0] = T(15) + T(1.5) * s;
+            state.tau_of(robot)[1] = T(-2.5) + T(0.3) * s;
+            state.tau_of(robot)[2] = T(0.02) * s;
+        }
+        articulus::simd::Workspace<T, Width> workspace(model, batch, 2);
+        articulus::simd::aba(
+            model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
+
+        articulus::Workspace<T> scalar_ws(model);
+        const T rel_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-10);
+        for (int robot = 0; robot < batch; ++robot) {
+            T expected_a[3] { };
+            articulus::aba(model, scalar_ws, state.q_of(robot), state.v_of(robot),
+                state.tau_of(robot), expected_a);
+            T roundtrip_tau[3] { };
+            articulus::rnea(model, scalar_ws, state.q_of(robot), state.v_of(robot),
+                state.a_of(robot), roundtrip_tau);
+            for (int c = 0; c < 3; ++c) {
+                expect(std::isfinite(state.a_of(robot)[c]),
+                    "SIMD 1e4:1 high mass-ratio ABA returned non-finite");
+                expect_near(state.a_of(robot)[c], expected_a[c],
+                    rel_tol * std::max(T(1), std::abs(expected_a[c])),
+                    "SIMD 1e4:1 high mass-ratio ABA mismatch");
+                expect_near(roundtrip_tau[c], state.tau_of(robot)[c],
+                    rel_tol * std::max(T(1), std::abs(state.tau_of(robot)[c])),
+                    "SIMD 1e4:1 high mass-ratio RNEA(ABA) roundtrip mismatch");
+            }
+        }
+    }
+
     // Mimic model: ABA with an external force on the last body.
     template <class T, int Width> void test_mimic_aba(int threads, bool floating = false)
     {
@@ -420,6 +543,28 @@ namespace articulus_test::simd_aba
                 } },
             { "aba_failure_is_per_robot<double, 1>",
                 [] { test_aba_failure_is_per_robot<double, 1>(); } },
+            { "aba_mixed_pack_singular_inertia<float, native>",
+                [] {
+                    test_aba_mixed_pack_singular_inertia<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "aba_mixed_pack_singular_inertia<float, 1>",
+                [] { test_aba_mixed_pack_singular_inertia<float, 1>(); } },
+            { "aba_mixed_pack_singular_inertia<double, native>",
+                [] {
+                    test_aba_mixed_pack_singular_inertia<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "aba_high_mass_ratio_nonzero_velocity<float, native>",
+                [] {
+                    test_aba_high_mass_ratio_nonzero_velocity<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "aba_high_mass_ratio_nonzero_velocity<double, native>",
+                [] {
+                    test_aba_high_mass_ratio_nonzero_velocity<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
             { "mimic<float, native>(1)",
                 [] { test_mimic_aba<float, articulus::simd::native_width_v<float>>(1); } },
             { "mimic<double, native>(1)",

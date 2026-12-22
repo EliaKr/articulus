@@ -1,3 +1,10 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -499,12 +506,229 @@ namespace articulus_test::scalar_configuration
         }
     }
 
+    // Antipodal unit quaternions (q and -q) represent the same SO(3)/SE(3) rotation.
+    // difference(q, -q) == 0, distance(q, -q) == 0, interpolate(q, -q, alpha) stays on the same
+    // rotation for every alpha, and kinematics, RNEA, ABA, CRBA, Minv, and their derivatives
+    // (dense, JVP, VJP, and configuration derivatives) are invariant under q_quat -> -q_quat.
+    template <class T> void test_antipodal_quaternions()
+    {
+        const articulus::Model<T> model = models::hinge_ball_free_chain<T>();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const std::size_t Q = static_cast<std::size_t>(nq);
+        const std::size_t N = static_cast<std::size_t>(nv);
+        const int ball_q = model.q_index()[model.body_index("ball")];
+        const int free_q = model.q_index()[model.body_index("free")];
+        const T tol = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+
+        const auto negate_quat = [](std::vector<T>& q, int offset) {
+            for (int i = 0; i < 4; ++i) {
+                q[static_cast<std::size_t>(offset + i)] = -q[static_cast<std::size_t>(offset + i)];
+            }
+        };
+
+        std::mt19937_64 rng(0x4a7190d4ULL);
+        std::uniform_real_distribution<double> u(-0.9, 0.9);
+        const auto rand_vec = [&](std::size_t size) {
+            std::vector<T> vec(size);
+            for (T& x : vec) {
+                x = static_cast<T>(u(rng));
+            }
+            return vec;
+        };
+
+        articulus::Workspace<T> ws(model);
+        articulus::DerivativeWorkspace<T> dws(model);
+        articulus::JvpWorkspace<T> jws(model);
+        articulus::VjpWorkspace<T> vws(model);
+
+        for (int trial = 0; trial < 6; ++trial) {
+            std::vector<T> q(Q), q_other(Q);
+            articulus::random_configuration(model, rng, q.data());
+            articulus::random_configuration(model, rng, q_other.data());
+            const std::vector<T> v = rand_vec(N), a = rand_vec(N), tau = rand_vec(N);
+            const std::vector<T> dq = rand_vec(N), dv = rand_vec(N), da = rand_vec(N),
+                                 dtau = rand_vec(N), bar = rand_vec(N);
+
+            // Reference outputs at q.
+            std::vector<articulus::SE3<T>> poses_ref(static_cast<std::size_t>(model.num_bodies()));
+            articulus::forward_kinematics(model, ws, q.data(), poses_ref.data());
+            std::vector<T> tau_ref(N), a_ref(N), M_ref(N * N), Minv_ref(N * N);
+            std::vector<T> dtau_dq_ref(N * N), dtau_dv_ref(N * N);
+            std::vector<T> ddq_dq_ref(N * N), ddq_dv_ref(N * N), ddq_dtau_ref(N * N);
+            std::vector<T> rjvp_p_ref(N), rjvp_t_ref(N), ajvp_p_ref(N), ajvp_t_ref(N);
+            std::vector<T> rvjp_p_ref(N), rvjp_qb_ref(N), rvjp_vb_ref(N), rvjp_ab_ref(N);
+            std::vector<T> avjp_p_ref(N), avjp_tb_ref(N), avjp_qb_ref(N), avjp_vb_ref(N);
+            std::vector<T> int_dq_ref(N * N), int_dv_ref(N * N);
+            std::vector<T> diff_from_ref(N * N), diff_to_ref(N * N);
+            std::vector<T> interp_from_ref(N * N), interp_to_ref(N * N), interp_alpha_ref(N);
+
+            articulus::rnea(model, ws, q.data(), v.data(), a.data(), tau_ref.data());
+            articulus::aba(model, ws, q.data(), v.data(), tau.data(), a_ref.data());
+            articulus::crba(model, ws, q.data(), M_ref.data());
+            articulus::inverse_mass_matrix(model, ws, q.data(), Minv_ref.data());
+            articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(),
+                dtau_dq_ref.data(), dtau_dv_ref.data());
+            articulus::aba_derivatives(model, ws, dws, q.data(), v.data(), tau.data(),
+                ddq_dq_ref.data(), ddq_dv_ref.data(), ddq_dtau_ref.data());
+            articulus::rnea_jvp(model, ws, jws, q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                da.data(), rjvp_p_ref.data(), rjvp_t_ref.data());
+            articulus::aba_jvp(model, ws, jws, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                dtau.data(), ajvp_p_ref.data(), ajvp_t_ref.data());
+            articulus::rnea_vjp(model, ws, vws, q.data(), v.data(), a.data(), bar.data(),
+                rvjp_p_ref.data(), rvjp_qb_ref.data(), rvjp_vb_ref.data(), rvjp_ab_ref.data());
+            articulus::aba_vjp(model, ws, vws, q.data(), v.data(), tau.data(), bar.data(),
+                avjp_p_ref.data(), avjp_tb_ref.data(), avjp_qb_ref.data(), avjp_vb_ref.data());
+            articulus::integrate_derivatives(
+                model, q.data(), v.data(), T(0.15), int_dq_ref.data(), int_dv_ref.data());
+            articulus::difference_derivatives(
+                model, q.data(), q_other.data(), diff_from_ref.data(), diff_to_ref.data());
+            articulus::interpolate_derivatives(model, q.data(), q_other.data(), T(0.35),
+                interp_from_ref.data(), interp_to_ref.data(), interp_alpha_ref.data());
+
+            // Flip SO(3) alone (mask=1), SE(3) alone (mask=2), and both together (mask=3).
+            for (const int mask : { 1, 2, 3 }) {
+                std::vector<T> q_neg = q;
+                if ((mask & 1) != 0) {
+                    negate_quat(q_neg, ball_q);
+                }
+                if ((mask & 2) != 0) {
+                    negate_quat(q_neg, free_q);
+                }
+                expect(articulus::is_configuration_valid(model, q_neg.data()),
+                    "antipodal quaternion configuration must be valid");
+
+                // 1. difference(q, -q) == 0 and distance(q, -q) == 0 (both directions).
+                std::vector<T> diff_fwd(N), diff_rev(N);
+                articulus::difference(model, q.data(), q_neg.data(), diff_fwd.data());
+                articulus::difference(model, q_neg.data(), q.data(), diff_rev.data());
+                for (std::size_t i = 0; i < N; ++i) {
+                    expect_near(diff_fwd[i], T(0), tol, "antipodal difference(q, -q) == 0");
+                    expect_near(diff_rev[i], T(0), tol, "antipodal difference(-q, q) == 0");
+                }
+                expect_near(articulus::distance(model, q.data(), q_neg.data()), T(0), tol,
+                    "antipodal distance(q, -q) == 0");
+                expect_near(articulus::distance(model, q_neg.data(), q.data()), T(0), tol,
+                    "antipodal distance(-q, q) == 0");
+
+                // 2. interpolate(q, -q, alpha) stays at the same rotation without flipping/NaN.
+                std::vector<T> interp(Q);
+                for (const T alpha : { T(0), T(0.25), T(0.5), T(0.75), T(1) }) {
+                    articulus::interpolate(model, q.data(), q_neg.data(), alpha, interp.data());
+                    expect(articulus::is_configuration_valid(model, interp.data()),
+                        "antipodal interpolate result must be valid");
+                    expect_near(articulus::distance(model, q.data(), interp.data()), T(0), tol,
+                        "antipodal interpolate distance to q");
+                    expect_near(articulus::distance(model, q_neg.data(), interp.data()), T(0), tol,
+                        "antipodal interpolate distance to -q");
+                }
+
+                // 3. Kinematics, dynamics, and derivatives are invariant under q_quat -> -q_quat.
+                std::vector<articulus::SE3<T>> poses_neg(
+                    static_cast<std::size_t>(model.num_bodies()));
+                articulus::forward_kinematics(model, ws, q_neg.data(), poses_neg.data());
+                for (std::size_t b = 0; b < poses_ref.size(); ++b) {
+                    expect_pose_near(poses_neg[b], poses_ref[b], tol, "antipodal FK invariance");
+                }
+
+                std::vector<T> tau_neg(N), a_neg(N), M_neg(N * N), Minv_neg(N * N);
+                std::vector<T> dtau_dq_neg(N * N), dtau_dv_neg(N * N);
+                std::vector<T> ddq_dq_neg(N * N), ddq_dv_neg(N * N), ddq_dtau_neg(N * N);
+                std::vector<T> rjvp_p_neg(N), rjvp_t_neg(N), ajvp_p_neg(N), ajvp_t_neg(N);
+                std::vector<T> rvjp_p_neg(N), rvjp_qb_neg(N), rvjp_vb_neg(N), rvjp_ab_neg(N);
+                std::vector<T> avjp_p_neg(N), avjp_tb_neg(N), avjp_qb_neg(N), avjp_vb_neg(N);
+                std::vector<T> int_dq_neg(N * N), int_dv_neg(N * N);
+                std::vector<T> diff_from_neg(N * N), diff_to_neg(N * N);
+                std::vector<T> interp_from_neg(N * N), interp_to_neg(N * N), interp_alpha_neg(N);
+
+                articulus::rnea(model, ws, q_neg.data(), v.data(), a.data(), tau_neg.data());
+                articulus::aba(model, ws, q_neg.data(), v.data(), tau.data(), a_neg.data());
+                articulus::crba(model, ws, q_neg.data(), M_neg.data());
+                articulus::inverse_mass_matrix(model, ws, q_neg.data(), Minv_neg.data());
+                articulus::rnea_derivatives(model, ws, dws, q_neg.data(), v.data(), a.data(),
+                    dtau_dq_neg.data(), dtau_dv_neg.data());
+                articulus::aba_derivatives(model, ws, dws, q_neg.data(), v.data(), tau.data(),
+                    ddq_dq_neg.data(), ddq_dv_neg.data(), ddq_dtau_neg.data());
+                articulus::rnea_jvp(model, ws, jws, q_neg.data(), v.data(), a.data(), dq.data(),
+                    dv.data(), da.data(), rjvp_p_neg.data(), rjvp_t_neg.data());
+                articulus::aba_jvp(model, ws, jws, q_neg.data(), v.data(), tau.data(), dq.data(),
+                    dv.data(), dtau.data(), ajvp_p_neg.data(), ajvp_t_neg.data());
+                articulus::rnea_vjp(model, ws, vws, q_neg.data(), v.data(), a.data(), bar.data(),
+                    rvjp_p_neg.data(), rvjp_qb_neg.data(), rvjp_vb_neg.data(), rvjp_ab_neg.data());
+                articulus::aba_vjp(model, ws, vws, q_neg.data(), v.data(), tau.data(), bar.data(),
+                    avjp_p_neg.data(), avjp_tb_neg.data(), avjp_qb_neg.data(), avjp_vb_neg.data());
+                articulus::integrate_derivatives(
+                    model, q_neg.data(), v.data(), T(0.15), int_dq_neg.data(), int_dv_neg.data());
+                articulus::difference_derivatives(
+                    model, q_neg.data(), q_other.data(), diff_from_neg.data(), diff_to_neg.data());
+                articulus::interpolate_derivatives(model, q_neg.data(), q_other.data(), T(0.35),
+                    interp_from_neg.data(), interp_to_neg.data(), interp_alpha_neg.data());
+
+                const double rel_tol = static_cast<double>(tol);
+                expect_all_near_relative(tau_neg, tau_ref, rel_tol, "antipodal RNEA invariance");
+                expect_all_near_relative(a_neg, a_ref, rel_tol, "antipodal ABA invariance");
+                expect_all_near_relative(M_neg, M_ref, rel_tol, "antipodal CRBA invariance");
+                expect_all_near_relative(Minv_neg, Minv_ref, rel_tol, "antipodal Minv invariance");
+                expect_all_near_relative(
+                    dtau_dq_neg, dtau_dq_ref, rel_tol, "antipodal dtau_dq invariance");
+                expect_all_near_relative(
+                    dtau_dv_neg, dtau_dv_ref, rel_tol, "antipodal dtau_dv invariance");
+                expect_all_near_relative(
+                    ddq_dq_neg, ddq_dq_ref, rel_tol, "antipodal ddq_dq invariance");
+                expect_all_near_relative(
+                    ddq_dv_neg, ddq_dv_ref, rel_tol, "antipodal ddq_dv invariance");
+                expect_all_near_relative(
+                    ddq_dtau_neg, ddq_dtau_ref, rel_tol, "antipodal ddq_dtau invariance");
+                expect_all_near_relative(
+                    rjvp_p_neg, rjvp_p_ref, rel_tol, "antipodal rnea_jvp primal invariance");
+                expect_all_near_relative(
+                    rjvp_t_neg, rjvp_t_ref, rel_tol, "antipodal rnea_jvp tangent invariance");
+                expect_all_near_relative(
+                    ajvp_p_neg, ajvp_p_ref, rel_tol, "antipodal aba_jvp primal invariance");
+                expect_all_near_relative(
+                    ajvp_t_neg, ajvp_t_ref, rel_tol, "antipodal aba_jvp tangent invariance");
+                expect_all_near_relative(
+                    rvjp_p_neg, rvjp_p_ref, rel_tol, "antipodal rnea_vjp primal invariance");
+                expect_all_near_relative(
+                    rvjp_qb_neg, rvjp_qb_ref, rel_tol, "antipodal rnea_vjp q_bar invariance");
+                expect_all_near_relative(
+                    rvjp_vb_neg, rvjp_vb_ref, rel_tol, "antipodal rnea_vjp v_bar invariance");
+                expect_all_near_relative(
+                    rvjp_ab_neg, rvjp_ab_ref, rel_tol, "antipodal rnea_vjp a_bar invariance");
+                expect_all_near_relative(
+                    avjp_p_neg, avjp_p_ref, rel_tol, "antipodal aba_vjp primal invariance");
+                expect_all_near_relative(
+                    avjp_tb_neg, avjp_tb_ref, rel_tol, "antipodal aba_vjp tau_bar invariance");
+                expect_all_near_relative(
+                    avjp_qb_neg, avjp_qb_ref, rel_tol, "antipodal aba_vjp q_bar invariance");
+                expect_all_near_relative(
+                    avjp_vb_neg, avjp_vb_ref, rel_tol, "antipodal aba_vjp v_bar invariance");
+                expect_all_near_relative(
+                    int_dq_neg, int_dq_ref, rel_tol, "antipodal integrate d/dq invariance");
+                expect_all_near_relative(
+                    int_dv_neg, int_dv_ref, rel_tol, "antipodal integrate d/dv invariance");
+                expect_all_near_relative(diff_from_neg, diff_from_ref, rel_tol,
+                    "antipodal difference d/dq_from invariance");
+                expect_all_near_relative(
+                    diff_to_neg, diff_to_ref, rel_tol, "antipodal difference d/dq_to invariance");
+                expect_all_near_relative(interp_from_neg, interp_from_ref, rel_tol,
+                    "antipodal interpolate d/dq_from invariance");
+                expect_all_near_relative(interp_to_neg, interp_to_ref, rel_tol,
+                    "antipodal interpolate d/dq_to invariance");
+                expect_all_near_relative(interp_alpha_neg, interp_alpha_ref, rel_tol,
+                    "antipodal interpolate d/dalpha invariance");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "neutral_and_zero", [] { test_neutral_and_zero(); } },
             { "random_round_trips", [] { test_random_round_trips(); } },
             { "invalid_and_empty", [] { test_invalid_and_empty(); } },
+            { "antipodal_quaternions<float>", [] { test_antipodal_quaternions<float>(); } },
+            { "antipodal_quaternions<double>", [] { test_antipodal_quaternions<double>(); } },
             { "derivative_jvps_match_finite_differences",
                 [] { test_derivative_jvps_match_finite_differences(); } },
             { "derivative_adjoints_and_dense<float>",

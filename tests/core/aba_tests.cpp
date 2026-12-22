@@ -8,6 +8,8 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/step.hpp>
+#include <articulus/algorithm/step_derivatives.hpp>
 #include <articulus/articulus.hpp>
 
 #include <algorithm>
@@ -339,39 +341,145 @@ namespace articulus_test::scalar_aba
     }
 
     // A joint-space inertia that is not positive (a massless body on a revolute
-    // joint) must be reported like ABA does: the call throws and every output is
-    // NaN, never stale or partly written. inverse_mass_matrix() has no
-    // acceleration output, so the failure handler must not touch one.
-    void test_inverse_failure_policy()
+    // joint, standalone or on a multi-body chain) must be reported like ABA does:
+    // the call throws and every output is NaN, never stale or partly written.
+    // Covers inverse_mass_matrix, aba_derivatives, aba_jvp, aba_vjp,
+    // inverse_mass_matvec, inverse_mass_matvec_vjp, step, and step_derivatives.
+    template <class T> void test_inverse_failure_policy()
     {
-        using T = double;
-        articulus::Model<T> model;
-        model.add_root();
-        model.add_body("massless", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } },
-            articulus::SpatialInertia<T> { });
-        articulus::Workspace<T> workspace(model);
-        articulus::DerivativeWorkspace<T> derivatives(model);
-        const T q[] = { T(0.3) };
-        const T v[] = { T(0) };
-        const T tau[] = { T(0) };
+        const auto all_nan = [](const std::vector<T>& values, const std::string& label) {
+            for (const T value : values) {
+                expect(std::isnan(value), label + " left a stale non-NaN value after failing");
+            }
+        };
 
-        T minv[] = { T(7) };
-        expect_throws_as<std::domain_error>(
-            [&] { articulus::inverse_mass_matrix(model, workspace, q, minv); },
-            "Minv accepted a non-positive joint-space inertia");
-        expect(std::isnan(minv[0]), "Minv left a stale value after failing");
+        const auto check = [&](const articulus::Model<T>& model, const std::string& tag) {
+            const std::size_t nq = static_cast<std::size_t>(model.nq());
+            const std::size_t nv = static_cast<std::size_t>(model.nv());
+            const std::size_t nv2 = nv * nv;
+            articulus::Workspace<T> workspace(model);
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            articulus::JvpWorkspace<T> jvp(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            std::vector<T> q(nq, T(0.3));
+            std::vector<T> v(nv, T(0.2));
+            std::vector<T> tau(nv, T(0.4));
+            std::vector<T> dir(nv, T(0.5));
+            const T sentinel = T(7);
 
-        T ddq_dq[] = { T(7) }, ddq_dv[] = { T(7) }, ddq_dtau[] = { T(7) }, a[] = { T(7) };
-        expect_throws_as<std::domain_error>(
-            [&] {
-                articulus::aba_derivatives(
-                    model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, a);
-            },
-            "ABA derivatives accepted a non-positive joint-space inertia");
-        expect(std::isnan(ddq_dq[0]) && std::isnan(ddq_dv[0]) && std::isnan(ddq_dtau[0])
-                && std::isnan(a[0]),
-            "ABA derivatives left a stale value after failing");
+            std::vector<T> minv(nv2, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] { articulus::inverse_mass_matrix(model, workspace, q.data(), minv.data()); },
+                tag + ": Minv accepted a non-positive joint-space inertia");
+            all_nan(minv, tag + ": Minv");
+
+            std::vector<T> ddq_dq(nv2, sentinel), ddq_dv(nv2, sentinel), ddq_dtau(nv2, sentinel),
+                a(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                        tau.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(), a.data());
+                },
+                tag + ": aba_derivatives accepted a non-positive joint-space inertia");
+            all_nan(ddq_dq, tag + ": aba_derivatives ddq_dq");
+            all_nan(ddq_dv, tag + ": aba_derivatives ddq_dv");
+            all_nan(ddq_dtau, tag + ": aba_derivatives ddq_dtau");
+            all_nan(a, tag + ": aba_derivatives a");
+
+            std::vector<T> a_jvp(nv, sentinel), da_jvp(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(),
+                        dir.data(), dir.data(), dir.data(), a_jvp.data(), da_jvp.data());
+                },
+                tag + ": aba_jvp accepted a non-positive joint-space inertia");
+            all_nan(a_jvp, tag + ": aba_jvp a");
+            all_nan(da_jvp, tag + ": aba_jvp da");
+
+            std::vector<T> a_vjp(nv, sentinel), tau_bar(nv, sentinel), q_bar(nv, sentinel),
+                v_bar(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(),
+                        dir.data(), a_vjp.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+                },
+                tag + ": aba_vjp accepted a non-positive joint-space inertia");
+            all_nan(a_vjp, tag + ": aba_vjp a");
+            all_nan(tau_bar, tag + ": aba_vjp tau_bar");
+            all_nan(q_bar, tag + ": aba_vjp q_bar");
+            all_nan(v_bar, tag + ": aba_vjp v_bar");
+
+            std::vector<T> z(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::inverse_mass_matvec(
+                        model, workspace, jvp, q.data(), dir.data(), z.data());
+                },
+                tag + ": inverse_mass_matvec accepted a non-positive joint-space inertia");
+            all_nan(z, tag + ": inverse_mass_matvec z");
+
+            std::vector<T> z_vjp(nv, sentinel), qz_bar(nv, sentinel), xz_bar(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), dir.data(),
+                        dir.data(), z_vjp.data(), qz_bar.data(), xz_bar.data());
+                },
+                tag + ": inverse_mass_matvec_vjp accepted a non-positive joint-space inertia");
+            all_nan(z_vjp, tag + ": inverse_mass_matvec_vjp z");
+            all_nan(qz_bar, tag + ": inverse_mass_matvec_vjp q_bar");
+            all_nan(xz_bar, tag + ": inverse_mass_matvec_vjp x_bar");
+
+            std::vector<T> q_next(nq, sentinel), v_next(nv, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::step(model, workspace, q.data(), v.data(), tau.data(), T(0.01),
+                        q_next.data(), v_next.data());
+                },
+                tag + ": step accepted a non-positive joint-space inertia");
+            all_nan(q_next, tag + ": step q_next");
+            all_nan(v_next, tag + ": step v_next");
+
+            std::vector<T> sd_qn(nq, sentinel), sd_vn(nv, sentinel);
+            std::vector<T> dqq(nv2, sentinel), dqv(nv2, sentinel), dqt(nv2, sentinel);
+            std::vector<T> dvq(nv2, sentinel), dvv(nv2, sentinel), dvt(nv2, sentinel);
+            expect_throws_as<std::domain_error>(
+                [&] {
+                    articulus::step_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                        tau.data(), T(0.01), sd_qn.data(), sd_vn.data(), dqq.data(), dqv.data(),
+                        dqt.data(), dvq.data(), dvv.data(), dvt.data());
+                },
+                tag + ": step_derivatives accepted a non-positive joint-space inertia");
+            all_nan(sd_qn, tag + ": step_derivatives q_next");
+            all_nan(sd_vn, tag + ": step_derivatives v_next");
+            all_nan(dqq, tag + ": step_derivatives dq_next_dq");
+            all_nan(dqv, tag + ": step_derivatives dq_next_dv");
+            all_nan(dqt, tag + ": step_derivatives dq_next_dtau");
+            all_nan(dvq, tag + ": step_derivatives dv_next_dq");
+            all_nan(dvv, tag + ": step_derivatives dv_next_dv");
+            all_nan(dvt, tag + ": step_derivatives dv_next_dtau");
+        };
+
+        {
+            articulus::Model<T> single;
+            single.add_root();
+            single.add_body("massless", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } },
+                articulus::SpatialInertia<T> { });
+            check(single, "single massless joint");
+        }
+        {
+            articulus::Model<T> chain;
+            chain.add_root();
+            const auto good = articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
+                articulus::Mat3<T>(T(0.02), T(0), T(0), T(0), T(0.03), T(0), T(0), T(0), T(0.04)));
+            const int first
+                = chain.add_body("first", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                    articulus::SE3<T>::identity(), good);
+            chain.add_body("leaf_massless", first, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.2), T(0), T(0) } },
+                articulus::SpatialInertia<T> { });
+            check(chain, "healthy parent + massless leaf");
+        }
     }
 
     TestCases cases()
@@ -393,7 +501,8 @@ namespace articulus_test::scalar_aba
                 [] { test_aba_tolerance_is_local_to_subtree<float>(); } },
             { "aba_tolerance_is_local_to_subtree<double>",
                 [] { test_aba_tolerance_is_local_to_subtree<double>(); } },
-            { "inverse_failure_policy", [] { test_inverse_failure_policy(); } },
+            { "inverse_failure_policy<float>", [] { test_inverse_failure_policy<float>(); } },
+            { "inverse_failure_policy<double>", [] { test_inverse_failure_policy<double>(); } },
         };
     }
 

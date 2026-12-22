@@ -21,7 +21,9 @@
 #include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
 #include <articulus/algorithm/detail/core/step_derivatives.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 
 namespace articulus
 {
@@ -54,12 +56,29 @@ namespace articulus
             T* da_dtau = dv_next_dtau != nullptr ? dv_next_dtau : (scratch + (offset++) * nv2);
             T* a = workspace.step_storage(nv);
 
-            if (contacts != nullptr) {
-                aba_derivatives(model, workspace, derivatives, q, v, tau, external_forces,
-                    *contacts, da_dq, da_dv, da_dtau, a);
-            } else {
-                aba_derivatives(model, workspace, derivatives, q, v, tau, external_forces, da_dq,
-                    da_dv, da_dtau, a);
+            try {
+                if (contacts != nullptr) {
+                    aba_derivatives(model, workspace, derivatives, q, v, tau, external_forces,
+                        *contacts, da_dq, da_dv, da_dtau, a);
+                } else {
+                    aba_derivatives(model, workspace, derivatives, q, v, tau, external_forces,
+                        da_dq, da_dv, da_dtau, a);
+                }
+            } catch (...) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                if (q_next != nullptr) {
+                    std::fill(q_next, q_next + model.nq, nan);
+                }
+                if (v_next != nullptr) {
+                    std::fill(v_next, v_next + nv, nan);
+                }
+                for (T* matrix : { dq_next_dq, dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv,
+                         dv_next_dtau }) {
+                    if (matrix != nullptr) {
+                        std::fill(matrix, matrix + nv2, nan);
+                    }
+                }
+                throw;
             }
             algorithm_core::step_compose_derivatives(model, q, v, a, dt, da_dq, da_dv, da_dtau,
                 q_next, v_next, dq_next_dq, dq_next_dv, dq_next_dtau, dv_next_dq, dv_next_dv,

@@ -147,6 +147,7 @@ namespace articulus
             } catch (...) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 std::fill(z, z + nv, nan);
+                std::fill(q_bar, q_bar + nv, nan);
                 std::fill(x_bar, x_bar + nv, nan);
                 throw;
             }

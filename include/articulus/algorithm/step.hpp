@@ -23,7 +23,9 @@
 #include <articulus/algorithm/constrained_dynamics.hpp>
 #include <articulus/algorithm/contacts.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 
 namespace articulus
 {
@@ -58,10 +60,21 @@ namespace articulus
             require_buffer(v_next, static_cast<std::size_t>(model.nv), "v_next output");
 #endif
             T* a = workspace.step_storage(static_cast<std::size_t>(model.nv));
-            if (contacts != nullptr) {
-                aba(model, workspace, q, v, tau, external_forces, *contacts, a);
-            } else {
-                aba(model, workspace, q, v, tau, external_forces, a);
+            try {
+                if (contacts != nullptr) {
+                    aba(model, workspace, q, v, tau, external_forces, *contacts, a);
+                } else {
+                    aba(model, workspace, q, v, tau, external_forces, a);
+                }
+            } catch (...) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                if (q_next != nullptr) {
+                    std::fill(q_next, q_next + model.nq, nan);
+                }
+                if (v_next != nullptr) {
+                    std::fill(v_next, v_next + model.nv, nan);
+                }
+                throw;
             }
             step_advance_scalar(model, q, v, a, dt, q_next, v_next);
         }

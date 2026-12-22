@@ -22,6 +22,8 @@
 #include "../support/batched_external_forces.hpp"
 #include "../support/cuda_ball_free_chain.hpp"
 #include "../support/cuda_mimic_batch.hpp"
+#include "../support/models.hpp"
+#include "../support/per_robot_parameters.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
@@ -470,6 +472,145 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
     }
 }
 
+// Mixed failing + healthy lanes inside the same CUDA warp via per-robot inertia overrides:
+// failing robots receive a singular (massless) leaf inertia, while neighboring warp lanes keep
+// varied valid inertias and must match scalar ABA cleanly on both workspace and block-scratch
+// paths.
+template <class T> void test_cuda_aba_mixed_warp_singular_inertia()
+{
+    articulus::Model<T> model;
+    model.add_root();
+    const articulus::Vec3<T> axes[3]
+        = { { T(0), T(0), T(1) }, { T(0), T(1), T(0) }, { T(1), T(0), T(0) } };
+    int parent = 0;
+    for (int i = 0; i < 3; ++i) {
+        parent = model.add_body("link" + std::to_string(i), parent,
+            articulus::JointModel<T>::revolute(axes[i]),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0) } },
+            articulus::SpatialInertia<T>::from_com(T(1), { T(0.15), T(0), T(0) },
+                articulus::Mat3<T>(T(0.02), T(0), T(0), T(0), T(0.03), T(0), T(0), T(0), T(0.04))));
+    }
+
+    const int bodies = model.num_bodies();
+    constexpr int batch_size = 70; // spans 3 warps, non-multiple of warp size
+    const std::vector<int> bad = { 0, 1, 15, 31, 32, 33, batch_size - 1 };
+    const auto is_bad
+        = [&](int robot) { return std::find(bad.begin(), bad.end(), robot) != bad.end(); };
+
+    articulus::BatchState<T> state(model, batch_size);
+    std::vector<articulus::SpatialInertia<T>> inertias(
+        static_cast<std::size_t>(bodies) * batch_size);
+    std::vector<std::vector<T>> reference(static_cast<std::size_t>(batch_size));
+    for (int robot = 0; robot < batch_size; ++robot) {
+        for (int c = 0; c < 3; ++c) {
+            state.q_of(robot)[c] = T(0.15) * T(c + 1) + T(0.01) * T(robot % 11);
+            state.v_of(robot)[c] = T(0.2) * T(c + 1) - T(0.02) * T(robot % 7);
+            state.tau_of(robot)[c] = T(0.6) - T(0.01) * T(robot % 13) + T(0.1) * T(c);
+            state.a_of(robot)[c] = T(555);
+        }
+        std::vector<articulus::SpatialInertia<T>> own(static_cast<std::size_t>(bodies));
+        for (int body = 0; body < bodies; ++body) {
+            own[static_cast<std::size_t>(body)]
+                = articulus_test::per_robot::varied_inertia(model.inertia()[body], body, robot);
+            if (is_bad(robot) && body == bodies - 1) {
+                own[static_cast<std::size_t>(body)] = articulus::SpatialInertia<T> { };
+            }
+            inertias[static_cast<std::size_t>(robot) * bodies + body]
+                = own[static_cast<std::size_t>(body)];
+        }
+        if (!is_bad(robot)) {
+            const articulus::Model<T> robot_model = model.with_inertias(own);
+            articulus::Workspace<T> scalar_ws(robot_model);
+            std::vector<T> a(3);
+            articulus::aba(robot_model, scalar_ws, state.q_of(robot), state.v_of(robot),
+                state.tau_of(robot), a.data());
+            reference[static_cast<std::size_t>(robot)] = a;
+        }
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    const T relative = std::is_same_v<T, float> ? T(1e-4) : T(1e-10);
+    for (const bool block_scratch : { false, true }) {
+        auto config = articulus::cuda::LaunchConfig::automatic_config();
+        config.block_scratch = block_scratch;
+        articulus::cuda::Batch<T> device_batch(device_model, batch_size, config);
+        device_batch.upload_inertias(inertias);
+        device_batch.upload_state(state);
+        device_batch.upload_tau(state);
+        articulus::cuda::aba(device_model, device_batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA mixed-warp singular ABA");
+        articulus::BatchState<T> result = state;
+        device_batch.download_accelerations(result);
+
+        for (int robot = 0; robot < batch_size; ++robot) {
+            for (int c = 0; c < 3; ++c) {
+                const T value = result.a_of(robot)[c];
+                if (is_bad(robot)) {
+                    if (!std::isnan(value)) {
+                        throw std::runtime_error(
+                            "CUDA singular-inertia robot kept a non-NaN acceleration");
+                    }
+                } else {
+                    const T expected = reference[static_cast<std::size_t>(robot)][c];
+                    expect_near(value, expected, relative * (T(1) + std::abs(expected)),
+                        "CUDA healthy warp neighbor corrupted by singular-inertia lane");
+                }
+            }
+        }
+    }
+}
+
+// High mass-ratio (1e4:1) chain with eccentric off-diagonal inertias at non-zero velocity.
+template <class T> void test_cuda_aba_high_mass_ratio_nonzero_velocity()
+{
+    const auto model = articulus_test::models::high_mass_ratio_chain<T>();
+    constexpr int batch_size = 7;
+    articulus::BatchState<T> state(model, batch_size);
+    for (int robot = 0; robot < batch_size; ++robot) {
+        const T s = T(robot + 1);
+        state.q_of(robot)[0] = T(0.35) + T(0.08) * s;
+        state.q_of(robot)[1] = T(-0.45) + T(0.06) * s;
+        state.q_of(robot)[2] = T(0.25) - T(0.05) * s;
+        state.v_of(robot)[0] = T(1.2) - T(0.15) * s;
+        state.v_of(robot)[1] = T(-1.8) + T(0.2) * s;
+        state.v_of(robot)[2] = T(2.4) - T(0.25) * s;
+        state.tau_of(robot)[0] = T(15) + T(1.5) * s;
+        state.tau_of(robot)[1] = T(-2.5) + T(0.3) * s;
+        state.tau_of(robot)[2] = T(0.02) * s;
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> device_batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    device_batch.upload_state(state);
+    device_batch.upload_tau(state);
+    articulus::cuda::aba(device_model, device_batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA 1e4:1 high mass-ratio ABA");
+    device_batch.download_accelerations(state);
+
+    articulus::Workspace<T> scalar_ws(model);
+    const T rel_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-10);
+    for (int robot = 0; robot < batch_size; ++robot) {
+        T expected_a[3] { };
+        articulus::aba(model, scalar_ws, state.q_of(robot), state.v_of(robot), state.tau_of(robot),
+            expected_a);
+        T roundtrip_tau[3] { };
+        articulus::rnea(model, scalar_ws, state.q_of(robot), state.v_of(robot), state.a_of(robot),
+            roundtrip_tau);
+        for (int c = 0; c < 3; ++c) {
+            if (!std::isfinite(state.a_of(robot)[c])) {
+                throw std::runtime_error("CUDA 1e4:1 high mass-ratio ABA returned non-finite");
+            }
+            expect_near(state.a_of(robot)[c], expected_a[c],
+                rel_tol * std::max(T(1), std::abs(expected_a[c])),
+                "CUDA 1e4:1 high mass-ratio ABA mismatch");
+            expect_near(roundtrip_tau[c], state.tau_of(robot)[c],
+                rel_tol * std::max(T(1), std::abs(state.tau_of(robot)[c])),
+                "CUDA 1e4:1 high mass-ratio RNEA(ABA) roundtrip mismatch");
+        }
+    }
+}
+
 // ABA with external forces on the ball/free chain against the CPU, driven by the torques of the
 // device RNEA on the same states.
 template <class T> void test_cuda_aba_external_forces_match_cpu()
@@ -697,6 +838,14 @@ articulus_test::TestCases cuda_aba_cases()
         { "aba_failure_is_per_robot<float>", [] { test_cuda_aba_failure_is_per_robot<float>(); } },
         { "aba_failure_is_per_robot<double>",
             [] { test_cuda_aba_failure_is_per_robot<double>(); } },
+        { "aba_mixed_warp_singular_inertia<float>",
+            [] { test_cuda_aba_mixed_warp_singular_inertia<float>(); } },
+        { "aba_mixed_warp_singular_inertia<double>",
+            [] { test_cuda_aba_mixed_warp_singular_inertia<double>(); } },
+        { "aba_high_mass_ratio_nonzero_velocity<float>",
+            [] { test_cuda_aba_high_mass_ratio_nonzero_velocity<float>(); } },
+        { "aba_high_mass_ratio_nonzero_velocity<double>",
+            [] { test_cuda_aba_high_mass_ratio_nonzero_velocity<double>(); } },
         { "aba_external_forces_match_cpu<float>",
             [] { test_cuda_aba_external_forces_match_cpu<float>(); } },
         { "aba_external_forces_match_cpu<double>",

@@ -8,7 +8,10 @@
 #include <articulus/articulus.hpp>
 #include <articulus/manifold/se3.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -28,31 +31,41 @@ namespace articulus_test::scalar_coriolis
     namespace
     {
 
-        constexpr double tight = 1e-10;
-
-        Vector nonlinear(const Model<double>& model, Workspace<double>& workspace, const Vector& q,
-            const Vector& v)
+        template <class T> constexpr T tight_tol()
         {
-            Vector h(static_cast<std::size_t>(model.nv()));
+            return std::is_same_v<T, float> ? T(5e-4) : T(1e-10);
+        }
+
+        template <class T> T scaled_tol(T expected, T base = tight_tol<T>())
+        {
+            return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+        }
+
+        template <class T>
+        VectorT<T> nonlinear(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q,
+            const VectorT<T>& v)
+        {
+            VectorT<T> h(static_cast<std::size_t>(model.nv()));
             articulus::nonlinear_effects(model, workspace, q.data(), v.data(), h.data());
             return h;
         }
 
-        Vector matrix_of(const Model<double>& model, Workspace<double>& workspace, const Vector& q,
-            const Vector& v)
+        template <class T>
+        VectorT<T> matrix_of(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q,
+            const VectorT<T>& v)
         {
             const std::size_t n = static_cast<std::size_t>(model.nv());
-            articulus::DerivativeWorkspace<double> derivatives(model);
-            Vector C(n * n);
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            VectorT<T> C(n * n);
             articulus::coriolis_matrix(model, workspace, derivatives, q.data(), v.data(), C.data());
             return C;
         }
 
-        Vector mass_matrix(
-            const Model<double>& model, Workspace<double>& workspace, const Vector& q)
+        template <class T>
+        VectorT<T> mass_matrix(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q)
         {
             const std::size_t n = static_cast<std::size_t>(model.nv());
-            Vector M(n * n);
+            VectorT<T> M(n * n);
             articulus::crba(model, workspace, q.data(), M.data());
             return M;
         }
@@ -61,31 +74,32 @@ namespace articulus_test::scalar_coriolis
 
     // nonlinear_effects is RNEA at a = 0, joint dynamics and external forces included, and
     // C v + g on a model that has neither.
-    void test_nonlinear_effects(const Model<double>& model)
+    template <class T> void test_nonlinear_effects(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        const Vector q = random_configuration(model, 3);
-        const Vector v = random_vector(n, 4);
-        const Vector zero(n, 0.0);
-        Vector tau(n);
+        Workspace<T> workspace(model);
+        const VectorT<T> q = random_configuration(model, 3);
+        const VectorT<T> v = random_vector<T>(n, 4);
+        const VectorT<T> zero(n, T(0));
+        VectorT<T> tau(n);
         articulus::rnea(model, workspace, q.data(), v.data(), zero.data(), tau.data());
         expect_vectors_near(nonlinear(model, workspace, q, v), tau, tight, "RNEA at a = 0");
 
-        std::vector<articulus::SpatialForce<double>> forces(
+        std::vector<articulus::SpatialForce<T>> forces(
             static_cast<std::size_t>(model.num_bodies()));
-        forces.back() = { { 0.2, -0.1, 0.3 }, { 1.0, -2.0, 0.5 } };
-        Vector h(n);
+        forces.back() = { { T(0.2), T(-0.1), T(0.3) }, { T(1), T(-2), T(0.5) } };
+        VectorT<T> h(n);
         articulus::rnea(
             model, workspace, q.data(), v.data(), zero.data(), forces.data(), tau.data());
         articulus::nonlinear_effects(model, workspace, q.data(), v.data(), forces.data(), h.data());
         expect_vectors_near(h, tau, tight, "RNEA at a = 0 with external forces");
 
-        const Vector dq = random_vector(n, 5);
-        const Vector dv = random_vector(n, 6);
-        articulus::JvpWorkspace<double> jvp(model);
-        articulus::VjpWorkspace<double> vjp(model);
-        Vector dh(n), dtau(n);
+        const VectorT<T> dq = random_vector<T>(n, 5);
+        const VectorT<T> dv = random_vector<T>(n, 6);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        VectorT<T> dh(n), dtau(n);
         articulus::nonlinear_effects_jvp(
             model, workspace, jvp, q.data(), v.data(), dq.data(), dv.data(), h.data(), dh.data());
         articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), zero.data(), dq.data(),
@@ -93,75 +107,82 @@ namespace articulus_test::scalar_coriolis
         expect_vectors_near(dh, dtau, tight, "the tangent is RNEA's at a = 0");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
                 return nonlinear(model, workspace, at, in[0]);
             },
             q, dq, { v }, { dv }, dh, "nonlinear_effects JVP");
 
-        const Vector bar = random_vector(n, 7);
-        Vector q_bar(n), v_bar(n);
+        const VectorT<T> bar = random_vector<T>(n, 7);
+        VectorT<T> q_bar(n), v_bar(n);
         articulus::nonlinear_effects_vjp(model, workspace, vjp, q.data(), v.data(), bar.data(),
             h.data(), q_bar.data(), v_bar.data());
         expect_vectors_near(h, tau = nonlinear(model, workspace, q, v), tight, "VJP primal");
-        expect_near(dot(q_bar, dq) + dot(v_bar, dv), dot(bar, dh), tight, "nonlinear_effects VJP");
+        const T adjoint = dot(bar, dh);
+        expect_near(
+            dot(q_bar, dq) + dot(v_bar, dv), adjoint, scaled_tol(adjoint), "nonlinear_effects VJP");
     }
 
     // The defining identities of the factorization, with dM/dt from differences.
-    void test_matrix_identities(const Model<double>& model)
+    template <class T> void test_matrix_identities(const Model<T>& model)
     {
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        const Vector q = random_configuration(model, 13);
-        const Vector v = random_vector(n, 14);
-        const Vector zero(n, 0.0);
-        const Vector C = matrix_of(model, workspace, q, v);
+        Workspace<T> workspace(model);
+        const VectorT<T> q = random_configuration(model, 13);
+        const VectorT<T> v = random_vector<T>(n, 14);
+        const VectorT<T> zero(n, T(0));
+        const VectorT<T> C = matrix_of(model, workspace, q, v);
 
-        Vector Cv(n, 0.0);
+        VectorT<T> Cv(n, T(0));
         for (std::size_t row = 0; row < n; ++row) {
             for (std::size_t column = 0; column < n; ++column) {
                 Cv[row] += C[row * n + column] * v[column];
             }
         }
-        const Vector gravity = nonlinear(model, workspace, q, zero);
-        const Vector h = nonlinear(model, workspace, q, v);
+        const VectorT<T> gravity = nonlinear(model, workspace, q, zero);
+        const VectorT<T> h = nonlinear(model, workspace, q, v);
         for (std::size_t i = 0; i < n; ++i) {
-            expect_near(Cv[i] + gravity[i], h[i], tight, "C v + g is the nonlinear effects");
+            expect_near(
+                Cv[i] + gravity[i], h[i], scaled_tol(h[i]), "C v + g is the nonlinear effects");
         }
 
-        const double step = 1e-6;
-        Vector moved(q.size()), direction(n);
+        const T step = std::is_same_v<T, float> ? T(2e-3) : T(1e-6);
+        const T skew_tol = std::is_same_v<T, float> ? T(5e-2) : T(2e-6);
+        VectorT<T> moved(q.size()), direction(n);
         for (std::size_t i = 0; i < n; ++i) {
             direction[i] = step * v[i];
         }
-        articulus::integrate(model, q.data(), direction.data(), 1.0, moved.data());
-        const Vector plus = mass_matrix(model, workspace, moved);
+        articulus::integrate(model, q.data(), direction.data(), T(1), moved.data());
+        const VectorT<T> plus = mass_matrix(model, workspace, moved);
         for (std::size_t i = 0; i < n; ++i) {
             direction[i] = -step * v[i];
         }
-        articulus::integrate(model, q.data(), direction.data(), 1.0, moved.data());
-        const Vector minus = mass_matrix(model, workspace, moved);
+        articulus::integrate(model, q.data(), direction.data(), T(1), moved.data());
+        const VectorT<T> minus = mass_matrix(model, workspace, moved);
         for (std::size_t row = 0; row < n; ++row) {
             for (std::size_t column = 0; column < n; ++column) {
                 const std::size_t entry = row * n + column;
                 const std::size_t mirror = column * n + row;
-                const double upper = (plus[entry] - minus[entry]) / (2.0 * step) - 2.0 * C[entry];
-                const double lower
-                    = (plus[mirror] - minus[mirror]) / (2.0 * step) - 2.0 * C[mirror];
-                expect_near(upper + lower, 0.0, 2e-6, "dM/dt - 2C is skew-symmetric");
+                const T upper = (plus[entry] - minus[entry]) / (T(2) * step) - T(2) * C[entry];
+                const T lower = (plus[mirror] - minus[mirror]) / (T(2) * step) - T(2) * C[mirror];
+                const T limit = std::is_same_v<T, float>
+                    ? skew_tol * std::max({ T(1), std::abs(upper), std::abs(lower) })
+                    : skew_tol;
+                expect_near(upper + lower, T(0), limit, "dM/dt - 2C is skew-symmetric");
             }
         }
     }
 
     // The products against the dense matrix, which they do not use.
-    void test_products(const Model<double>& model)
+    template <class T> void test_products(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        const Vector q = random_configuration(model, 23);
-        const Vector v = random_vector(n, 24);
-        const Vector x = random_vector(n, 25);
-        const Vector C = matrix_of(model, workspace, q, v);
-        Vector y(n), expected(n, 0.0), expected_transpose(n, 0.0);
+        Workspace<T> workspace(model);
+        const VectorT<T> q = random_configuration(model, 23);
+        const VectorT<T> v = random_vector<T>(n, 24);
+        const VectorT<T> x = random_vector<T>(n, 25);
+        const VectorT<T> C = matrix_of(model, workspace, q, v);
+        VectorT<T> y(n), expected(n, T(0)), expected_transpose(n, T(0));
         for (std::size_t row = 0; row < n; ++row) {
             for (std::size_t column = 0; column < n; ++column) {
                 expected[row] += C[row * n + column] * x[column];
@@ -176,20 +197,21 @@ namespace articulus_test::scalar_coriolis
     }
 
     // Each JVP against differences and each VJP as its adjoint, in q, v and x.
-    void test_derivatives(const Model<double>& model)
+    template <class T> void test_derivatives(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        articulus::JvpWorkspace<double> jvp(model);
-        articulus::VjpWorkspace<double> vjp(model);
-        const Vector q = random_configuration(model, 33);
-        const Vector v = random_vector(n, 34);
-        const Vector x = random_vector(n, 35);
-        const Vector dq = random_vector(n, 36);
-        const Vector dv = random_vector(n, 37);
-        const Vector dx = random_vector(n, 38);
-        const Vector bar = random_vector(n, 39);
-        Vector y(n), dy(n), plain(n), q_bar(n), v_bar(n), x_bar(n);
+        Workspace<T> workspace(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        const VectorT<T> q = random_configuration(model, 33);
+        const VectorT<T> v = random_vector<T>(n, 34);
+        const VectorT<T> x = random_vector<T>(n, 35);
+        const VectorT<T> dq = random_vector<T>(n, 36);
+        const VectorT<T> dv = random_vector<T>(n, 37);
+        const VectorT<T> dx = random_vector<T>(n, 38);
+        const VectorT<T> bar = random_vector<T>(n, 39);
+        VectorT<T> y(n), dy(n), plain(n), q_bar(n), v_bar(n), x_bar(n);
 
         articulus::coriolis_matvec_jvp(model, workspace, jvp, q.data(), v.data(), x.data(),
             dq.data(), dv.data(), dx.data(), y.data(), dy.data());
@@ -197,8 +219,8 @@ namespace articulus_test::scalar_coriolis
         expect_vectors_near(y, plain, tight, "C x JVP primal");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
-                Vector out(n);
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+                VectorT<T> out(n);
                 articulus::coriolis_matvec(
                     model, workspace, at.data(), in[0].data(), in[1].data(), out.data());
                 return out;
@@ -207,7 +229,8 @@ namespace articulus_test::scalar_coriolis
         articulus::coriolis_matvec_vjp(model, workspace, vjp, q.data(), v.data(), x.data(),
             bar.data(), y.data(), q_bar.data(), v_bar.data(), x_bar.data());
         expect_vectors_near(y, plain, tight, "C x VJP primal");
-        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(x_bar, dx), dot(bar, dy), tight,
+        const T adj1 = dot(bar, dy);
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(x_bar, dx), adj1, scaled_tol(adj1),
             "C x VJP is the adjoint");
         articulus::coriolis_transpose_matvec(
             model, workspace, q.data(), v.data(), bar.data(), plain.data());
@@ -220,8 +243,8 @@ namespace articulus_test::scalar_coriolis
         expect_vectors_near(y, plain, tight, "C^T x JVP primal");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
-                Vector out(n);
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+                VectorT<T> out(n);
                 articulus::coriolis_transpose_matvec(
                     model, workspace, at.data(), in[0].data(), in[1].data(), out.data());
                 return out;
@@ -230,7 +253,8 @@ namespace articulus_test::scalar_coriolis
         articulus::coriolis_transpose_matvec_vjp(model, workspace, vjp, q.data(), v.data(),
             x.data(), bar.data(), y.data(), q_bar.data(), v_bar.data(), x_bar.data());
         expect_vectors_near(y, plain, tight, "C^T x VJP primal");
-        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(x_bar, dx), dot(bar, dy), tight,
+        const T adj2 = dot(bar, dy);
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(x_bar, dx), adj2, scaled_tol(adj2),
             "C^T x VJP is the adjoint");
     }
 
@@ -367,33 +391,34 @@ namespace articulus_test::scalar_coriolis
     }
 
     // The dense JVP and VJP of C, column by column against those of C x at x = e_k.
-    void test_dense_derivatives(const Model<double>& model)
+    template <class T> void test_dense_derivatives(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        articulus::DerivativeWorkspace<double> derivatives(model);
-        articulus::JvpWorkspace<double> jvp(model);
-        articulus::VjpWorkspace<double> vjp(model);
-        const Vector q = random_configuration(model, 41);
-        const Vector v = random_vector(n, 42);
-        const Vector dq = random_vector(n, 43);
-        const Vector dv = random_vector(n, 44);
-        const Vector C_bar = random_vector(n * n, 45);
-        const Vector zero(n, 0.0);
+        Workspace<T> workspace(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        const VectorT<T> q = random_configuration(model, 41);
+        const VectorT<T> v = random_vector<T>(n, 42);
+        const VectorT<T> dq = random_vector<T>(n, 43);
+        const VectorT<T> dv = random_vector<T>(n, 44);
+        const VectorT<T> C_bar = random_vector<T>(n * n, 45);
+        const VectorT<T> zero(n, T(0));
 
-        Vector C(n * n), dC(n * n);
+        VectorT<T> C(n * n), dC(n * n);
         articulus::coriolis_matrix_jvp(model, workspace, derivatives, q.data(), v.data(), dq.data(),
             dv.data(), C.data(), dC.data());
         expect_vectors_near(C, matrix_of(model, workspace, q, v), tight, "dense JVP primal");
-        Vector q_bar(n), v_bar(n);
+        VectorT<T> q_bar(n), v_bar(n);
         articulus::coriolis_matrix_vjp(model, workspace, derivatives, q.data(), v.data(),
             C_bar.data(), q_bar.data(), v_bar.data());
 
-        Vector expected_dC(n * n), expected_q_bar(n, 0.0), expected_v_bar(n, 0.0);
-        Vector unit(n, 0.0), y(n), dy(n), column_bar(n), part_q(n), part_v(n), part_x(n);
+        VectorT<T> expected_dC(n * n), expected_q_bar(n, T(0)), expected_v_bar(n, T(0));
+        VectorT<T> unit(n, T(0)), y(n), dy(n), column_bar(n), part_q(n), part_v(n), part_x(n);
         for (std::size_t k = 0; k < n; ++k) {
-            unit.assign(n, 0.0);
-            unit[k] = 1.0;
+            unit.assign(n, T(0));
+            unit[k] = T(1);
             articulus::coriolis_matvec_jvp(model, workspace, jvp, q.data(), v.data(), unit.data(),
                 dq.data(), dv.data(), zero.data(), y.data(), dy.data());
             for (std::size_t row = 0; row < n; ++row) {
@@ -410,17 +435,18 @@ namespace articulus_test::scalar_coriolis
         expect_vectors_near(dC, expected_dC, tight, "dense JVP against the columns");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
                 return matrix_of(model, workspace, at, in[0]);
             },
             q, dq, { v }, { dv }, dC, "dense JVP against differences");
         expect_vectors_near(q_bar, expected_q_bar, tight, "dense VJP q_bar against the columns");
         expect_vectors_near(v_bar, expected_v_bar, tight, "dense VJP v_bar against the columns");
-        expect_near(dot(q_bar, dq) + dot(v_bar, dv), dot(C_bar, dC), tight,
+        const T adj = dot(C_bar, dC);
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv), adj, scaled_tol(adj),
             "dense VJP is the adjoint of the dense JVP");
     }
 
-    void test_all(const Model<double>& model)
+    template <class T> void test_all(const Model<T>& model)
     {
         test_matrix_identities(model);
         test_products(model);
@@ -430,16 +456,18 @@ namespace articulus_test::scalar_coriolis
     }
 
     // Armature, damping and friction change M and h, but not C.
-    void test_joint_dynamics()
+    template <class T> void test_joint_dynamics()
     {
-        const Model<double> plain = models::branching_tree<double>();
+        const T tight = tight_tol<T>();
+        const Model<T> plain = models::branching_tree<T>();
         const std::size_t n = static_cast<std::size_t>(plain.nv());
-        const Vector armature(n, 0.3), damping(n, 0.7), friction(n, 0.2), scale(n, 0.1);
-        const Model<double> model
+        const VectorT<T> armature(n, T(0.3)), damping(n, T(0.7)), friction(n, T(0.2)),
+            scale(n, T(0.1));
+        const Model<T> model
             = plain.with_armature(armature).with_damping(damping).with_friction(friction, scale);
-        Workspace<double> workspace(model), plain_workspace(plain);
-        const Vector q = random_configuration(model, 43);
-        const Vector v = random_vector(n, 44);
+        Workspace<T> workspace(model), plain_workspace(plain);
+        const VectorT<T> q = random_configuration(model, 43);
+        const VectorT<T> v = random_vector<T>(n, 44);
         expect_vectors_near(matrix_of(model, workspace, q, v),
             matrix_of(plain, plain_workspace, q, v), tight, "C has no joint dynamics");
         test_matrix_identities(plain);
@@ -476,23 +504,34 @@ namespace articulus_test::scalar_coriolis
     }
 #endif
 
+    template <class T> void append_cases(TestCases& result, const std::string& suffix)
+    {
+        result.push_back(
+            { "branching_tree" + suffix, [] { test_all(models::branching_tree<T>()); } });
+        result.push_back({ "massive_root" + suffix,
+            [] { test_all(models::with_massive_root(models::branching_tree<T>())); } });
+        result.push_back(
+            { "floating_hinge" + suffix, [] { test_all(models::floating_hinge<T>()); } });
+        result.push_back(
+            { "ball_free_chain" + suffix, [] { test_all(models::hinge_ball_free_chain<T>()); } });
+        result.push_back(
+            { "mixed_joints" + suffix, [] { test_all(make_mixed_joint_model<T>()); } });
+        result.push_back({ "mimic" + suffix, [] { test_all(simd_mimic::make_model<T>()); } });
+        result.push_back(
+            { "mimic_floating" + suffix, [] { test_all(simd_mimic::make_model<T>(true)); } });
+        result.push_back({ "joint_dynamics" + suffix, [] { test_joint_dynamics<T>(); } });
+    }
+
     TestCases cases()
     {
-        return {
+        TestCases result;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            { "validation", [] { test_validation(); } },
+        result.push_back({ "validation", [] { test_validation(); } });
 #endif
-            { "branching_tree", [] { test_all(models::branching_tree<double>()); } },
-            { "massive_root",
-                [] { test_all(models::with_massive_root(models::branching_tree<double>())); } },
-            { "floating_hinge", [] { test_all(models::floating_hinge<double>()); } },
-            { "ball_free_chain", [] { test_all(models::hinge_ball_free_chain<double>()); } },
-            { "mixed_joints", [] { test_all(make_mixed_joint_model<double>()); } },
-            { "mimic", [] { test_all(simd_mimic::make_model<double>()); } },
-            { "mimic_floating", [] { test_all(simd_mimic::make_model<double>(true)); } },
-            { "joint_dynamics", [] { test_joint_dynamics(); } },
-            { "dense_building_blocks", [] { test_dense_building_blocks(); } },
-        };
+        append_cases<double>(result, "");
+        append_cases<float>(result, "<float>");
+        result.push_back({ "dense_building_blocks", [] { test_dense_building_blocks(); } });
+        return result;
     }
 
 } // namespace articulus_test::scalar_coriolis

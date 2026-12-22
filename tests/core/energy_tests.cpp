@@ -2,7 +2,10 @@
 #include <articulus/algorithm/energy_vjp.hpp>
 #include <articulus/articulus.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -22,20 +25,29 @@ namespace articulus_test::scalar_energy
     namespace
     {
 
-        constexpr double tight = 1e-10;
-
-        Vector gravity_of(const Model<double>& model, Workspace<double>& workspace, const Vector& q)
+        template <class T> constexpr T tight_tol()
         {
-            Vector g(static_cast<std::size_t>(model.nv()));
+            return std::is_same_v<T, float> ? T(5e-4) : T(1e-10);
+        }
+
+        template <class T> T scaled_tol(T expected, T base = tight_tol<T>())
+        {
+            return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+        }
+
+        template <class T>
+        VectorT<T> gravity_of(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q)
+        {
+            VectorT<T> g(static_cast<std::size_t>(model.nv()));
             articulus::generalized_gravity(model, workspace, q.data(), g.data());
             return g;
         }
 
-        Vector mass_matrix(
-            const Model<double>& model, Workspace<double>& workspace, const Vector& q)
+        template <class T>
+        VectorT<T> mass_matrix(const Model<T>& model, Workspace<T>& workspace, const VectorT<T>& q)
         {
             const std::size_t n = static_cast<std::size_t>(model.nv());
-            Vector M(n * n);
+            VectorT<T> M(n * n);
             articulus::crba(model, workspace, q.data(), M.data());
             return M;
         }
@@ -44,97 +56,103 @@ namespace articulus_test::scalar_energy
 
     // g(q) is RNEA and the nonlinear effects at rest, its JVP matches differences and its VJP is
     // the adjoint, with the primal.
-    void test_gravity(const Model<double>& model)
+    template <class T> void test_gravity(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        const Vector q = random_configuration(model, 21);
-        const Vector dq = random_vector(n, 22);
-        const Vector g_bar = random_vector(n, 23);
-        const Vector zero(n, 0.0);
-        const Vector g = gravity_of(model, workspace, q);
-        Vector tau(n);
+        Workspace<T> workspace(model);
+        const VectorT<T> q = random_configuration(model, 21);
+        const VectorT<T> dq = random_vector<T>(n, 22);
+        const VectorT<T> g_bar = random_vector<T>(n, 23);
+        const VectorT<T> zero(n, T(0));
+        const VectorT<T> g = gravity_of(model, workspace, q);
+        VectorT<T> tau(n);
         articulus::rnea(model, workspace, q.data(), zero.data(), zero.data(), tau.data());
         expect_vectors_near(g, tau, tight, "g is RNEA at rest");
         articulus::nonlinear_effects(model, workspace, q.data(), zero.data(), tau.data());
         expect_vectors_near(g, tau, tight, "g is the nonlinear effects at v = 0");
 
-        Vector y(n), dg(n), q_bar(n);
+        VectorT<T> y(n), dg(n), q_bar(n);
         articulus::generalized_gravity_jvp(
             model, workspace, q.data(), dq.data(), y.data(), dg.data());
         expect_vectors_near(y, g, tight, "JVP primal");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>&) {
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>&) {
                 return gravity_of(model, workspace, at);
             },
             q, dq, { }, { }, dg, "g JVP");
         articulus::generalized_gravity_vjp(
             model, workspace, q.data(), g_bar.data(), y.data(), q_bar.data());
         expect_vectors_near(y, g, tight, "VJP primal");
-        expect_near(dot(q_bar, dq), dot(g_bar, dg), tight, "g VJP is the adjoint");
+        const T adjoint = dot(g_bar, dg);
+        expect_near(dot(q_bar, dq), adjoint, scaled_tol(adjoint), "g VJP is the adjoint");
     }
 
     // V = -M g . c, with g(q) as its gradient, and T = 1/2 v^T M v with M v and a gradient in q
     // that matches differences at fixed v.
-    void test_energies(const Model<double>& model)
+    template <class T> void test_energies(const Model<T>& model)
     {
+        const T tight = tight_tol<T>();
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        Workspace<double> workspace(model);
-        const Vector q = random_configuration(model, 31);
-        const Vector v = random_vector(n, 32);
-        const Vector dq = random_vector(n, 33);
+        Workspace<T> workspace(model);
+        const VectorT<T> q = random_configuration(model, 31);
+        const VectorT<T> v = random_vector<T>(n, 32);
+        const VectorT<T> dq = random_vector<T>(n, 33);
 
-        articulus::Vec3<double> com;
+        articulus::Vec3<T> com;
         articulus::center_of_mass(model, workspace, q.data(), &com);
-        Vector q_bar(n), v_bar(n);
-        const double V = articulus::potential_energy(model, workspace, q.data(), q_bar.data());
-        expect_near(
-            V, -articulus::total_mass(model) * model.gravity().dot(com), tight, "V = -M g . c");
-        expect_near(articulus::potential_energy(model, workspace, q.data()), V, tight,
+        VectorT<T> q_bar(n), v_bar(n);
+        const T V = articulus::potential_energy(model, workspace, q.data(), q_bar.data());
+        const T expected_V = -articulus::total_mass(model) * model.gravity().dot(com);
+        expect_near(V, expected_V, scaled_tol(expected_V), "V = -M g . c");
+        expect_near(articulus::potential_energy(model, workspace, q.data()), V, scaled_tol(V),
             "V without its gradient");
         expect_vectors_near(q_bar, gravity_of(model, workspace, q), tight, "dV/dq is g");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>&) {
-                return Vector { articulus::potential_energy(model, workspace, at.data()) };
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>&) {
+                return VectorT<T> { articulus::potential_energy(model, workspace, at.data()) };
             },
-            q, dq, { }, { }, Vector { dot(q_bar, dq) }, "V along dq");
+            q, dq, { }, { }, VectorT<T> { dot(q_bar, dq) }, "V along dq");
 
-        const Vector M = mass_matrix(model, workspace, q);
-        Vector Mv(n, 0.0);
+        const VectorT<T> M = mass_matrix(model, workspace, q);
+        VectorT<T> Mv(n, T(0));
         for (std::size_t row = 0; row < n; ++row) {
             for (std::size_t column = 0; column < n; ++column) {
                 Mv[row] += M[row * n + column] * v[column];
             }
         }
-        const double T = articulus::kinetic_energy(
+        const T T_energy = articulus::kinetic_energy(
             model, workspace, q.data(), v.data(), q_bar.data(), v_bar.data());
-        expect_near(T, 0.5 * dot(v, Mv), tight, "T = 1/2 v^T M v");
-        expect_near(articulus::kinetic_energy(model, workspace, q.data(), v.data()), T, tight,
-            "T without its gradients");
+        const T expected_T = T(0.5) * dot(v, Mv);
+        expect_near(T_energy, expected_T, scaled_tol(expected_T), "T = 1/2 v^T M v");
+        expect_near(articulus::kinetic_energy(model, workspace, q.data(), v.data()), T_energy,
+            scaled_tol(T_energy), "T without its gradients");
         expect_vectors_near(v_bar, Mv, tight, "dT/dv = M v");
         expect_tangent_matches_differences(
             model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
-                return Vector { articulus::kinetic_energy(
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+                return VectorT<T> { articulus::kinetic_energy(
                     model, workspace, at.data(), in[0].data()) };
             },
-            q, dq, { v }, { Vector(n, 0.0) }, Vector { dot(q_bar, dq) }, "T along dq at fixed v");
+            q, dq, { v }, { VectorT<T>(n, T(0)) }, VectorT<T> { dot(q_bar, dq) },
+            "T along dq at fixed v");
     }
 
-    void test_all(const Model<double>& model)
+    template <class T> void test_all(const Model<T>& model)
     {
         test_gravity(model);
         test_energies(model);
     }
 
     // Armature counts in T, as in M; damping and friction are zero at rest.
-    void test_joint_dynamics()
+    template <class T> void test_joint_dynamics()
     {
-        const Model<double> plain = models::branching_tree<double>();
+        const Model<T> plain = models::branching_tree<T>();
         const std::size_t n = static_cast<std::size_t>(plain.nv());
-        const Vector armature(n, 0.3), damping(n, 0.7), friction(n, 0.2), scale(n, 0.1);
+        const VectorT<T> armature(n, T(0.3)), damping(n, T(0.7)), friction(n, T(0.2)),
+            scale(n, T(0.1));
         test_all(
             plain.with_armature(armature).with_damping(damping).with_friction(friction, scale));
     }
@@ -142,67 +160,77 @@ namespace articulus_test::scalar_energy
     // T10: Free rigid body with anisotropic COM inertia diag(2,3,4), angular velocity (1,1,0),
     // zero linear velocity. Body-frame kinetic energy T = 1/2 v^T I v = 2.5 is completely
     // independent of pose q, so dT/dq == 0 identically (not -v x* (I v)).
-    void test_anisotropic_free_body_kinetic_gradient()
+    template <class T> void test_anisotropic_free_body_kinetic_gradient()
     {
-        Model<double> model;
+        const T tight = tight_tol<T>();
+        Model<T> model;
         model.add_root();
-        articulus::Mat3<double> Ic = articulus::Mat3<double>::zero();
-        Ic(0, 0) = 2.0;
-        Ic(1, 1) = 3.0;
-        Ic(2, 2) = 4.0;
-        model.add_body("free", 0, articulus::JointModel<double>::se3(),
-            articulus::SE3<double>::identity(),
-            articulus::SpatialInertia<double>::from_com(1.0, { 0.0, 0.0, 0.0 }, Ic));
-        Workspace<double> ws(model);
-        const Vector q = random_configuration(model, 77);
-        const Vector v = { 1.0, 1.0, 0.0, 0.0, 0.0, 0.0 };
-        Vector q_bar(6), v_bar(6);
-        const double T
+        articulus::Mat3<T> Ic = articulus::Mat3<T>::zero();
+        Ic(0, 0) = T(2);
+        Ic(1, 1) = T(3);
+        Ic(2, 2) = T(4);
+        model.add_body("free", 0, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) }, Ic));
+        Workspace<T> ws(model);
+        const VectorT<T> q = random_configuration(model, 77);
+        const VectorT<T> v = { T(1), T(1), T(0), T(0), T(0), T(0) };
+        VectorT<T> q_bar(6), v_bar(6);
+        const T T_energy
             = articulus::kinetic_energy(model, ws, q.data(), v.data(), q_bar.data(), v_bar.data());
-        expect_near(T, 2.5, tight, "T10 kinetic energy T=2.5");
+        expect_near(T_energy, T(2.5), tight, "T10 kinetic energy T=2.5");
+        expect_vectors_near(q_bar, VectorT<T>(6, T(0)), tight,
+            "T10 free-body anisotropic dT/dq is identically zero");
         expect_vectors_near(
-            q_bar, Vector(6, 0.0), tight, "T10 free-body anisotropic dT/dq is identically zero");
-        expect_vectors_near(
-            v_bar, Vector { 2.0, 3.0, 0.0, 0.0, 0.0, 0.0 }, tight, "T10 dT/dv = I v");
+            v_bar, VectorT<T> { T(2), T(3), T(0), T(0), T(0), T(0) }, tight, "T10 dT/dv = I v");
     }
 
     // Empty model (0 bodies): potential_energy, kinetic_energy, and generalized_gravity must
     // succeed cleanly without dereferencing body 0.
-    void test_empty_model()
+    template <class T> void test_empty_model()
     {
-        const Model<double> empty;
-        Workspace<double> ws(empty);
-        const double V
-            = articulus::potential_energy(empty, ws, static_cast<const double*>(nullptr));
-        expect_near(V, 0.0, tight, "empty model potential_energy is 0");
-        const double T = articulus::kinetic_energy(
-            empty, ws, static_cast<const double*>(nullptr), static_cast<const double*>(nullptr));
-        expect_near(T, 0.0, tight, "empty model kinetic_energy is 0");
+        const T tight = tight_tol<T>();
+        const Model<T> empty;
+        Workspace<T> ws(empty);
+        const T V = articulus::potential_energy(empty, ws, static_cast<const T*>(nullptr));
+        expect_near(V, T(0), tight, "empty model potential_energy is 0");
+        const T T_energy = articulus::kinetic_energy(
+            empty, ws, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+        expect_near(T_energy, T(0), tight, "empty model kinetic_energy is 0");
         articulus::generalized_gravity(
-            empty, ws, static_cast<const double*>(nullptr), static_cast<double*>(nullptr));
+            empty, ws, static_cast<const T*>(nullptr), static_cast<T*>(nullptr));
+    }
+
+    template <class T> void append_cases(TestCases& result, const std::string& suffix)
+    {
+        result.push_back(
+            { "branching_tree" + suffix, [] { test_all(models::branching_tree<T>()); } });
+        result.push_back({ "massive_root" + suffix,
+            [] { test_all(models::with_massive_root(models::branching_tree<T>())); } });
+        result.push_back(
+            { "floating_hinge" + suffix, [] { test_all(models::floating_hinge<T>()); } });
+        result.push_back(
+            { "ball_free_chain" + suffix, [] { test_all(models::hinge_ball_free_chain<T>()); } });
+        result.push_back(
+            { "mixed_joints" + suffix, [] { test_all(make_mixed_joint_model<T>()); } });
+        result.push_back({ "mimic" + suffix, [] { test_all(simd_mimic::make_model<T>()); } });
+        result.push_back(
+            { "mimic_floating" + suffix, [] { test_all(simd_mimic::make_model<T>(true)); } });
+        result.push_back({ "tilted_gravity" + suffix, [] {
+                              test_all(models::hinge_ball_free_chain<T>().with_gravity(
+                                  { T(1.2), T(-0.4), T(-9.1) }));
+                          } });
+        result.push_back({ "joint_dynamics" + suffix, [] { test_joint_dynamics<T>(); } });
+        result.push_back({ "anisotropic_free_body_kinetic_gradient" + suffix,
+            [] { test_anisotropic_free_body_kinetic_gradient<T>(); } });
+        result.push_back({ "empty_model" + suffix, [] { test_empty_model<T>(); } });
     }
 
     TestCases cases()
     {
-        return {
-            { "branching_tree", [] { test_all(models::branching_tree<double>()); } },
-            { "massive_root",
-                [] { test_all(models::with_massive_root(models::branching_tree<double>())); } },
-            { "floating_hinge", [] { test_all(models::floating_hinge<double>()); } },
-            { "ball_free_chain", [] { test_all(models::hinge_ball_free_chain<double>()); } },
-            { "mixed_joints", [] { test_all(make_mixed_joint_model<double>()); } },
-            { "mimic", [] { test_all(simd_mimic::make_model<double>()); } },
-            { "mimic_floating", [] { test_all(simd_mimic::make_model<double>(true)); } },
-            { "tilted_gravity",
-                [] {
-                    test_all(
-                        models::hinge_ball_free_chain<double>().with_gravity({ 1.2, -0.4, -9.1 }));
-                } },
-            { "joint_dynamics", [] { test_joint_dynamics(); } },
-            { "anisotropic_free_body_kinetic_gradient",
-                [] { test_anisotropic_free_body_kinetic_gradient(); } },
-            { "empty_model", [] { test_empty_model(); } },
-        };
+        TestCases result;
+        append_cases<double>(result, "");
+        append_cases<float>(result, "<float>");
+        return result;
     }
 
 } // namespace articulus_test::scalar_energy

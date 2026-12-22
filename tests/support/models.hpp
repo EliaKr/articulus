@@ -211,4 +211,32 @@ namespace articulus_test::models
         return model;
     }
 
+    // A 3-link revolute chain with a 1e4:1 torso-to-finger mass ratio, eccentric COMs, and
+    // off-diagonal COM inertias (used to stress float32 ABA/RNEA conditioning at non-zero speed).
+    template <class T> articulus::Model<T> high_mass_ratio_chain()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const int torso = model.add_body("torso", 0,
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(T(100), { T(0.08), T(-0.05), T(0.12) },
+                articulus::Mat3<T>(
+                    T(8), T(0.3), T(-0.2), T(0.3), T(9), T(0.25), T(-0.2), T(0.25), T(10))));
+        const int arm
+            = model.add_body("arm", torso, articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+                articulus::SE3<T> { articulus::SO3<T>::exp({ T(0.1), T(-0.05), T(0.08) }),
+                    { T(0.45), T(0.1), T(0.05) } },
+                articulus::SpatialInertia<T>::from_com(T(1), { T(0.15), T(0.04), T(-0.03) },
+                    articulus::Mat3<T>(T(0.03), T(0.002), T(-0.001), T(0.002), T(0.035), T(0.0015),
+                        T(-0.001), T(0.0015), T(0.04))));
+        model.add_body("finger", arm, articulus::JointModel<T>::revolute({ T(1), T(0), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::exp({ T(-0.07), T(0.12), T(-0.04) }),
+                { T(0.3), T(-0.02), T(0.04) } },
+            articulus::SpatialInertia<T>::from_com(T(0.01), { T(0.03), T(-0.01), T(0.015) },
+                articulus::Mat3<T>(T(4e-5), T(2e-6), T(-1e-6), T(2e-6), T(4.5e-5), T(1.5e-6),
+                    T(-1e-6), T(1.5e-6), T(5e-5))));
+        model = model.with_gravity({ T(0.3), T(-0.5), T(-9.8) });
+        return model;
+    }
+
 } // namespace articulus_test::models

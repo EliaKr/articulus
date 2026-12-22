@@ -34,6 +34,11 @@
 namespace articulus_test::scalar_vjp
 {
 
+    template <class T> T vjp_scaled_tol(T expected, T base)
+    {
+        return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+    }
+
     // rnea_vjp() must agree with two independent oracles: the dense
     // rnea_derivatives()+crba() Jacobians contracted with tau_bar (an exact,
     // not approximate, equality -- q_bar = dtau_dq^T . tau_bar, v_bar =
@@ -42,10 +47,11 @@ namespace articulus_test::scalar_vjp
     // tau_bar . dtau = q_bar . dq + v_bar . dv + a_bar . da for every
     // tangent direction, which holds to floating-point precision (stronger
     // than a finite-difference check).
-    void test_rnea_vjp()
+    template <class T> void test_rnea_vjp()
     {
-        using T = double;
         Random random(0x2d6f91c8ULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
+        const T exact_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-8);
 
         const auto check = [&](const articulus::Model<T>& model) {
             const int nv = model.nv();
@@ -57,7 +63,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> tau_bar(static_cast<std::size_t>(nv));
             for (auto* values : { &v, &a, &tau_bar }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
 
@@ -73,8 +79,9 @@ namespace articulus_test::scalar_vjp
             std::vector<T> tau_reference(static_cast<std::size_t>(nv));
             articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau_reference.data());
             for (int row = 0; row < nv; ++row) {
-                expect_near(tau[static_cast<std::size_t>(row)],
-                    tau_reference[static_cast<std::size_t>(row)], T(1e-12), "rnea_vjp primal tau");
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(tau[r], tau_reference[r], vjp_scaled_tol(tau_reference[r], primal_tol),
+                    "rnea_vjp primal tau");
             }
 
             articulus::DerivativeWorkspace<T> derivatives(model);
@@ -95,9 +102,12 @@ namespace articulus_test::scalar_vjp
                     expected_a += M[index] * tau_bar[static_cast<std::size_t>(row)];
                 }
                 const std::size_t c = static_cast<std::size_t>(col);
-                expect_near(q_bar[c], expected_q, T(1e-8), "rnea_vjp q_bar vs dense Jacobian^T");
-                expect_near(v_bar[c], expected_v, T(1e-8), "rnea_vjp v_bar vs dense Jacobian^T");
-                expect_near(a_bar[c], expected_a, T(1e-8), "rnea_vjp a_bar vs mass matrix");
+                expect_near(q_bar[c], expected_q, vjp_scaled_tol(expected_q, exact_tol),
+                    "rnea_vjp q_bar vs dense Jacobian^T");
+                expect_near(v_bar[c], expected_v, vjp_scaled_tol(expected_v, exact_tol),
+                    "rnea_vjp v_bar vs dense Jacobian^T");
+                expect_near(a_bar[c], expected_a, vjp_scaled_tol(expected_a, exact_tol),
+                    "rnea_vjp a_bar vs mass matrix");
             }
 
             articulus::JvpWorkspace<T> jvp(model);
@@ -106,7 +116,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> da(static_cast<std::size_t>(nv));
             for (auto* values : { &dq, &dv, &da }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             std::vector<T> tau2(static_cast<std::size_t>(nv));
@@ -119,11 +129,12 @@ namespace articulus_test::scalar_vjp
                 lhs += tau_bar[idx] * dtau[idx];
                 rhs += q_bar[idx] * dq[idx] + v_bar[idx] * dv[idx] + a_bar[idx] * da[idx];
             }
-            expect_near(lhs, rhs, T(1e-8), "rnea_vjp/rnea_jvp adjoint dot-product identity");
+            expect_near(lhs, rhs, vjp_scaled_tol(rhs, exact_tol),
+                "rnea_vjp/rnea_jvp adjoint dot-product identity");
         };
 
-        check(make_scalar_chain());
-        check(make_jvp_test_model());
+        check(make_scalar_chain().template cast<T>());
+        check(make_jvp_test_model().template cast<T>());
     }
 
     // aba_vjp() must agree with two independent oracles, mirroring
@@ -134,10 +145,11 @@ namespace articulus_test::scalar_vjp
     // cluster paths are checked (unlike aba_jvp's own test, aba_vjp needs no
     // separate "no_mimic" case solely for a model aba_jvp would reject --
     // mimic support here reuses aba_jvp's existing cluster recursion).
-    void test_aba_vjp()
+    template <class T> void test_aba_vjp()
     {
-        using T = double;
         Random random(0x3a7c4e19ULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
+        const T exact_tol = std::is_same_v<T, float> ? T(3e-3) : T(1e-7);
 
         const auto check = [&](const articulus::Model<T>& model) {
             const int nv = model.nv();
@@ -149,7 +161,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> a_bar(static_cast<std::size_t>(nv));
             for (auto* values : { &v, &tau, &a_bar }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
 
@@ -165,8 +177,9 @@ namespace articulus_test::scalar_vjp
             std::vector<T> a_reference(static_cast<std::size_t>(nv));
             articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a_reference.data());
             for (int row = 0; row < nv; ++row) {
-                expect_near(a[static_cast<std::size_t>(row)],
-                    a_reference[static_cast<std::size_t>(row)], T(1e-12), "aba_vjp primal a");
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(a[r], a_reference[r], vjp_scaled_tol(a_reference[r], primal_tol),
+                    "aba_vjp primal a");
             }
 
             articulus::DerivativeWorkspace<T> derivatives(model);
@@ -186,9 +199,12 @@ namespace articulus_test::scalar_vjp
                     expected_tau += ddq_dtau[index] * a_bar[static_cast<std::size_t>(row)];
                 }
                 const std::size_t c = static_cast<std::size_t>(col);
-                expect_near(q_bar[c], expected_q, T(1e-7), "aba_vjp q_bar vs dense Jacobian^T");
-                expect_near(v_bar[c], expected_v, T(1e-7), "aba_vjp v_bar vs dense Jacobian^T");
-                expect_near(tau_bar[c], expected_tau, T(1e-7), "aba_vjp tau_bar vs dense Minv^T");
+                expect_near(q_bar[c], expected_q, vjp_scaled_tol(expected_q, exact_tol),
+                    "aba_vjp q_bar vs dense Jacobian^T");
+                expect_near(v_bar[c], expected_v, vjp_scaled_tol(expected_v, exact_tol),
+                    "aba_vjp v_bar vs dense Jacobian^T");
+                expect_near(tau_bar[c], expected_tau, vjp_scaled_tol(expected_tau, exact_tol),
+                    "aba_vjp tau_bar vs dense Minv^T");
             }
 
             articulus::JvpWorkspace<T> jvp(model);
@@ -197,7 +213,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> dtau(static_cast<std::size_t>(nv));
             for (auto* values : { &dq, &dv, &dtau }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             std::vector<T> a2(static_cast<std::size_t>(nv));
@@ -210,12 +226,13 @@ namespace articulus_test::scalar_vjp
                 lhs += a_bar[idx] * da[idx];
                 rhs += tau_bar[idx] * dtau[idx] + q_bar[idx] * dq[idx] + v_bar[idx] * dv[idx];
             }
-            expect_near(lhs, rhs, T(1e-7), "aba_vjp/aba_jvp adjoint dot-product identity");
+            expect_near(lhs, rhs, vjp_scaled_tol(rhs, exact_tol),
+                "aba_vjp/aba_jvp adjoint dot-product identity");
         };
 
-        check(make_scalar_chain());
-        check(make_jvp_test_model_no_mimic());
-        check(make_jvp_test_model());
+        check(make_scalar_chain().template cast<T>());
+        check(make_jvp_test_model_no_mimic().template cast<T>());
+        check(make_jvp_test_model().template cast<T>());
     }
 
     // mass_matvec_vjp/inverse_mass_matvec_vjp must agree with the adjoint dot-product identity
@@ -223,10 +240,12 @@ namespace articulus_test::scalar_vjp
     // only oracle available: no other function in this library differentiates M(q) with respect to
     // q, so there is no independent dense reference to contract against), plus their
     // own primal output matching mass_matvec()/inverse_mass_matvec() exactly.
-    void test_inverse_mass_matvec_vjp()
+    template <class T> void test_inverse_mass_matvec_vjp()
     {
-        using T = double;
         Random random(0x6c1f0a9dULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-9);
+        const T fd_mass_tol = std::is_same_v<T, float> ? T(5e-2) : T(1e-7);
+        const T fd_inv_tol = std::is_same_v<T, float> ? T(5e-2) : T(5e-6);
 
         const auto check = [&](const articulus::Model<T>& model) {
             const int nv = model.nv();
@@ -239,14 +258,16 @@ namespace articulus_test::scalar_vjp
             std::vector<T> dx(static_cast<std::size_t>(nv));
             for (auto* values : { &x, &y_bar, &dq, &dx }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
 
             articulus::Workspace<T> workspace(model);
             articulus::VjpWorkspace<T> vjp(model);
             articulus::JvpWorkspace<T> jvpws(model);
-            const T epsilon = articulus::math::constants<T>::finite_difference_step;
+            const T epsilon = std::is_same_v<T, float>
+                ? T(2e-3)
+                : articulus::math::constants<T>::finite_difference_step;
             std::vector<T> q_plus(static_cast<std::size_t>(nq));
             std::vector<T> q_minus(static_cast<std::size_t>(nq));
             articulus::integrate(model, q.data(), dq.data(), epsilon, q_plus.data());
@@ -269,8 +290,9 @@ namespace articulus_test::scalar_vjp
             std::vector<T> y_direct(static_cast<std::size_t>(nv));
             articulus::mass_matvec(model, workspace, jvpws, q.data(), x.data(), y_direct.data());
             for (int i = 0; i < nv; ++i) {
-                expect_near(y[static_cast<std::size_t>(i)], y_direct[static_cast<std::size_t>(i)],
-                    T(1e-9), "mass_matvec_vjp primal y vs mass_matvec");
+                const std::size_t idx = static_cast<std::size_t>(i);
+                expect_near(y[idx], y_direct[idx], vjp_scaled_tol(y_direct[idx], primal_tol),
+                    "mass_matvec_vjp primal y vs mass_matvec");
             }
 
             std::vector<T> y_plus(static_cast<std::size_t>(nv));
@@ -286,7 +308,7 @@ namespace articulus_test::scalar_vjp
                 lhs += y_bar[idx] * dy;
                 rhs += q_bar[idx] * dq[idx] + x_bar[idx] * dx[idx];
             }
-            expect_near(lhs, rhs, T(1e-7) * std::max(T(1), std::abs(lhs)),
+            expect_near(lhs, rhs, fd_mass_tol * std::max(T(1), std::abs(lhs)),
                 "mass_matvec_vjp adjoint dot-product identity");
 
             // inverse_mass_matvec_vjp vs finite difference of inverse_mass_matvec.
@@ -300,8 +322,9 @@ namespace articulus_test::scalar_vjp
             articulus::inverse_mass_matvec(
                 model, workspace, jvpws, q.data(), x.data(), z_direct.data());
             for (int i = 0; i < nv; ++i) {
-                expect_near(z[static_cast<std::size_t>(i)], z_direct[static_cast<std::size_t>(i)],
-                    T(1e-9), "inverse_mass_matvec_vjp primal z vs inverse_mass_matvec");
+                const std::size_t idx = static_cast<std::size_t>(i);
+                expect_near(z[idx], z_direct[idx], vjp_scaled_tol(z_direct[idx], primal_tol),
+                    "inverse_mass_matvec_vjp primal z vs inverse_mass_matvec");
             }
 
             std::vector<T> z_plus(static_cast<std::size_t>(nv));
@@ -317,15 +340,15 @@ namespace articulus_test::scalar_vjp
                 lhs2 += y_bar[idx] * dz;
                 rhs2 += qz_bar[idx] * dq[idx] + xz_bar[idx] * dx[idx];
             }
-            expect_near(lhs2, rhs2, T(5e-6) * std::max(T(1), std::abs(lhs2)),
+            expect_near(lhs2, rhs2, fd_inv_tol * std::max(T(1), std::abs(lhs2)),
                 "inverse_mass_matvec_vjp adjoint dot-product identity");
         };
 
-        check(make_scalar_chain());
-        check(make_jvp_test_model());
+        check(make_scalar_chain().template cast<T>());
+        check(make_jvp_test_model().template cast<T>());
         // M x is one RNEA without gravity at v = 0: the armature enters M, and the damping and
         // friction must not.
-        const articulus::Model<T> chain = make_scalar_chain();
+        const articulus::Model<T> chain = make_scalar_chain().template cast<T>();
         const auto n = static_cast<std::size_t>(chain.nv());
         std::vector<T> armature(n), damping(n), friction(n);
         for (std::size_t i = 0; i < n; ++i) {
@@ -340,10 +363,11 @@ namespace articulus_test::scalar_vjp
     // cotangents, with the workspace overwritten by another ABA call between the two halves (so
     // the backward reads only what the forward kept), with and without external forces, on the
     // plain and mimic paths.
-    void test_aba_vjp_from_factors()
+    template <class T> void test_aba_vjp_from_factors()
     {
-        using T = double;
         Random random(0x51f0c2a7ULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
+        const T cot_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-10);
 
         const auto check = [&](const articulus::Model<T>& model, bool with_forces) {
             const int nv = model.nv();
@@ -355,16 +379,18 @@ namespace articulus_test::scalar_vjp
             std::vector<T> v(n), tau(n), a_bar(n), v_other(n);
             for (auto* values : { &v, &tau, &a_bar, &v_other }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             std::vector<articulus::SpatialForce<T>> forces(
                 static_cast<std::size_t>(model.num_bodies()));
             for (auto& force : forces) {
-                force.torque = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
-                    random.uniform(-1.0, 1.0) };
-                force.force = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
-                    random.uniform(-1.0, 1.0) };
+                force.torque = { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
+                force.force = { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
             }
             const articulus::SpatialForce<T>* external = with_forces ? forces.data() : nullptr;
 
@@ -386,17 +412,21 @@ namespace articulus_test::scalar_vjp
                 q.data(), v.data(), tau.data(), a.data(), a_bar.data(), external, tau_bar.data(),
                 q_bar.data(), v_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(a[i], a_reference[i], T(1e-12), "kept-factor aba a");
-                expect_near(tau_bar[i], tau_bar_reference[i], T(1e-10), "kept-factor tau_bar");
-                expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-factor q_bar");
-                expect_near(v_bar[i], v_bar_reference[i], T(1e-10), "kept-factor v_bar");
+                expect_near(a[i], a_reference[i], vjp_scaled_tol(a_reference[i], primal_tol),
+                    "kept-factor aba a");
+                expect_near(tau_bar[i], tau_bar_reference[i],
+                    vjp_scaled_tol(tau_bar_reference[i], cot_tol), "kept-factor tau_bar");
+                expect_near(q_bar[i], q_bar_reference[i],
+                    vjp_scaled_tol(q_bar_reference[i], cot_tol), "kept-factor q_bar");
+                expect_near(v_bar[i], v_bar_reference[i],
+                    vjp_scaled_tol(v_bar_reference[i], cot_tol), "kept-factor v_bar");
             }
         };
 
         for (const bool with_forces : { false, true }) {
-            check(make_scalar_chain(), with_forces);
-            check(make_jvp_test_model_no_mimic(), with_forces);
-            check(make_jvp_test_model(), with_forces);
+            check(make_scalar_chain().template cast<T>(), with_forces);
+            check(make_jvp_test_model_no_mimic().template cast<T>(), with_forces);
+            check(make_jvp_test_model().template cast<T>(), with_forces);
         }
     }
 
@@ -404,10 +434,10 @@ namespace articulus_test::scalar_vjp
     // cotangents, with the workspace overwritten by another RNEA call between the two halves (so
     // the backward reads only what the forward kept), with and without external forces, on the
     // plain and mimic paths.
-    void test_rnea_vjp_from_state()
+    template <class T> void test_rnea_vjp_from_state()
     {
-        using T = double;
         Random random(0x6b1e93d5ULL);
+        const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
 
         const auto check = [&](const articulus::Model<T>& model, bool with_forces) {
             const int nv = model.nv();
@@ -419,16 +449,18 @@ namespace articulus_test::scalar_vjp
             std::vector<T> v(n), a(n), tau_bar(n), v_other(n);
             for (auto* values : { &v, &a, &tau_bar, &v_other }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             std::vector<articulus::SpatialForce<T>> forces(
                 static_cast<std::size_t>(model.num_bodies()));
             for (auto& force : forces) {
-                force.torque = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
-                    random.uniform(-1.0, 1.0) };
-                force.force = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
-                    random.uniform(-1.0, 1.0) };
+                force.torque = { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
+                force.force = { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
             }
             const articulus::SpatialForce<T>* external = with_forces ? forces.data() : nullptr;
 
@@ -450,27 +482,32 @@ namespace articulus_test::scalar_vjp
                 v.data(), a.data(), tau_bar.data(), external, q_bar.data(), v_bar.data(),
                 a_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(tau[i], tau_reference[i], T(1e-12), "kept-state rnea tau");
-                expect_near(q_bar[i], q_bar_reference[i], T(1e-12), "kept-state q_bar");
-                expect_near(v_bar[i], v_bar_reference[i], T(1e-12), "kept-state v_bar");
-                expect_near(a_bar[i], a_bar_reference[i], T(1e-12), "kept-state a_bar");
+                expect_near(tau[i], tau_reference[i], vjp_scaled_tol(tau_reference[i], tol),
+                    "kept-state rnea tau");
+                expect_near(q_bar[i], q_bar_reference[i], vjp_scaled_tol(q_bar_reference[i], tol),
+                    "kept-state q_bar");
+                expect_near(v_bar[i], v_bar_reference[i], vjp_scaled_tol(v_bar_reference[i], tol),
+                    "kept-state v_bar");
+                expect_near(a_bar[i], a_bar_reference[i], vjp_scaled_tol(a_bar_reference[i], tol),
+                    "kept-state a_bar");
             }
         };
 
         for (const bool with_forces : { false, true }) {
-            check(make_scalar_chain(), with_forces);
-            check(make_jvp_test_model_no_mimic(), with_forces);
-            check(make_jvp_test_model(), with_forces);
+            check(make_scalar_chain().template cast<T>(), with_forces);
+            check(make_jvp_test_model_no_mimic().template cast<T>(), with_forces);
+            check(make_jvp_test_model().template cast<T>(), with_forces);
         }
     }
 
     // The kept-factorization pair (detail/inverse_mass_matvec_factors.hpp) must give
     // inverse_mass_matvec()'s z and inverse_mass_matvec_vjp()'s cotangents, with the workspace
     // overwritten by another solve between the two halves, on the plain and mimic paths.
-    void test_inverse_mass_matvec_vjp_from_factors()
+    template <class T> void test_inverse_mass_matvec_vjp_from_factors()
     {
-        using T = double;
         Random random(0x2f7a64c1ULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
+        const T cot_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-10);
 
         const auto check = [&](const articulus::Model<T>& model) {
             const auto n = static_cast<std::size_t>(model.nv());
@@ -481,7 +518,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> x(n), z_bar(n);
             for (auto* values : { &x, &z_bar }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             articulus::Workspace<T> workspace(model);
@@ -500,23 +537,27 @@ namespace articulus_test::scalar_vjp
             articulus::detail::inverse_mass_matvec_vjp_from_factors_unchecked(model, workspace, vjp,
                 factors, q.data(), z.data(), z_bar.data(), q_bar.data(), x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(z[i], z_reference[i], T(1e-12), "kept-factor Minv x z");
-                expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-factor Minv x q_bar");
-                expect_near(x_bar[i], x_bar_reference[i], T(1e-10), "kept-factor Minv x x_bar");
+                expect_near(z[i], z_reference[i], vjp_scaled_tol(z_reference[i], primal_tol),
+                    "kept-factor Minv x z");
+                expect_near(q_bar[i], q_bar_reference[i],
+                    vjp_scaled_tol(q_bar_reference[i], cot_tol), "kept-factor Minv x q_bar");
+                expect_near(x_bar[i], x_bar_reference[i],
+                    vjp_scaled_tol(x_bar_reference[i], cot_tol), "kept-factor Minv x x_bar");
             }
         };
 
-        check(make_scalar_chain());
-        check(make_jvp_test_model_no_mimic());
-        check(make_jvp_test_model());
+        check(make_scalar_chain().template cast<T>());
+        check(make_jvp_test_model_no_mimic().template cast<T>());
+        check(make_jvp_test_model().template cast<T>());
     }
 
     // The kept-center pair (detail/centroidal_center.hpp) must give centroidal_momentum_vjp()'s h
     // and cotangents, with the workspace overwritten by another momentum between the two halves.
-    void test_centroidal_momentum_vjp_from_center()
+    template <class T> void test_centroidal_momentum_vjp_from_center()
     {
-        using T = double;
         Random random(0x6c3e18d5ULL);
+        const T primal_tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-12);
+        const T cot_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-10);
 
         const auto check = [&](const articulus::Model<T>& model) {
             const auto n = static_cast<std::size_t>(model.nv());
@@ -527,7 +568,7 @@ namespace articulus_test::scalar_vjp
             std::vector<T> v(n), h_bar(6);
             for (auto* values : { &v, &h_bar }) {
                 for (auto& value : *values) {
-                    value = random.uniform(-1.0, 1.0);
+                    value = static_cast<T>(random.uniform(-1.0, 1.0));
                 }
             }
             articulus::Workspace<T> workspace(model);
@@ -544,11 +585,14 @@ namespace articulus_test::scalar_vjp
             articulus::detail::centroidal_momentum_vjp_from_center(model.view(), workspace,
                 q.data(), v.data(), center.data(), h_bar.data(), q_bar.data(), v_bar.data());
             for (std::size_t i = 0; i < 6; ++i) {
-                expect_near(h[i], h_reference[i], T(1e-12), "kept-center CMM h");
+                expect_near(h[i], h_reference[i], vjp_scaled_tol(h_reference[i], primal_tol),
+                    "kept-center CMM h");
             }
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(q_bar[i], q_bar_reference[i], T(1e-10), "kept-center CMM q_bar");
-                expect_near(v_bar[i], v_bar_reference[i], T(1e-10), "kept-center CMM v_bar");
+                expect_near(q_bar[i], q_bar_reference[i],
+                    vjp_scaled_tol(q_bar_reference[i], cot_tol), "kept-center CMM q_bar");
+                expect_near(v_bar[i], v_bar_reference[i],
+                    vjp_scaled_tol(v_bar_reference[i], cot_tol), "kept-center CMM v_bar");
             }
 
             std::vector<T> y_ref(n), q_bar_t_ref(n), f_bar_ref(6);
@@ -563,11 +607,14 @@ namespace articulus_test::scalar_vjp
                 workspace, q.data(), center.data(), h_bar.data(), v.data(), q_bar_t.data(),
                 f_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(y[i], y_ref[i], T(1e-12), "kept-center A_G^T f y");
-                expect_near(q_bar_t[i], q_bar_t_ref[i], T(1e-10), "kept-center A_G^T f q_bar");
+                expect_near(
+                    y[i], y_ref[i], vjp_scaled_tol(y_ref[i], primal_tol), "kept-center A_G^T f y");
+                expect_near(q_bar_t[i], q_bar_t_ref[i], vjp_scaled_tol(q_bar_t_ref[i], cot_tol),
+                    "kept-center A_G^T f q_bar");
             }
             for (std::size_t i = 0; i < 6; ++i) {
-                expect_near(f_bar[i], f_bar_ref[i], T(1e-10), "kept-center A_G^T f f_bar");
+                expect_near(f_bar[i], f_bar_ref[i], vjp_scaled_tol(f_bar_ref[i], cot_tol),
+                    "kept-center A_G^T f f_bar");
             }
 
             std::vector<T> dh_ref(6), q_bar_dh_ref(n), v_bar_dh_ref(n), a_bar_dh_ref(n);
@@ -583,27 +630,31 @@ namespace articulus_test::scalar_vjp
                 workspace, vjp, q.data(), v.data(), v.data(), center.data(), h_bar.data(),
                 q_bar_dh.data(), v_bar_dh.data(), a_bar_dh.data());
             for (std::size_t i = 0; i < 6; ++i) {
-                expect_near(dh[i], dh_ref[i], T(1e-12), "kept-center dh/dt");
+                expect_near(
+                    dh[i], dh_ref[i], vjp_scaled_tol(dh_ref[i], primal_tol), "kept-center dh/dt");
             }
             for (std::size_t i = 0; i < n; ++i) {
-                expect_near(q_bar_dh[i], q_bar_dh_ref[i], T(1e-10), "kept-center dh/dt q_bar");
-                expect_near(v_bar_dh[i], v_bar_dh_ref[i], T(1e-10), "kept-center dh/dt v_bar");
-                expect_near(a_bar_dh[i], a_bar_dh_ref[i], T(1e-10), "kept-center dh/dt a_bar");
+                expect_near(q_bar_dh[i], q_bar_dh_ref[i], vjp_scaled_tol(q_bar_dh_ref[i], cot_tol),
+                    "kept-center dh/dt q_bar");
+                expect_near(v_bar_dh[i], v_bar_dh_ref[i], vjp_scaled_tol(v_bar_dh_ref[i], cot_tol),
+                    "kept-center dh/dt v_bar");
+                expect_near(a_bar_dh[i], a_bar_dh_ref[i], vjp_scaled_tol(a_bar_dh_ref[i], cot_tol),
+                    "kept-center dh/dt a_bar");
             }
         };
 
-        check(make_scalar_chain());
-        check(make_jvp_test_model_no_mimic());
-        check(make_jvp_test_model());
+        check(make_scalar_chain().template cast<T>());
+        check(make_jvp_test_model_no_mimic().template cast<T>());
+        check(make_jvp_test_model().template cast<T>());
     }
 
     // T01: Single revolute root-child under gravity. At q = pi/2 (arm pointing along +y, gravity
     // along -y, m = l = g = 1), torque is tau = m*g*l*cos(q) = 0, and its derivative is
     // dtau/dq = -m*g*l*sin(pi/2) = -1 (not zero). Checks root-edge gravity pullback in both
     // RNEA-VJP and ABA-VJP against the closed-form scalar oracle.
-    void test_root_gravity_pullback()
+    template <class T> void test_root_gravity_pullback()
     {
-        using T = double;
+        const T tol = std::is_same_v<T, float> ? T(1e-5) : T(1e-12);
         articulus::Model<T> model;
         model.add_root();
         const auto inertia = articulus::SpatialInertia<T>::from_com(T(1.0),
@@ -615,25 +666,25 @@ namespace articulus_test::scalar_vjp
 
         articulus::Workspace<T> ws(model);
         articulus::VjpWorkspace<T> vjp(model);
-        const T q[1] = { T(1.5707963267948966) }; // pi/2
+        const T q[1] = { static_cast<T>(1.5707963267948966) }; // pi/2
         const T v[1] = { T(0.0) };
         const T a[1] = { T(0.0) };
         const T tau_bar[1] = { T(1.0) };
         T tau[1] = { }, q_bar[1] = { }, v_bar[1] = { }, a_bar[1] = { };
         articulus::rnea_vjp(model, ws, vjp, q, v, a, tau_bar, tau, q_bar, v_bar, a_bar);
-        expect_near(tau[0], T(0.0), T(1e-12), "T01 RNEA tau at q=pi/2");
-        expect_near(q_bar[0], T(-1.0), T(1e-12), "T01 RNEA-VJP root gravity pullback q_bar=-1");
-        expect_near(v_bar[0], T(0.0), T(1e-12), "T01 RNEA-VJP v_bar=0");
-        expect_near(a_bar[0], T(1.01), T(1e-12), "T01 RNEA-VJP a_bar=M=1.01");
+        expect_near(tau[0], T(0.0), tol, "T01 RNEA tau at q=pi/2");
+        expect_near(q_bar[0], T(-1.0), tol, "T01 RNEA-VJP root gravity pullback q_bar=-1");
+        expect_near(v_bar[0], T(0.0), tol, "T01 RNEA-VJP v_bar=0");
+        expect_near(a_bar[0], T(1.01), tol, "T01 RNEA-VJP a_bar=M=1.01");
 
         const T tau_in[1] = { T(0.0) };
         const T a_seed[1] = { T(1.0) };
         T a_out[1] = { }, aq_bar[1] = { }, av_bar[1] = { }, atau_bar[1] = { };
         articulus::aba_vjp(model, ws, vjp, q, v, tau_in, a_seed, a_out, atau_bar, aq_bar, av_bar);
-        expect_near(a_out[0], T(0.0), T(1e-12), "T01 ABA a=0 at q=pi/2");
-        expect_near(aq_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP root gravity pullback");
-        expect_near(av_bar[0], T(0.0), T(1e-12), "T01 ABA-VJP v_bar=0");
-        expect_near(atau_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP tau_bar=1/M");
+        expect_near(a_out[0], T(0.0), tol, "T01 ABA a=0 at q=pi/2");
+        expect_near(aq_bar[0], T(1.0) / T(1.01), tol, "T01 ABA-VJP root gravity pullback");
+        expect_near(av_bar[0], T(0.0), tol, "T01 ABA-VJP v_bar=0");
+        expect_near(atau_bar[0], T(1.0) / T(1.01), tol, "T01 ABA-VJP tau_bar=1/M");
     }
 
     template <class T> articulus::Model<T> with_test_joint_dynamics(const articulus::Model<T>& m)
@@ -1042,16 +1093,26 @@ namespace articulus_test::scalar_vjp
     TestCases cases()
     {
         return {
-            { "rnea_vjp", [] { test_rnea_vjp(); } },
-            { "aba_vjp", [] { test_aba_vjp(); } },
-            { "aba_vjp_from_factors", [] { test_aba_vjp_from_factors(); } },
-            { "rnea_vjp_from_state", [] { test_rnea_vjp_from_state(); } },
-            { "inverse_mass_matvec_vjp", [] { test_inverse_mass_matvec_vjp(); } },
-            { "inverse_mass_matvec_vjp_from_factors",
-                [] { test_inverse_mass_matvec_vjp_from_factors(); } },
-            { "centroidal_momentum_vjp_from_center",
-                [] { test_centroidal_momentum_vjp_from_center(); } },
-            { "root_gravity_pullback", [] { test_root_gravity_pullback(); } },
+            { "rnea_vjp<double>", [] { test_rnea_vjp<double>(); } },
+            { "rnea_vjp<float>", [] { test_rnea_vjp<float>(); } },
+            { "aba_vjp<double>", [] { test_aba_vjp<double>(); } },
+            { "aba_vjp<float>", [] { test_aba_vjp<float>(); } },
+            { "aba_vjp_from_factors<double>", [] { test_aba_vjp_from_factors<double>(); } },
+            { "aba_vjp_from_factors<float>", [] { test_aba_vjp_from_factors<float>(); } },
+            { "rnea_vjp_from_state<double>", [] { test_rnea_vjp_from_state<double>(); } },
+            { "rnea_vjp_from_state<float>", [] { test_rnea_vjp_from_state<float>(); } },
+            { "inverse_mass_matvec_vjp<double>", [] { test_inverse_mass_matvec_vjp<double>(); } },
+            { "inverse_mass_matvec_vjp<float>", [] { test_inverse_mass_matvec_vjp<float>(); } },
+            { "inverse_mass_matvec_vjp_from_factors<double>",
+                [] { test_inverse_mass_matvec_vjp_from_factors<double>(); } },
+            { "inverse_mass_matvec_vjp_from_factors<float>",
+                [] { test_inverse_mass_matvec_vjp_from_factors<float>(); } },
+            { "centroidal_momentum_vjp_from_center<double>",
+                [] { test_centroidal_momentum_vjp_from_center<double>(); } },
+            { "centroidal_momentum_vjp_from_center<float>",
+                [] { test_centroidal_momentum_vjp_from_center<float>(); } },
+            { "root_gravity_pullback<double>", [] { test_root_gravity_pullback<double>(); } },
+            { "root_gravity_pullback<float>", [] { test_root_gravity_pullback<float>(); } },
             { "step_vjp<float>", [] { test_step_vjp<float>(); } },
             { "step_vjp<double>", [] { test_step_vjp<double>(); } },
             { "constrained_step_vjp<float>", [] { test_constrained_step_vjp<float>(); } },

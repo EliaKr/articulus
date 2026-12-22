@@ -12,9 +12,12 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -37,64 +40,76 @@ namespace articulus_test::scalar_contacts
     namespace
     {
 
-        constexpr double tight = 1e-10;
-        const articulus::SpatialForce<double>* const none = nullptr;
-
-        struct Fixture
+        template <class T> constexpr T tight_tol()
         {
-            const Model<double>& model;
-            const ContactSet<double>& set;
+            return std::is_same_v<T, float> ? T(8e-4) : T(1e-10);
+        }
+
+        template <class T> T scaled_tol(T expected, T base = tight_tol<T>())
+        {
+            return std::is_same_v<T, float> ? base * std::max(T(1), std::abs(expected)) : base;
+        }
+
+        template <class T> struct Fixture
+        {
+            const Model<T>& model;
+            const ContactSet<T>& set;
             std::size_t n;
             std::size_t m;
-            Vector q, v, a, tau, lambda, dq, dv, da, dtau, dlambda, bar, rbar;
+            VectorT<T> q, v, a, tau, lambda, dq, dv, da, dtau, dlambda, bar, rbar;
 
-            Fixture(const Model<double>& model_, const ContactSet<double>& set_) :
+            Fixture(const Model<T>& model_, const ContactSet<T>& set_) :
                 model(model_),
                 set(set_),
                 n(static_cast<std::size_t>(model_.nv())),
                 m(static_cast<std::size_t>(set_.force_dimension())),
                 q(random_configuration(model_, 21)),
-                v(random_vector(n, 22)),
-                a(random_vector(n, 23)),
-                tau(random_vector(n, 24)),
-                lambda(random_vector(m, 25)),
-                dq(random_vector(n, 26)),
-                dv(random_vector(n, 27)),
-                da(random_vector(n, 28)),
-                dtau(random_vector(n, 29)),
-                dlambda(random_vector(m, 30)),
-                bar(random_vector(n, 31)),
-                rbar(random_vector(m, 32))
+                v(random_vector<T>(n, 22)),
+                a(random_vector<T>(n, 23)),
+                tau(random_vector<T>(n, 24)),
+                lambda(random_vector<T>(m, 25)),
+                dq(random_vector<T>(n, 26)),
+                dv(random_vector<T>(n, 27)),
+                da(random_vector<T>(n, 28)),
+                dtau(random_vector<T>(n, 29)),
+                dlambda(random_vector<T>(m, 30)),
+                bar(random_vector<T>(n, 31)),
+                rbar(random_vector<T>(m, 32))
             { }
 
-            ContactForces<double> forces(const Vector& values) const
+            ContactForces<T> forces(const VectorT<T>& values) const
             {
                 return { &set, values.data() };
             }
         };
 
-        Vector rnea_with(const Fixture& f, Workspace<double>& ws, const Vector& q, const Vector& v,
-            const Vector& a, const Vector& lambda)
+        template <class T>
+        VectorT<T> rnea_with(const Fixture<T>& f, Workspace<T>& ws, const VectorT<T>& q,
+            const VectorT<T>& v, const VectorT<T>& a, const VectorT<T>& lambda)
         {
-            Vector tau(f.n);
+            const articulus::SpatialForce<T>* const none = nullptr;
+            VectorT<T> tau(f.n);
             articulus::rnea(
                 f.model, ws, q.data(), v.data(), a.data(), none, f.forces(lambda), tau.data());
             return tau;
         }
 
-        Vector aba_with(const Fixture& f, Workspace<double>& ws, const Vector& q, const Vector& v,
-            const Vector& tau, const Vector& lambda)
+        template <class T>
+        VectorT<T> aba_with(const Fixture<T>& f, Workspace<T>& ws, const VectorT<T>& q,
+            const VectorT<T>& v, const VectorT<T>& tau, const VectorT<T>& lambda)
         {
-            Vector a(f.n);
+            const articulus::SpatialForce<T>* const none = nullptr;
+            VectorT<T> a(f.n);
             articulus::aba(
                 f.model, ws, q.data(), v.data(), tau.data(), none, f.forces(lambda), a.data());
             return a;
         }
 
-        Vector times(const Vector& matrix, const Vector& x, std::size_t rows)
+        template <class T>
+        VectorT<T> times(const VectorT<T>& matrix, const VectorT<T>& x, std::size_t rows)
         {
             const std::size_t columns = x.size();
-            Vector y(rows, 0.0);
+            VectorT<T> y(rows, T(0));
             for (std::size_t row = 0; row < rows; ++row) {
                 for (std::size_t column = 0; column < columns; ++column) {
                     y[row] += matrix[row * columns + column] * x[column];
@@ -104,10 +119,11 @@ namespace articulus_test::scalar_contacts
         }
 
         // y = Jc^T lambda from the column-major Jc.
-        Vector transpose_times(const Vector& Jc, const Vector& lambda, std::size_t n)
+        template <class T>
+        VectorT<T> transpose_times(const VectorT<T>& Jc, const VectorT<T>& lambda, std::size_t n)
         {
             const std::size_t m = lambda.size();
-            Vector y(n, 0.0);
+            VectorT<T> y(n, T(0));
             for (std::size_t column = 0; column < n; ++column) {
                 for (std::size_t row = 0; row < m; ++row) {
                     y[column] += Jc[column * m + row] * lambda[row];
@@ -120,39 +136,42 @@ namespace articulus_test::scalar_contacts
 
     // The contacts against the paths that already exist: Jc from the frame Jacobians, the body
     // wrenches, rnea minus Jc^T lambda, and ABA as its inverse.
-    void test_primal(const Fixture& f)
+    template <class T> void test_primal(const Fixture<T>& f)
     {
-        Workspace<double> ws(f.model);
-        Vector Jc(f.m * f.n);
+        const T tight = tight_tol<T>();
+        const articulus::SpatialForce<T>* const none = nullptr;
+        Workspace<T> ws(f.model);
+        VectorT<T> Jc(f.m * f.n);
         articulus::contact_jacobian(f.model, ws, f.set, f.q.data(), Jc.data());
-        const Vector Jt = transpose_times(Jc, f.lambda, f.n);
-        Vector plain(f.n);
+        const VectorT<T> Jt = transpose_times(Jc, f.lambda, f.n);
+        VectorT<T> plain(f.n);
         articulus::rnea(f.model, ws, f.q.data(), f.v.data(), f.a.data(), plain.data());
-        const Vector tau = rnea_with(f, ws, f.q, f.v, f.a, f.lambda);
+        const VectorT<T> tau = rnea_with(f, ws, f.q, f.v, f.a, f.lambda);
         for (std::size_t k = 0; k < f.n; ++k) {
-            expect_near(tau[k], plain[k] - Jt[k], tight, "rnea = rnea - Jc^T lambda");
+            const T expected = plain[k] - Jt[k];
+            expect_near(tau[k], expected, scaled_tol(expected), "rnea = rnea - Jc^T lambda");
         }
-        Vector y(f.n);
+        VectorT<T> y(f.n);
         articulus::contact_jacobian_transpose_matvec(
             f.model, ws, f.forces(f.lambda), f.q.data(), y.data());
         expect_vectors_near(y, Jt, tight, "the Jc^T lambda product");
 
-        Vector h(f.n), zero(f.n, 0.0);
+        VectorT<T> h(f.n), zero(f.n, T(0));
         articulus::nonlinear_effects(
             f.model, ws, f.q.data(), f.v.data(), none, f.forces(f.lambda), h.data());
         expect_vectors_near(h, rnea_with(f, ws, f.q, f.v, zero, f.lambda), tight,
             "nonlinear effects are rnea at a = 0");
-        const Vector a = aba_with(f, ws, f.q, f.v, f.tau, f.lambda);
+        const VectorT<T> a = aba_with(f, ws, f.q, f.v, f.tau, f.lambda);
         expect_vectors_near(
             rnea_with(f, ws, f.q, f.v, a, f.lambda), f.tau, tight, "rnea inverts aba");
 
         // Jc v is each contact's velocity, and the residual its time derivative along the motion
         // for wrenches and world-axes points.
-        Vector r(f.m);
+        VectorT<T> r(f.m);
         articulus::contact_acceleration(
             f.model, ws, f.set, f.q.data(), f.v.data(), f.a.data(), r.data());
-        const auto velocity = [&](const Vector& at, const std::vector<Vector>& in) {
-            Vector J(f.m * f.n), out(f.m, 0.0);
+        const auto velocity = [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+            VectorT<T> J(f.m * f.n), out(f.m, T(0));
             articulus::contact_jacobian(f.model, ws, f.set, at.data(), J.data());
             for (std::size_t column = 0; column < f.n; ++column) {
                 for (std::size_t row = 0; row < f.m; ++row) {
@@ -161,26 +180,28 @@ namespace articulus_test::scalar_contacts
             }
             return out;
         };
-        Vector expected(f.m);
+        VectorT<T> expected(f.m);
         {
-            const double step = 1e-6;
-            Vector plus_q(f.q.size()), minus_q(f.q.size()), move(f.n), plus_v(f.n), minus_v(f.n);
+            const T step = std::is_same_v<T, float> ? T(2e-3) : T(1e-6);
+            VectorT<T> plus_q(f.q.size()), minus_q(f.q.size()), move(f.n), plus_v(f.n),
+                minus_v(f.n);
             for (std::size_t k = 0; k < f.n; ++k) {
                 move[k] = step * f.v[k];
                 plus_v[k] = f.v[k] + step * f.a[k];
                 minus_v[k] = f.v[k] - step * f.a[k];
             }
-            articulus::integrate(f.model, f.q.data(), move.data(), 1.0, plus_q.data());
+            articulus::integrate(f.model, f.q.data(), move.data(), T(1), plus_q.data());
             for (auto& value : move) {
                 value = -value;
             }
-            articulus::integrate(f.model, f.q.data(), move.data(), 1.0, minus_q.data());
-            const Vector plus = velocity(plus_q, { plus_v });
-            const Vector minus = velocity(minus_q, { minus_v });
+            articulus::integrate(f.model, f.q.data(), move.data(), T(1), minus_q.data());
+            const VectorT<T> plus = velocity(plus_q, { plus_v });
+            const VectorT<T> minus = velocity(minus_q, { minus_v });
             for (std::size_t k = 0; k < f.m; ++k) {
-                expected[k] = (plus[k] - minus[k]) / (2 * step);
+                expected[k] = (plus[k] - minus[k]) / (T(2) * step);
             }
         }
+        const T fd_tol = std::is_same_v<T, float> ? T(5e-2) : T(2e-6);
         const auto view = f.set.view();
         for (int contact = 0; contact < view.count; ++contact) {
             if (view.is_point(contact) && view.coordinates(contact) == ReferenceFrame::Local) {
@@ -188,43 +209,50 @@ namespace articulus_test::scalar_contacts
             }
             for (int entry = 0; entry < view.dimension(contact); ++entry) {
                 const std::size_t index = static_cast<std::size_t>(view.offset[contact] + entry);
-                expect_near(r[index], expected[index], 2e-6, "the residual is d/dt (Jc v)");
+                expect_near(r[index], expected[index], scaled_tol(expected[index], fd_tol),
+                    "the residual is d/dt (Jc v)");
             }
         }
     }
 
     // Every tangent against central differences on the manifold, every cotangent as the
     // adjoint of its tangent, and the dense derivatives against the tangents.
-    void test_derivatives(const Fixture& f)
+    template <class T> void test_derivatives(const Fixture<T>& f)
     {
-        Workspace<double> ws(f.model);
-        articulus::JvpWorkspace<double> jvp(f.model);
-        articulus::VjpWorkspace<double> vjp(f.model);
-        articulus::DerivativeWorkspace<double> derivatives(f.model);
-        const ContactForces<double> with_tangents { &f.set, f.lambda.data(), f.dlambda.data() };
-        Vector y(f.n), dy(f.n), q_bar(f.n), v_bar(f.n), a_bar(f.n), lambda_bar(f.m);
-        const ContactForces<double> with_cotangents { &f.set, f.lambda.data(), nullptr,
+        const T tight = tight_tol<T>();
+        const T dense_tol = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
+        const articulus::SpatialForce<T>* const none = nullptr;
+        Workspace<T> ws(f.model);
+        articulus::JvpWorkspace<T> jvp(f.model);
+        articulus::VjpWorkspace<T> vjp(f.model);
+        articulus::DerivativeWorkspace<T> derivatives(f.model);
+        const ContactForces<T> with_tangents { &f.set, f.lambda.data(), f.dlambda.data() };
+        VectorT<T> y(f.n), dy(f.n), q_bar(f.n), v_bar(f.n), a_bar(f.n), lambda_bar(f.m);
+        const ContactForces<T> with_cotangents { &f.set, f.lambda.data(), nullptr,
             lambda_bar.data() };
 
         articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.a.data(), f.dq.data(),
             f.dv.data(), f.da.data(), none, none, with_tangents, y.data(), dy.data());
         expect_tangent_matches_differences(
             f.model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
                 return rnea_with(f, ws, at, in[0], in[1], in[2]);
             },
             f.q, f.dq, { f.v, f.a, f.lambda }, { f.dv, f.da, f.dlambda }, dy, "rnea JVP");
         articulus::rnea_vjp(f.model, ws, vjp, f.q.data(), f.v.data(), f.a.data(), f.bar.data(),
             none, with_cotangents, y.data(), q_bar.data(), v_bar.data(), a_bar.data());
-        expect_near(
-            dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da) + dot(lambda_bar, f.dlambda),
-            dot(f.bar, dy), tight, "rnea VJP is the adjoint");
+        {
+            const T adj = dot(f.bar, dy);
+            expect_near(
+                dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da) + dot(lambda_bar, f.dlambda),
+                adj, scaled_tol(adj), "rnea VJP is the adjoint");
+        }
         {
             // The kept-state pair (detail/rnea_state.hpp) gives the same cotangents.
-            articulus::detail::RneaState<double> state(ws);
-            Vector kept_tau(f.n), kept_q_bar(f.n), kept_v_bar(f.n), kept_a_bar(f.n),
+            articulus::detail::RneaState<T> state(ws);
+            VectorT<T> kept_tau(f.n), kept_q_bar(f.n), kept_v_bar(f.n), kept_a_bar(f.n),
                 kept_lambda_bar(f.m);
-            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+            const ContactForces<T> kept_cotangents { &f.set, f.lambda.data(), nullptr,
                 kept_lambda_bar.data() };
             articulus::detail::rnea_keep_state_unchecked(f.model.view(), ws, state, f.q.data(),
                 f.v.data(), f.a.data(), none, kept_tau.data(), &kept_cotangents);
@@ -239,57 +267,60 @@ namespace articulus_test::scalar_contacts
         }
 
         // The dense derivatives, with the lambda part from a tangent along dlambda alone.
-        Vector Dq(f.n * f.n), Dv(f.n * f.n), M(f.n * f.n), zero(f.n, 0.0), dy_lambda(f.n);
+        VectorT<T> Dq(f.n * f.n), Dv(f.n * f.n), M(f.n * f.n), zero(f.n, T(0)), dy_lambda(f.n);
         articulus::rnea_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.a.data(),
             none, f.forces(f.lambda), Dq.data(), Dv.data());
         articulus::crba(f.model, ws, f.q.data(), M.data());
         articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.a.data(), zero.data(),
             zero.data(), zero.data(), none, none, with_tangents, y.data(), dy_lambda.data());
         {
-            const Vector parts_q = times(Dq, f.dq, f.n), parts_v = times(Dv, f.dv, f.n),
-                         parts_a = times(M, f.da, f.n);
+            const VectorT<T> parts_q = times(Dq, f.dq, f.n), parts_v = times(Dv, f.dv, f.n),
+                             parts_a = times(M, f.da, f.n);
             for (std::size_t k = 0; k < f.n; ++k) {
-                expect_near(parts_q[k] + parts_v[k] + parts_a[k] + dy_lambda[k], dy[k], 1e-9,
-                    "rnea_derivatives against the JVP");
+                expect_near(parts_q[k] + parts_v[k] + parts_a[k] + dy_lambda[k], dy[k],
+                    scaled_tol(dy[k], dense_tol), "rnea_derivatives against the JVP");
             }
         }
 
         // At rest without gravity (the impulses' residual): dtau/dq alone, as the full
         // derivatives at v = 0 on the model without gravity.
         {
-            articulus::ModelView<double> still = f.model.view();
-            still.gravity = articulus::Vec3<double> { };
-            Vector rest(f.n * f.n, 1.0);
-            const ContactForces<double> forces = f.forces(f.lambda);
+            articulus::ModelView<T> still = f.model.view();
+            still.gravity = articulus::Vec3<T> { };
+            VectorT<T> rest(f.n * f.n, T(1));
+            const ContactForces<T> forces = f.forces(f.lambda);
             articulus::rnea_derivatives(still, ws, derivatives, f.q.data(), zero.data(), f.a.data(),
                 none, forces, Dq.data(), Dv.data());
             articulus::detail::rnea_derivatives_at_rest(f.model.view(), ws, derivatives, f.q.data(),
                 zero.data(), f.a.data(), &forces, rest.data());
             for (std::size_t i = 0; i < f.n * f.n; ++i) {
-                expect_near(rest[i], Dq[i], tight, "rnea_derivatives at rest");
+                expect_near(rest[i], Dq[i], scaled_tol(Dq[i]), "rnea_derivatives at rest");
             }
         }
 
-        Vector a(f.n), da(f.n), tau_bar(f.n);
+        VectorT<T> a(f.n), da(f.n), tau_bar(f.n);
         articulus::aba_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.tau.data(), f.dq.data(),
             f.dv.data(), f.dtau.data(), none, none, with_tangents, a.data(), da.data());
         expect_tangent_matches_differences(
             f.model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
                 return aba_with(f, ws, at, in[0], in[1], in[2]);
             },
             f.q, f.dq, { f.v, f.tau, f.lambda }, { f.dv, f.dtau, f.dlambda }, da, "aba JVP");
         articulus::aba_vjp(f.model, ws, vjp, f.q.data(), f.v.data(), f.tau.data(), f.bar.data(),
             none, with_cotangents, a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
-        expect_near(
-            dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(tau_bar, f.dtau) + dot(lambda_bar, f.dlambda),
-            dot(f.bar, da), tight, "aba VJP is the adjoint");
+        {
+            const T adj = dot(f.bar, da);
+            expect_near(dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(tau_bar, f.dtau)
+                    + dot(lambda_bar, f.dlambda),
+                adj, scaled_tol(adj), "aba VJP is the adjoint");
+        }
         {
             // The kept-factorization pair (detail/aba_factors.hpp) gives the same cotangents.
-            articulus::detail::AbaFactors<double> factors(ws);
-            Vector kept_a(f.n), kept_tau_bar(f.n), kept_q_bar(f.n), kept_v_bar(f.n),
+            articulus::detail::AbaFactors<T> factors(ws);
+            VectorT<T> kept_a(f.n), kept_tau_bar(f.n), kept_q_bar(f.n), kept_v_bar(f.n),
                 kept_lambda_bar(f.m);
-            const ContactForces<double> kept_cotangents { &f.set, f.lambda.data(), nullptr,
+            const ContactForces<T> kept_cotangents { &f.set, f.lambda.data(), nullptr,
                 kept_lambda_bar.data() };
             articulus::detail::aba_keep_factors_unchecked(f.model.view(), ws, factors, f.q.data(),
                 f.v.data(), f.tau.data(), none, kept_a.data(), &kept_cotangents);
@@ -302,21 +333,21 @@ namespace articulus_test::scalar_contacts
             expect_vectors_near(kept_v_bar, v_bar, tight, "kept-factor v_bar");
             expect_vectors_near(kept_lambda_bar, lambda_bar, tight, "kept-factor lambda_bar");
         }
-        Vector Aq(f.n * f.n), Av(f.n * f.n), Atau(f.n * f.n), da_lambda(f.n);
+        VectorT<T> Aq(f.n * f.n), Av(f.n * f.n), Atau(f.n * f.n), da_lambda(f.n);
         articulus::aba_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.tau.data(),
             none, f.forces(f.lambda), Aq.data(), Av.data(), Atau.data());
         articulus::aba_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.tau.data(), zero.data(),
             zero.data(), zero.data(), none, none, with_tangents, a.data(), da_lambda.data());
         {
-            const Vector parts_q = times(Aq, f.dq, f.n), parts_v = times(Av, f.dv, f.n),
-                         parts_t = times(Atau, f.dtau, f.n);
+            const VectorT<T> parts_q = times(Aq, f.dq, f.n), parts_v = times(Av, f.dv, f.n),
+                             parts_t = times(Atau, f.dtau, f.n);
             for (std::size_t k = 0; k < f.n; ++k) {
-                expect_near(parts_q[k] + parts_v[k] + parts_t[k] + da_lambda[k], da[k], 1e-9,
-                    "aba_derivatives against the JVP");
+                expect_near(parts_q[k] + parts_v[k] + parts_t[k] + da_lambda[k], da[k],
+                    scaled_tol(da[k], dense_tol), "aba_derivatives against the JVP");
             }
         }
 
-        Vector h(f.n), dh(f.n), dtau_h(f.n);
+        VectorT<T> h(f.n), dh(f.n), dtau_h(f.n);
         articulus::nonlinear_effects_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.dq.data(),
             f.dv.data(), none, with_tangents, h.data(), dh.data());
         articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), zero.data(), f.dq.data(),
@@ -324,13 +355,13 @@ namespace articulus_test::scalar_contacts
         expect_vectors_near(dh, dtau_h, tight, "nonlinear effects JVP");
 
         // J^T lambda.
-        Vector jt(f.n), djt(f.n);
+        VectorT<T> jt(f.n), djt(f.n);
         articulus::contact_jacobian_transpose_matvec_jvp(
             f.model, ws, with_tangents, f.q.data(), f.dq.data(), jt.data(), djt.data());
         expect_tangent_matches_differences(
             f.model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
-                Vector out(f.n);
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+                VectorT<T> out(f.n);
                 articulus::contact_jacobian_transpose_matvec(
                     f.model, ws, f.forces(in[0]), at.data(), out.data());
                 return out;
@@ -338,17 +369,20 @@ namespace articulus_test::scalar_contacts
             f.q, f.dq, { f.lambda }, { f.dlambda }, djt, "Jc^T lambda JVP");
         articulus::contact_jacobian_transpose_matvec_vjp(
             f.model, ws, with_cotangents, f.q.data(), f.bar.data(), jt.data(), q_bar.data());
-        expect_near(dot(q_bar, f.dq) + dot(lambda_bar, f.dlambda), dot(f.bar, djt), tight,
-            "Jc^T lambda VJP is the adjoint");
+        {
+            const T adj = dot(f.bar, djt);
+            expect_near(dot(q_bar, f.dq) + dot(lambda_bar, f.dlambda), adj, scaled_tol(adj),
+                "Jc^T lambda VJP is the adjoint");
+        }
 
         // The residual.
-        Vector r(f.m), dr(f.m);
+        VectorT<T> r(f.m), dr(f.m);
         articulus::contact_acceleration_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
             f.a.data(), f.dq.data(), f.dv.data(), f.da.data(), r.data(), dr.data());
         expect_tangent_matches_differences(
             f.model,
-            [&](const Vector& at, const std::vector<Vector>& in) {
-                Vector out(f.m);
+            [&](const VectorT<T>& at, const std::vector<VectorT<T>>& in) {
+                VectorT<T> out(f.m);
                 articulus::contact_acceleration(
                     f.model, ws, f.set, at.data(), in[0].data(), in[1].data(), out.data());
                 return out;
@@ -356,50 +390,54 @@ namespace articulus_test::scalar_contacts
             f.q, f.dq, { f.v, f.a }, { f.dv, f.da }, dr, "residual JVP");
         articulus::contact_acceleration_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(),
             f.a.data(), f.rbar.data(), r.data(), q_bar.data(), v_bar.data(), a_bar.data());
-        expect_near(dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da), dot(f.rbar, dr), tight,
-            "residual VJP is the adjoint");
+        {
+            const T adj = dot(f.rbar, dr);
+            expect_near(dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da), adj,
+                scaled_tol(adj), "residual VJP is the adjoint");
+        }
     }
 
-    void test_all(const Model<double>& model, const std::vector<articulus::Contact>& contacts)
+    template <class T>
+    void test_all(const Model<T>& model, const std::vector<articulus::Contact>& contacts)
     {
-        const ContactSet<double> set(model, contacts);
-        const Fixture fixture(model, set);
+        const ContactSet<T> set(model, contacts);
+        const Fixture<T> fixture(model, set);
         test_primal(fixture);
         test_derivatives(fixture);
     }
 
-    Model<double> chain()
+    template <class T> Model<T> chain()
     {
-        Model<double> model = models::hinge_ball_free_chain_with_frames<double>();
+        Model<T> model = models::hinge_ball_free_chain_with_frames<T>();
         model.add_frame("hinge_tip", 1,
-            articulus::SE3<double> {
-                articulus::SO3<double>::exp({ 0.3, 0.0, 0.2 }), { 0.1, 0.2, 0.0 } });
+            articulus::SE3<T> {
+                articulus::SO3<T>::exp({ T(0.3), T(0), T(0.2) }), { T(0.1), T(0.2), T(0) } });
         return model;
     }
 
-    Model<double> mimic(bool floating)
+    template <class T> Model<T> mimic(bool floating)
     {
-        Model<double> model = simd_mimic::make_model<double>(floating);
+        Model<T> model = simd_mimic::make_model<T>(floating);
         model.add_frame("mimic_tip", model.num_bodies() - 2,
-            articulus::SE3<double> {
-                articulus::SO3<double>::exp({ 0.1, -0.2, 0.3 }), { 0.05, 0.1, -0.1 } });
+            articulus::SE3<T> { articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.3) }),
+                { T(0.05), T(0.1), T(-0.1) } });
         model.add_frame("last_tip", model.num_bodies() - 1,
-            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.0, 0.2, 0.1 } });
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.2), T(0.1) } });
         return model;
     }
 
-    void test_chain(ReferenceFrame reference)
+    template <class T> void test_chain(ReferenceFrame reference)
     {
-        const Model<double> model = chain();
+        const Model<T> model = chain<T>();
         const int tool = model.frame_index("tool"), tip = model.frame_index("hinge_tip");
         test_all(model,
             { { tool, ContactKind::Wrench, reference }, { tip, ContactKind::Point, reference },
                 { tool, ContactKind::Point, reference } });
     }
 
-    void test_mimic(bool floating)
+    template <class T> void test_mimic(bool floating)
     {
-        const Model<double> model = mimic(floating);
+        const Model<T> model = mimic<T>(floating);
         const int mt = model.frame_index("mimic_tip"), lt = model.frame_index("last_tip");
         test_all(model,
             { { mt, ContactKind::Wrench, ReferenceFrame::World },
@@ -409,12 +447,13 @@ namespace articulus_test::scalar_contacts
 
     // Armature, damping and friction do not interact with the contacts; a contact on the welded
     // root has a zero Jacobian.
-    void test_joint_dynamics_and_root()
+    template <class T> void test_joint_dynamics_and_root()
     {
-        Model<double> plain = chain();
+        Model<T> plain = chain<T>();
         const std::size_t n = static_cast<std::size_t>(plain.nv());
-        const Vector armature(n, 0.3), damping(n, 0.7), friction(n, 0.2), scale(n, 0.1);
-        const Model<double> model
+        const VectorT<T> armature(n, T(0.3)), damping(n, T(0.7)), friction(n, T(0.2)),
+            scale(n, T(0.1));
+        const Model<T> model
             = plain.with_armature(armature).with_damping(damping).with_friction(friction, scale);
         const int tool = model.frame_index("tool"), base = model.frame_index("base_sensor");
         test_all(model,
@@ -424,7 +463,8 @@ namespace articulus_test::scalar_contacts
 
     void test_validation()
     {
-        const Model<double> model = chain();
+        const articulus::SpatialForce<double>* const none = nullptr;
+        const Model<double> model = chain<double>();
         const Model<double> other = models::branching_tree<double>();
         bool threw = false;
         try {
@@ -593,86 +633,97 @@ namespace articulus_test::scalar_contacts
     // T02: Displaced World point contact on a revolute link. A world-aligned point force (0,1,0)
     // applied at tip f=(1,0,0) on a link rotating about z must produce generalized torque tau=1
     // (not 0), point Jacobian linear y=1, and agree identically with LocalWorldAligned.
-    void test_displaced_world_point_contact()
+    template <class T> void test_displaced_world_point_contact()
     {
-        Model<double> model;
+        const T tight = tight_tol<T>();
+        const articulus::SpatialForce<T>* const none = nullptr;
+        Model<T> model;
         model.add_root();
-        const int link
-            = model.add_body("link", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
-                articulus::SE3<double>::identity(),
-                articulus::SpatialInertia<double>::from_com(
-                    1.0, { 0.5, 0.0, 0.0 }, articulus::Mat3<double>::identity() * 0.1));
-        const int tip = model.add_frame("tip", link,
-            articulus::SE3<double> { articulus::SO3<double>::identity(), { 1.0, 0.0, 0.0 } });
-        model = model.with_gravity({ 0.0, 0.0, 0.0 });
+        const int link = model.add_body("link", 0,
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(
+                T(1), { T(0.5), T(0), T(0) }, articulus::Mat3<T>::identity() * T(0.1)));
+        const int tip = model.add_frame(
+            "tip", link, articulus::SE3<T> { articulus::SO3<T>::identity(), { T(1), T(0), T(0) } });
+        model = model.with_gravity({ T(0), T(0), T(0) });
 
-        const ContactSet<double> world_set(
+        const ContactSet<T> world_set(
             model, { { tip, ContactKind::Point, ReferenceFrame::World } });
-        const ContactSet<double> lwa_set(
+        const ContactSet<T> lwa_set(
             model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
-        Workspace<double> ws(model);
-        const double q[1] = { 0.0 }, v[1] = { 0.0 }, a[1] = { 0.0 };
-        const double lambda[3] = { 0.0, 1.0, 0.0 };
+        Workspace<T> ws(model);
+        const T q[1] = { T(0) }, v[1] = { T(0) }, a[1] = { T(0) };
+        const T lambda[3] = { T(0), T(1), T(0) };
 
-        double J_w[3] = { }, J_lwa[3] = { };
+        T J_w[3] = { }, J_lwa[3] = { };
         articulus::contact_jacobian(model, ws, world_set, q, J_w);
         articulus::contact_jacobian(model, ws, lwa_set, q, J_lwa);
-        expect_near(J_w[0], 0.0, tight, "T02 World point Jx=0");
-        expect_near(J_w[1], 1.0, tight, "T02 World point Jy=1");
-        expect_near(J_w[2], 0.0, tight, "T02 World point Jz=0");
+        expect_near(J_w[0], T(0), tight, "T02 World point Jx=0");
+        expect_near(J_w[1], T(1), tight, "T02 World point Jy=1");
+        expect_near(J_w[2], T(0), tight, "T02 World point Jz=0");
         for (int i = 0; i < 3; ++i) {
             expect_near(J_w[i], J_lwa[i], tight, "T02 World point J matches LWA");
         }
 
-        double jt_w[1] = { }, tau_w[1] = { };
-        const ContactForces<double> cf_w { &world_set, lambda };
+        T jt_w[1] = { }, tau_w[1] = { };
+        const ContactForces<T> cf_w { &world_set, lambda };
         articulus::contact_jacobian_transpose_matvec(model, ws, cf_w, q, jt_w);
         articulus::rnea(model, ws, q, v, a, none, cf_w, tau_w);
-        expect_near(jt_w[0], 1.0, tight, "T02 Jc^T lambda = 1");
-        expect_near(tau_w[0], -1.0, tight, "T02 RNEA torque = -Jc^T lambda = -1");
+        expect_near(jt_w[0], T(1), tight, "T02 Jc^T lambda = 1");
+        expect_near(tau_w[0], T(-1), tight, "T02 RNEA torque = -Jc^T lambda = -1");
     }
 
     // T03: Moving Local point classical acceleration. Free body with omega=(0,0,1), nu=(1,0,0),
     // spatial acceleration a=0: the physical classical acceleration of the body-fixed origin is
     // omega x nu = (0,1,0), not zero.
-    void test_moving_local_point_classical_accel()
+    template <class T> void test_moving_local_point_classical_accel()
     {
-        Model<double> model;
+        const T tight = tight_tol<T>();
+        Model<T> model;
         model.add_root();
-        const int body = model.add_body("free", 0, articulus::JointModel<double>::se3(),
-            articulus::SE3<double>::identity(),
-            articulus::SpatialInertia<double>::from_com(
-                1.0, { 0.0, 0.0, 0.0 }, articulus::Mat3<double>::identity()));
-        const int origin = model.add_frame("origin", body, articulus::SE3<double>::identity());
-        model = model.with_gravity({ 0.0, 0.0, 0.0 });
+        const int body = model.add_body("free", 0, articulus::JointModel<T>::se3(),
+            articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(
+                T(1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+        const int origin = model.add_frame("origin", body, articulus::SE3<T>::identity());
+        model = model.with_gravity({ T(0), T(0), T(0) });
 
-        const ContactSet<double> local_pt(
+        const ContactSet<T> local_pt(
             model, { { origin, ContactKind::Point, ReferenceFrame::Local } });
-        Workspace<double> ws(model);
-        const double q[7] = { 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }; // w,x,y,z, px,py,pz
-        const double v[6] = { 0.0, 0.0, 1.0, 1.0, 0.0, 0.0 }; // omega_z=1, nu_x=1
-        const double a[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
-        double r[3] = { };
+        Workspace<T> ws(model);
+        const T q[7] = { T(1), T(0), T(0), T(0), T(0), T(0), T(0) }; // w,x,y,z, px,py,pz
+        const T v[6] = { T(0), T(0), T(1), T(1), T(0), T(0) }; // omega_z=1, nu_x=1
+        const T a[6] = { T(0), T(0), T(0), T(0), T(0), T(0) };
+        T r[3] = { };
         articulus::contact_acceleration(model, ws, local_pt, q, v, a, r);
-        expect_near(r[0], 0.0, tight, "T03 Local point classical ax=0");
-        expect_near(r[1], 1.0, tight, "T03 Local point classical ay=1 (omega x nu)");
-        expect_near(r[2], 0.0, tight, "T03 Local point classical az=0");
+        expect_near(r[0], T(0), tight, "T03 Local point classical ax=0");
+        expect_near(r[1], T(1), tight, "T03 Local point classical ay=1 (omega x nu)");
+        expect_near(r[2], T(0), tight, "T03 Local point classical az=0");
+    }
+
+    template <class T> void append_cases(TestCases& result, const std::string& suffix)
+    {
+        result.push_back({ "chain_local" + suffix, [] { test_chain<T>(ReferenceFrame::Local); } });
+        result.push_back({ "chain_local_world_aligned" + suffix,
+            [] { test_chain<T>(ReferenceFrame::LocalWorldAligned); } });
+        result.push_back({ "chain_world" + suffix, [] { test_chain<T>(ReferenceFrame::World); } });
+        result.push_back({ "mimic" + suffix, [] { test_mimic<T>(false); } });
+        result.push_back({ "mimic_floating" + suffix, [] { test_mimic<T>(true); } });
+        result.push_back(
+            { "joint_dynamics_and_root" + suffix, [] { test_joint_dynamics_and_root<T>(); } });
+        result.push_back({ "displaced_world_point_contact" + suffix,
+            [] { test_displaced_world_point_contact<T>(); } });
+        result.push_back({ "moving_local_point_classical_accel" + suffix,
+            [] { test_moving_local_point_classical_accel<T>(); } });
     }
 
     TestCases cases()
     {
-        return {
-            { "chain_local", [] { test_chain(ReferenceFrame::Local); } },
-            { "chain_local_world_aligned", [] { test_chain(ReferenceFrame::LocalWorldAligned); } },
-            { "chain_world", [] { test_chain(ReferenceFrame::World); } },
-            { "mimic", [] { test_mimic(false); } },
-            { "mimic_floating", [] { test_mimic(true); } },
-            { "joint_dynamics_and_root", [] { test_joint_dynamics_and_root(); } },
-            { "validation", [] { test_validation(); } },
-            { "displaced_world_point_contact", [] { test_displaced_world_point_contact(); } },
-            { "moving_local_point_classical_accel",
-                [] { test_moving_local_point_classical_accel(); } },
-        };
+        TestCases result;
+        append_cases<double>(result, "");
+        append_cases<float>(result, "<float>");
+        result.push_back({ "validation", [] { test_validation(); } });
+        return result;
     }
 
 } // namespace articulus_test::scalar_contacts
