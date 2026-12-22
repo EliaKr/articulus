@@ -310,6 +310,55 @@ namespace articulus_test::simd_coriolis_centroidal
         }
     }
 
+    // Direct free-function overloads of simd::centroidal_map (map-only and map+inertia+momentum).
+    template <class T, int Width> void test_centroidal_map_overloads(const articulus::Model<T>& model)
+    {
+        namespace simd = articulus::simd;
+        const int batch = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const Inputs<T> in(model, batch, 95);
+        simd::Workspace<T, Width> ws(model, batch);
+
+        std::vector<T> map_only(static_cast<std::size_t>(batch) * 6 * nv, T(0));
+        simd::centroidal_map(model, ws, in.q.data(), map_only.data());
+
+        std::vector<T> map_full(static_cast<std::size_t>(batch) * 6 * nv, T(0));
+        std::vector<T> inertia_full(static_cast<std::size_t>(batch) * 36, T(0));
+        std::vector<T> momentum_full(static_cast<std::size_t>(batch) * 6, T(0));
+        simd::centroidal_map(model, ws, in.q.data(), in.v.data(), map_full.data(),
+            inertia_full.data(), momentum_full.data());
+
+        articulus::Workspace<T> scalar_ws(model);
+        std::vector<T> ref_map(static_cast<std::size_t>(6 * nv), T(0));
+        const T tol = tolerance_of<T>();
+        for (int r = 0; r < batch; ++r) {
+            const T* qr = in.q.data() + static_cast<std::size_t>(r) * nq;
+            const T* vr = in.v.data() + static_cast<std::size_t>(r) * nv;
+            T ref_Ig[36] { };
+            T ref_h[6] { };
+            articulus::centroidal_map(model, scalar_ws, qr, vr, ref_map.data(), ref_Ig, ref_h);
+
+            const std::size_t map_off = static_cast<std::size_t>(r) * 6 * nv;
+            for (int i = 0; i < 6 * nv; ++i) {
+                expect_near(map_only[map_off + i], ref_map[static_cast<std::size_t>(i)], tol,
+                    "simd::centroidal_map (map-only)");
+                expect_near(map_full[map_off + i], ref_map[static_cast<std::size_t>(i)], tol,
+                    "simd::centroidal_map (full) map");
+            }
+            const std::size_t ig_off = static_cast<std::size_t>(r) * 36;
+            for (int i = 0; i < 36; ++i) {
+                expect_near(inertia_full[ig_off + static_cast<std::size_t>(i)], ref_Ig[i], tol,
+                    "simd::centroidal_map (full) inertia");
+            }
+            const std::size_t h_off = static_cast<std::size_t>(r) * 6;
+            for (int i = 0; i < 6; ++i) {
+                expect_near(momentum_full[h_off + i], ref_h[i], tol,
+                    "simd::centroidal_map (full) momentum");
+            }
+        }
+    }
+
     template <class T, int Width> void add_cases(TestCases& cases, const std::string& suffix)
     {
         cases.push_back({ "branching" + suffix,
@@ -341,6 +390,10 @@ namespace articulus_test::simd_coriolis_centroidal
                          } });
         cases.push_back({ "external_forces" + suffix, [] {
                              test_external_forces<T, Width>(
+                                 models::branching_tree<double>().template cast<T>());
+                         } });
+        cases.push_back({ "centroidal_map_overloads" + suffix, [] {
+                             test_centroidal_map_overloads<T, Width>(
                                  models::branching_tree<double>().template cast<T>());
                          } });
     }

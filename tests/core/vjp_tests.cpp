@@ -8,6 +8,7 @@
 #include <articulus/algorithm/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/detail/rnea_state.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/kept_factors.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -626,6 +627,55 @@ namespace articulus_test::scalar_vjp
         expect_near(atau_bar[0], T(1.0 / 1.01), T(1e-12), "T01 ABA-VJP tau_bar=1/M");
     }
 
+    void test_kept_factors_public_api()
+    {
+        using T = double;
+        const articulus::Model<T> model = make_jvp_test_model();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        articulus::Workspace<T> ws(model);
+        articulus::VjpWorkspace<T> vjp(model);
+
+        std::vector<T> q(static_cast<std::size_t>(nq));
+        articulus::neutral(model, q.data());
+        std::vector<T> v(static_cast<std::size_t>(nv)), tau(static_cast<std::size_t>(nv)),
+            a_bar(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            v[static_cast<std::size_t>(i)] = T(0.15) * T((i * 5) % 7 - 3);
+            tau[static_cast<std::size_t>(i)] = T(0.25) * T((i * 3 + 1) % 9 - 4);
+            a_bar[static_cast<std::size_t>(i)] = T(0.2) * T((i * 7 + 2) % 11 - 5);
+        }
+
+        std::vector<T> a_ref(nv), tau_bar_ref(nv), q_bar_ref(nv), v_bar_ref(nv);
+        articulus::aba_vjp(model, ws, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
+            a_ref.data(), tau_bar_ref.data(), q_bar_ref.data(), v_bar_ref.data());
+
+        articulus::AbaFactors<T> factors(ws);
+        expect(factors.nv() == static_cast<std::size_t>(nv), "AbaFactors::nv() mismatch");
+        std::vector<T> a_kept(nv), tau_bar_kept(nv), q_bar_kept(nv), v_bar_kept(nv);
+        articulus::aba_keep_factors(model, ws, factors, q.data(), v.data(), tau.data(),
+            a_kept.data());
+        for (int i = 0; i < nv; ++i) {
+            expect_near(factors.acceleration()[i], a_ref[static_cast<std::size_t>(i)], T(1e-12),
+                "public AbaFactors saved acceleration");
+            expect_near(a_kept[static_cast<std::size_t>(i)], a_ref[static_cast<std::size_t>(i)],
+                T(1e-12), "public aba_keep_factors a");
+        }
+        articulus::aba_vjp_from_factors(model, ws, vjp, factors, q.data(), v.data(), tau.data(),
+            a_bar.data(), tau_bar_kept.data(), q_bar_kept.data(), v_bar_kept.data());
+        for (int i = 0; i < nv; ++i) {
+            expect_near(tau_bar_kept[static_cast<std::size_t>(i)],
+                tau_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
+                "public aba_vjp_from_factors tau_bar");
+            expect_near(q_bar_kept[static_cast<std::size_t>(i)],
+                q_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
+                "public aba_vjp_from_factors q_bar");
+            expect_near(v_bar_kept[static_cast<std::size_t>(i)],
+                v_bar_ref[static_cast<std::size_t>(i)], T(1e-12),
+                "public aba_vjp_from_factors v_bar");
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -639,6 +689,7 @@ namespace articulus_test::scalar_vjp
             { "centroidal_momentum_vjp_from_center",
                 [] { test_centroidal_momentum_vjp_from_center(); } },
             { "root_gravity_pullback", [] { test_root_gravity_pullback(); } },
+            { "kept_factors_public_api", [] { test_kept_factors_public_api(); } },
         };
     }
 

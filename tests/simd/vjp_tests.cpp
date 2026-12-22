@@ -6,6 +6,7 @@
 #include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/detail/inverse_mass_matvec_factors.hpp>
 #include <articulus/algorithm/simd/detail/rnea_state.hpp>
+#include <articulus/algorithm/simd/kept_factors.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
@@ -487,6 +488,134 @@ namespace articulus_test::simd_vjp
             simd_mimic::make_model<T>(true), threads);
     }
 
+    template <class T, int Width> void test_kept_factors_public_api()
+    {
+        namespace simd = articulus::simd;
+        articulus::Model<T> model = models::branching_tree<T>();
+        model.add_frame("kept_factors_tip", model.num_bodies() - 1, articulus::SE3<T>::identity());
+        const articulus::ContactSet<T> contacts(model,
+            { { model.frame_index("kept_factors_tip"), articulus::ContactKind::Point,
+                articulus::ReferenceFrame::LocalWorldAligned } });
+        const int batch = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const int mc = contacts.force_dimension();
+        simd::Workspace<T, Width> ws(model, batch);
+
+        std::vector<T> q(static_cast<std::size_t>(batch) * nq, T(0));
+        std::vector<T> v(static_cast<std::size_t>(batch) * nv, T(0)), tau(v), bar_v(v);
+        std::vector<T> bar_q(static_cast<std::size_t>(batch) * nv, T(0));
+        std::vector<T> bar_l(static_cast<std::size_t>(batch) * mc, T(0));
+        for (int r = 0; r < batch; ++r) {
+            articulus::neutral(model, q.data() + static_cast<std::size_t>(r) * nq);
+            q[static_cast<std::size_t>(r) * nq] = T(0.1) * T(r + 1);
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(r) * nv + i;
+                v[idx] = T(0.1) * T((i * 3 + r) % 7 - 3);
+                tau[idx] = T(0.2) * T((i * 5 + r) % 9 - 4);
+                bar_v[idx] = T(0.15) * T((i * 7 + r) % 11 - 5);
+                bar_q[idx] = T(0.12) * T((i * 2 + r) % 5 - 2);
+            }
+            for (int i = 0; i < mc; ++i) {
+                bar_l[static_cast<std::size_t>(r) * mc + i] = T(0.1) * T(i + r + 1);
+            }
+        }
+
+        const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+
+        // 1. AbaFactors: aba, inverse_mass_matvec, step.
+        simd::AbaFactors<T, Width> aba_f(model, ws);
+        expect(aba_f.robots() == static_cast<std::size_t>(batch)
+                && aba_f.nv() == static_cast<std::size_t>(nv),
+            "simd::AbaFactors metadata");
+
+        std::vector<T> a_k(v.size()), tb_k(v.size()), qb_k(v.size()), vb_k(v.size());
+        std::vector<T> a_r(v.size()), tb_r(v.size()), qb_r(v.size()), vb_r(v.size());
+        simd::aba_vjp(model, ws, q.data(), v.data(), tau.data(), bar_v.data(), a_r.data(),
+            tb_r.data(), qb_r.data(), vb_r.data());
+        simd::aba_keep_factors(model, ws, aba_f, q.data(), v.data(), tau.data(), a_k.data());
+        simd::aba_vjp_from_factors(model, ws, aba_f, q.data(), v.data(), tau.data(), bar_v.data(),
+            tb_k.data(), qb_k.data(), vb_k.data());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            expect_near(a_k[i], a_r[i], tol, "simd public aba_keep_factors a");
+            expect_near(tb_k[i], tb_r[i], tol, "simd public aba_vjp_from_factors tau_bar");
+            expect_near(qb_k[i], qb_r[i], tol, "simd public aba_vjp_from_factors q_bar");
+            expect_near(vb_k[i], vb_r[i], tol, "simd public aba_vjp_from_factors v_bar");
+        }
+
+        std::vector<T> z_k(v.size()), qzb_k(v.size()), xzb_k(v.size());
+        std::vector<T> z_r(v.size()), qzb_r(v.size()), xzb_r(v.size());
+        simd::inverse_mass_matvec_vjp(
+            model, ws, q.data(), tau.data(), bar_v.data(), z_r.data(), qzb_r.data(), xzb_r.data());
+        simd::inverse_mass_matvec_keep_factors(model, ws, aba_f, q.data(), tau.data(), z_k.data());
+        simd::inverse_mass_matvec_vjp_from_factors(
+            model, ws, aba_f, q.data(), bar_v.data(), qzb_k.data(), xzb_k.data());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            expect_near(z_k[i], z_r[i], tol, "simd public inverse_mass_matvec_keep_factors z");
+            expect_near(qzb_k[i], qzb_r[i], tol, "simd public inverse_mass_matvec_vjp q_bar");
+            expect_near(xzb_k[i], xzb_r[i], tol, "simd public inverse_mass_matvec_vjp x_bar");
+        }
+
+        const T dt = T(0.01);
+        std::vector<T> qn_k(q.size()), vn_k(v.size());
+        std::vector<T> sqb_k(v.size()), svb_k(v.size()), stb_k(v.size());
+        simd::step_keep_factors(
+            model, ws, aba_f, q.data(), v.data(), tau.data(), dt, qn_k.data(), vn_k.data());
+        simd::step_vjp_from_factors(model, ws, aba_f, q.data(), v.data(), tau.data(), dt,
+            vn_k.data(), bar_q.data(), bar_v.data(), sqb_k.data(), svb_k.data(), stb_k.data());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            expect(std::isfinite(sqb_k[i]) && std::isfinite(svb_k[i]) && std::isfinite(stb_k[i]),
+                "simd public step_vjp_from_factors finite");
+        }
+
+        // 2. ConstrainedAbaFactors: Recursive and Direct, plus solver mismatch rejection.
+        for (auto solver : { articulus::ConstraintSolver::Recursive,
+                 articulus::ConstraintSolver::Direct }) {
+            articulus::ConstraintSettings<T> settings;
+            settings.solver = solver;
+            simd::ConstrainedAbaFactors<T, Width> cf(model, contacts, ws, solver);
+            expect(cf.is_direct() == (solver == articulus::ConstraintSolver::Direct),
+                "simd::ConstrainedAbaFactors::is_direct");
+
+            std::vector<T> ca(v.size()), cl(bar_l.size()), cqb(v.size()), cvb(v.size()),
+                ctb(v.size());
+            simd::constrained_aba_keep_factors(model, ws, contacts, cf, q.data(), v.data(),
+                tau.data(), settings, ca.data(), cl.data());
+            simd::constrained_aba_vjp_from_factors(model, ws, contacts, cf, q.data(), v.data(),
+                bar_v.data(), bar_l.data(), settings, cqb.data(), cvb.data(), ctb.data());
+            expect(std::isfinite(cqb[0]) && std::isfinite(ctb[0]),
+                "simd public constrained_aba_vjp_from_factors finite");
+
+            std::vector<T> cqn(q.size()), cvn(v.size());
+            simd::constrained_step_keep_factors(model, ws, contacts, cf, q.data(), v.data(),
+                tau.data(), dt, settings, cqn.data(), cvn.data(), cl.data());
+            simd::constrained_step_vjp_from_factors(model, ws, contacts, cf, q.data(), v.data(), dt,
+                cvn.data(), bar_q.data(), bar_v.data(), bar_l.data(), settings, cqb.data(),
+                cvb.data(), ctb.data());
+            expect(std::isfinite(cqb[0]) && std::isfinite(cvb[0]),
+                "simd public constrained_step_vjp_from_factors finite");
+
+            std::vector<T> vp(v.size()), imp(bar_l.size());
+            simd::impulse_dynamics_keep_factors(model, ws, contacts, cf, q.data(), v.data(), T(0.2),
+                settings, vp.data(), imp.data());
+            simd::impulse_dynamics_vjp_from_factors(model, ws, contacts, cf, q.data(), v.data(),
+                T(0.2), bar_v.data(), bar_l.data(), settings, cqb.data(), cvb.data());
+            expect(std::isfinite(cqb[0]) && std::isfinite(cvb[0]),
+                "simd public impulse_dynamics_vjp_from_factors finite");
+
+            articulus::ConstraintSettings<T> wrong = settings;
+            wrong.solver = (solver == articulus::ConstraintSolver::Direct)
+                ? articulus::ConstraintSolver::Recursive
+                : articulus::ConstraintSolver::Direct;
+            expect_throws_as<std::invalid_argument>(
+                [&] {
+                    simd::constrained_aba_keep_factors(model, ws, contacts, cf, q.data(), v.data(),
+                        tau.data(), wrong, ca.data(), cl.data());
+                },
+                "simd::ConstrainedAbaFactors solver mismatch must throw");
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -576,6 +705,16 @@ namespace articulus_test::simd_vjp
                 } },
             { "centroidal_momentum_vjp_from_center<double, 1>(2)",
                 [] { test_centroidal_momentum_vjp_from_center_models<double, 1>(2); } },
+            { "kept_factors_public_api<double, native>",
+                [] {
+                    test_kept_factors_public_api<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "kept_factors_public_api<float, native>",
+                [] {
+                    test_kept_factors_public_api<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
         };
     }
 

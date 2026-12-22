@@ -6,6 +6,7 @@
 #include <articulus/algorithm/cuda/detail/centroidal_center.hpp>
 #include <articulus/algorithm/cuda/detail/rnea_state.hpp>
 #include <articulus/algorithm/cuda/detail/step_factors.hpp>
+#include <articulus/algorithm/cuda/kept_factors.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 
@@ -993,6 +994,204 @@ template <class T> void test_cuda_centroidal_momentum_vjp_from_center_models()
         articulus_test::cuda_mimic::make_mimic_model<T>(true));
 }
 
+template <class T> void test_cuda_kept_factors_public_api()
+{
+    namespace acuda = articulus::cuda;
+    articulus::Model<T> model = articulus_test::models::branching_tree<T>();
+    model.add_frame("kept_factors_tip", model.num_bodies() - 1, articulus::SE3<T>::identity());
+    const articulus::ContactSet<T> contacts(model,
+        { { model.frame_index("kept_factors_tip"), articulus::ContactKind::Point,
+            articulus::ReferenceFrame::LocalWorldAligned } });
+    constexpr int batch_size = 9;
+    const int nq = model.nq();
+    const int nv = model.nv();
+    const int mc = contacts.force_dimension();
+
+    articulus::BatchState<T> state(model, batch_size);
+    std::vector<T> bar_v(static_cast<std::size_t>(batch_size) * nv, T(0));
+    std::vector<T> bar_q(bar_v.size(), T(0));
+    std::vector<T> bar_l(static_cast<std::size_t>(batch_size) * mc, T(0));
+    for (int r = 0; r < batch_size; ++r) {
+        articulus::neutral(model, state.q_of(r));
+        state.q_of(r)[0] = T(0.08) * T(r + 1);
+        for (int i = 0; i < nv; ++i) {
+            state.v_of(r)[i] = T(0.1) * T((i * 3 + r) % 7 - 3);
+            state.tau_of(r)[i] = T(0.2) * T((i * 5 + r) % 9 - 4);
+            const std::size_t idx = static_cast<std::size_t>(r) * nv + i;
+            bar_v[idx] = T(0.15) * T((i * 7 + r) % 11 - 5);
+            bar_q[idx] = T(0.12) * T((i * 2 + r) % 5 - 2);
+        }
+        for (int i = 0; i < mc; ++i) {
+            bar_l[static_cast<std::size_t>(r) * mc + i] = T(0.1) * T(i + r + 1);
+        }
+    }
+
+    acuda::DeviceModel<T> dm(model);
+    acuda::Batch<T> batch(dm, batch_size, acuda::LaunchConfig::automatic_config());
+    batch.upload_contacts(contacts);
+    batch.upload_state(state);
+    batch.upload_tau(state);
+    batch.upload_a_bar(bar_v);
+
+    const auto sync = [] { acuda::detail::check(cudaDeviceSynchronize(), "kept_factors sync"); };
+    const T tol = std::is_same_v<T, float> ? T(5e-4) : T(1e-11);
+
+    // 1. AbaFactors: aba, inverse_mass_matvec, step.
+    acuda::AbaFactors<T> aba_f(batch);
+    expect(aba_f.robots() == static_cast<std::size_t>(batch_size)
+            && aba_f.nv() == static_cast<std::size_t>(nv) && aba_f.entries() > 0,
+        "cuda::AbaFactors metadata");
+
+    acuda::aba_vjp(dm, batch);
+    sync();
+    std::vector<T> a_r, tb_r, qb_r, vb_r;
+    batch.download(batch.a_data(), a_r);
+    batch.download(batch.aba_vjp_tau_bar_device(), tb_r);
+    batch.download(batch.aba_vjp_q_bar_device(), qb_r);
+    batch.download(batch.aba_vjp_v_bar_device(), vb_r);
+
+    batch.upload_state(state);
+    batch.upload_tau(state);
+    acuda::aba_keep_factors(dm, batch, aba_f);
+    acuda::aba_vjp_from_factors(dm, batch, aba_f);
+    sync();
+    std::vector<T> a_k, tb_k, qb_k, vb_k;
+    batch.download(batch.a_data(), a_k);
+    batch.download(batch.aba_vjp_tau_bar_device(), tb_k);
+    batch.download(batch.aba_vjp_q_bar_device(), qb_k);
+    batch.download(batch.aba_vjp_v_bar_device(), vb_k);
+    for (std::size_t i = 0; i < a_r.size(); ++i) {
+        expect_near(a_k[i], a_r[i], tol, "cuda public aba_keep_factors a");
+        expect_near(tb_k[i], tb_r[i], tol, "cuda public aba_vjp_from_factors tau_bar");
+        expect_near(qb_k[i], qb_r[i], tol, "cuda public aba_vjp_from_factors q_bar");
+        expect_near(vb_k[i], vb_r[i], tol, "cuda public aba_vjp_from_factors v_bar");
+    }
+
+    batch.upload_dtau(state.tau);
+    batch.upload_inverse_mass_matvec_vjp_y_bar(bar_v);
+    acuda::inverse_mass_matvec_vjp(dm, batch);
+    sync();
+    std::vector<T> z_r, qzb_r, xzb_r;
+    batch.download(batch.inverse_mass_matvec_z_device(), z_r);
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), qzb_r);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), xzb_r);
+
+    acuda::inverse_mass_matvec_keep_factors(dm, batch, aba_f);
+    acuda::inverse_mass_matvec_vjp_from_factors(dm, batch, aba_f);
+    sync();
+    std::vector<T> z_k, qzb_k, xzb_k;
+    batch.download(batch.inverse_mass_matvec_z_device(), z_k);
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), qzb_k);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), xzb_k);
+    for (std::size_t i = 0; i < z_r.size(); ++i) {
+        expect_near(z_k[i], z_r[i], tol, "cuda public inverse_mass_matvec_keep_factors z");
+        expect_near(qzb_k[i], qzb_r[i], tol, "cuda public inverse_mass_matvec_vjp q_bar");
+        expect_near(xzb_k[i], xzb_r[i], tol, "cuda public inverse_mass_matvec_vjp x_bar");
+    }
+
+    auto alloc_dev = [](std::size_t n) {
+        T* p = nullptr;
+        acuda::detail::check(cudaMalloc(&p, n * sizeof(T)), "kept_factors dev alloc");
+        return p;
+    };
+    T* d_qn = alloc_dev(static_cast<std::size_t>(batch_size) * nq);
+    T* d_vn = alloc_dev(bar_v.size());
+    T* d_qb_in = alloc_dev(bar_q.size());
+    T* d_vb_in = alloc_dev(bar_v.size());
+    T* d_lb_in = alloc_dev(bar_l.size());
+    T* d_qb = alloc_dev(bar_v.size());
+    T* d_vb = alloc_dev(bar_v.size());
+    T* d_tb = alloc_dev(bar_v.size());
+    T* d_ca = alloc_dev(bar_v.size());
+    T* d_cl = alloc_dev(bar_l.size());
+    acuda::detail::check(
+        cudaMemcpy(d_qb_in, bar_q.data(), bar_q.size() * sizeof(T), cudaMemcpyHostToDevice),
+        "copy bar_q");
+    acuda::detail::check(
+        cudaMemcpy(d_vb_in, bar_v.data(), bar_v.size() * sizeof(T), cudaMemcpyHostToDevice),
+        "copy bar_v");
+    acuda::detail::check(
+        cudaMemcpy(d_lb_in, bar_l.data(), bar_l.size() * sizeof(T), cudaMemcpyHostToDevice),
+        "copy bar_l");
+
+    const T dt = T(0.01);
+    batch.upload_state(state);
+    batch.upload_tau(state);
+    acuda::step_keep_factors(dm, batch, dt, d_qn, d_vn, aba_f);
+    acuda::step_vjp_from_factors(
+        dm, batch, dt, d_vn, d_qb_in, d_vb_in, d_qb, d_vb, d_tb, aba_f);
+    sync();
+    std::vector<T> host_qb(bar_v.size());
+    acuda::detail::check(
+        cudaMemcpy(host_qb.data(), d_qb, bar_v.size() * sizeof(T), cudaMemcpyDeviceToHost),
+        "copy step qb");
+    expect(std::isfinite(host_qb[0]), "cuda public step_vjp_from_factors finite");
+
+    // 2. ConstrainedAbaFactors: Recursive and Direct, plus solver mismatch rejection.
+    for (auto solver : { articulus::ConstraintSolver::Recursive,
+             articulus::ConstraintSolver::Direct }) {
+        articulus::ConstraintSettings<T> settings;
+        settings.solver = solver;
+        acuda::ConstrainedAbaFactors<T> cf(dm, batch, solver);
+        expect(cf.is_direct() == (solver == articulus::ConstraintSolver::Direct),
+            "cuda::ConstrainedAbaFactors::is_direct");
+
+        batch.upload_state(state);
+        batch.upload_tau(state);
+        acuda::constrained_aba_keep_factors(dm, batch, settings, d_ca, d_cl, nullptr, cf);
+        acuda::constrained_aba_vjp_from_factors(
+            dm, batch, settings, d_vb_in, d_lb_in, d_cl, d_qb, d_vb, d_tb, nullptr, cf);
+        sync();
+        acuda::detail::check(
+            cudaMemcpy(host_qb.data(), d_qb, bar_v.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy constrained_aba qb");
+        expect(std::isfinite(host_qb[0]), "cuda public constrained_aba_vjp_from_factors finite");
+
+        batch.upload_state(state);
+        batch.upload_tau(state);
+        acuda::constrained_step_keep_factors(
+            dm, batch, settings, dt, d_qn, d_vn, d_cl, nullptr, cf);
+        acuda::constrained_step_vjp_from_factors(dm, batch, settings, dt, d_vn, d_qb_in, d_vb_in,
+            d_lb_in, d_cl, d_qb, d_vb, d_tb, nullptr, cf);
+        sync();
+        acuda::detail::check(
+            cudaMemcpy(host_qb.data(), d_qb, bar_v.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy constrained_step qb");
+        expect(std::isfinite(host_qb[0]), "cuda public constrained_step_vjp_from_factors finite");
+
+        batch.upload_state(state);
+        acuda::impulse_dynamics_keep_factors(dm, batch, T(0.2), settings, d_vn, d_cl, cf);
+        acuda::impulse_dynamics_vjp_from_factors(
+            dm, batch, T(0.2), settings, d_vb_in, d_lb_in, d_cl, d_qb, d_vb, cf);
+        sync();
+        acuda::detail::check(
+            cudaMemcpy(host_qb.data(), d_qb, bar_v.size() * sizeof(T), cudaMemcpyDeviceToHost),
+            "copy impulse qb");
+        expect(std::isfinite(host_qb[0]), "cuda public impulse_dynamics_vjp_from_factors finite");
+
+        articulus::ConstraintSettings<T> wrong = settings;
+        wrong.solver = (solver == articulus::ConstraintSolver::Direct)
+            ? articulus::ConstraintSolver::Recursive
+            : articulus::ConstraintSolver::Direct;
+        articulus_test::expect_throws_as<std::invalid_argument>(
+            [&] {
+                acuda::constrained_aba_keep_factors(dm, batch, wrong, d_ca, d_cl, nullptr, cf);
+            },
+            "cuda::ConstrainedAbaFactors solver mismatch must throw");
+    }
+
+    cudaFree(d_qn);
+    cudaFree(d_vn);
+    cudaFree(d_qb_in);
+    cudaFree(d_vb_in);
+    cudaFree(d_lb_in);
+    cudaFree(d_qb);
+    cudaFree(d_vb);
+    cudaFree(d_tb);
+    cudaFree(d_ca);
+    cudaFree(d_cl);
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -1024,5 +1223,7 @@ articulus_test::TestCases cuda_vjp_cases()
             [] { test_cuda_centroidal_momentum_vjp_from_center_models<float>(); } },
         { "centroidal_momentum_vjp_from_center<double>",
             [] { test_cuda_centroidal_momentum_vjp_from_center_models<double>(); } },
+        { "kept_factors_public_api<double>", [] { test_cuda_kept_factors_public_api<double>(); } },
+        { "kept_factors_public_api<float>", [] { test_cuda_kept_factors_public_api<float>(); } },
     };
 }
