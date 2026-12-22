@@ -1765,10 +1765,13 @@ namespace articulus_test::scalar_constrained
                 f.tau.data(), prox, a.data(), lam.data(), dadq.data(), dadv.data(), dadtau.data(),
                 dldq.data(), dldv.data(), dldtau.data());
 
-            const double jvp_err = std::max(max_err(da, da_ref), max_err(dlam, dlam_ref));
-            const double vjp_err
-                = std::max({ max_err(qb, qb_ref), max_err(vb, vb_ref), max_err(tb, tb_ref) });
-            const double dense_err = std::max({ max_err(dadq, dadq_ref), max_err(dldq, dldq_ref) });
+            const double jvp_err
+                = nan_propagating_max({ max_err(da, da_ref), max_err(dlam, dlam_ref) });
+            const double vjp_err = nan_propagating_max(
+                { max_err(qb, qb_ref), max_err(vb, vb_ref), max_err(tb, tb_ref) });
+            const double dense_err = nan_propagating_max({ max_err(dadq, dadq_ref),
+                max_err(dadv, dadv_ref), max_err(dadtau, dadtau_ref), max_err(dldq, dldq_ref),
+                max_err(dldv, dldv_ref), max_err(dldtau, dldtau_ref) });
             expect(jvp_err <= prev_jvp + 1e-12, "proximal JVP error decreases with tolerance");
             expect(vjp_err <= prev_vjp + 1e-12, "proximal VJP error decreases with tolerance");
             expect(

@@ -60,10 +60,7 @@ namespace articulus_test::parity
         static void verify_vec(const std::vector<T>& actual, const std::vector<T>& expected,
             T tolerance, const std::string& label)
         {
-            expect(actual.size() == expected.size(), label + ": size mismatch");
-            for (std::size_t i = 0; i < expected.size(); ++i) {
-                expect_near(actual[i], expected[i], tolerance, label);
-            }
+            articulus_test::verify_vector_near(actual, expected, tolerance, label);
         }
     };
 

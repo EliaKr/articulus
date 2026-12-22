@@ -360,6 +360,31 @@ namespace articulus_test::scalar_math
             "expect_all_near_relative rejects Inf expected");
         expect(std::isnan(max_abs_error(nan_v, ok_v)), "max_abs_error propagates NaN");
 
+        verify_vector_near(ok_v, ok_v, 1e-12, "identical vectors");
+        expect_throws_as<std::runtime_error>(
+            [&] { verify_vector_near(nan_v, ok_v, 1e-3, "nan actual"); },
+            "verify_vector_near rejects NaN actual");
+        expect_throws_as<std::runtime_error>(
+            [&] { verify_vector_near(ok_v, nan_v, 1e-3, "nan expected"); },
+            "verify_vector_near rejects NaN expected");
+        expect_throws_as<std::runtime_error>(
+            [&] { verify_vector_near(inf_v, ok_v, 1e-3, "inf actual"); },
+            "verify_vector_near rejects Inf actual");
+        expect_throws_as<std::runtime_error>(
+            [&] { verify_vector_near(ok_v, std::vector<double> { 1.0 }, 1e-3, "size"); },
+            "verify_vector_near rejects size mismatch");
+
+        expect_near(nan_propagating_max({ -2.0, 3.5, 1.0 }), 3.5, 0.0,
+            "nan_propagating_max returns finite max");
+        expect(std::isnan(nan_propagating_max({ nan, 1.0 })),
+            "nan_propagating_max propagates leading NaN");
+        expect(std::isnan(nan_propagating_max({ 1.0, nan, 2.0 })),
+            "nan_propagating_max propagates middle NaN");
+        expect(std::isnan(nan_propagating_max({ 1.0, nan })),
+            "nan_propagating_max propagates trailing NaN");
+        expect_throws_as<std::runtime_error>(
+            [] { (void)nan_propagating_max({ }); }, "nan_propagating_max rejects empty list");
+
         expect_throws_with<std::invalid_argument>(
             [] { throw std::invalid_argument("expected diagnostic text"); }, "diagnostic",
             "expect_throws_with matches substring");

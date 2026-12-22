@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -199,6 +201,38 @@ namespace articulus_test
             }
         }
         return result;
+    }
+
+    // NaN-propagating maximum over a non-empty list of values (unlike std::max, never swallows
+    // NaN).
+    inline double nan_propagating_max(std::initializer_list<double> values)
+    {
+        expect(values.size() > 0, "nan_propagating_max: empty list");
+        auto it = values.begin();
+        double result = *it++;
+        if (std::isnan(result)) {
+            return result;
+        }
+        for (; it != values.end(); ++it) {
+            if (std::isnan(*it)) {
+                return *it;
+            }
+            if (*it > result) {
+                result = *it;
+            }
+        }
+        return result;
+    }
+
+    // Elementwise |actual[i] - expected[i]| <= tolerance; fails on size mismatch or any NaN/Inf.
+    template <class T>
+    void verify_vector_near(const std::vector<T>& actual, const std::vector<T>& expected,
+        T tolerance, const std::string& label)
+    {
+        expect(actual.size() == expected.size(), label + ": size mismatch");
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            expect_near(actual[i], expected[i], tolerance, label + "[" + std::to_string(i) + "]");
+        }
     }
 
     // Elementwise |actual[i] - expected[i]| <= tolerance * max(1, max_j |expected[j]|);

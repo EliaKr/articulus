@@ -1373,80 +1373,76 @@ namespace articulus_test::scalar_derivatives
             std::vector<double> dqn_j(N), dvn_j(N), dlam_j(M);
             const double eps = 1e-6;
             std::vector<double> qp(static_cast<std::size_t>(nq)), qm(static_cast<std::size_t>(nq));
+            std::vector<double> vp(N), vm(N), taup(N), taum(N);
             std::vector<double> qnp(static_cast<std::size_t>(nq)),
                 qnm(static_cast<std::size_t>(nq));
             std::vector<double> vnp(N), vnm(N), lamp(M), lamm(M), dq_fd(N);
+
+            const auto check_column
+                = [&](int col, const double* dq_in, const double* dv_in, const double* dtau_in,
+                      const double* q_p, const double* v_p, const double* tau_p, const double* q_m,
+                      const double* v_m, const double* tau_m, const std::vector<double>& dq_mat,
+                      const std::vector<double>& dv_mat, const std::vector<double>& dl_mat,
+                      const std::string& tag) {
+                      articulus::constrained_step_jvp(model, ws, jws, set, q.data(), v.data(),
+                          tau.data(), dq_in, dv_in, dtau_in, dt, settings, qn_j.data(), vn_j.data(),
+                          lam_j.data(), dqn_j.data(), dvn_j.data(), dlam_j.data());
+                      articulus::constrained_step(model, ws, set, q_p, v_p, tau_p, dt, settings,
+                          qnp.data(), vnp.data(), lamp.data());
+                      articulus::constrained_step(model, ws, set, q_m, v_m, tau_m, dt, settings,
+                          qnm.data(), vnm.data(), lamm.data());
+                      articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
+                      for (int row = 0; row < nv; ++row) {
+                          const std::size_t idx = static_cast<std::size_t>(row) * N + col;
+                          expect_near(dq_mat[idx], dqn_j[row],
+                              1e-9 * std::max(1.0, std::abs(dqn_j[row])),
+                              "constrained_step_derivatives dq_" + tag + " vs jvp");
+                          expect_near(dv_mat[idx], dvn_j[row],
+                              1e-9 * std::max(1.0, std::abs(dvn_j[row])),
+                              "constrained_step_derivatives dv_" + tag + " vs jvp");
+                          const double q_fd = dq_fd[row] / (2.0 * eps);
+                          const double v_fd = (vnp[row] - vnm[row]) / (2.0 * eps);
+                          expect_near(dq_mat[idx], q_fd, 2e-5 * std::max(1.0, std::abs(q_fd)),
+                              "constrained_step_derivatives dq_" + tag + " vs FD");
+                          expect_near(dv_mat[idx], v_fd, 2e-5 * std::max(1.0, std::abs(v_fd)),
+                              "constrained_step_derivatives dv_" + tag + " vs FD");
+                      }
+                      for (int row = 0; row < mc; ++row) {
+                          const std::size_t idx = static_cast<std::size_t>(row) * N + col;
+                          expect_near(dl_mat[idx], dlam_j[row],
+                              1e-9 * std::max(1.0, std::abs(dlam_j[row])),
+                              "constrained_step_derivatives dlam_" + tag + " vs jvp");
+                          const double l_fd = (lamp[row] - lamm[row]) / (2.0 * eps);
+                          expect_near(dl_mat[idx], l_fd, 2e-5 * std::max(1.0, std::abs(l_fd)),
+                              "constrained_step_derivatives dlam_" + tag + " vs FD");
+                      }
+                  };
 
             for (int col = 0; col < nv; ++col) {
                 std::fill(e.begin(), e.end(), 0.0);
                 e[static_cast<std::size_t>(col)] = 1.0;
 
                 // dq column vs JVP and FD
-                articulus::constrained_step_jvp(model, ws, jws, set, q.data(), v.data(), tau.data(),
-                    e.data(), zeros.data(), zeros.data(), dt, settings, qn_j.data(), vn_j.data(),
-                    lam_j.data(), dqn_j.data(), dvn_j.data(), dlam_j.data());
                 articulus::integrate(model, q.data(), e.data(), eps, qp.data());
                 articulus::integrate(model, q.data(), e.data(), -eps, qm.data());
-                articulus::constrained_step(model, ws, set, qp.data(), v.data(), tau.data(), dt,
-                    settings, qnp.data(), vnp.data(), lamp.data());
-                articulus::constrained_step(model, ws, set, qm.data(), v.data(), tau.data(), dt,
-                    settings, qnm.data(), vnm.data(), lamm.data());
-                articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
-                for (int row = 0; row < nv; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dqq[idx], dqn_j[row], 1e-9 * std::max(1.0, std::abs(dqn_j[row])),
-                        "constrained_step_derivatives dq_dq vs jvp");
-                    expect_near(dvq[idx], dvn_j[row], 1e-9 * std::max(1.0, std::abs(dvn_j[row])),
-                        "constrained_step_derivatives dv_dq vs jvp");
-                    const double q_fd = dq_fd[row] / (2.0 * eps);
-                    const double v_fd = (vnp[row] - vnm[row]) / (2.0 * eps);
-                    expect_near(dqq[idx], q_fd, 2e-5 * std::max(1.0, std::abs(q_fd)),
-                        "constrained_step_derivatives dq_dq vs FD");
-                    expect_near(dvq[idx], v_fd, 2e-5 * std::max(1.0, std::abs(v_fd)),
-                        "constrained_step_derivatives dv_dq vs FD");
-                }
-                for (int row = 0; row < mc; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dlq[idx], dlam_j[row], 1e-9 * std::max(1.0, std::abs(dlam_j[row])),
-                        "constrained_step_derivatives dlam_dq vs jvp");
-                    const double l_fd = (lamp[row] - lamm[row]) / (2.0 * eps);
-                    expect_near(dlq[idx], l_fd, 2e-5 * std::max(1.0, std::abs(l_fd)),
-                        "constrained_step_derivatives dlam_dq vs FD");
-                }
+                check_column(col, e.data(), zeros.data(), zeros.data(), qp.data(), v.data(),
+                    tau.data(), qm.data(), v.data(), tau.data(), dqq, dvq, dlq, "dq");
 
-                // dv column vs JVP
-                articulus::constrained_step_jvp(model, ws, jws, set, q.data(), v.data(), tau.data(),
-                    zeros.data(), e.data(), zeros.data(), dt, settings, qn_j.data(), vn_j.data(),
-                    lam_j.data(), dqn_j.data(), dvn_j.data(), dlam_j.data());
-                for (int row = 0; row < nv; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dqv[idx], dqn_j[row], 1e-9 * std::max(1.0, std::abs(dqn_j[row])),
-                        "constrained_step_derivatives dq_dv vs jvp");
-                    expect_near(dvv[idx], dvn_j[row], 1e-9 * std::max(1.0, std::abs(dvn_j[row])),
-                        "constrained_step_derivatives dv_dv vs jvp");
-                }
-                for (int row = 0; row < mc; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dlv[idx], dlam_j[row], 1e-9 * std::max(1.0, std::abs(dlam_j[row])),
-                        "constrained_step_derivatives dlam_dv vs jvp");
-                }
+                // dv column vs JVP and FD
+                vp = v;
+                vm = v;
+                vp[static_cast<std::size_t>(col)] += eps;
+                vm[static_cast<std::size_t>(col)] -= eps;
+                check_column(col, zeros.data(), e.data(), zeros.data(), q.data(), vp.data(),
+                    tau.data(), q.data(), vm.data(), tau.data(), dqv, dvv, dlv, "dv");
 
-                // dtau column vs JVP
-                articulus::constrained_step_jvp(model, ws, jws, set, q.data(), v.data(), tau.data(),
-                    zeros.data(), zeros.data(), e.data(), dt, settings, qn_j.data(), vn_j.data(),
-                    lam_j.data(), dqn_j.data(), dvn_j.data(), dlam_j.data());
-                for (int row = 0; row < nv; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dqt[idx], dqn_j[row], 1e-9 * std::max(1.0, std::abs(dqn_j[row])),
-                        "constrained_step_derivatives dq_dtau vs jvp");
-                    expect_near(dvt[idx], dvn_j[row], 1e-9 * std::max(1.0, std::abs(dvn_j[row])),
-                        "constrained_step_derivatives dv_dtau vs jvp");
-                }
-                for (int row = 0; row < mc; ++row) {
-                    const std::size_t idx = static_cast<std::size_t>(row) * N + col;
-                    expect_near(dlt[idx], dlam_j[row], 1e-9 * std::max(1.0, std::abs(dlam_j[row])),
-                        "constrained_step_derivatives dlam_dtau vs jvp");
-                }
+                // dtau column vs JVP and FD
+                taup = tau;
+                taum = tau;
+                taup[static_cast<std::size_t>(col)] += eps;
+                taum[static_cast<std::size_t>(col)] -= eps;
+                check_column(col, zeros.data(), zeros.data(), e.data(), q.data(), v.data(),
+                    taup.data(), q.data(), v.data(), taum.data(), dqt, dvt, dlt, "dtau");
             }
         }
     }

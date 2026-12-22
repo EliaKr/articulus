@@ -23,15 +23,7 @@
 namespace articulus_test::parity
 {
 
-    template <class T>
-    void verify_vector_near(const std::vector<T>& actual, const std::vector<T>& expected,
-        T tolerance, const std::string& label)
-    {
-        expect(actual.size() == expected.size(), label + ": size mismatch");
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect_near(actual[i], expected[i], tolerance, label);
-        }
-    }
+    using articulus_test::verify_vector_near;
 
     // Scalar oracle for rnea_jvp, aba_jvp, mass_matvec, and inverse_mass_matvec on a
     // BranchingTreeBatch. When `with_external` is true, applies an external force + tangent on
