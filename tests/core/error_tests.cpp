@@ -391,6 +391,103 @@ namespace articulus_test::scalar_errors
             "COM accepts a zero-total-mass model");
     }
 
+    // Restitution in [0, 1], dt >= 0 (dt == 0 returns input state), non-finite
+    // state inputs rejected under runtime validation, and non-unit/zero quaternions normalized in
+    // dynamics while rejected by is_configuration_valid for both SO(3) and SE(3) joints.
+    void test_input_policies()
+    {
+        using T = double;
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        const T inf = std::numeric_limits<T>::infinity();
+
+        auto model = make_model();
+        articulus::Workspace<T> ws(model);
+        const T q[1] = { 0.1 }, v[1] = { 0.2 }, a[1] = { 0.3 }, tau[1] = { 0.4 };
+        const T q_nan[1] = { nan }, v_inf[1] = { inf }, a_nan[1] = { nan }, tau_inf[1] = { inf };
+        T out[1] { }, qn[1] { }, vn[1] { }, M[1] { };
+
+        // Non-finite q, v, a, tau rejected under runtime validation.
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::rnea(model, ws, q_nan, v, a, out); }, "rnea rejects NaN q");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::rnea(model, ws, q, v_inf, a, out); }, "rnea rejects Inf v");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::rnea(model, ws, q, v, a_nan, out); }, "rnea rejects NaN a");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::aba(model, ws, q_nan, v, tau, out); }, "aba rejects NaN q");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::aba(model, ws, q, v_inf, tau, out); }, "aba rejects Inf v");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::aba(model, ws, q, v, tau_inf, out); }, "aba rejects Inf tau");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::crba(model, ws, q_nan, M); }, "crba rejects NaN q");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::step(model, ws, q_nan, v, tau, 0.01, qn, vn); },
+            "step rejects NaN q");
+
+        // Negative dt rejected; dt == 0 returns input state.
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::step(model, ws, q, v, tau, -0.01, qn, vn); },
+            "step rejects negative dt");
+        articulus::step(model, ws, q, v, tau, 0.0, qn, vn);
+        expect_near(qn[0], q[0], 1e-15, "step(dt=0) preserves q");
+        expect_near(vn[0], v[0], 1e-15, "step(dt=0) preserves v");
+
+        // Restitution outside [0, 1] rejected in impulse_dynamics.
+        const articulus::ContactSet<T> set(model,
+            { { 0, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
+        const articulus::ConstraintSettings<T> settings { };
+        T imp[3] { };
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::impulse_dynamics(model, ws, set, q, v, -0.1, settings, vn, imp); },
+            "impulse_dynamics rejects e < 0");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::impulse_dynamics(model, ws, set, q, v, 1.1, settings, vn, imp); },
+            "impulse_dynamics rejects e > 1");
+
+        // Non-unit and zero quaternions on SO(3) and SE(3) free joints.
+        articulus::Model<T> free_ball;
+        const auto inertia = articulus::SpatialInertia<T>::from_com(
+            1.5, { 0.02, -0.01, 0.03 }, articulus::Mat3<T>::identity() * 0.05);
+        const int base = free_ball.add_free_floating_base("base", inertia);
+        free_ball.add_body("ball", base, articulus::JointModel<T>::so3(),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.1, 0.0, 0.0 } }, inertia);
+        articulus::Workspace<T> fb_ws(free_ball);
+        std::vector<T> q_unit(static_cast<std::size_t>(free_ball.nq()));
+        std::mt19937_64 rng(991);
+        articulus::random_configuration(free_ball, rng, q_unit.data());
+        std::vector<T> q_scaled = q_unit;
+        for (int k : { 0, 1, 2, 3, 7, 8, 9, 10 }) {
+            q_scaled[static_cast<std::size_t>(k)] *= T(2);
+        }
+        expect(!articulus::is_configuration_valid(free_ball, q_scaled.data()),
+            "non-unit quaternions are invalid");
+        std::vector<T> q_zero_free = q_unit;
+        for (int k = 0; k < 4; ++k) {
+            q_zero_free[static_cast<std::size_t>(k)] = T(0);
+        }
+        expect(!articulus::is_configuration_valid(free_ball, q_zero_free.data()),
+            "zero free-joint quaternion is invalid");
+
+        std::vector<T> v_fb(static_cast<std::size_t>(free_ball.nv()), T(0.15));
+        std::vector<T> tau_fb(static_cast<std::size_t>(free_ball.nv()), T(0.25));
+        std::vector<T> out1(v_fb.size()), out2(v_fb.size());
+        articulus::rnea(free_ball, fb_ws, q_unit.data(), v_fb.data(), tau_fb.data(), out1.data());
+        articulus::rnea(free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2.data());
+        expect_all_near_relative(out2, out1, 1e-12, "RNEA normalizes non-unit quaternions");
+        articulus::aba(free_ball, fb_ws, q_unit.data(), v_fb.data(), tau_fb.data(), out1.data());
+        articulus::aba(free_ball, fb_ws, q_scaled.data(), v_fb.data(), tau_fb.data(), out2.data());
+        expect_all_near_relative(out2, out1, 1e-12, "ABA normalizes non-unit quaternions");
+
+        // Zero quaternion normalizes to identity in RNEA.
+        std::vector<T> q_id_free = q_zero_free;
+        q_id_free[0] = T(1);
+        articulus::rnea(free_ball, fb_ws, q_id_free.data(), v_fb.data(), tau_fb.data(), out1.data());
+        articulus::rnea(
+            free_ball, fb_ws, q_zero_free.data(), v_fb.data(), tau_fb.data(), out2.data());
+        expect_all_near_relative(out2, out1, 1e-12, "RNEA normalizes zero quaternion to identity");
+    }
+
     TestCases cases()
     {
         return {
@@ -399,6 +496,7 @@ namespace articulus_test::scalar_errors
             { "predicates_and_model_metadata", [] { test_predicates_and_model_metadata(); } },
             { "center_of_mass_and_derivative_errors",
                 [] { test_center_of_mass_and_derivative_errors(); } },
+            { "input_policies", [] { test_input_policies(); } },
         };
     }
 

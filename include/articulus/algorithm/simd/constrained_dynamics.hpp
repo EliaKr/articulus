@@ -704,6 +704,8 @@ namespace articulus::simd
             const ContactSet<T>& set, const T* q, const T* v, T restitution,
             const ConstraintSettings<T>& settings, T* v_plus, T* impulse)
         {
+            articulus::detail::require_restitution(
+                restitution, "simd::impulse_dynamics: restitution");
             const int nv = model.nv();
             if (settings.solver == ConstraintSolver::Direct) {
                 auto d = constraint_batch(

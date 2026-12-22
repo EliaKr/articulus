@@ -457,9 +457,9 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_constraint_settings(settings);
-        if (!std::isfinite(restitution)) {
-            throw std::invalid_argument("impulse_dynamics: restitution must be finite");
-        }
+        detail::require_restitution(restitution, "impulse_dynamics: restitution");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_coordinate_arrays(model, v, v_plus);
         detail::require_buffer(
             impulse, static_cast<std::size_t>(set.force_dimension()), "impulse output");

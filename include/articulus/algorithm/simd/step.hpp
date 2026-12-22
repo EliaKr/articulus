@@ -396,7 +396,7 @@ namespace articulus::simd
 
         template <class T> void validate_step(T dt)
         {
-            articulus::detail::require_finite(dt, "step dt");
+            articulus::detail::require_finite_nonnegative(dt, "step dt");
         }
 
         // Fused ABA + v_next = v + dt * a + q_next = integrate(q, v_next, dt) in one pack pass.

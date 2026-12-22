@@ -47,7 +47,10 @@ namespace articulus
             const ContactForces<T>* contacts, T* q_next, T* v_next)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "step timestep");
+            require_finite_nonnegative(dt, "step timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
             require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
@@ -71,7 +74,10 @@ namespace articulus
             const SpatialForce<T>* external_forces)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            require_finite(dt, "constrained_step timestep");
+            require_finite_nonnegative(dt, "constrained_step timestep");
+            require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+            require_finite_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+            require_finite_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
             require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
             require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
             require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");

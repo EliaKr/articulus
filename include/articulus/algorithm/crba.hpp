@@ -145,7 +145,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::require_buffer(
             M, static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "M output");
 #endif
@@ -162,7 +162,7 @@ namespace articulus
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_finite_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
         detail::require_buffer(M,
             static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()),
             "M output");

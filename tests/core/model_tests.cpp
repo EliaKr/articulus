@@ -595,7 +595,7 @@ namespace articulus_test::scalar_model
         expect_throws_as<std::invalid_argument>(
             [&] { (void)model.with_inertia(1, invalid); }, "non-finite mass");
 
-        // P1: non-PSD and triangle-inequality-violating inertias are rejected by default,
+        // Non-PSD and triangle-inequality-violating inertias are rejected by default,
         // and accepted when validate_physical == false.
         const articulus::SpatialInertia<T> indefinite = articulus::SpatialInertia<T>::from_com(
             T(1), { }, articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1)));

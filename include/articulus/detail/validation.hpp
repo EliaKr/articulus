@@ -107,4 +107,33 @@ namespace articulus::detail
 #endif
     }
 
+    template <class T> void require_restitution(T value, const char* name = "restitution")
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if (!std::isfinite(value) || value < T(0) || value > T(1)) {
+            throw std::invalid_argument(std::string(name) + " must be finite and in [0, 1]");
+        }
+#else
+        (void)value;
+        (void)name;
+#endif
+    }
+
+    template <class T>
+    void require_finite_buffer(const T* pointer, std::size_t count, const char* name)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        check_buffer(pointer, count, name);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!std::isfinite(pointer[i])) {
+                throw std::invalid_argument(std::string(name) + " must be finite");
+            }
+        }
+#else
+        (void)pointer;
+        (void)count;
+        (void)name;
+#endif
+    }
+
 } // namespace articulus::detail
