@@ -3,7 +3,7 @@
 All notable changes to Articulus are recorded here. Versions follow [Semantic Versioning](https://semver.org);
 until 1.0 a minor version may change the API.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-22)
 
 The first public release: a rigid-body dynamics and kinematics library whose algorithms are written once, in a
 header-only template core, and run on one robot (scalar CPU), on SIMD-packed batches (AVX2), and on thousands of
@@ -24,6 +24,11 @@ robots on the GPU (CUDA).
 - Per-robot parameters on scalar, SIMD, CUDA, PyTorch and JAX, for domain randomization and co-design: inertias,
   parent-to-child body placements (6D `SE(3)` poses or 3D link offsets), gravity, armature, damping and friction,
   uploaded in full or in part (and from device memory on CUDA), or passed as pure functional arrays in `articulus.jax`.
+- Physical inertia validation (PSD and principal-moment triangle inequality) enforced at model construction and
+  host parameter uploads by default (with `validate_physical = false` opt-out and zero-overhead device-to-device
+  CUDA uploads), plus runtime-validated `dt >= 0`, `restitution in [0, 1]`, and finite state/tangent buffer checks
+  across kinematics, dynamics, contacts, stepping, and derivative/JVP/VJP algorithms on scalar CPU, SIMD, and CUDA
+  when `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`.
 
 ### Kinematics
 
@@ -141,10 +146,13 @@ robots on the GPU (CUDA).
   & references overview, C++ and Python API reference), *Mathematics and Algorithms* and *Implementation Guide*
   (PDF), 11 unified examples across C++, Python, PyTorch and JAX (including linear vs. physically-consistent
   Log-Cholesky system identification), and a Doxygen reference.
-- Tests: physics identities, finite-difference and adjoint checks, backend parity, allocation and device-residency
-  checks, visualization unit tests (`articulus_viz_tests`), and comparisons against Pinocchio.
+- Tests: standalone physical-law invariants (`physics`), empty/zero-DoF/massless edge models
+  (`degenerate_models`), full-joint-type parity across core, SIMD, and CUDA (`all_joints`), finite-difference and
+  adjoint checks, unified backend parity oracles (`tests/support/parity/`), comprehensive zero-allocation checks
+  across core and SIMD algorithms, NaN-poisoning and `CudaGraph` unit tests, visualization unit tests
+  (`articulus_viz_tests`), and comparisons against Pinocchio.
 - Benchmarks of every algorithm on every backend, against Pinocchio, GRiD, frax and Bard, and on whole problems
   (simulation, trajectory optimization, BPTT, inverse kinematics, AD memory scaling).
-- CMake package with install rules and development presets (`dev-cuda`, `dev-asan`, `dev-full`); Python wheels on
-  PyPI for Linux x86-64 and CPython 3.10-3.14 (`articulus`, `articulus-cuda12`, `articulus-cuda13`), plus Linux
-  archives and CUDA Debian add-on packages.
+- CMake package with install rules and development presets (`dev-cuda`, `dev-asan`, `dev-full`, `dev-coverage`
+  with `scripts/coverage.sh`); Python wheels on PyPI for Linux x86-64 and CPython 3.10-3.14 (`articulus`,
+  `articulus-cuda12`, `articulus-cuda13`), plus Linux archives and CUDA Debian add-on packages.

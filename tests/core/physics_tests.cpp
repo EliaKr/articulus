@@ -575,13 +575,13 @@ namespace articulus_test::scalar_physics
                     });
             }
 
-            // 2) Undamped rollout: compare Kp = Kd = 0 vs Baumgarte Kp > 0, Kd > 0 over 80 steps.
+            // 2) Undamped rollout: compare Kp = Kd = 0 vs Baumgarte Kp > 0, Kd > 0 over 160 steps.
             {
                 auto rollout = [&](const ConstraintSettings<T>& cfg, const T* ref_ptr) {
                     std::vector<T> q = q0, v = v0, qn(q0.size()), vn(N), lam(M);
                     const double E0 = static_cast<double>(total_energy(base, ws, q, v));
                     double max_E_drift = 0.0;
-                    for (int s = 0; s < 80; ++s) {
+                    for (int s = 0; s < 160; ++s) {
                         articulus::constrained_step(base, ws, set, q.data(), v.data(),
                             zero_tau.data(), T(2e-3), cfg, qn.data(), vn.data(), lam.data(),
                             ref_ptr);

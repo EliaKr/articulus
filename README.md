@@ -67,10 +67,10 @@ code generation, and NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras
 [Building from source](https://lar.upatras.gr/articulus/developers/building/) for CMake options, CUDA, and dependency modes):
 
 ```sh
-pip install articulus                 # Python: scalar CPU, SIMD batches, URDF, viewer
-pip install "articulus[jax]"          # + JAX XLA FFI support (CPU SIMD)
-pip install "articulus[cuda13]"       # + CUDA 13 plugin (or articulus[cuda12])
-pip install "articulus[cuda13,jax]"   # + CUDA 13 + JAX XLA FFI (or cuda12,jax)
+pip install articulus                        # Python: scalar CPU, SIMD batches, URDF, viewer
+pip install "articulus[jax]"                 # + JAX XLA FFI support (CPU SIMD)
+pip install "articulus[cuda13]"              # + CUDA 13 plugin (or articulus[cuda12])
+pip install "articulus[cuda13]" "jax[cuda13]" # + CUDA 13 + JAX GPU (or cuda12)
 ```
 
 **Python, PyTorch & JAX:**
