@@ -90,6 +90,19 @@
         "ARTICULUS_BUILD_EXAMPLES": "ON",
         "ARTICULUS_BUILD_BENCHMARKS": "ON"
       }
+    },
+    {
+      "name": "dev-coverage",
+      "inherits": "dev-clang",
+      "displayName": "Developer build (Clang source-based coverage)",
+      "description": "Instrumented Clang build for llvm-cov line and branch coverage reports.",
+      "binaryDir": "${sourceDir}/build/dev-coverage",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-O1 -fprofile-instr-generate -fcoverage-mapping",
+        "CMAKE_EXE_LINKER_FLAGS": "-fprofile-instr-generate",
+        "ARTICULUS_BUILD_IO": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -120,6 +133,10 @@
     {
       "name": "dev-full",
       "configurePreset": "dev-full"
+    },
+    {
+      "name": "dev-coverage",
+      "configurePreset": "dev-coverage"
     }
   ],
   "testPresets": [
@@ -177,6 +194,21 @@
     {
       "name": "dev-full",
       "configurePreset": "dev-full",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-coverage",
+      "configurePreset": "dev-coverage",
+      "environment": {
+        "LLVM_PROFILE_FILE": "${sourceDir}/build/dev-coverage/profraw/%p-%m.profraw"
+      },
+      "filter": {
+        "exclude": {
+          "label": "install"
+        }
+      },
       "output": {
         "outputOnFailure": true
       }
