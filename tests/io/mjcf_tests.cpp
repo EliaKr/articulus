@@ -460,6 +460,196 @@ namespace articulus_test::mjcf
                 "zero total mass rejected by default");
         }
 
+        void test_malformed_inputs_and_autonaming()
+        {
+            const auto reject = [](const char* xml, const char* msg) {
+                expect_throws_as<std::invalid_argument>(
+                    [&] { (void)articulus::mjcf::parse(xml); }, msg);
+            };
+
+            // Malformed numeric lists & non-finite values & booleans
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" pos="1 abc 3"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "malformed numeric list in pos");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" pos="1 2"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "wrong vec3 count in pos");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><inertial pos="0 0 0" mass="1 2" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "extra number in scalar mass");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="hinge" axis="0 0 1" limited="maybe" range="-1 1"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "malformed boolean in limited");
+
+            // Invalid eulerseq (wrong length, invalid axis character)
+            reject(R"XML(<mujoco><compiler eulerseq="xy"/><worldbody>
+              <body name="b" euler="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "eulerseq length != 3");
+            reject(R"XML(<mujoco><compiler eulerseq="xyw"/><worldbody>
+              <body name="b" euler="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "eulerseq invalid axis char");
+
+            // Orientation errors: conflicting, zaxis, quat, axisangle, xyaxes
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" quat="1 0 0 0" euler="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "conflicting orientation attributes");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" zaxis="0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "zero zaxis");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" quat="1 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "quat wrong count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" quat="0 0 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "quat zero norm");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" axisangle="1 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "axisangle wrong count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" axisangle="0 0 0 90"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "axisangle zero axis");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" xyaxes="1 0 0 0 1"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "xyaxes wrong count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" xyaxes="0 0 0 0 1 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "xyaxes zero x-axis");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b" xyaxes="1 0 0 2 0 0"><inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "xyaxes collinear axes");
+
+            // Geom fromto, size, mass, density
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="capsule" fromto="0 0 0 1 0" size="0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "fromto wrong count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="capsule" fromto="1 2 3 1 2 3" size="0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "fromto coincident endpoints");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="sphere"/></body>
+            </worldbody></mujoco>)XML",
+                "sphere geom missing size");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="box" size="0.1 0.2"/></body>
+            </worldbody></mujoco>)XML",
+                "box geom wrong size count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="ellipsoid" size="0.1 0.2"/></body>
+            </worldbody></mujoco>)XML",
+                "ellipsoid geom wrong size count");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="sphere" size="-0.1"/></body>
+            </worldbody></mujoco>)XML",
+                "negative geom size");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="sphere" size="0.1" mass="-1"/></body>
+            </worldbody></mujoco>)XML",
+                "negative geom mass");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b"><geom type="sphere" size="0.1" density="-10"/></body>
+            </worldbody></mujoco>)XML",
+                "negative geom density");
+
+            // Joint validation: zero axis, negative dynamics, unsupported type
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="hinge" axis="0 0 0"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "zero joint axis");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="hinge" axis="0 0 1" armature="-0.1"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "negative joint armature");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="hinge" axis="0 0 1" damping="-0.1"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "negative joint damping");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="hinge" axis="0 0 1" frictionloss="-0.1"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "negative joint frictionloss");
+            reject(R"XML(<mujoco><worldbody>
+              <body name="b">
+                <inertial pos="0 0 0" mass="1" diaginertia="0.1 0.1 0.1"/>
+                <joint name="j" type="universal"/>
+              </body>
+            </worldbody></mujoco>)XML",
+                "unsupported joint type");
+
+            // <include> without file attribute via load_file
+            const auto tmp_dir = std::filesystem::temp_directory_path() / "articulus_mjcf_nofile";
+            std::filesystem::remove_all(tmp_dir);
+            std::filesystem::create_directories(tmp_dir);
+            {
+                std::ofstream f(tmp_dir / "missing_file.xml");
+                f << R"XML(<mujoco><include/></mujoco>)XML";
+            }
+            expect_throws_as<std::invalid_argument>(
+                [&] { (void)articulus::mjcf::load_file((tmp_dir / "missing_file.xml").string()); },
+                "<include> without file attribute rejected");
+            std::filesystem::remove_all(tmp_dir);
+
+            // Auto-naming of unnamed bodies and joints (including unnamed <freejoint/>)
+            const std::string unnamed_xml = R"XML(
+<mujoco>
+  <worldbody>
+    <body pos="0 0 1">
+      <freejoint/>
+      <inertial pos="0 0 0" mass="2.0" diaginertia="0.1 0.1 0.1"/>
+      <body pos="0 0 -0.5">
+        <joint type="hinge" axis="0 1 0"/>
+        <inertial pos="0 0 0" mass="1.0" diaginertia="0.05 0.05 0.05"/>
+        <body pos="0 0 -0.5">
+          <joint type="slide" axis="0 0 1"/>
+          <inertial pos="0 0 0" mass="0.5" diaginertia="0.02 0.02 0.02"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>)XML";
+            const Model<double> auto_model = articulus::mjcf::parse(unnamed_xml);
+            expect(auto_model.num_bodies() == 4, "world + 3 unnamed bodies");
+            expect(auto_model.nq() == 9 && auto_model.nv() == 8,
+                "unnamed freejoint + hinge + slide dims");
+            expect(!auto_model.body_name(1).empty() && !auto_model.body_name(2).empty()
+                    && !auto_model.body_name(3).empty(),
+                "auto-named bodies are non-empty");
+            expect(auto_model.body_name(1) != auto_model.body_name(2)
+                    && auto_model.body_name(2) != auto_model.body_name(3),
+                "auto-named bodies are distinct");
+        }
+
         void test_official_menagerie_assets()
         {
 #if defined(ARTICULUS_ASSET_MJCF_DIR)
@@ -565,6 +755,7 @@ namespace articulus_test::mjcf
                 &test_mimic_equality_and_free_floating_and_include },
             { "include_order_and_security_and_validation",
                 &test_include_order_and_security_and_validation },
+            { "malformed_inputs_and_autonaming", &test_malformed_inputs_and_autonaming },
             { "official_menagerie_assets", &test_official_menagerie_assets },
         };
     }
