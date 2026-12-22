@@ -15,10 +15,10 @@
 namespace articulus_test::scalar_physics
 {
 
-    using articulus::ContactKind;
-    using articulus::ContactSet;
     using articulus::ConstraintSettings;
     using articulus::ConstraintSolver;
+    using articulus::ContactKind;
+    using articulus::ContactSet;
     using articulus::Model;
     using articulus::ReferenceFrame;
     using articulus::Workspace;
@@ -125,7 +125,8 @@ namespace articulus_test::scalar_physics
             double dissipation = 0.0;
             for (int i = 0; i < nv; ++i) {
                 const double vi = v[i];
-                const double f_i = damp[i] * vi + fric[i] * vi / std::sqrt(vi * vi + scale[i] * scale[i]);
+                const double f_i
+                    = damp[i] * vi + fric[i] * vi / std::sqrt(vi * vi + scale[i] * scale[i]);
                 expect(vi * f_i >= 0.0, "joint dynamics only dissipate");
                 dissipation += vi * f_i;
             }

@@ -271,7 +271,8 @@ namespace articulus::cuda::detail
                     .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
                         + environment];
             } else {
-                return scratch.crba_composite_inertia[scratch.index(static_cast<std::size_t>(body))];
+                return scratch
+                    .crba_composite_inertia[scratch.index(static_cast<std::size_t>(body))];
             }
         }
 
@@ -583,6 +584,7 @@ namespace articulus::cuda::detail
                 return scratch.world_v[scratch.index(static_cast<std::size_t>(body))];
             }
         }
+
         __device__ SpatialMotion<T>& world_a(int body)
         {
             if constexpr (WorkspaceScratch) {
@@ -628,6 +630,7 @@ namespace articulus::cuda::detail
                 return scratch.coord_c0[scratch.index(static_cast<std::size_t>(k))];
             }
         }
+
         __device__ SpatialMotion<T>& coord_dv(int k)
         {
             if constexpr (WorkspaceScratch) {
@@ -636,6 +639,7 @@ namespace articulus::cuda::detail
                 return scratch.coord_dv[scratch.index(static_cast<std::size_t>(k))];
             }
         }
+
         __device__ SpatialMotion<T>& coord_e(int k)
         {
             if constexpr (WorkspaceScratch) {

@@ -81,9 +81,8 @@ namespace articulus::cuda
             kin.scratch = shared_scratch;
             articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::KeptFactorsContext<T, false, false, true, HasMultiDof> context {
-                { model, workspace, v, nullptr, env, external_forces, nullptr, tau, a }
-            };
+            detail::KeptFactorsContext<T, false, false, true, HasMultiDof> context { { model,
+                workspace, v, nullptr, env, external_forces, nullptr, tau, a } };
             context.scratch = shared_scratch;
             context.layout = layout;
             context.kept = kept;
@@ -107,7 +106,8 @@ namespace articulus::cuda
 
             T* kept_a = layout.a(kept) + static_cast<std::size_t>(env) * model.nv;
             const T* robot_a = a + static_cast<std::size_t>(env) * model.nv;
-            exec.par_for(model.nv, [&](int coordinate) { kept_a[coordinate] = robot_a[coordinate]; });
+            exec.par_for(
+                model.nv, [&](int coordinate) { kept_a[coordinate] = robot_a[coordinate]; });
         }
 
         template <class T>
@@ -117,7 +117,8 @@ namespace articulus::cuda
             const std::size_t nvs = static_cast<std::size_t>(nv);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
                 + 5 * detail::align16(nb * sizeof(SpatialMotion<T>)) // v, a, c, jvp_a, vjp_f_cot
-                + 4 * detail::align16(nb * sizeof(SpatialForce<T>)) // f, jvp_f, vjp_v_cot, vjp_a_cot
+                + 4
+                * detail::align16(nb * sizeof(SpatialForce<T>)) // f, jvp_f, vjp_v_cot, vjp_a_cot
                 + detail::align16(nvs * sizeof(T)); // articulated_u
         }
 
@@ -188,9 +189,8 @@ namespace articulus::cuda
             kin.scratch = shared_scratch;
             articulus::detail::algorithm_core::compute_transforms(kin, exec);
 
-            detail::KeptFactorsContext<T, false, false, true, HasMultiDof> context {
-                { model, workspace, v, a, env, external_forces, nullptr, tau, nullptr }
-            };
+            detail::KeptFactorsContext<T, false, false, true, HasMultiDof> context { { model,
+                workspace, v, a, env, external_forces, nullptr, tau, nullptr } };
             context.scratch = shared_scratch;
             context.layout = layout;
             context.kept = factors;

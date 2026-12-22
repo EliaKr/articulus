@@ -319,8 +319,9 @@ namespace articulus::detail::algorithm_core
                         context.coriolis6(parent) += context.coriolis6(body);
                     }
                 });
-            exec.par_for(
-                context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { coriolis_matrix_write_body(context, body); });
+            exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+                coriolis_matrix_write_body(context, body);
+            });
             exec.sync();
         }
     }

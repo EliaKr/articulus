@@ -116,7 +116,7 @@ namespace articulus_test::scalar_aba
                 articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
                     articulus::Mat3<T>(
                         small_inertia, T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(2))),
-                {}, false);
+                { }, false);
             const std::vector<T> acceleration = run_aba(model);
             for (const T value : acceleration) {
                 expect(std::isfinite(value), "ill-conditioned ABA returned non-finite");
@@ -142,7 +142,7 @@ namespace articulus_test::scalar_aba
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
                     articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
-                {}, false);
+                { }, false);
             expect_throws([&] { run_aba(model); }, "indefinite rotational inertia accepted");
         }
 
@@ -155,7 +155,7 @@ namespace articulus_test::scalar_aba
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
                     articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
-                {}, false);
+                { }, false);
             expect_throws([&] { run_aba(model); }, "negative one-DoF inertia accepted");
         }
 
@@ -189,7 +189,7 @@ namespace articulus_test::scalar_aba
                 articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
                     articulus::Mat3<T>(
                         tiny_inertia, T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(2))),
-                {}, false);
+                { }, false);
             expect_throws([&] { run_aba(model); }, "near-singular joint inertia accepted");
         }
     }
@@ -219,7 +219,7 @@ namespace articulus_test::scalar_aba
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
                     articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))),
-                {}, false);
+                { }, false);
             expect_poisoned(model, "negative one-DoF inertia");
         }
         {

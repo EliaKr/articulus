@@ -291,7 +291,8 @@ namespace articulus_py::jax_ffi
         CudaBatchSlot(const cu::DeviceModel<T>& device_model, int batch_size) :
             batch(device_model, batch_size, cu::LaunchConfig::automatic_config())
         {
-            const cudaError_t ev_err = cudaEventCreateWithFlags(&done_event, cudaEventDisableTiming);
+            const cudaError_t ev_err
+                = cudaEventCreateWithFlags(&done_event, cudaEventDisableTiming);
             if (ev_err != cudaSuccess) {
                 throw std::runtime_error(
                     std::string("cudaEventCreateWithFlags failed: ") + cudaGetErrorString(ev_err));
@@ -655,7 +656,8 @@ namespace articulus_py::jax_ffi
 
         ~CudaSlotLock()
         {
-            if (stream_ != nullptr && slot_.done_event != nullptr && !is_stream_capturing(stream_)) {
+            if (stream_ != nullptr && slot_.done_event != nullptr
+                && !is_stream_capturing(stream_)) {
                 cudaEventRecord(slot_.done_event, stream_);
                 slot_.last_stream = stream_;
             }

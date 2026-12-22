@@ -401,8 +401,8 @@ namespace articulus::cuda
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
                 detail::launch_block_per_item(batch.batch_size(),
-                    detail::effective_block_threads(
-                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
+                    detail::effective_block_threads(batch.launch_config(),
+                        detail::WorkClass::parallel_sweep, public_mv.njoints),
                     smem_per_robot,
                     joint_torque_regressor_multi_regime_kernel<T, detail::BlockExec>, stream,
                     "CUDA joint_torque_regressor block launch", public_mv, batch.workspace_view(),
@@ -475,12 +475,11 @@ namespace articulus::cuda
             }
             if (regime == detail::LaunchRegime::BlockPerItem) {
                 detail::launch_block_per_item(batch.batch_size(),
-                    detail::effective_block_threads(
-                        batch.launch_config(), detail::WorkClass::parallel_sweep, public_mv.njoints),
+                    detail::effective_block_threads(batch.launch_config(),
+                        detail::WorkClass::parallel_sweep, public_mv.njoints),
                     smem_per_robot, rnea_gravity_jacobian_multi_regime_kernel<T, detail::BlockExec>,
                     stream, "CUDA rnea_gravity_jacobian block launch", public_mv,
-                    batch.workspace_view(),
-                    batch.q_data(), d_tau_d_gravity);
+                    batch.workspace_view(), batch.q_data(), d_tau_d_gravity);
                 detail::BatchAccess::invalidate_computed_state(batch);
                 return;
             }

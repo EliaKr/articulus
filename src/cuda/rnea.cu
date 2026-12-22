@@ -71,7 +71,8 @@ namespace articulus::cuda
                 tau };
             ctx.scratch = shared_scratch;
             detail::attach_contacts(ctx);
-            articulus::detail::algorithm_core::rnea(ctx, detail::root_acceleration(model, env), exec);
+            articulus::detail::algorithm_core::rnea(
+                ctx, detail::root_acceleration(model, env), exec);
         }
 
         template <class T>

@@ -84,11 +84,9 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
         const int dimension = context.joint_dimension(body);
-        const auto get_d
-            = [&](int r, int c) { return context.articulated_D_factor(body, r, c); };
-        const auto set_d = [&](int r, int c, value_type v) {
-            context.set_articulated_D_factor(body, r, c, v);
-        };
+        const auto get_d = [&](int r, int c) { return context.articulated_D_factor(body, r, c); };
+        const auto set_d
+            = [&](int r, int c, value_type v) { context.set_articulated_D_factor(body, r, c, v); };
 
         auto assemble_and_factor = [&](auto dim_tag) -> bool {
             constexpr int N = decltype(dim_tag)::value;
@@ -125,12 +123,14 @@ namespace articulus::detail::algorithm_core
                 }
                 for (int column = 0; column < 6; ++column) {
                     for (int row = column; row < 6; ++row) {
-                        context.set_articulated_D_factor(body, row, column, packed[tri(row, column)]);
+                        context.set_articulated_D_factor(
+                            body, row, column, packed[tri(row, column)]);
                     }
                 }
                 return true;
             } else {
-                // Typed products: a free-flyer's or a spherical joint's columns are angular or linear.
+                // Typed products: a free-flyer's or a spherical joint's columns are angular or
+                // linear.
                 for (int column = 0; column < dim; ++column) {
                     const auto U = [&]() {
                         if constexpr (context_compact_articulated_scratch<Context>::value) {
@@ -329,8 +329,8 @@ namespace articulus::detail::algorithm_core
                     if (propagate) {
                         // Transform into parent frame in parallel across the level and stage in
                         // body's now-dead slot so the colored scatter pass only adds.
-                        context.set_articulated_inertia(body,
-                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                        context.set_articulated_inertia(
+                            body, reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
                         context.set_articulated_bias(
                             body, context.xup(body).apply_force_to_parent(reduced_bias));
                     }
@@ -384,8 +384,7 @@ namespace articulus::detail::algorithm_core
             }
             for (int column = 0; column < dim; ++column) {
                 context.store_acceleration(body, column, solved[column]);
-                context.acceleration(body)
-                    += context.joint_subspace(body, column) * solved[column];
+                context.acceleration(body) += context.joint_subspace(body, column) * solved[column];
             }
         });
     }

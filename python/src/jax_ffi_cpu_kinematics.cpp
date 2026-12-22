@@ -15,10 +15,10 @@
 #include <articulus/algorithm/simd/centroidal.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
-#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/configuration_jvp.hpp>
 #include <articulus/algorithm/simd/configuration_vjp.hpp>
+#include <articulus/algorithm/simd/detail/centroidal_center.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
 #include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>

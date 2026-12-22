@@ -27,8 +27,8 @@ namespace articulus::cuda
         }
 
         template <class T, class Exec>
-        __global__ void centroidal_map_world_multi_regime_kernel(ModelView<T> model,
-            BatchWorkspaceView<T> workspace, const T* q, T* map, T* inertia)
+        __global__ void centroidal_map_world_multi_regime_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* map, T* inertia)
         {
             extern __shared__ unsigned char smem[];
             const Exec exec;

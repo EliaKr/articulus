@@ -90,8 +90,9 @@ namespace articulus::detail::algorithm_core
         = SpatialMotion<typename Context::value_type> { },
         const Exec& exec = { })
     {
-        exec.dag_fwd(
-            context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { forward_acceleration_of_body(context, body, root_acceleration); });
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            forward_acceleration_of_body(context, body, root_acceleration);
+        });
     }
 
     template <class Context> ARTICULUS_HD void update_frame_velocity(Context& context, int frame)

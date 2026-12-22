@@ -15,8 +15,7 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __host__ __device__ std::size_t nle_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t nle_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))

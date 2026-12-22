@@ -26,11 +26,11 @@ namespace articulus_test::indefinite
         model.add_root();
         const int leader
             = model.add_body("leader", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-                articulus::SE3<T>::identity(), indefinite_inertia<T>(), {}, false);
+                articulus::SE3<T>::identity(), indefinite_inertia<T>(), { }, false);
         model.add_mimic_body("follower", leader,
             articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
             articulus::SE3<T>(articulus::SO3<T>::identity(), { T(0), T(0), T(0.1) }), leader, T(1),
-            T(0), indefinite_inertia<T>(), {}, false);
+            T(0), indefinite_inertia<T>(), { }, false);
         return model;
     }
 
@@ -42,7 +42,7 @@ namespace articulus_test::indefinite
         articulus::Model<T> model;
         model.add_root();
         const int body = model.add_body("ball", 0, articulus::JointModel<T>::so3(),
-            articulus::SE3<T>::identity(), indefinite_inertia<T>(), {}, false);
+            articulus::SE3<T>::identity(), indefinite_inertia<T>(), { }, false);
         model.add_frame("contact", body,
             articulus::SE3<T>(articulus::SO3<T>::identity(), { T(0), T(0), T(0.1) }));
         return model;

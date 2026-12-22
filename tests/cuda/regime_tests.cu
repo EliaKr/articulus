@@ -45,7 +45,8 @@ namespace
 
         for (int b = 0; b < 4; ++b) {
             const T angle = T(0.3) * T(b + 1);
-            const articulus::SE3<T> x_branch(articulus::SO3<T>(articulus::Mat3<T>::rotation_z(angle)),
+            const articulus::SE3<T> x_branch(
+                articulus::SO3<T>(articulus::Mat3<T>::rotation_z(angle)),
                 { T(0.15) * T(b - 1), T(0.1), T(0.05) });
             const int branch = model.add_body("branch_" + std::to_string(b), base,
                 articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), x_branch, link_inertia);
@@ -57,9 +58,9 @@ namespace
                 const auto joint = (c % 2 == 0)
                     ? articulus::JointModel<T>::revolute({ T(0), T(1), T(0) })
                     : articulus::JointModel<T>::revolute({ T(1), T(0), T(0) });
-                const int leaf = model.add_body(
-                    "leaf_" + std::to_string(b) + "_" + std::to_string(c), branch, joint, x_leaf,
-                    link_inertia);
+                const int leaf
+                    = model.add_body("leaf_" + std::to_string(b) + "_" + std::to_string(c), branch,
+                        joint, x_leaf, link_inertia);
                 if (c == 0) {
                     model.add_frame("tip_" + std::to_string(b), leaf,
                         { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
@@ -78,11 +79,11 @@ namespace
             T(0.8), { T(0.02), T(0.0), T(0.01) }, diag3(T(0.02), T(0.025), T(0.03)));
         const int universe = model.add_root();
         const int root = model.add_body("root", universe,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            articulus::SE3<T>::identity(), inertia);
-        const int left = model.add_body("left", root,
-            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
-            { articulus::SO3<T>::identity(), { T(0.2), T(0.1), T(0.0) } }, inertia);
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
+            inertia);
+        const int left
+            = model.add_body("left", root, articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+                { articulus::SO3<T>::identity(), { T(0.2), T(0.1), T(0.0) } }, inertia);
         const int right = model.add_mimic_body("right", root,
             articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
             { articulus::SO3<T>::identity(), { T(0.2), T(-0.1), T(0.0) } }, left, T(-0.75), T(0.1),
@@ -141,8 +142,8 @@ namespace
     {
         articulus_test::expect(actual.size() == expected.size(), label + " size mismatch");
         for (std::size_t i = 0; i < actual.size(); ++i) {
-            articulus_test::expect_near(actual[i], expected[i], tol,
-                label + " mismatch at index " + std::to_string(i));
+            articulus_test::expect_near(
+                actual[i], expected[i], tol, label + " mismatch at index " + std::to_string(i));
         }
     }
 
@@ -154,8 +155,8 @@ namespace
     }
 
     template <class T>
-    void check_all_regimes_parity(const articulus::Model<T>& model, const std::string& tag,
-        bool with_contacts)
+    void check_all_regimes_parity(
+        const articulus::Model<T>& model, const std::string& tag, bool with_contacts)
     {
         // Batch size 5 is intentionally not a multiple of 4 (partial warp block).
         constexpr int B = 5;
@@ -184,8 +185,8 @@ namespace
         if (with_contacts && model.num_frames() >= 2) {
             contact_specs.push_back(articulus::Contact {
                 0, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned });
-            contact_specs.push_back(articulus::Contact {
-                model.num_frames() - 1, articulus::ContactKind::Point, articulus::ReferenceFrame::Local });
+            contact_specs.push_back(articulus::Contact { model.num_frames() - 1,
+                articulus::ContactKind::Point, articulus::ReferenceFrame::Local });
         }
         const articulus::ContactSet<T> contacts(model, contact_specs);
         std::vector<T> contact_forces;
@@ -297,8 +298,8 @@ namespace
             {
                 T* d_ag = nullptr;
                 cudaMalloc(&d_ag, got_ag.size() * sizeof(T));
-                cu::centroidal_map_columns(device_model, batch, d_ag, static_cast<T*>(nullptr),
-                    static_cast<T*>(nullptr));
+                cu::centroidal_map_columns(
+                    device_model, batch, d_ag, static_cast<T*>(nullptr), static_cast<T*>(nullptr));
                 cudaMemcpy(got_ag.data(), d_ag, got_ag.size() * sizeof(T), cudaMemcpyDeviceToHost);
                 cudaFree(d_ag);
             }
@@ -388,8 +389,8 @@ namespace
 
         cu::DeviceModel<T> device_model(model);
         std::vector<T> ref;
-        for (const auto regime : { cu::LaunchConfig::Regime::thread,
-                 cu::LaunchConfig::Regime::warp, cu::LaunchConfig::Regime::block }) {
+        for (const auto regime : { cu::LaunchConfig::Regime::thread, cu::LaunchConfig::Regime::warp,
+                 cu::LaunchConfig::Regime::block }) {
             cu::LaunchConfig cfg = cu::LaunchConfig::automatic_config();
             cfg.regime = regime;
             cu::Batch<T> batch(device_model, B, cfg);
@@ -434,7 +435,8 @@ namespace
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
     template <class T> void test_humanoid_asset_regimes()
     {
-        const articulus_test::robot_assets::Asset talos { "talos", "talos/talos_reduced.urdf", true };
+        const articulus_test::robot_assets::Asset talos { "talos", "talos/talos_reduced.urdf",
+            true };
         const auto model = articulus_test::robot_assets::load<T>(talos);
         check_all_regimes_parity<T>(model, "talos", true);
     }

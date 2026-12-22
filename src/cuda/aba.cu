@@ -93,9 +93,9 @@ namespace articulus::cuda
         }
 
         template <class T, bool PrecomputedInertia, bool HasMultiDof = true>
-        __global__ void __launch_bounds__(256, 1) aba_high_reg_kernel(ModelView<T> model,
-            BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* tau,
-            const T* external_forces, T* a)
+        __global__ void __launch_bounds__(256, 1)
+            aba_high_reg_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
+                const T* v, const T* tau, const T* external_forces, T* a)
         {
             aba_kernel_body<T, PrecomputedInertia, false, HasMultiDof>(
                 model, workspace, q, v, tau, external_forces, a, nullptr);
@@ -220,8 +220,8 @@ namespace articulus::cuda
             launch_thread_aba(aba_mimic_kernel<T>);
         } else if (multi_dof) {
             if constexpr (std::is_same_v<T, double>) {
-                launch_thread_aba(
-                    shared ? aba_high_reg_kernel<T, true, true> : aba_high_reg_kernel<T, false, true>);
+                launch_thread_aba(shared ? aba_high_reg_kernel<T, true, true>
+                                         : aba_high_reg_kernel<T, false, true>);
             } else {
                 launch_thread_aba(
                     shared ? aba_kernel<T, true, false, true> : aba_kernel<T, false, false, true>);

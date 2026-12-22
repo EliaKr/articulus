@@ -1723,9 +1723,8 @@ namespace articulus_py::jax_ffi
                 articulus::simd::step_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                     tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(),
                     static_cast<T>(dt), opt_ptr<T>(ext), opt_ptr<T>(dext),
-                    static_cast<const articulus::ContactForces<T>*>(nullptr),
-                    q_next->typed_data(), v_next->typed_data(), dq_next->typed_data(),
-                    dv_next->typed_data());
+                    static_cast<const articulus::ContactForces<T>*>(nullptr), q_next->typed_data(),
+                    v_next->typed_data(), dq_next->typed_data(), dv_next->typed_data());
                 return ffi::Error::Success();
             });
         }
@@ -1991,7 +1990,8 @@ namespace articulus_py::jax_ffi
         ARTICULUS_DEF_CPU_DYN(step_vjp_kept_cpu_h, step_vjp_kept_cpu, 8, 3, true);
 
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_cpu_h, nonlinear_effects_cpu, 2, 1, false);
-        ARTICULUS_DEF_CPU_DYN(nonlinear_effects_keep_cpu_h, nonlinear_effects_keep_cpu, 2, 2, false);
+        ARTICULUS_DEF_CPU_DYN(
+            nonlinear_effects_keep_cpu_h, nonlinear_effects_keep_cpu, 2, 2, false);
         ARTICULUS_DEF_CPU_DYN(nonlinear_effects_jvp_cpu_h, nonlinear_effects_jvp_cpu, 4, 1, false);
         ARTICULUS_DEF_CPU_DYN(
             nonlinear_effects_val_jvp_cpu_h, nonlinear_effects_val_jvp_cpu, 4, 2, false);

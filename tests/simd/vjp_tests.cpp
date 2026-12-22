@@ -569,8 +569,8 @@ namespace articulus_test::simd_vjp
         }
 
         // 2. ConstrainedAbaFactors: Recursive and Direct, plus solver mismatch rejection.
-        for (auto solver : { articulus::ConstraintSolver::Recursive,
-                 articulus::ConstraintSolver::Direct }) {
+        for (auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
             articulus::ConstraintSettings<T> settings;
             settings.solver = solver;
             simd::ConstrainedAbaFactors<T, Width> cf(model, contacts, ws, solver);
@@ -707,13 +707,11 @@ namespace articulus_test::simd_vjp
                 [] { test_centroidal_momentum_vjp_from_center_models<double, 1>(2); } },
             { "kept_factors_public_api<double, native>",
                 [] {
-                    test_kept_factors_public_api<double,
-                        articulus::simd::native_width_v<double>>();
+                    test_kept_factors_public_api<double, articulus::simd::native_width_v<double>>();
                 } },
             { "kept_factors_public_api<float, native>",
                 [] {
-                    test_kept_factors_public_api<float,
-                        articulus::simd::native_width_v<float>>();
+                    test_kept_factors_public_api<float, articulus::simd::native_width_v<float>>();
                 } },
         };
     }

@@ -114,9 +114,8 @@ namespace articulus::cuda::detail
 
             core::forward_velocities(context, exec);
             if constexpr (is_dynamics) {
-                const auto status
-                    = core::constrained_aba(context, root, settings, arguments.a, arguments.lambda,
-                        exec);
+                const auto status = core::constrained_aba(
+                    context, root, settings, arguments.a, arguments.lambda, exec);
                 if (exec.is_leader()) {
                     record_constraint_status(
                         workspace, env, status.iterations, status.residual_squared);

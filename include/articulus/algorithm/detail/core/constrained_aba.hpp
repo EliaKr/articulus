@@ -617,8 +617,9 @@ namespace articulus::detail::algorithm_core
         if (!succeeded) {
             return false;
         }
-        exec.par_for(context.body_count(),
-            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { context.contact_motion(body) = context.acceleration(body); });
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            context.contact_motion(body) = context.acceleration(body);
+        });
         if (exec.is_leader()) {
             context.constraint_copy(context.constraint_base_data, a);
             keep_constraint_base_forces(context);
@@ -670,8 +671,9 @@ namespace articulus::detail::algorithm_core
     {
         using value_type = typename Context::value_type;
         const auto& set = *context.contact_set;
-        exec.par_for(context.body_count(),
-            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { context.tangent_force(body) = SpatialForce<value_type> { }; });
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            context.tangent_force(body) = SpatialForce<value_type> { };
+        });
         exec.sync();
         if (exec.is_leader()) {
             for (int contact = 0; contact < set.count; ++contact) {
@@ -704,8 +706,7 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Settings, class Exec = SerialExec>
     ARTICULUS_HD ConstraintStatus<typename Context::value_type> constraint_solve_from_offsets(
         Context& context, const Settings& settings, const typename Context::scalar_type* b1,
-        typename Context::scalar_type* x, typename Context::scalar_type* y,
-        const Exec& exec = { })
+        typename Context::scalar_type* x, typename Context::scalar_type* y, const Exec& exec = { })
     {
         using value_type = typename Context::value_type;
         constraint_system_solve(context,

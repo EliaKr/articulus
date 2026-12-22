@@ -2275,12 +2275,12 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error cuda_param_impulse_val_jvp_init(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> a1, InBuf<T> a2, InBuf<T> a3, InBuf<T> a4, InBuf<T> a5, InBuf<T> a6,
-            InBuf<T> a7, InBuf<T> a8, InBuf<T> a9, InBuf<T> a10, InBuf<T> a11, InBuf<T> a12,
-            InBuf<T> a13, InBuf<T> a14, InBuf<T> a15, InBuf<T> a16, InBuf<T> a17, InBuf<T> a18,
-            InBuf<T> a19, InBuf<T> a20, InBuf<T> a21, InBuf<T> a22, OutBuf<T>, OutBuf<T>,
-            OutBuf<T> dvp, OutBuf<T> dimp, std::int64_t model_h, std::int64_t contacts_h,
+        ffi::Error cuda_param_impulse_val_jvp_init(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> a1, InBuf<T> a2, InBuf<T> a3, InBuf<T> a4, InBuf<T> a5,
+            InBuf<T> a6, InBuf<T> a7, InBuf<T> a8, InBuf<T> a9, InBuf<T> a10, InBuf<T> a11,
+            InBuf<T> a12, InBuf<T> a13, InBuf<T> a14, InBuf<T> a15, InBuf<T> a16, InBuf<T> a17,
+            InBuf<T> a18, InBuf<T> a19, InBuf<T> a20, InBuf<T> a21, InBuf<T> a22, OutBuf<T>,
+            OutBuf<T>, OutBuf<T> dvp, OutBuf<T> dimp, std::int64_t model_h, std::int64_t contacts_h,
             std::int64_t param_mask, std::int64_t solver, std::int64_t max_iter,
             ffi::Span<const double> settings_f64, double restitution, std::int64_t group_count)
         {
@@ -2291,13 +2291,13 @@ namespace articulus_py::jax_ffi
         }
 
         template <class T>
-        ffi::Error cuda_param_impulse_val_jvp_exec(cudaStream_t stream, std::int32_t dev, InBuf<T> q,
-            InBuf<T> v, InBuf<T> guess, InBuf<T> dq, InBuf<T> dv, InBuf<T> p_ci, InBuf<T> p_xtree,
-            InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp, InBuf<T> p_fric,
-            InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com, InBuf<T> d_ic, InBuf<T> d_pi,
-            InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav, InBuf<T> d_arm, InBuf<T> d_damp,
-            InBuf<T> d_fric, OutBuf<T> vp, OutBuf<T> imp, OutBuf<T> dvp, OutBuf<T> dimp,
-            std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
+        ffi::Error cuda_param_impulse_val_jvp_exec(cudaStream_t stream, std::int32_t dev,
+            InBuf<T> q, InBuf<T> v, InBuf<T> guess, InBuf<T> dq, InBuf<T> dv, InBuf<T> p_ci,
+            InBuf<T> p_xtree, InBuf<T> p_tol, InBuf<T> p_grav, InBuf<T> p_arm, InBuf<T> p_damp,
+            InBuf<T> p_fric, InBuf<T> p_fvel, InBuf<T> d_mass, InBuf<T> d_com, InBuf<T> d_ic,
+            InBuf<T> d_pi, InBuf<T> d_place, InBuf<T> d_trans, InBuf<T> d_grav, InBuf<T> d_arm,
+            InBuf<T> d_damp, InBuf<T> d_fric, OutBuf<T> vp, OutBuf<T> imp, OutBuf<T> dvp,
+            OutBuf<T> dimp, std::int64_t model_h, std::int64_t contacts_h, std::int64_t param_mask,
             std::int64_t solver, std::int64_t max_iter, ffi::Span<const double> settings_f64,
             double restitution, std::int64_t group_count)
         {
@@ -2687,8 +2687,8 @@ namespace articulus_py::jax_ffi
             InBuf<T> a6, InBuf<T> a7, InBuf<T> a8, InBuf<T> dext, InBuf<T> a10, InBuf<T> a11,
             InBuf<T> a12, InBuf<T> a13, InBuf<T> a14, InBuf<T> a15, InBuf<T> a16, InBuf<T> a17,
             InBuf<T> a18, InBuf<T> a19, InBuf<T> a20, InBuf<T> a21, InBuf<T> a22, InBuf<T> a23,
-            InBuf<T> a24, InBuf<T> a25, InBuf<T> a26, InBuf<T> a27, OutBuf<T>, OutBuf<T>,
-            OutBuf<T>, OutBuf<T> dqn, OutBuf<T> dvn, OutBuf<T> dlam, std::int64_t model_h,
+            InBuf<T> a24, InBuf<T> a25, InBuf<T> a26, InBuf<T> a27, OutBuf<T>, OutBuf<T>, OutBuf<T>,
+            OutBuf<T> dqn, OutBuf<T> dvn, OutBuf<T> dlam, std::int64_t model_h,
             std::int64_t contacts_h, std::int64_t param_mask, std::int64_t solver,
             std::int64_t max_iter, ffi::Span<const double> settings_f64, double dt,
             std::int64_t group_count)

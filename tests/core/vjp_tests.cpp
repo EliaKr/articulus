@@ -653,8 +653,8 @@ namespace articulus_test::scalar_vjp
         articulus::AbaFactors<T> factors(ws);
         expect(factors.nv() == static_cast<std::size_t>(nv), "AbaFactors::nv() mismatch");
         std::vector<T> a_kept(nv), tau_bar_kept(nv), q_bar_kept(nv), v_bar_kept(nv);
-        articulus::aba_keep_factors(model, ws, factors, q.data(), v.data(), tau.data(),
-            a_kept.data());
+        articulus::aba_keep_factors(
+            model, ws, factors, q.data(), v.data(), tau.data(), a_kept.data());
         for (int i = 0; i < nv; ++i) {
             expect_near(factors.acceleration()[i], a_ref[static_cast<std::size_t>(i)], T(1e-12),
                 "public AbaFactors saved acceleration");

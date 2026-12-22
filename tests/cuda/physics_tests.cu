@@ -14,10 +14,10 @@ namespace
 {
 
     namespace cu = articulus::cuda;
-    using articulus::ContactKind;
-    using articulus::ContactSet;
     using articulus::ConstraintSettings;
     using articulus::ConstraintSolver;
+    using articulus::ContactKind;
+    using articulus::ContactSet;
     using articulus::Model;
     using articulus_test::DeviceArray;
     using articulus_test::expect;
@@ -84,7 +84,8 @@ namespace
         const double h = 1e-6;
         std::vector<double> qp(q.size()), qm(q.size()), vp(v.size()), vm(v.size());
         for (int r = 0; r < kBatch; ++r) {
-            articulus::integrate(model, q.data() + r * nq, v.data() + r * nv, h, qp.data() + r * nq);
+            articulus::integrate(
+                model, q.data() + r * nq, v.data() + r * nv, h, qp.data() + r * nq);
             articulus::integrate(
                 model, q.data() + r * nq, v.data() + r * nv, -h, qm.data() + r * nq);
         }
@@ -149,9 +150,12 @@ namespace
             expect_near(dhg[r * 6 + 0], 0.0, 1e-12, "CUDA gravity angular momentum rate x");
             expect_near(dhg[r * 6 + 1], 0.0, 1e-12, "CUDA gravity angular momentum rate y");
             expect_near(dhg[r * 6 + 2], 0.0, 1e-12, "CUDA gravity angular momentum rate z");
-            expect_near(dhg[r * 6 + 3], total_m * g.x, 1e-12, "CUDA gravity linear momentum rate x");
-            expect_near(dhg[r * 6 + 4], total_m * g.y, 1e-12, "CUDA gravity linear momentum rate y");
-            expect_near(dhg[r * 6 + 5], total_m * g.z, 1e-12, "CUDA gravity linear momentum rate z");
+            expect_near(
+                dhg[r * 6 + 3], total_m * g.x, 1e-12, "CUDA gravity linear momentum rate x");
+            expect_near(
+                dhg[r * 6 + 4], total_m * g.y, 1e-12, "CUDA gravity linear momentum rate y");
+            expect_near(
+                dhg[r * 6 + 5], total_m * g.z, 1e-12, "CUDA gravity linear momentum rate z");
         }
     }
 
@@ -159,8 +163,8 @@ namespace
     {
         const Model<double> model = articulus_test::make_all_joints_model<double>();
         const int tip_a = model.frame_index("tip_a");
-        const ContactSet<double> set(model,
-            { { tip_a, ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
+        const ContactSet<double> set(
+            model, { { tip_a, ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
         const int nv = model.nv(), mc = set.force_dimension();
         std::vector<double> q, v, unused_tau;
         random_batch(model, 1203u, q, v, unused_tau);
@@ -221,7 +225,8 @@ namespace
             cur_v = d_vn.download();
             const auto E = cuda_energy(ddev, dbat, damped, cur_q, cur_v);
             for (int r = 0; r < kBatch; ++r) {
-                expect(E[r] <= prev_E[r] + 1e-12, "CUDA damped step energy decreases monotonically");
+                expect(
+                    E[r] <= prev_E[r] + 1e-12, "CUDA damped step energy decreases monotonically");
             }
             prev_E = E;
         }

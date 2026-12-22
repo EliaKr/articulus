@@ -364,8 +364,10 @@ namespace articulus_test::simd_frame_kinematics
                 [] {
                     const auto model = with_frames(models::branching_tree<double>());
                     const int batch = 2 * double_width + 1;
-                    const std::vector<int> frames { model.num_frames() - 1, model.num_frames() - 2 };
-                    const int fc = static_cast<int>(frames.size()), nv = model.nv(), nq = model.nq();
+                    const std::vector<int> frames { model.num_frames() - 1,
+                        model.num_frames() - 2 };
+                    const int fc = static_cast<int>(frames.size()), nv = model.nv(),
+                              nq = model.nq();
                     const Inputs<double> in(model, batch, fc);
                     articulus::simd::Workspace<double, double_width> sws(model, batch, 2);
                     articulus::Workspace<double> ws(model);

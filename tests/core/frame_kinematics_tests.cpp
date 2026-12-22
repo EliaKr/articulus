@@ -462,8 +462,7 @@ namespace articulus_test::frame_kinematics
         const std::size_t mat_size = static_cast<std::size_t>(fc) * nv * 6;
 
         for (const auto ref : { articulus::ReferenceFrame::Local,
-                 articulus::ReferenceFrame::LocalWorldAligned,
-                 articulus::ReferenceFrame::World }) {
+                 articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World }) {
             std::vector<double> acc(static_cast<std::size_t>(fc) * 6);
             std::vector<double> da_dq(mat_size), da_dv(mat_size), da_da(mat_size);
             articulus::frame_acceleration_derivatives(model, ws, pt.q.data(), pt.v.data(),
@@ -478,8 +477,8 @@ namespace articulus_test::frame_kinematics
                 e[static_cast<std::size_t>(col)] = 1.0;
 
                 auto check_col = [&](const std::vector<double>& dq, const std::vector<double>& dv,
-                                     const std::vector<double>& da,
-                                     const std::vector<double>& mat, const char* what) {
+                                     const std::vector<double>& da, const std::vector<double>& mat,
+                                     const char* what) {
                     articulus::frame_kinematics_jvp(model, ws, jws, pt.q.data(), pt.v.data(),
                         pt.a.data(), dq.data(), dv.data(), da.data(), frames.data(), fc,
                         static_cast<double*>(nullptr), static_cast<double*>(nullptr),

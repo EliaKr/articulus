@@ -45,9 +45,9 @@ namespace articulus_py
                        const std::string& regime, int cooperative_batch_limit,
                        int cooperative_block_threads) {
                        const DeviceGuard device_guard(model.device_id);
-                       new (self) B(model, batch_size, threads_per_block, &host,
-                           B::parse_regime(regime), cooperative_batch_limit,
-                           cooperative_block_threads);
+                       new (self)
+                           B(model, batch_size, threads_per_block, &host, B::parse_regime(regime),
+                               cooperative_batch_limit, cooperative_block_threads);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
                    "regime"_a = "auto", "cooperative_batch_limit"_a = 0,
@@ -70,10 +70,13 @@ namespace articulus_py
                         cfg.regime = B::parse_regime(name);
                         self.batch.set_launch_config(cfg);
                     },
-                    "Execution regime for multi-regime kernels ('auto', 'thread', 'warp', 'block').")
+                    "Execution regime for multi-regime kernels ('auto', 'thread', 'warp', "
+                    "'block').")
                 .def_prop_rw(
                     "cooperative_batch_limit",
-                    [](const B& self) { return self.batch.launch_config().cooperative_batch_limit; },
+                    [](const B& self) {
+                        return self.batch.launch_config().cooperative_batch_limit;
+                    },
                     [](B& self, int limit) {
                         require(limit >= 0, "cooperative_batch_limit must be >= 0");
                         auto cfg = self.batch.launch_config();
@@ -1056,8 +1059,7 @@ namespace articulus_py
                 cfg.cooperative_block_threads = cooperative_block_threads;
                 cu::set_default_regime_config(cfg);
             },
-            "regime"_a = "auto", "cooperative_batch_limit"_a = 0,
-            "cooperative_block_threads"_a = 0,
+            "regime"_a = "auto", "cooperative_batch_limit"_a = 0, "cooperative_block_threads"_a = 0,
             "Set the process-wide default CUDA multi-regime policy used whenever a Batch (or "
             "PyTorch / JAX CUDA op) leaves its fields at automatic defaults.");
         m.def(

@@ -3,10 +3,10 @@
 #include <articulus/algorithm/simd/constrained_dynamics.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
-#include <articulus/algorithm/simd/detail/constrained_factors.hpp>
 #include <articulus/algorithm/simd/contacts.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
+#include <articulus/algorithm/simd/detail/constrained_factors.hpp>
 #include <articulus/algorithm/simd/step.hpp>
 
 #include <algorithm>
@@ -320,11 +320,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t kept_elems = static_cast<std::size_t>(kept->element_count());
                 if (factor_scalars > kept_elems) {
@@ -392,11 +390,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t kept_elems = static_cast<std::size_t>(kept.element_count());
                 if (factor_scalars > kept_elems) {
@@ -757,11 +753,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(lease.model().nv());
@@ -831,11 +825,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(lease.model().nv());
@@ -966,11 +958,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(lease.model().nv());
@@ -1056,11 +1046,9 @@ namespace articulus_py::jax_ffi
                 constexpr int Width = simd::native_width_v<T>;
                 using PackT = simd::Pack<T, Width>;
                 const bool direct = s.solver == articulus::ConstraintSolver::Direct;
-                const std::size_t factor_packs
-                    = direct ? simd::detail::DirectFactors<T, Width>::packs(
-                                   lease.model(), *contacts, *lease)
-                             : simd::detail::ConstrainedFactors<T, Width>::packs(
-                                   lease.model(), *lease);
+                const std::size_t factor_packs = direct
+                    ? simd::detail::DirectFactors<T, Width>::packs(lease.model(), *contacts, *lease)
+                    : simd::detail::ConstrainedFactors<T, Width>::packs(lease.model(), *lease);
                 const std::size_t factor_scalars = factor_packs * static_cast<std::size_t>(Width);
                 const std::size_t bnv
                     = static_cast<std::size_t>(B) * static_cast<std::size_t>(lease.model().nv());
@@ -1091,8 +1079,8 @@ namespace articulus_py::jax_ffi
                             *lease, *contacts, q.typed_data(), v.typed_data(), saved_ptr,
                             lam.typed_data(), static_cast<T>(dt), vn.typed_data(),
                             opt_in_ptr<T>(qn_bar), opt_in_ptr<T>(vn_bar), opt_in_ptr<T>(lam_bar), s,
-                            factors, q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data(),
-                            opt_in_ptr<T>(refs),
+                            factors, q_bar->typed_data(), v_bar->typed_data(),
+                            tau_bar->typed_data(), opt_in_ptr<T>(refs),
                             static_cast<const articulus::ContactForces<T>*>(nullptr),
                             opt_in_ptr<T>(ext));
                     } else {
@@ -1118,8 +1106,8 @@ namespace articulus_py::jax_ffi
                             *lease, *contacts, q.typed_data(), v.typed_data(), saved_ptr,
                             lam.typed_data(), static_cast<T>(dt), vn.typed_data(),
                             opt_in_ptr<T>(qn_bar), opt_in_ptr<T>(vn_bar), opt_in_ptr<T>(lam_bar), s,
-                            factors, q_bar->typed_data(), v_bar->typed_data(), tau_bar->typed_data(),
-                            opt_in_ptr<T>(refs),
+                            factors, q_bar->typed_data(), v_bar->typed_data(),
+                            tau_bar->typed_data(), opt_in_ptr<T>(refs),
                             static_cast<const articulus::ContactForces<T>*>(nullptr),
                             opt_in_ptr<T>(ext));
                     } else {

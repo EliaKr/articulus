@@ -58,8 +58,8 @@ namespace
         cu::DeviceModel<T> device_model(model);
 
         // Exercise all 3 regimes on the production library + empty std::vector downloads (C1)
-        for (const auto regime : { cu::LaunchConfig::Regime::thread,
-                 cu::LaunchConfig::Regime::warp, cu::LaunchConfig::Regime::block }) {
+        for (const auto regime : { cu::LaunchConfig::Regime::thread, cu::LaunchConfig::Regime::warp,
+                 cu::LaunchConfig::Regime::block }) {
             cu::LaunchConfig cfg = cu::LaunchConfig::automatic_config();
             cfg.regime = regime;
             cu::Batch<T> batch(device_model, B, cfg);
@@ -72,8 +72,7 @@ namespace
                 [&] { batch.upload_external_forces(short_vec); },
                 "prod CUDA upload_external_forces accepts short vector");
             articulus_test::expect_throws_as<std::invalid_argument>(
-                [&] { batch.upload_dq(short_vec); },
-                "prod CUDA upload_dq accepts short vector");
+                [&] { batch.upload_dq(short_vec); }, "prod CUDA upload_dq accepts short vector");
             articulus_test::expect_throws_as<std::invalid_argument>(
                 [&] { batch.upload_tau_bar(short_vec); },
                 "prod CUDA upload_tau_bar accepts short vector");
@@ -180,6 +179,7 @@ namespace
                 "reset_default_regime_config");
         }
     }
+
     articulus_test::TestCases prod_cases()
     {
         return {

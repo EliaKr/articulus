@@ -172,7 +172,8 @@ namespace articulus_test::scalar_energy
     {
         const Model<double> empty;
         Workspace<double> ws(empty);
-        const double V = articulus::potential_energy(empty, ws, static_cast<const double*>(nullptr));
+        const double V
+            = articulus::potential_energy(empty, ws, static_cast<const double*>(nullptr));
         expect_near(V, 0.0, tight, "empty model potential_energy is 0");
         const double T = articulus::kinetic_energy(
             empty, ws, static_cast<const double*>(nullptr), static_cast<const double*>(nullptr));

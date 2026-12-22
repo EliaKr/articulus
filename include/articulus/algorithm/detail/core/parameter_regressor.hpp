@@ -167,9 +167,7 @@ namespace articulus::detail::algorithm_core
         if (want_gravity) {
             rnea_gravity_jacobian_pass(
                 context, true,
-                [&](int tree_row, const Vec3<value_type>& row) {
-                    emit.add_gravity(tree_row, row);
-                },
+                [&](int tree_row, const Vec3<value_type>& row) { emit.add_gravity(tree_row, row); },
                 exec);
         }
 
@@ -295,7 +293,8 @@ namespace articulus::detail::algorithm_core
                         context.force(parent) += context.force(body);
                     }
                 });
-            exec.par_for(count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { emit_body_placements(body); });
+            exec.par_for(
+                count, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { emit_body_placements(body); });
             exec.sync();
         }
     }

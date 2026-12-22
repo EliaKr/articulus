@@ -28,8 +28,7 @@ namespace articulus::cuda
 
         template <class T>
         __device__ detail::ScratchArrays<T> carve_crba_shared(
-            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv,
-            T*& s_M)
+            const BatchWorkspaceView<T>& workspace, unsigned char* cursor, int n, int nv, T*& s_M)
         {
             detail::ScratchArrays<T> s = detail::ScratchArrays<T>::of(workspace, 0);
             s.stride = 1;
@@ -144,11 +143,11 @@ namespace articulus::cuda
         } else {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = crba_shared_bytes_per_robot<T>(mv.njoints, mv.nv);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
-                detail::WorkClass::dense_matrix, std::is_same_v<T, double>,
-                crba_multi_regime_kernel<T, detail::WarpExec>,
-                crba_multi_regime_kernel<T, detail::BlockExec>, crba_kernel<T, true>);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, smem_per_robot, detail::WorkClass::dense_matrix,
+                    std::is_same_v<T, double>, crba_multi_regime_kernel<T, detail::WarpExec>,
+                    crba_multi_regime_kernel<T, detail::BlockExec>, crba_kernel<T, true>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     crba_multi_regime_kernel<T, detail::WarpExec>, stream,

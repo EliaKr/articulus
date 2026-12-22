@@ -56,8 +56,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_vjp(context, SpatialMotion<T> { }, exec);
         }
 
-        template <class T>
-        __host__ __device__ std::size_t mass_vjp_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t mass_vjp_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
@@ -818,9 +817,9 @@ namespace articulus::cuda
                     detail::effective_block_threads(
                         batch.launch_config(), detail::WorkClass::parallel_sweep, mv.njoints),
                     smem_per_robot, block_kernel, stream,
-                    "inverse-mass-matvec-VJP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
-                    batch.inverse_mass_matvec_vjp_zero_v_device(), batch.dtau_data(),
-                    batch.inverse_mass_matvec_vjp_y_bar_data(),
+                    "inverse-mass-matvec-VJP block kernel launch", mv, batch.workspace_view(),
+                    batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(),
+                    batch.dtau_data(), batch.inverse_mass_matvec_vjp_y_bar_data(),
                     batch.inverse_mass_matvec_z_device(),
                     batch.inverse_mass_matvec_vjp_q_bar_device(),
                     batch.inverse_mass_matvec_vjp_x_bar_device(),
@@ -1007,9 +1006,9 @@ namespace articulus::cuda
                         effective_block_threads(
                             batch.launch_config(), WorkClass::parallel_sweep, mv.njoints),
                         smem_per_robot, block_kernel, stream,
-                        "inverse-mass-matvec-JVP block kernel launch", mv, batch.workspace_view(), batch.q_data(),
-                        batch.inverse_mass_matvec_vjp_zero_v_device(), batch.tau_data(),
-                        batch.dq_data(), batch.dtau_data(), batch.a_data(),
+                        "inverse-mass-matvec-JVP block kernel launch", mv, batch.workspace_view(),
+                        batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(),
+                        batch.tau_data(), batch.dq_data(), batch.dtau_data(), batch.a_data(),
                         batch.aba_jvp_da_device(), batch.inverse_mass_matvec_vjp_tau0_device());
                     Access::invalidate(batch);
                     return;

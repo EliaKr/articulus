@@ -17,10 +17,10 @@ namespace articulus_test::simd_physics
 {
 
     namespace simd = articulus::simd;
-    using articulus::ContactKind;
-    using articulus::ContactSet;
     using articulus::ConstraintSettings;
     using articulus::ConstraintSolver;
+    using articulus::ContactKind;
+    using articulus::ContactSet;
     using articulus::Model;
     using articulus::ReferenceFrame;
 
@@ -97,7 +97,8 @@ namespace articulus_test::simd_physics
     template <int Width> void test_momentum_and_free_fall()
     {
         const articulus::Vec3<double> g { 0.3, -0.5, -9.81 };
-        const Model<double> zero_g = make_all_joints_model<double>().with_gravity({ 0.0, 0.0, 0.0 });
+        const Model<double> zero_g
+            = make_all_joints_model<double>().with_gravity({ 0.0, 0.0, 0.0 });
         const Model<double> with_g = make_all_joints_model<double>().with_gravity(g);
         simd::Workspace<double, Width> ws0(zero_g, kBatch, 2), wsg(with_g, kBatch, 2);
         const int nv = zero_g.nv();
@@ -127,9 +128,12 @@ namespace articulus_test::simd_physics
             expect_near(dhg[r * 6 + 0], 0.0, 1e-12, "SIMD gravity angular momentum rate x");
             expect_near(dhg[r * 6 + 1], 0.0, 1e-12, "SIMD gravity angular momentum rate y");
             expect_near(dhg[r * 6 + 2], 0.0, 1e-12, "SIMD gravity angular momentum rate z");
-            expect_near(dhg[r * 6 + 3], total_m * g.x, 1e-12, "SIMD gravity linear momentum rate x");
-            expect_near(dhg[r * 6 + 4], total_m * g.y, 1e-12, "SIMD gravity linear momentum rate y");
-            expect_near(dhg[r * 6 + 5], total_m * g.z, 1e-12, "SIMD gravity linear momentum rate z");
+            expect_near(
+                dhg[r * 6 + 3], total_m * g.x, 1e-12, "SIMD gravity linear momentum rate x");
+            expect_near(
+                dhg[r * 6 + 4], total_m * g.y, 1e-12, "SIMD gravity linear momentum rate y");
+            expect_near(
+                dhg[r * 6 + 5], total_m * g.z, 1e-12, "SIMD gravity linear momentum rate z");
         }
     }
 
@@ -178,7 +182,8 @@ namespace articulus_test::simd_physics
             cur_v.swap(vn);
             const auto E = batch_energy(damped, dws, cur_q, cur_v);
             for (int r = 0; r < kBatch; ++r) {
-                expect(E[r] <= prev_E[r] + 1e-12, "SIMD damped step energy decreases monotonically");
+                expect(
+                    E[r] <= prev_E[r] + 1e-12, "SIMD damped step energy decreases monotonically");
             }
             prev_E = E;
         }

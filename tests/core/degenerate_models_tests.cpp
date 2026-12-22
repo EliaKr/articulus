@@ -177,7 +177,8 @@ namespace articulus_test::scalar_degenerate_models
                     c.name + ": aba_vjp throws on singular M");
                 expect_throws_as<std::domain_error>(
                     [&] {
-                        articulus::inverse_mass_matvec(model, ws, jws, cptr(q), cptr(tau), ptr(out_v));
+                        articulus::inverse_mass_matvec(
+                            model, ws, jws, cptr(q), cptr(tau), ptr(out_v));
                     },
                     c.name + ": inverse_mass_matvec throws on singular M");
                 expect_throws_as<std::domain_error>(

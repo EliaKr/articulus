@@ -505,8 +505,8 @@ namespace articulus_test::simd_step
         std::vector<T> qn(q.size()), vn(v.size()), lam(static_cast<std::size_t>(batch) * mc);
         std::vector<T> dqq(batch * N * N), dqv(batch * N * N), dqt(batch * N * N);
         std::vector<T> dvq(batch * N * N), dvv(batch * N * N), dvt(batch * N * N);
-        simd::step_derivatives(model, sws, q.data(), v.data(), tau.data(), dt, qn.data(),
-            vn.data(), dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(), dvt.data());
+        simd::step_derivatives(model, sws, q.data(), v.data(), tau.data(), dt, qn.data(), vn.data(),
+            dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(), dvt.data());
 
         articulus::Workspace<T> ws(model);
         articulus::DerivativeWorkspace<T> dws(model);

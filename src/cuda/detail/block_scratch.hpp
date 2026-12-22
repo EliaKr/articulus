@@ -156,8 +156,8 @@ namespace articulus::cuda::detail
         __device__ ScratchArrays<T> carve(const BatchWorkspaceView<T>& workspace,
             unsigned char* base, const ModelView<T>& model) const
         {
-            return carve_for(
-                workspace, base, model, static_cast<int>(blockDim.x), static_cast<int>(threadIdx.x));
+            return carve_for(workspace, base, model, static_cast<int>(blockDim.x),
+                static_cast<int>(threadIdx.x));
         }
     };
 

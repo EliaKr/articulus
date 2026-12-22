@@ -176,8 +176,8 @@ namespace articulus_test::constrained_parity
                 expect(found->second.size() == values.size(), label + ": size of " + name);
                 const bool dense = name.rfind("da_", 0) == 0 || name.rfind("dl_", 0) == 0
                     || name.rfind("dvp_", 0) == 0 || name.rfind("di_", 0) == 0;
-                const T tolerance = dense ? std::max(T(2e-2), float_solve_tolerance)
-                                          : float_solve_tolerance;
+                const T tolerance
+                    = dense ? std::max(T(2e-2), float_solve_tolerance) : float_solve_tolerance;
                 const std::size_t entries = values.size() / static_cast<std::size_t>(batch);
                 for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch); ++robot) {
                     T scale = T(1);

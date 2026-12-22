@@ -121,8 +121,8 @@ namespace articulus::detail::algorithm_core
                         return false;
                     }
                     if (reduce) {
-                        context.set_articulated_inertia(body,
-                            reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
+                        context.set_articulated_inertia(
+                            body, reduced_inertia.transform_symmetric_to_parent(context.xup(body)));
                     }
                     return true;
                 },
@@ -228,8 +228,7 @@ namespace articulus::detail::algorithm_core
                     constexpr int N = decltype(dim_tag)::value;
                     const int dim = N > 0 ? N : joint_dimension;
                     detail::cholesky_inverse_to_accessor<N, T>(
-                        dim,
-                        [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
+                        dim, [&](int r, int c) { return context.articulated_D_factor(body, r, c); },
                         [&](int r, int c, T v) { context.minv_entry(Minv, vi + r, vi + c) = v; });
                 });
                 if (context.parent(body) <= 0) {
@@ -332,8 +331,7 @@ namespace articulus::detail::algorithm_core
                                     }
                                     const T value = -dot_sum;
                                     context.minv_entry(Minv, vi + row, global_column) = value;
-                                    add_scaled_force(
-                                        update, context.minv_world_u(vi + row), value);
+                                    add_scaled_force(update, context.minv_world_u(vi + row), value);
                                 }
                                 context.crba_subtree_force(body, local) += update;
                             }
@@ -345,8 +343,8 @@ namespace articulus::detail::algorithm_core
 
         const int parent = context.parent(body);
         if (parent > 0) {
-            const int count = context.crba_subtree_column_end(body)
-                - context.crba_subtree_column_begin(body);
+            const int count
+                = context.crba_subtree_column_end(body) - context.crba_subtree_column_begin(body);
             const int target_offset = context.crba_subtree_child_offset(body);
             for (int local = 0; local < count; ++local) {
                 context.crba_subtree_force(parent, target_offset + local)
@@ -400,8 +398,7 @@ namespace articulus::detail::algorithm_core
                     if (joint_dimension > 0) {
                         const int vi = context.velocity_index(body);
                         const int column_begin = context.crba_subtree_column_begin(body);
-                        const int global_column
-                            = context.crba_subtree_column(column_begin + local);
+                        const int global_column = context.crba_subtree_column(column_begin + local);
                         if (joint_dimension == 1) {
                             const T value = -motion_force_dot(context.world_subspace(vi), f)
                                 * context.minv_entry(Minv, vi, vi);
@@ -482,8 +479,9 @@ namespace articulus::detail::algorithm_core
                         continue;
                     }
                     for (int column = 0; column < nv; ++column) {
-                        context.minv_fcrb(body, column)
-                            = has_ancestor ? context.minv_fcrb(parent, column) : SpatialForce<T> { };
+                        context.minv_fcrb(body, column) = has_ancestor
+                            ? context.minv_fcrb(parent, column)
+                            : SpatialForce<T> { };
                     }
                     continue;
                 }
@@ -525,67 +523,64 @@ namespace articulus::detail::algorithm_core
             // Level-parallel root -> leaf pass using ping-pong level slots:
             // one barrier per tree level (~10 on TALOS instead of 50), flattening
             // (body_in_level, global_column) across the entire warp/block.
-            exec.for_each_level_fwd(
-                context, [&](int begin, int end, const std::int32_t* nodes) {
-                    const int width = end - begin;
-                    exec.par_for(width * nv, [&](int idx) {
-                        const int body = nodes[begin + idx / nv];
-                        const int global_column = idx % nv;
-                        const int parent = context.parent(body);
-                        const int dimension = context.joint_dimension(body);
-                        const bool has_ancestor = parent > 0;
-                        const int column_begin = context.crba_subtree_column_begin(body);
-                        const int column_end = context.crba_subtree_column_end(body);
-                        const bool has_descendant_dofs = column_end - column_begin > dimension;
+            exec.for_each_level_fwd(context, [&](int begin, int end, const std::int32_t* nodes) {
+                const int width = end - begin;
+                exec.par_for(width * nv, [&](int idx) {
+                    const int body = nodes[begin + idx / nv];
+                    const int global_column = idx % nv;
+                    const int parent = context.parent(body);
+                    const int dimension = context.joint_dimension(body);
+                    const bool has_ancestor = parent > 0;
+                    const int column_begin = context.crba_subtree_column_begin(body);
+                    const int column_end = context.crba_subtree_column_end(body);
+                    const bool has_descendant_dofs = column_end - column_begin > dimension;
 
-                        if (dimension == 0) {
-                            if (body == 0 || !has_descendant_dofs) {
-                                return;
-                            }
-                            context.minv_fcrb_level(body, global_column) = has_ancestor
-                                ? context.minv_fcrb_level(parent, global_column)
-                                : SpatialForce<T> { };
+                    if (dimension == 0) {
+                        if (body == 0 || !has_descendant_dofs) {
                             return;
                         }
+                        context.minv_fcrb_level(body, global_column) = has_ancestor
+                            ? context.minv_fcrb_level(parent, global_column)
+                            : SpatialForce<T> { };
+                        return;
+                    }
 
-                        if (!has_ancestor && !has_descendant_dofs) {
-                            return;
-                        }
+                    if (!has_ancestor && !has_descendant_dofs) {
+                        return;
+                    }
 
-                        const int vi = context.velocity_index(body);
-                        if (global_column < vi) {
-                            return;
-                        }
+                    const int vi = context.velocity_index(body);
+                    if (global_column < vi) {
+                        return;
+                    }
 
-                        SpatialForce<T> carried { };
-                        if (has_ancestor) {
-                            carried = context.minv_fcrb_level(parent, global_column);
-                            const SpatialMotion<T> parent_motion { carried.torque, carried.force };
-                            for (int row = 0; row < dimension; ++row) {
-                                context.minv_entry(Minv, vi + row, global_column)
-                                    -= motion_force_dot(
-                                        parent_motion, context.minv_world_udinv(vi + row));
-                            }
+                    SpatialForce<T> carried { };
+                    if (has_ancestor) {
+                        carried = context.minv_fcrb_level(parent, global_column);
+                        const SpatialMotion<T> parent_motion { carried.torque, carried.force };
+                        for (int row = 0; row < dimension; ++row) {
+                            context.minv_entry(Minv, vi + row, global_column) -= motion_force_dot(
+                                parent_motion, context.minv_world_udinv(vi + row));
                         }
-                        if (has_descendant_dofs) {
-                            SpatialMotion<T> value { carried.torque, carried.force };
-                            for (int row = 0; row < dimension; ++row) {
-                                value += context.world_subspace(vi + row)
-                                    * context.minv_entry(Minv, vi + row, global_column);
-                            }
-                            context.minv_fcrb_level(body, global_column)
-                                = SpatialForce<T> { value.angular, value.linear };
+                    }
+                    if (has_descendant_dofs) {
+                        SpatialMotion<T> value { carried.torque, carried.force };
+                        for (int row = 0; row < dimension; ++row) {
+                            value += context.world_subspace(vi + row)
+                                * context.minv_entry(Minv, vi + row, global_column);
                         }
-                    });
-                    exec.sync();
+                        context.minv_fcrb_level(body, global_column)
+                            = SpatialForce<T> { value.angular, value.linear };
+                    }
                 });
+                exec.sync();
+            });
         }
     }
 
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void fill_inverse_mass_matrix(Context& context,
-        typename Context::scalar_type* Minv, bool world_frame_ready = false,
-        const Exec& exec = { })
+        typename Context::scalar_type* Minv, bool world_frame_ready = false, const Exec& exec = { })
     {
         using T = typename Context::value_type;
         const int nv = context.velocity_dimension();
@@ -593,8 +588,8 @@ namespace articulus::detail::algorithm_core
             context.minv_clear(Minv);
             context.clear_crba_subtree_forces();
         } else {
-            exec.par_for(nv * nv,
-                [&](int idx) { context.minv_entry(Minv, idx / nv, idx % nv) = T(0); });
+            exec.par_for(
+                nv * nv, [&](int idx) { context.minv_entry(Minv, idx / nv, idx % nv) = T(0); });
             exec.par_for(context.crba_subtree_total(),
                 [&](int idx) { context.clear_crba_subtree_force_at(idx); });
             exec.sync();

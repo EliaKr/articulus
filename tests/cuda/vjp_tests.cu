@@ -1118,8 +1118,7 @@ template <class T> void test_cuda_kept_factors_public_api()
     batch.upload_state(state);
     batch.upload_tau(state);
     acuda::step_keep_factors(dm, batch, dt, d_qn, d_vn, aba_f);
-    acuda::step_vjp_from_factors(
-        dm, batch, dt, d_vn, d_qb_in, d_vb_in, d_qb, d_vb, d_tb, aba_f);
+    acuda::step_vjp_from_factors(dm, batch, dt, d_vn, d_qb_in, d_vb_in, d_qb, d_vb, d_tb, aba_f);
     sync();
     std::vector<T> host_qb(bar_v.size());
     acuda::detail::check(
@@ -1128,8 +1127,8 @@ template <class T> void test_cuda_kept_factors_public_api()
     expect(std::isfinite(host_qb[0]), "cuda public step_vjp_from_factors finite");
 
     // 2. ConstrainedAbaFactors: Recursive and Direct, plus solver mismatch rejection.
-    for (auto solver : { articulus::ConstraintSolver::Recursive,
-             articulus::ConstraintSolver::Direct }) {
+    for (auto solver :
+        { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
         articulus::ConstraintSettings<T> settings;
         settings.solver = solver;
         acuda::ConstrainedAbaFactors<T> cf(dm, batch, solver);
@@ -1174,9 +1173,7 @@ template <class T> void test_cuda_kept_factors_public_api()
             ? articulus::ConstraintSolver::Recursive
             : articulus::ConstraintSolver::Direct;
         articulus_test::expect_throws_as<std::invalid_argument>(
-            [&] {
-                acuda::constrained_aba_keep_factors(dm, batch, wrong, d_ca, d_cl, nullptr, cf);
-            },
+            [&] { acuda::constrained_aba_keep_factors(dm, batch, wrong, d_ca, d_cl, nullptr, cf); },
             "cuda::ConstrainedAbaFactors solver mismatch must throw");
     }
 

@@ -397,9 +397,8 @@ articulus_test::TestCases cuda_frame_kinematics_cases()
                 for (const auto ref : { articulus::ReferenceFrame::Local,
                          articulus::ReferenceFrame::LocalWorldAligned,
                          articulus::ReferenceFrame::World }) {
-                    DeviceArray<double> d_acc(batch_size * fc * 6),
-                        d_dq(batch_size * per_robot), d_dv(batch_size * per_robot),
-                        d_da(batch_size * per_robot);
+                    DeviceArray<double> d_acc(batch_size * fc * 6), d_dq(batch_size * per_robot),
+                        d_dv(batch_size * per_robot), d_da(batch_size * per_robot);
                     articulus::cuda::frame_acceleration_derivatives(device, batch, frames,
                         d_dq.data, d_dv.data, d_da.data, d_acc.data, ref, nullptr);
                     std::vector<double> r_acc(batch_size * fc * 6), r_dq(batch_size * per_robot),

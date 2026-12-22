@@ -74,8 +74,8 @@ namespace articulus::detail::algorithm_core
             const auto defect = cross_force(pushed, context.force(body));
             const int vjp_dimension = context.vjp_dimension(body);
             for (int column = 0; column < vjp_dimension; ++column) {
-                context.accumulate_q_bar(body, column,
-                    -motion_force_dot(context.joint_subspace(body, column), defect));
+                context.accumulate_q_bar(
+                    body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
             }
             accumulate_placement_cotangent_hook(context, body, -defect);
         }
@@ -84,7 +84,9 @@ namespace articulus::detail::algorithm_core
     template <class Context, class Exec = SerialExec>
     ARTICULUS_HD void reverse_propagate_rnea_forces(Context& context, const Exec& exec = { })
     {
-        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { reverse_propagate_rnea_force_of_body(context, body); });
+        exec.dag_fwd(context, [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            reverse_propagate_rnea_force_of_body(context, body);
+        });
     }
 
     // A mimic body has no tau_output slot of its own, so its force_cotangent
@@ -135,8 +137,9 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void reverse_initialize_rnea_forces(Context& context, const Exec& exec = { })
     {
         const bool has_inertia_cotangent = has_inertia_cotangents_hook(context);
-        exec.par_for(context.body_count(),
-            [&](int body) ARTICULUS_HOST_LAMBDA_INLINE { reverse_initialize_rnea_force_of_body(context, body, has_inertia_cotangent); });
+        exec.par_for(context.body_count(), [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
+            reverse_initialize_rnea_force_of_body(context, body, has_inertia_cotangent);
+        });
         exec.sync();
     }
 
@@ -278,8 +281,7 @@ namespace articulus::detail::algorithm_core
 
                 const auto joint_velocity = context.joint_velocity(body);
                 context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);
-                const auto velocity_defect
-                    = cross_force(context.velocity(body), acceleration_bar);
+                const auto velocity_defect = cross_force(context.velocity(body), acceleration_bar);
                 for (int column = 0; column < vjp_dimension; ++column) {
                     context.accumulate_v_bar(body, column,
                         -motion_force_dot(context.joint_subspace(body, column), velocity_defect));
@@ -304,10 +306,11 @@ namespace articulus::detail::algorithm_core
             [&](int body) ARTICULUS_HOST_LAMBDA_INLINE {
                 const int parent = context.parent(body);
                 if (parent >= 0) {
-                    context.acceleration_cotangent(parent) += context.xup(body)
-                        .apply_force_to_parent(context.acceleration_cotangent(body));
-                    context.velocity_cotangent(parent) += context.xup(body)
-                        .apply_force_to_parent(context.velocity_cotangent(body));
+                    context.acceleration_cotangent(parent)
+                        += context.xup(body).apply_force_to_parent(
+                            context.acceleration_cotangent(body));
+                    context.velocity_cotangent(parent) += context.xup(body).apply_force_to_parent(
+                        context.velocity_cotangent(body));
                 }
             });
         add_joint_dynamics_cotangents(context, exec);

@@ -283,9 +283,9 @@ namespace articulus::cuda
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
             T* s_Minv = nullptr;
-            const detail::ScratchArrays<T> shared_scratch = carve_minv_shared<T>(workspace,
-                robot_smem, n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots,
-                s_Minv);
+            const detail::ScratchArrays<T> shared_scratch
+                = carve_minv_shared<T>(workspace, robot_smem, n, nv, model.multi_dof_d_factor_size,
+                    subtree_total, fcrb_slots, s_Minv);
 
             detail::KinematicsContext<T, false> kin { model, workspace, q, env };
             kin.scratch = shared_scratch;
@@ -430,8 +430,8 @@ namespace articulus::cuda
             const int nv = model.nv;
             const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
             const int fcrb_slots = 2 * workspace.tree_schedule->max_level_width;
-            const std::size_t robot_bytes = aba_deriv_shared_bytes_per_robot<T>(n, nv,
-                model.multi_dof_d_factor_size, subtree_total, fcrb_slots, StageMatrices);
+            const std::size_t robot_bytes = aba_deriv_shared_bytes_per_robot<T>(
+                n, nv, model.multi_dof_d_factor_size, subtree_total, fcrb_slots, StageMatrices);
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
             T* s_dq = nullptr;
@@ -464,8 +464,8 @@ namespace articulus::cuda
             ctx.dtau_dq_output = StageMatrices ? s_dq : dtau_dq;
             ctx.dtau_dv_output = StageMatrices ? s_dv : dtau_dv;
 
-            if (!articulus::detail::algorithm_core::aba_derivatives(
-                    ctx, detail::root_acceleration(model, env), StageMatrices ? s_minv : ddq_dtau,
+            if (!articulus::detail::algorithm_core::aba_derivatives(ctx,
+                    detail::root_acceleration(model, env), StageMatrices ? s_minv : ddq_dtau,
                     exec)) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 exec.par_for(nv * nv, [&](int idx) {
@@ -1148,9 +1148,8 @@ namespace articulus::cuda
         const auto minv_block = multi_dof
             ? inverse_mass_matrix_multi_regime_kernel<T, true, detail::BlockExec>
             : inverse_mass_matrix_multi_regime_kernel<T, false, detail::BlockExec>;
-        const auto minv_thread = multi_dof
-            ? inverse_mass_matrix_kernel<T, true, true>
-            : inverse_mass_matrix_kernel<T, true, false>;
+        const auto minv_thread = multi_dof ? inverse_mass_matrix_kernel<T, true, true>
+                                           : inverse_mass_matrix_kernel<T, true, false>;
         const detail::LaunchRegime regime = mimic
             ? detail::LaunchRegime::ThreadPerItem
             : detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,

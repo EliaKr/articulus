@@ -604,11 +604,10 @@ namespace articulus_test::scalar_model
         const articulus::Model<T> bypassed_indef = model.with_inertia(1, indefinite, false);
         expect(bypassed_indef.inertia()[1].inertia_com.v[8] == T(-1), "indefinite bypass works");
 
-        const articulus::SpatialInertia<T> bad_triangle = articulus::SpatialInertia<T>::from_com(
-            T(1), { },
-            articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(0.1), T(0), T(0), T(0), T(0.1)));
-        expect_throws_as<std::invalid_argument>(
-            [&] { (void)model.with_inertia(1, bad_triangle); },
+        const articulus::SpatialInertia<T> bad_triangle
+            = articulus::SpatialInertia<T>::from_com(T(1), { },
+                articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(0.1), T(0), T(0), T(0), T(0.1)));
+        expect_throws_as<std::invalid_argument>([&] { (void)model.with_inertia(1, bad_triangle); },
             "triangle-inequality-violating inertia rejected");
         const articulus::Model<T> bypassed_tri = model.with_inertia(1, bad_triangle, false);
         expect(bypassed_tri.inertia()[1].inertia_com.v[0] == T(1), "triangle bypass works");

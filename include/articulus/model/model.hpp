@@ -412,8 +412,8 @@ namespace articulus
                 const double b01 = d / p;
                 const double b02 = e / p;
                 const double b12 = f / p;
-                const double detB = b00 * (b11 * b22 - b12 * b12)
-                    - b01 * (b01 * b22 - b12 * b02) + b02 * (b01 * b12 - b11 * b02);
+                const double detB = b00 * (b11 * b22 - b12 * b12) - b01 * (b01 * b22 - b12 * b02)
+                    + b02 * (b01 * b12 - b11 * b02);
                 const double r = std::clamp(0.5 * detB, -1.0, 1.0);
                 const double phi = std::acos(r) / 3.0;
                 constexpr double two_pi_over_3 = 2.0943951023931954923;
@@ -422,8 +422,8 @@ namespace articulus
             }
             const double phys_scale
                 = std::max({ 1.0, std::abs(a + b + c), static_cast<double>(scale) });
-            const double phys_tol = std::max(
-                1e-6, std::sqrt(static_cast<double>(std::numeric_limits<T>::epsilon())))
+            const double phys_tol
+                = std::max(1e-6, std::sqrt(static_cast<double>(std::numeric_limits<T>::epsilon())))
                 * phys_scale;
             if (eig_min < -phys_tol) {
                 throw std::invalid_argument(

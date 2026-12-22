@@ -32,8 +32,7 @@ namespace articulus::cuda
             context.scratch.f = layout.f(kept);
         }
 
-        template <class T>
-        __host__ __device__ std::size_t rnea_keep_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t rnea_keep_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
@@ -65,8 +64,8 @@ namespace articulus::cuda
 
         template <class T, class Exec>
         __global__ void rnea_keep_state_multi_regime_kernel(ModelView<T> model,
-            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept,
-            const T* q, const T* v, const T* a, const T* external_forces, T* tau)
+            BatchWorkspaceView<T> workspace, detail::RneaStateLayout<T> layout, T* kept, const T* q,
+            const T* v, const T* a, const T* external_forces, T* tau)
         {
             extern __shared__ unsigned char smem[];
             const Exec exec;
@@ -152,8 +151,7 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            const std::size_t robot_bytes
-                = rnea_vjp_state_shared_bytes_per_robot<T>(model.njoints);
+            const std::size_t robot_bytes = rnea_vjp_state_shared_bytes_per_robot<T>(model.njoints);
             unsigned char* robot_smem
                 = smem + static_cast<std::size_t>(exec.robot_in_block()) * robot_bytes;
             const detail::ScratchArrays<T> shared_scratch
@@ -574,8 +572,7 @@ namespace articulus::cuda
                     = rnea_vjp_state_shared_bytes_per_robot<T>(mv.njoints);
                 const LaunchRegime regime = select_regime(batch.launch_config(), batch.batch_size(),
                     mv.njoints, mv.tree_num_levels, smem_per_robot, WorkClass::parallel_sweep,
-                    std::is_same_v<T, double>,
-                    rnea_vjp_from_state_multi_regime_kernel<T, WarpExec>,
+                    std::is_same_v<T, double>, rnea_vjp_from_state_multi_regime_kernel<T, WarpExec>,
                     rnea_vjp_from_state_multi_regime_kernel<T, BlockExec>,
                     rnea_vjp_from_state_kernel<T, false>);
                 if (regime == LaunchRegime::WarpPerItem) {
@@ -594,10 +591,9 @@ namespace articulus::cuda
                         effective_block_threads(
                             batch.launch_config(), WorkClass::parallel_sweep, mv.njoints),
                         smem_per_robot, rnea_vjp_from_state_multi_regime_kernel<T, BlockExec>,
-                        stream,
-                        "kept-state rnea-VJP block kernel launch", mv, batch.workspace_view(),
-                        rnea_state_layout(batch), kept, batch.v_data(), batch.a_data(),
-                        batch.vjp_tau_bar_data(),
+                        stream, "kept-state rnea-VJP block kernel launch", mv,
+                        batch.workspace_view(), rnea_state_layout(batch), kept, batch.v_data(),
+                        batch.a_data(), batch.vjp_tau_bar_data(),
                         articulus::cuda::detail::BatchAccess::external_forces_device(batch), q_bar,
                         v_bar, a_bar);
                     articulus::cuda::detail::BatchAccess::invalidate_computed_state(batch);

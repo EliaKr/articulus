@@ -166,9 +166,10 @@ namespace articulus::detail
     }
 
     // In-place column-oriented lower-triangular Cholesky directly on an accessor pair
-    // `(get(row, col), set(row, col, val))` (e.g. shared-memory or workspace `articulated_D_factor`).
-    // Avoids all 6x6 local stack buffers (`joint_inertia[36]`, `factor[36]`, `inverse_diagonal[6]`)
-    // on CUDA while performing one division per diagonal entry and clearing the strict upper triangle.
+    // `(get(row, col), set(row, col, val))` (e.g. shared-memory or workspace
+    // `articulated_D_factor`). Avoids all 6x6 local stack buffers (`joint_inertia[36]`,
+    // `factor[36]`, `inverse_diagonal[6]`) on CUDA while performing one division per diagonal entry
+    // and clearing the strict upper triangle.
     template <int N = 0, class T, class Get, class Set, class Sqrt, class Positive>
     ARTICULUS_HD ARTICULUS_FORCEINLINE bool cholesky_factor_in_place(
         int runtime_dimension, Get&& get, Set&& set, Sqrt&& sqrt_function, Positive&& positive)

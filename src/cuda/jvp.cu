@@ -21,8 +21,7 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __host__ __device__ std::size_t rnea_jvp_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t rnea_jvp_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
@@ -219,8 +218,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::aba_jvp_tangent(context, exec);
         }
 
-        template <class T>
-        __host__ __device__ std::size_t mass_matvec_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t mass_matvec_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
@@ -706,12 +704,12 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_jvp_shared_bytes_per_robot<T>(mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
-                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
-                rnea_jvp_multi_regime_kernel<T, detail::WarpExec>,
-                rnea_jvp_multi_regime_kernel<T, detail::BlockExec>, rnea_jvp_kernel<T>,
-                batch.workspace_view().has_contacts);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, smem_per_robot, detail::WorkClass::parallel_sweep,
+                    std::is_same_v<T, double>, rnea_jvp_multi_regime_kernel<T, detail::WarpExec>,
+                    rnea_jvp_multi_regime_kernel<T, detail::BlockExec>, rnea_jvp_kernel<T>,
+                    batch.workspace_view().has_contacts);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_jvp_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -797,11 +795,11 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = mass_matvec_shared_bytes_per_robot<T>(mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
-                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
-                mass_matvec_multi_regime_kernel<T, detail::WarpExec>,
-                mass_matvec_multi_regime_kernel<T, detail::BlockExec>, mass_matvec_kernel<T>);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, smem_per_robot, detail::WorkClass::parallel_sweep,
+                    std::is_same_v<T, double>, mass_matvec_multi_regime_kernel<T, detail::WarpExec>,
+                    mass_matvec_multi_regime_kernel<T, detail::BlockExec>, mass_matvec_kernel<T>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     mass_matvec_multi_regime_kernel<T, detail::WarpExec>, stream,
@@ -992,10 +990,10 @@ namespace articulus::cuda
                 : inverse_mass_matvec_multi_regime_kernel<T, detail::BlockExec, false>;
             const auto thread_kernel = multi_dof ? inverse_mass_matvec_kernel<T, true>
                                                  : inverse_mass_matvec_kernel<T, false>;
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
-                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>, warp_kernel,
-                block_kernel, thread_kernel);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, smem_per_robot, detail::WorkClass::parallel_sweep,
+                    std::is_same_v<T, double>, warp_kernel, block_kernel, thread_kernel);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot, warp_kernel,
                     stream, "inverse-mass-matvec warp kernel launch", mv, batch.workspace_view(),

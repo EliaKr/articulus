@@ -31,27 +31,29 @@ namespace articulus_test
         const articulus::Vec3<T> gen_axis_2 = articulus::Vec3<T> { T(-1), T(1), T(3) }.normalized();
 
         // Branch 1: Revolute (generic) -> Screw -> Cylindrical (generic) -> Fixed -> Frame
-        const int b_rev = model.add_body("rev", base, articulus::JointModel<T>::revolute(gen_axis_1),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.3))),
-                { T(0.15), T(0.1), T(0.05) } },
-            link_a);
+        const int b_rev
+            = model.add_body("rev", base, articulus::JointModel<T>::revolute(gen_axis_1),
+                { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.3))),
+                    { T(0.15), T(0.1), T(0.05) } },
+                link_a);
         const int b_screw
             = model.add_body("screw", b_rev, articulus::JointModel<T>::screw(gen_axis_2, T(0.12)),
                 { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.2))),
                     { T(0.1), T(0.05), T(-0.08) } },
                 link_b);
-        const int b_cyl = model.add_body("cyl", b_screw,
-            articulus::JointModel<T>::cylindrical(gen_axis_1),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.4))),
-                { T(0.08), T(-0.06), T(0.04) } },
-            link_a);
+        const int b_cyl
+            = model.add_body("cyl", b_screw, articulus::JointModel<T>::cylindrical(gen_axis_1),
+                { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.4))),
+                    { T(0.08), T(-0.06), T(0.04) } },
+                link_a);
         const int b_fix = model.add_body("fixed_tip", b_cyl, articulus::JointModel<T>::fixed(),
             { articulus::SO3<T>::identity(), { T(0.05), T(0.02), T(-0.03) } }, link_b);
         model.add_frame("tip_a", b_fix,
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.25))),
                 { T(0.04), T(0.01), T(-0.02) } });
 
-        // Branch 2: ContinuousRotation -> SE2 (planar) -> Translation3 -> SO3 (spherical) -> Prismatic
+        // Branch 2: ContinuousRotation -> SE2 (planar) -> Translation3 -> SO3 (spherical) ->
+        // Prismatic
         const int b_cont = model.add_body("cont", base,
             articulus::JointModel<T>::continuous_rotation({ T(0), T(1), T(0) }),
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.35))),

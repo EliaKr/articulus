@@ -103,9 +103,8 @@ namespace articulus_test::scalar_all_joints
             std::vector<T> dtau_dq(static_cast<std::size_t>(nv) * nv);
             std::vector<T> dtau_dv(static_cast<std::size_t>(nv) * nv);
             std::vector<T> dtau_da(static_cast<std::size_t>(nv) * nv);
-            articulus::rnea_derivatives(
-                model, ws, dws, q.data(), v.data(), a.data(), dtau_dq.data(), dtau_dv.data(),
-                dtau_da.data());
+            articulus::rnea_derivatives(model, ws, dws, q.data(), v.data(), a.data(),
+                dtau_dq.data(), dtau_dv.data(), dtau_da.data());
 
             std::vector<T> da_dq(static_cast<std::size_t>(nv) * nv);
             std::vector<T> da_dv(static_cast<std::size_t>(nv) * nv);
@@ -377,8 +376,8 @@ namespace articulus_test::scalar_all_joints
             articulus::integrate(model, q.data(), v.data(), eps, qp.data());
             articulus::integrate(model, q.data(), v.data(), -eps, qm.data());
             std::vector<double> dJ_tip(6 * N), Jp(6 * N), Jm(6 * N), dJ_fd(6 * N);
-            articulus::frame_jacobian_time_derivative(
-                model, ws, q.data(), v.data(), tip_b, dJ_tip.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian_time_derivative(model, ws, q.data(), v.data(), tip_b,
+                dJ_tip.data(), articulus::ReferenceFrame::Local);
             articulus::frame_jacobian(
                 model, ws, qp.data(), tip_b, Jp.data(), articulus::ReferenceFrame::Local);
             articulus::frame_jacobian(

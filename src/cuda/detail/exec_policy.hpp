@@ -55,7 +55,8 @@ namespace articulus::cuda::detail
             cudaGetLastError();
             optin_smem = default_smem;
         }
-        if (cudaDeviceGetAttribute(&smem_per_sm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, device)
+        if (cudaDeviceGetAttribute(
+                &smem_per_sm, cudaDevAttrMaxSharedMemoryPerMultiprocessor, device)
             != cudaSuccess) {
             cudaGetLastError();
             smem_per_sm = std::max(default_smem, optin_smem);
@@ -75,8 +76,8 @@ namespace articulus::cuda::detail
         info.max_blocks_per_sm = std::max(1, max_blocks);
         info.default_smem_per_block = static_cast<std::size_t>(std::max(0, default_smem));
         info.max_smem_per_block = static_cast<std::size_t>(std::max(default_smem, optin_smem));
-        info.max_smem_per_sm = static_cast<std::size_t>(
-            std::max(std::max(default_smem, optin_smem), smem_per_sm));
+        info.max_smem_per_sm
+            = static_cast<std::size_t>(std::max(std::max(default_smem, optin_smem), smem_per_sm));
         return info;
     }
 
@@ -259,21 +260,20 @@ namespace articulus::cuda::detail
         const int warps_per_block_regime = std::max(1, block_threads / warp_size);
 
         // Single-robot speedup estimate of BlockPerItem over WarpPerItem.
-        const double flat_ratio
-            = static_cast<double>((num_bodies + warp_size - 1) / warp_size)
+        const double flat_ratio = static_cast<double>((num_bodies + warp_size - 1) / warp_size)
             / static_cast<double>((num_bodies + block_threads - 1) / block_threads);
         const double tree_width
             = std::max(1.0, static_cast<double>(num_bodies) / std::max(1, tree_num_levels));
         const int tw_int = static_cast<int>(std::ceil(tree_width));
-        const double tree_ratio
-            = static_cast<double>((tw_int + warp_size - 1) / warp_size)
+        const double tree_ratio = static_cast<double>((tw_int + warp_size - 1) / warp_size)
             / static_cast<double>((tw_int + block_threads - 1) / block_threads);
 
         double speedup_1r = 1.0;
         if (work_class == WorkClass::dense_matrix) {
-            const double mat_ratio = static_cast<double>(num_bodies) * static_cast<double>(num_bodies)
-                / static_cast<double>(warp_size * 16);
-            speedup_1r = std::max(1.0, std::min(static_cast<double>(warps_per_block_regime), mat_ratio));
+            const double mat_ratio = static_cast<double>(num_bodies)
+                * static_cast<double>(num_bodies) / static_cast<double>(warp_size * 16);
+            speedup_1r
+                = std::max(1.0, std::min(static_cast<double>(warps_per_block_regime), mat_ratio));
         } else if (work_class == WorkClass::parallel_sweep) {
             speedup_1r = 0.65 * flat_ratio + 0.35 * tree_ratio;
         } else {
@@ -289,24 +289,23 @@ namespace articulus::cuda::detail
         const std::size_t w_avail_blk = info.max_smem_per_block > warp_attrs.static_smem
             ? (info.max_smem_per_block - warp_attrs.static_smem)
             : 0;
-        const int w_pack_cap = smem_per_robot > 0
-            ? std::max(1, static_cast<int>(w_avail_blk / smem_per_robot))
-            : 4;
+        const int w_pack_cap
+            = smem_per_robot > 0 ? std::max(1, static_cast<int>(w_avail_blk / smem_per_robot)) : 4;
         const int w_pack = std::min(4, w_pack_cap);
         const std::size_t w_smem_robot = smem_per_robot + warp_attrs.static_smem;
         const double w_smem_robots = (w_smem_robot > 0)
             ? std::max(1.0, static_cast<double>(info.max_smem_per_sm / w_smem_robot))
             : 64.0;
-        const double warp_robots_per_sm = std::min(
-            { static_cast<double>(std::max(1, warp_attrs.active_warps_per_sm)), w_smem_robots,
-                static_cast<double>(info.max_blocks_per_sm * w_pack) });
+        const double warp_robots_per_sm
+            = std::min({ static_cast<double>(std::max(1, warp_attrs.active_warps_per_sm)),
+                w_smem_robots, static_cast<double>(info.max_blocks_per_sm * w_pack) });
 
         const std::size_t b_smem_robot = smem_per_robot + block_attrs.static_smem;
         const double b_smem_robots = (b_smem_robot > 0)
             ? std::max(1.0, static_cast<double>(info.max_smem_per_sm / b_smem_robot))
             : 64.0;
-        const double block_robots_per_sm = std::min(
-            { static_cast<double>(std::max(1, block_attrs.active_warps_per_sm))
+        const double block_robots_per_sm
+            = std::min({ static_cast<double>(std::max(1, block_attrs.active_warps_per_sm))
                     / static_cast<double>(warps_per_block_regime),
                 b_smem_robots, static_cast<double>(info.max_blocks_per_sm) });
 
@@ -382,9 +381,9 @@ namespace articulus::cuda::detail
     // (n / tree_num_levels), and device FP64 ratio:
     //   mult = base[work_class] * occ * par(n, tree_width) * spill(c_loc, t_loc) * fp64
     inline int adaptive_regime_multiplier(WorkClass work_class, bool is_double, int count,
-        int tree_num_levels, const KernelExecAttrs& coop_attrs,
-        const KernelExecAttrs& thread_attrs, bool use_warp, bool is_constrained = false,
-        bool has_contacts = false, std::size_t smem_per_robot = 0, int block_threads = warp_size)
+        int tree_num_levels, const KernelExecAttrs& coop_attrs, const KernelExecAttrs& thread_attrs,
+        bool use_warp, bool is_constrained = false, bool has_contacts = false,
+        std::size_t smem_per_robot = 0, int block_threads = warp_size)
     {
         const auto info = device_exec_info();
         const double elem_bytes = is_double ? 8.0 : 4.0;
@@ -431,8 +430,8 @@ namespace articulus::cuda::detail
         }
 
         const double spill_denom = (work_class == WorkClass::tree_sweep) ? 45.0 : 65.0;
-        const double spill = std::pow(1.0 + t_words / 140.0, 0.40)
-            / std::pow(1.0 + c_words / spill_denom, 0.80);
+        const double spill
+            = std::pow(1.0 + t_words / 140.0, 0.40) / std::pow(1.0 + c_words / spill_denom, 0.80);
 
         double base = 48.0;
         switch (work_class) {
@@ -467,17 +466,16 @@ namespace articulus::cuda::detail
         if (has_contacts && mult > 24) {
             mult = 24;
         }
-        const int floor_mult
-            = (tree_width >= 2.0 && is_double) ? 5 : (tree_width >= 2.0 ? 3 : 2);
+        const int floor_mult = (tree_width >= 2.0 && is_double) ? 5 : (tree_width >= 2.0 ? 3 : 2);
         return std::max(floor_mult, mult);
     }
 
     template <class WarpKernel, class BlockKernel, class ThreadKernel,
         std::enable_if_t<!std::is_same_v<std::decay_t<ThreadKernel>, bool>, int> = 0>
-    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size,
-        int num_bodies, int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class,
-        bool is_double, WarpKernel warp_kernel, BlockKernel block_kernel,
-        ThreadKernel thread_kernel, bool has_contacts = false, bool is_constrained = false)
+    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size, int num_bodies,
+        int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class, bool is_double,
+        WarpKernel warp_kernel, BlockKernel block_kernel, ThreadKernel thread_kernel,
+        bool has_contacts = false, bool is_constrained = false)
     {
         const KernelExecAttrs warp_attrs = kernel_exec_attrs(warp_kernel);
         const KernelExecAttrs block_attrs = kernel_exec_attrs(block_kernel);
@@ -489,15 +487,15 @@ namespace articulus::cuda::detail
         const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
             tree_num_levels, coop_attrs, thread_attrs, use_warp, is_constrained, has_contacts,
             smem_per_robot, block_threads);
-        return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
-            coop_attrs.static_smem, use_warp);
+        return select_regime_with_multiplier(
+            config, batch_size, num_bodies, smem_per_robot, mult, coop_attrs.static_smem, use_warp);
     }
 
     template <class WarpKernel, class BlockKernel>
-    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size,
-        int num_bodies, int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class,
-        bool is_double, WarpKernel warp_kernel, BlockKernel block_kernel,
-        bool has_contacts = false, bool is_constrained = false)
+    inline LaunchRegime select_regime(const LaunchConfig& config, int batch_size, int num_bodies,
+        int tree_num_levels, std::size_t smem_per_robot, WorkClass work_class, bool is_double,
+        WarpKernel warp_kernel, BlockKernel block_kernel, bool has_contacts = false,
+        bool is_constrained = false)
     {
         const KernelExecAttrs warp_attrs = kernel_exec_attrs(warp_kernel);
         const KernelExecAttrs block_attrs = kernel_exec_attrs(block_kernel);
@@ -509,8 +507,8 @@ namespace articulus::cuda::detail
         const int mult = adaptive_regime_multiplier(work_class, is_double, num_bodies,
             tree_num_levels, coop_attrs, default_thread_attrs, use_warp, is_constrained,
             has_contacts, smem_per_robot, block_threads);
-        return select_regime_with_multiplier(config, batch_size, num_bodies, smem_per_robot, mult,
-            coop_attrs.static_smem, use_warp);
+        return select_regime_with_multiplier(
+            config, batch_size, num_bodies, smem_per_robot, mult, coop_attrs.static_smem, use_warp);
     }
 
     template <class Kernel>
@@ -544,12 +542,10 @@ namespace articulus::cuda::detail
         }
         const auto info = device_exec_info();
         const std::size_t static_smem = kernel_static_smem(kernel);
-        const std::size_t avail_smem = info.max_smem_per_block > static_smem
-            ? (info.max_smem_per_block - static_smem)
-            : 0;
-        const int smem_cap = smem_per_robot > 0
-            ? std::max(1, static_cast<int>(avail_smem / smem_per_robot))
-            : 4;
+        const std::size_t avail_smem
+            = info.max_smem_per_block > static_smem ? (info.max_smem_per_block - static_smem) : 0;
+        const int smem_cap
+            = smem_per_robot > 0 ? std::max(1, static_cast<int>(avail_smem / smem_per_robot)) : 4;
         int warps_per_block = 1;
         if (batch_size > info.sm_count * 2) {
             warps_per_block = std::min(4, smem_cap);
@@ -591,14 +587,12 @@ namespace articulus::cuda::detail
         static constexpr int team_size = 32;
         int lane;
 
-        __device__ __forceinline__ WarpExec()
-            : lane(static_cast<int>(threadIdx.x & 31u))
-        {
-        }
+        __device__ __forceinline__ WarpExec() : lane(static_cast<int>(threadIdx.x & 31u)) { }
 
         __device__ __forceinline__ int stride() const { return 32; }
         __device__ __forceinline__ bool is_leader() const { return lane == 0; }
         __device__ __forceinline__ void sync() const { __syncwarp(); }
+
         __device__ __forceinline__ bool any_true(bool predicate) const
         {
             return __any_sync(0xffffffffu, predicate ? 1 : 0) != 0;
@@ -779,15 +773,14 @@ namespace articulus::cuda::detail
         int lane;
         int team_stride;
 
-        __device__ __forceinline__ BlockExec()
-            : lane(static_cast<int>(threadIdx.x))
-            , team_stride(static_cast<int>(blockDim.x))
-        {
-        }
+        __device__ __forceinline__ BlockExec() :
+            lane(static_cast<int>(threadIdx.x)), team_stride(static_cast<int>(blockDim.x))
+        { }
 
         __device__ __forceinline__ int stride() const { return team_stride; }
         __device__ __forceinline__ bool is_leader() const { return lane == 0; }
         __device__ __forceinline__ void sync() const { __syncthreads(); }
+
         __device__ __forceinline__ bool any_true(bool predicate) const
         {
             return __syncthreads_or(predicate ? 1 : 0) != 0;

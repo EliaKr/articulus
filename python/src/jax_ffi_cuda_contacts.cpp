@@ -3,10 +3,10 @@
 #include <articulus/algorithm/cuda/constrained_dynamics.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
 #include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
-#include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/cuda/contacts.hpp>
 #include <articulus/algorithm/cuda/contacts_jvp.hpp>
 #include <articulus/algorithm/cuda/contacts_vjp.hpp>
+#include <articulus/algorithm/cuda/detail/constrained_factors.hpp>
 #include <articulus/algorithm/cuda/step.hpp>
 
 #include <cstdint>
@@ -687,8 +687,8 @@ namespace articulus_py::jax_ffi
                 }
                 auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                 const std::size_t m = static_cast<std::size_t>(contacts->force_dimension());
-                copy_guess_cuda<T>(guess, lam->typed_data(), static_cast<std::size_t>(B) * m, s,
-                    stream);
+                copy_guess_cuda<T>(
+                    guess, lam->typed_data(), static_cast<std::size_t>(B) * m, s, stream);
                 FfiBatchBinder<T> binder(slot->batch, stream);
                 binder.bind_input(cu::BatchArray::q, q.typed_data());
                 binder.bind_input(cu::BatchArray::v, v.typed_data());
@@ -835,7 +835,8 @@ namespace articulus_py::jax_ffi
                     T* lam_tmp = slot->ensure_scratch(1,
                         static_cast<std::size_t>(B)
                             * static_cast<std::size_t>(contacts->force_dimension()));
-                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept->element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(2, static_cast<std::size_t>(kept->element_count()));
                     cu::detail::constrained_aba_keep_factors(pdm->device_model, slot->batch, s,
                         a_tmp, lam_tmp, static_cast<const T*>(nullptr), ktmp, stream);
                     slot->warmed_ops_3 |= bit;
@@ -911,7 +912,8 @@ namespace articulus_py::jax_ffi
                     const std::size_t bm = static_cast<std::size_t>(B) * m;
                     T* a_tmp = slot->ensure_scratch(0, bnv);
                     T* lam_tmp = slot->ensure_scratch(1, bm);
-                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept.element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(2, static_cast<std::size_t>(kept.element_count()));
                     T* abar = slot->ensure_scratch(3, bnv);
                     T* lbar = slot->ensure_scratch(4, bm);
                     T* qb = slot->ensure_scratch(5, bnv);
@@ -1785,8 +1787,7 @@ namespace articulus_py::jax_ffi
                 const DeviceGuard guard(dev);
                 const CudaSlotLock<T> lock(*slot, stream);
                 ensure_contact_slot_warm(*slot, *contacts, false, false);
-                const std::uint64_t bit
-                    = solver == 1 ? kOp4ImpulseKeepDir : kOp4ImpulseKeepRec;
+                const std::uint64_t bit = solver == 1 ? kOp4ImpulseKeepDir : kOp4ImpulseKeepRec;
                 if (!(slot->warmed_ops_4 & bit)) {
                     auto s = decode_constraint_settings<T>(solver, max_iter, settings_f64);
                     const std::size_t bnv = static_cast<std::size_t>(B)
@@ -1795,7 +1796,8 @@ namespace articulus_py::jax_ffi
                         * static_cast<std::size_t>(contacts->force_dimension());
                     T* vp_tmp = slot->ensure_scratch(0, bnv);
                     T* imp_tmp = slot->ensure_scratch(1, bm);
-                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept->element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(2, static_cast<std::size_t>(kept->element_count()));
                     cu::detail::impulse_dynamics_keep_factors(pdm->device_model, slot->batch,
                         static_cast<T>(restitution), s, vp_tmp, imp_tmp, ktmp, stream);
                     slot->warmed_ops_4 |= bit;
@@ -1863,7 +1865,8 @@ namespace articulus_py::jax_ffi
                         * static_cast<std::size_t>(contacts->force_dimension());
                     T* vp_tmp = slot->ensure_scratch(0, bnv);
                     T* imp_tmp = slot->ensure_scratch(1, bm);
-                    T* ktmp = slot->ensure_scratch(2, static_cast<std::size_t>(kept.element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(2, static_cast<std::size_t>(kept.element_count()));
                     T* vpbar = slot->ensure_scratch(3, bnv);
                     T* ibar = slot->ensure_scratch(4, bm);
                     T* qb = slot->ensure_scratch(5, bnv);
@@ -2069,7 +2072,8 @@ namespace articulus_py::jax_ffi
                     T* qn_tmp = slot->ensure_scratch(0, bnq);
                     T* vn_tmp = slot->ensure_scratch(1, bnv);
                     T* lam_tmp = slot->ensure_scratch(2, bm);
-                    T* ktmp = slot->ensure_scratch(3, static_cast<std::size_t>(kept->element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(3, static_cast<std::size_t>(kept->element_count()));
                     cu::detail::constrained_step_keep_factors(pdm->device_model, slot->batch, s,
                         static_cast<T>(dt), qn_tmp, vn_tmp, lam_tmp, static_cast<const T*>(nullptr),
                         ktmp, stream);
@@ -2149,7 +2153,8 @@ namespace articulus_py::jax_ffi
                     T* qn_tmp = slot->ensure_scratch(0, bnq);
                     T* vn_tmp = slot->ensure_scratch(1, bnv);
                     T* lam_tmp = slot->ensure_scratch(2, bm);
-                    T* ktmp = slot->ensure_scratch(3, static_cast<std::size_t>(kept.element_count()));
+                    T* ktmp
+                        = slot->ensure_scratch(3, static_cast<std::size_t>(kept.element_count()));
                     T* qnbar = slot->ensure_scratch(4, bnv);
                     T* vnbar = slot->ensure_scratch(5, bnv);
                     T* lbar = slot->ensure_scratch(6, bm);
@@ -2616,8 +2621,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("max_iterations")
                         .template Attr<ffi::Span<const double>>("settings_f64")
                         .template Attr<double>("restitution")
-                        .To(cuda_impulse_vjp_kept_exec<T>,
-                            { ffi::Traits::kCmdBufferCompatible })));
+                        .To(cuda_impulse_vjp_kept_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.impulse_dynamics_vjp",
                 ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()

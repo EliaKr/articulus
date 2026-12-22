@@ -17,8 +17,7 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
-        __host__ __device__ std::size_t rnea_vjp_shared_bytes_per_robot(int n)
+        template <class T> __host__ __device__ std::size_t rnea_vjp_shared_bytes_per_robot(int n)
         {
             const std::size_t nb = static_cast<std::size_t>(n);
             return detail::align16(nb * sizeof(SpatialTransform<T>))
@@ -509,12 +508,12 @@ namespace articulus::cuda
         if (!mimic) {
             const ModelView<T> mv = batch.model_view();
             const std::size_t smem_per_robot = rnea_vjp_shared_bytes_per_robot<T>(mv.njoints);
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, smem_per_robot,
-                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
-                rnea_vjp_multi_regime_kernel<T, detail::WarpExec>,
-                rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, rnea_vjp_kernel<T>,
-                batch.workspace_view().has_contacts);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, smem_per_robot, detail::WorkClass::parallel_sweep,
+                    std::is_same_v<T, double>, rnea_vjp_multi_regime_kernel<T, detail::WarpExec>,
+                    rnea_vjp_multi_regime_kernel<T, detail::BlockExec>, rnea_vjp_kernel<T>,
+                    batch.workspace_view().has_contacts);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), smem_per_robot,
                     rnea_vjp_multi_regime_kernel<T, detail::WarpExec>, stream,

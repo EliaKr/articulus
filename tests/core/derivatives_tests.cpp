@@ -4,7 +4,6 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/centroidal.hpp>
-#include <articulus/algorithm/step_jvp.hpp>
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
 #include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
@@ -19,6 +18,7 @@
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/step_derivatives.hpp>
+#include <articulus/algorithm/step_jvp.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1196,7 +1196,8 @@ namespace articulus_test::scalar_derivatives
     // central finite differences on both fixed-base and floating-base models.
     void test_step_derivatives_vs_jvp_and_fd()
     {
-        for (const auto& model : { models::branching_tree<double>(), models::floating_hinge<double>() }) {
+        for (const auto& model :
+            { models::branching_tree<double>(), models::floating_hinge<double>() }) {
             const int nq = model.nq(), nv = model.nv();
             const std::size_t N = static_cast<std::size_t>(nv);
             std::mt19937_64 rng(7101);
@@ -1216,8 +1217,8 @@ namespace articulus_test::scalar_derivatives
             std::vector<double> qn_ref(static_cast<std::size_t>(nq)), vn_ref(N);
             std::vector<double> dqq(N * N), dqv(N * N), dqt(N * N);
             std::vector<double> dvq(N * N), dvv(N * N), dvt(N * N);
-            articulus::step(model, ws, q.data(), v.data(), tau.data(), dt, qn_ref.data(),
-                vn_ref.data());
+            articulus::step(
+                model, ws, q.data(), v.data(), tau.data(), dt, qn_ref.data(), vn_ref.data());
             articulus::step_derivatives(model, ws, dws, q.data(), v.data(), tau.data(), dt,
                 qn.data(), vn.data(), dqq.data(), dqv.data(), dqt.data(), dvq.data(), dvv.data(),
                 dvt.data());
@@ -1229,7 +1230,8 @@ namespace articulus_test::scalar_derivatives
             const double eps = 1e-6;
             std::vector<double> qp(static_cast<std::size_t>(nq)), qm(static_cast<std::size_t>(nq));
             std::vector<double> vp(N), vm(N), taup(N), taum(N);
-            std::vector<double> qnp(static_cast<std::size_t>(nq)), qnm(static_cast<std::size_t>(nq));
+            std::vector<double> qnp(static_cast<std::size_t>(nq)),
+                qnm(static_cast<std::size_t>(nq));
             std::vector<double> vnp(N), vnm(N), dq_fd(N);
 
             for (int col = 0; col < nv; ++col) {
@@ -1242,8 +1244,10 @@ namespace articulus_test::scalar_derivatives
                     dvn_j.data());
                 articulus::integrate(model, q.data(), e.data(), eps, qp.data());
                 articulus::integrate(model, q.data(), e.data(), -eps, qm.data());
-                articulus::step(model, ws, qp.data(), v.data(), tau.data(), dt, qnp.data(), vnp.data());
-                articulus::step(model, ws, qm.data(), v.data(), tau.data(), dt, qnm.data(), vnm.data());
+                articulus::step(
+                    model, ws, qp.data(), v.data(), tau.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, qm.data(), v.data(), tau.data(), dt, qnm.data(), vnm.data());
                 articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
                 for (int row = 0; row < nv; ++row) {
                     const std::size_t idx = static_cast<std::size_t>(row) * N + col;
@@ -1261,13 +1265,16 @@ namespace articulus_test::scalar_derivatives
 
                 // dv column
                 articulus::step_jvp(model, ws, jws, q.data(), v.data(), tau.data(), zeros.data(),
-                    e.data(), zeros.data(), dt, qn_j.data(), vn_j.data(), dqn_j.data(), dvn_j.data());
+                    e.data(), zeros.data(), dt, qn_j.data(), vn_j.data(), dqn_j.data(),
+                    dvn_j.data());
                 vp = v;
                 vm = v;
                 vp[col] += eps;
                 vm[col] -= eps;
-                articulus::step(model, ws, q.data(), vp.data(), tau.data(), dt, qnp.data(), vnp.data());
-                articulus::step(model, ws, q.data(), vm.data(), tau.data(), dt, qnm.data(), vnm.data());
+                articulus::step(
+                    model, ws, q.data(), vp.data(), tau.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, q.data(), vm.data(), tau.data(), dt, qnm.data(), vnm.data());
                 articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
                 for (int row = 0; row < nv; ++row) {
                     const std::size_t idx = static_cast<std::size_t>(row) * N + col;
@@ -1285,13 +1292,16 @@ namespace articulus_test::scalar_derivatives
 
                 // dtau column
                 articulus::step_jvp(model, ws, jws, q.data(), v.data(), tau.data(), zeros.data(),
-                    zeros.data(), e.data(), dt, qn_j.data(), vn_j.data(), dqn_j.data(), dvn_j.data());
+                    zeros.data(), e.data(), dt, qn_j.data(), vn_j.data(), dqn_j.data(),
+                    dvn_j.data());
                 taup = tau;
                 taum = tau;
                 taup[col] += eps;
                 taum[col] -= eps;
-                articulus::step(model, ws, q.data(), v.data(), taup.data(), dt, qnp.data(), vnp.data());
-                articulus::step(model, ws, q.data(), v.data(), taum.data(), dt, qnm.data(), vnm.data());
+                articulus::step(
+                    model, ws, q.data(), v.data(), taup.data(), dt, qnp.data(), vnp.data());
+                articulus::step(
+                    model, ws, q.data(), v.data(), taum.data(), dt, qnm.data(), vnm.data());
                 articulus::difference(model, qnm.data(), qnp.data(), dq_fd.data());
                 for (int row = 0; row < nv; ++row) {
                     const std::size_t idx = static_cast<std::size_t>(row) * N + col;
@@ -1318,7 +1328,8 @@ namespace articulus_test::scalar_derivatives
         const int foot = model.add_frame("foot_c", model.num_bodies() - 1,
             articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.0, 0.0, -0.1 } });
         const articulus::ContactSet<double> set(model,
-            { { foot, articulus::ContactKind::Point, articulus::ReferenceFrame::LocalWorldAligned } });
+            { { foot, articulus::ContactKind::Point,
+                articulus::ReferenceFrame::LocalWorldAligned } });
         const int nq = model.nq(), nv = model.nv(), mc = set.force_dimension();
         const std::size_t N = static_cast<std::size_t>(nv), M = static_cast<std::size_t>(mc);
 
@@ -1335,8 +1346,8 @@ namespace articulus_test::scalar_derivatives
         articulus::DerivativeWorkspace<double> dws(model);
         articulus::JvpWorkspace<double> jws(model);
 
-        for (const auto solver : { articulus::ConstraintSolver::Direct,
-                 articulus::ConstraintSolver::Recursive }) {
+        for (const auto solver :
+            { articulus::ConstraintSolver::Direct, articulus::ConstraintSolver::Recursive }) {
             articulus::ConstraintSettings<double> settings;
             settings.solver = solver;
             settings.mu = 1e-2;
@@ -1362,7 +1373,8 @@ namespace articulus_test::scalar_derivatives
             std::vector<double> dqn_j(N), dvn_j(N), dlam_j(M);
             const double eps = 1e-6;
             std::vector<double> qp(static_cast<std::size_t>(nq)), qm(static_cast<std::size_t>(nq));
-            std::vector<double> qnp(static_cast<std::size_t>(nq)), qnm(static_cast<std::size_t>(nq));
+            std::vector<double> qnp(static_cast<std::size_t>(nq)),
+                qnm(static_cast<std::size_t>(nq));
             std::vector<double> vnp(N), vnm(N), lamp(M), lamm(M), dq_fd(N);
 
             for (int col = 0; col < nv; ++col) {

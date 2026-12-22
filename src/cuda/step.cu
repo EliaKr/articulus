@@ -261,11 +261,11 @@ namespace articulus::cuda
             cudaStream_t stream)
         {
             const ModelView<T> mv = model.view();
-            const detail::LaunchRegime regime = detail::select_regime(batch.launch_config(),
-                batch.batch_size(), mv.njoints, mv.tree_num_levels, 0,
-                detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
-                step_update_multi_regime_kernel<T, detail::WarpExec>,
-                step_update_multi_regime_kernel<T, detail::BlockExec>, step_update_kernel<T>);
+            const detail::LaunchRegime regime
+                = detail::select_regime(batch.launch_config(), batch.batch_size(), mv.njoints,
+                    mv.tree_num_levels, 0, detail::WorkClass::parallel_sweep,
+                    std::is_same_v<T, double>, step_update_multi_regime_kernel<T, detail::WarpExec>,
+                    step_update_multi_regime_kernel<T, detail::BlockExec>, step_update_kernel<T>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     step_update_multi_regime_kernel<T, detail::WarpExec>, stream,

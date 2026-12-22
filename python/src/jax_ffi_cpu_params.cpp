@@ -601,8 +601,7 @@ namespace articulus_py::jax_ffi
                 if (group_count <= 1) {
                     simd::aba_jvp(lease.model(), *lease, q.typed_data(), v.typed_data(),
                         tau.typed_data(), dq.typed_data(), dv.typed_data(), dtau.typed_data(), pt,
-                        a->typed_data(), da->typed_data(), opt_in_ptr<T>(ext),
-                        opt_in_ptr<T>(dext));
+                        a->typed_data(), da->typed_data(), opt_in_ptr<T>(ext), opt_in_ptr<T>(dext));
                 } else {
                     auto tg = articulus::TangentGroup<T>(static_cast<int>(group_count))
                                   .with_dq(dq.typed_data())

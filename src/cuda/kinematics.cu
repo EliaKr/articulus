@@ -317,8 +317,7 @@ namespace articulus::cuda
                 batch.batch_size(), mv.nframes, mv.tree_num_levels, 0,
                 detail::WorkClass::parallel_sweep, std::is_same_v<T, double>,
                 update_frames_multi_regime_kernel<T, detail::WarpExec>,
-                update_frames_multi_regime_kernel<T, detail::BlockExec>,
-                update_frames_kernel<T>);
+                update_frames_multi_regime_kernel<T, detail::BlockExec>, update_frames_kernel<T>);
             if (regime == detail::LaunchRegime::WarpPerItem) {
                 detail::launch_warp_per_item(batch.batch_size(), 0,
                     update_frames_multi_regime_kernel<T, detail::WarpExec>, stream,
