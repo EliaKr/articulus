@@ -3,7 +3,23 @@ name: CI
 on:
   push:
     branches: [master]
+    paths: &ci-paths
+      - "include/**"
+      - "src/**"
+      - "python/**"
+      - "third_party/**"
+      - "tests/**"
+      - "examples/**"
+      - "benchmarks/**"
+      - "assets/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - "pyproject.toml"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths: *ci-paths
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
