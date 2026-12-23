@@ -123,9 +123,14 @@ jobs:
           name: wheels-cuda${{ matrix.cuda }}
           path: wheelhouse/*.whl
 
-  # Trusted publishing: each of the three PyPI projects lists this workflow and the `pypi` environment
-  # as a trusted publisher.
-  publish:
+  # Trusted publishing: PyPI requires pending trusted publishers to have distinct
+  # (repo, workflow, environment) tuples, so each package publishes from its own environment:
+  #   - articulus        -> environment `pypi`
+  #   - articulus-cuda12 -> environment `pypi-cuda12`
+  #   - articulus-cuda13 -> environment `pypi-cuda13`
+  # `publish-cpu` waits on all build jobs (`sdist`, `cpu`, `cuda`) so nothing uploads unless the
+  # whole release builds cleanly; the CUDA plugins publish once `articulus` is live on PyPI.
+  publish-cpu:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [sdist, cpu, cuda]
     runs-on: ubuntu-24.04
@@ -135,6 +140,35 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: sdist
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-cpu
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-cuda:
+    name: publish-cuda (${{ matrix.plugin }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-cpu]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plugin: cuda12
+            artifact: wheels-cuda12.9
+            environment: pypi-cuda12
+          - plugin: cuda13
+            artifact: wheels-cuda13.4
+            environment: pypi-cuda13
+    environment: ${{ matrix.environment }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
