@@ -68,19 +68,34 @@ jobs:
           path: dist/*.tar.gz
 
   cpu:
+    name: cpu (${{ matrix.python }})
     needs: versions
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["cp310", "cp311", "cp312", "cp313", "cp314"]
     steps:
       - uses: actions/checkout@v4
+      - name: Select build parallelism for runner RAM
+        run: |
+          ram_gb="$(awk '/MemTotal/ {print int($2/1024/1024)}' /proc/meminfo)"
+          if (( ram_gb < 12 )); then
+            jobs=1
+          else
+            jobs=2
+          fi
+          echo "Runner RAM: ${ram_gb} GiB -> CMAKE_BUILD_PARALLEL_LEVEL=${jobs}"
+          echo "CIBW_ENVIRONMENT=CMAKE_BUILD_PARALLEL_LEVEL=${jobs}" >> "$GITHUB_ENV"
       # Configured in pyproject.toml ([tool.cibuildwheel]); builds with -Werror and runs the Python tests.
       - uses: pypa/cibuildwheel@v4.3.5
         env:
-          CIBW_ENVIRONMENT: CMAKE_BUILD_PARALLEL_LEVEL=4
+          CIBW_BUILD: "${{ matrix.python }}-manylinux_x86_64"
         with:
           output-dir: wheelhouse
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-cpu
+          name: wheels-cpu-${{ matrix.python }}
           path: wheelhouse/*.whl
 
   cuda:
@@ -97,27 +112,37 @@ jobs:
       - name: Download the CPU wheels
         uses: actions/download-artifact@v4
         with:
-          name: wheels-cpu
+          pattern: wheels-cpu-*
           path: base
+          merge-multiple: true
       # The CUDA objects take most of the build; the cache keeps them across runs while src/cuda and
       # include/ are unchanged (ccache itself checks every object).
       - uses: actions/cache@v4
         with:
           path: build/ccache
-          key: ccache-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**', 'python/src/cuda*') }}
+          key: ccache-cuda${{ matrix.cuda }}-${{ hashFiles('src/cuda/**', 'include/**', 'python/src/cuda*', 'python/src/jax_ffi_cuda*') }}
           restore-keys: ccache-cuda${{ matrix.cuda }}-
       - name: Build the manylinux CUDA image
         run: >-
           docker build -f docker/manylinux-cuda.Dockerfile --build-arg CUDA_VERSION=${{ matrix.cuda }}
           -t articulus-manylinux-cuda docker
-      # Two compile jobs of two nvcc threads each stay within the runner's 16 GB (measured: the
-      # largest file peaks at ~5 GB with --threads 2, ~9.5 GB with the plugins' default --threads 0).
-      # Builds with -Werror, checks the 100 MiB limit and imports articulus.cuda next to the CPU wheel
-      # (hosted runners have no GPU; the CUDA tests run on a GPU machine before a release).
+      # Adapt compile parallelism and nvcc threads to runner RAM (private GitHub runners have ~7 GiB,
+      # public runners ~16 GiB). Builds with -Werror, checks the 100 MiB limit, and imports
+      # articulus.cuda next to the CPU wheel (hosted runners have no GPU; CUDA tests run on a GPU
+      # machine before a release).
       - name: Build the plugin wheels
-        run: >-
-          docker run --rm -v "$PWD":/io -w /io -e CMAKE_BUILD_PARALLEL_LEVEL=2 -e NVCC_THREADS=2
-          articulus-manylinux-cuda scripts/build_cuda_wheels.sh base
+        run: |
+          ram_gb="$(awk '/MemTotal/ {print int($2/1024/1024)}' /proc/meminfo)"
+          if (( ram_gb < 12 )); then
+            jobs=1; threads=1
+          else
+            jobs=2; threads=2
+          fi
+          echo "Runner RAM: ${ram_gb} GiB -> CMAKE_BUILD_PARALLEL_LEVEL=${jobs}, NVCC_THREADS=${threads}"
+          docker run --rm -v "$PWD":/io -w /io \
+            -e CMAKE_BUILD_PARALLEL_LEVEL="${jobs}" \
+            -e NVCC_THREADS="${threads}" \
+            articulus-manylinux-cuda scripts/build_cuda_wheels.sh base
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-cuda${{ matrix.cuda }}
@@ -144,8 +169,9 @@ jobs:
           path: dist
       - uses: actions/download-artifact@v4
         with:
-          name: wheels-cpu
+          pattern: wheels-cpu-*
           path: dist
+          merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   publish-cuda:
