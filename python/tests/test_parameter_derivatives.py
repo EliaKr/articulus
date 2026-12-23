@@ -705,7 +705,16 @@ def test_torch_gradcheck_all_ops(device, op):
     batched & shared parameters, external forces, contact forces, and applied contacts."""
     import articulus.torch as at
 
-    rng = np.random.default_rng(700 + abs(hash(op)) % 100)
+    op_seed = {
+        "rnea": 1,
+        "aba": 2,
+        "constrained_aba": 3,
+        "constrained_aba_recursive": 4,
+        "impulse_dynamics": 5,
+        "step": 6,
+        "constrained_step": 7,
+    }[op]
+    rng = np.random.default_rng(700 + op_seed)
     model, contacts = _build_model(floating=False, mimic=False)
     # Also build a second contact set for constrained_step applied=
     applied_contacts = arti.ContactSet(

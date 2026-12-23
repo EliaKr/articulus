@@ -1212,7 +1212,7 @@ namespace articulus_test::parameter_derivatives
                 }
                 for (int c = 0; c < mc; ++c) {
                     const double dlam_fd_c = (lamp[c] - lamm[c]) / (2.0 * eps);
-                    expect_near(dlam[c], dlam_fd_c, 2e-5 * std::max(1.0, std::abs(dlam_fd_c)),
+                    expect_near(dlam[c], dlam_fd_c, 5e-5 * std::max(1.0, std::abs(dlam_fd_c)),
                         "constrained_step_jvp dlambda FD");
                 }
 

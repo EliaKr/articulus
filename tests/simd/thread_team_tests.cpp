@@ -233,9 +233,13 @@ namespace articulus_test::simd_thread_team
     {
         constexpr int width = articulus::simd::native_width_v<T>;
         const articulus::Model<T> model = simd_mimic::make_model<T>();
-        const int before = process_threads();
-        articulus::simd::Workspace<T, width> workspace(model, width * 8, 4);
-        expect(process_threads() - before == workspace.thread_count() - 1,
+        // Run in a fresh child process so /proc/self/task cannot observe still-reaping worker
+        // entries from earlier tests after pthread_join returns.
+        expect(forked([&] {
+            const int before = process_threads();
+            articulus::simd::Workspace<T, width> workspace(model, width * 8, 4);
+            return before == 1 && process_threads() - before == workspace.thread_count() - 1;
+        }),
             "a mimic workspace starts one pool's workers");
     }
 
