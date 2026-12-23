@@ -349,7 +349,7 @@ storing the primal trajectory $(\boldsymbol{q}_t,\boldsymbol{v}_t,\boldsymbol{u}
 costs only $O(B N(n_q+n_v))$ scalars; checkpointing every $K$ steps reduces
 memory further to $O(B (N/K + K)(n_q+n_v))$ at the cost of one extra forward
 re-simulation per segment. In forward mode, propagating $k$ grouped tangents
-(\code{TangentGroup}) shares a single primal factorization per step and keeps
+shares a single primal factorization per step and keeps
 working memory $O(B k N_b)$ independent of horizon $N$ whenever outputs or
 residual statistics are streamed rather than retained across all time steps
 (streaming Gauss--Newton normal equations $\boldsymbol{H}_{\mathrm{GN}}=\sum_t\boldsymbol{J}_t\transpose\boldsymbol{J}_t$

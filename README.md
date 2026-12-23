@@ -55,7 +55,7 @@ public core is header-only with no mandatory dependencies.
   viewer in C++ and Python.
 - **Derived and verified.** Ships with two full PDF guides
   ([Mathematics](https://lar.upatras.gr/articulus/articulus_math.pdf), [Implementation](https://lar.upatras.gr/articulus/articulus_implementation.pdf)),
-  eleven guided examples, and a test suite checked against physics identities, finite
+  guided examples, and a test suite checked against physics identities, finite
   differences, and Pinocchio ([Test layout](tests/README.md)).
 
 *Planned:* unilateral frictional contact, general closed kinematic loops, second-order derivatives,
@@ -67,9 +67,9 @@ code generation, and NEON / AVX-512 SIMD backends (see [FAQ](https://lar.upatras
 [Building from source](https://lar.upatras.gr/articulus/developers/building/) for CMake options, CUDA, and dependency modes):
 
 ```sh
-pip install articulus                        # Python: scalar CPU, SIMD batches, URDF, viewer
-pip install "articulus[jax]"                 # + JAX XLA FFI support (CPU SIMD)
-pip install "articulus[cuda13]"              # + CUDA 13 plugin (or articulus[cuda12])
+pip install articulus                         # Python: scalar CPU, SIMD batches, URDF/MJCF, viewer
+pip install "articulus[jax]"                  # + JAX XLA FFI support (CPU SIMD)
+pip install "articulus[cuda13]"               # + CUDA 13 plugin (or articulus[cuda12])
 pip install "articulus[cuda13]" "jax[cuda13]" # + CUDA 13 + JAX GPU (or cuda12)
 ```
 
@@ -120,7 +120,7 @@ ctest --test-dir build --output-on-failure
 
 For batched SIMD/CUDA loops, floating-base `Configuration`s, contacts, and training loops, see the
 [tutorials](https://lar.upatras.gr/articulus/tutorials/), [guides](https://lar.upatras.gr/articulus/guides/), and
-[eleven guided examples](https://lar.upatras.gr/articulus/examples/) (e.g.
+[guided examples](https://lar.upatras.gr/articulus/examples/) (e.g.
 [Example 10](https://lar.upatras.gr/articulus/examples/10_pytorch_domain_randomized_learning/) for randomized BPTT).
 
 ## Feature comparison
@@ -145,10 +145,10 @@ is fetched, built, and statically embedded during the Articulus build itself: th
 and no shared SLEEF runtime library to ship.
 
 Pinocchio, Bard, frax, and GRiD are the four libraries Articulus is continuously tested and
-benchmarked against (see [Benchmarks](#benchmarks)). Articulus' CUDA backend is a single generic kernel that reads any
-model's data at runtime, so it carries no per-robot compilation step either — unlike GRiD, whose
-GPU speed comes from generating and compiling a bespoke kernel per URDF. Articulus does not (yet)
-have a code-generation path of its own on either backend.
+benchmarked against (see [Benchmarks](#benchmarks)). Articulus's CUDA backend uses generic
+multi-regime kernels that read any model's data at runtime, so it carries no per-robot compilation
+step — unlike GRiD, whose GPU speed comes from generating and compiling a bespoke kernel per URDF.
+Articulus does not (yet) have a code-generation path of its own on either backend.
 
 ## Benchmarks
 
@@ -159,27 +159,32 @@ precision).
 
 | Algorithm | vs Pinocchio (`P`) | SIMD vs best Pinocchio | SIMD vs best CPU | CUDA f64 vs best Pinocchio | CUDA f64 vs best CPU | CUDA f32 vs best Pinocchio | CUDA f32 vs best CPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| RNEA | 2.28x – 2.77x | 3.26x – 4.42x | 1.45x – 1.78x | 2.15x – 2.36x | 0.87x – 1.10x | 5.81x – 6.84x | 2.66x – 2.96x |
-| ABA | 1.72x – 2.03x | 2.27x – 2.78x | 1.35x – 1.58x | 1.49x – 1.75x | 0.89x – 1.09x | 2.00x – 7.17x | 1.16x – 4.47x |
-| CRBA | 1.43x – 2.20x | 0.75x – 1.54x | 0.66x – 1.11x | 0.80x – 1.16x | 0.63x – 1.20x | 2.03x – 2.87x | 1.33x – 3.01x |
+| RNEA | 2.34x – 2.79x | 3.42x – 4.56x | 1.48x – 1.81x | 2.23x – 2.44x | 0.88x – 1.06x | 5.73x – 10.68x | 2.55x – 4.61x |
+| ABA | 1.73x – 2.13x | 2.22x – 2.73x | 1.25x – 1.57x | 1.52x – 1.73x | 0.86x – 1.07x | 1.99x – 7.50x | 1.14x – 4.50x |
+| CRBA | 1.43x – 2.20x | 0.78x – 1.47x | 0.61x – 1.16x | 0.78x – 1.14x | 0.62x – 1.16x | 2.07x – 3.58x | 1.15x – 3.87x |
 
-- **vs Pinocchio:** scalar RNEA/ABA are 1.72x–2.77x faster (CRBA 1.43x–2.20x, $M^{-1}$ 0.85x–1.42x);
-  SIMD leads at both 128 and 4,096 robots, and single-precision CUDA extends the lead further at large batches.
-- **vs frax, Bard & GRiD (single calls):** faster than frax across CPU configurations and on large
-  GPU batches (3,726/4,199 cells overall), ahead of Bard across all 2,094 measured cells, and faster than GRiD
-  on RNEA/ABA/CRBA at large GPU batches and on VJPs, while GRiD leads on small and medium GPU batches
-  with per-robot codegen.
-- **Whole problems** (rollouts, constrained contact sim, domain randomization, trajectory optimization,
-  BPTT, differentiable IK): SIMD leads at small and medium CPU batches, while CUDA-graph-captured
-  `articulus.torch` and device-resident `*_cuda` lead at large GPU batches (115/120 multi-library
-  cells overall; floating-base contact simulation is reported separately because Pinocchio's Python
-  API is single-threaded there).
+- **vs Pinocchio:** scalar RNEA/ABA are 1.73x–2.79x faster (CRBA 1.43x–2.20x, $M^{-1}$ 0.83x–1.42x);
+  packed SIMD leads at both 128 and 4,096 robots, and multi-regime single-precision CUDA extends
+  the lead further at large batches (up to 10.68x on RNEA and 7.50x on ABA at 4,096 robots).
+- **vs frax, Bard & GRiD (single calls):** faster than frax on every CPU cell and on large GPU
+  batches, ahead of Bard across every measured cell, and matching or beating GRiD's per-robot
+  generated kernels across every batch size in aggregate with runtime-loaded multi-regime CUDA
+  kernels (51/96 `f32` cells at `B = 1`, 52/96 at `B = 128`, 78/96 at `B = 512`, 80/96 at
+  `B = 4,096`, and 95/96 `f64` cells at `B = 4,096`, plus leading on VJPs across almost every
+  batch).
+- **Whole problems** (rollouts, constrained contact sim, domain randomization, trajectory
+  optimization, BPTT, differentiable IK): split by surface across C++, Python, PyTorch, and JAX —
+  Articulus leads Pinocchio C++/Python across CPU batches, leads GRiD C++ in 112/115 GPU cells
+  (median 2.17x), leads Bard everywhere, and beats frax end-to-end inside `jax.jit` +
+  `jax.lax.scan` via XLA FFI.
 
-Full tables, 128-robot results, Python/PyTorch overhead, per-robot parameter overhead, and
-reproduction commands:
+Full tables, 128-robot results, Python/PyTorch/JAX overhead, autodiff memory, per-robot parameter
+overhead, and reproduction commands:
 [Individual algorithms](https://lar.upatras.gr/articulus/benchmarks/algorithms/) ·
 [Whole problems](https://lar.upatras.gr/articulus/benchmarks/problems/) ·
-[Python overhead](https://lar.upatras.gr/articulus/benchmarks/overhead/) ·
+[Python, PyTorch & JAX overhead](https://lar.upatras.gr/articulus/benchmarks/overhead/) ·
+[Autodiff memory & JVP vs VJP](https://lar.upatras.gr/articulus/benchmarks/ad_memory/) ·
+[Per-robot parameters](https://lar.upatras.gr/articulus/benchmarks/parameters/) ·
 [Running the benchmarks](https://lar.upatras.gr/articulus/benchmarks/running/).
 
 ## Documentation
@@ -187,17 +192,22 @@ reproduction commands:
 Browse the [documentation site](https://lar.upatras.gr/articulus/) (sources in [`docs/`](docs/index.md)):
 
 - **Learn & use:** [Getting started](https://lar.upatras.gr/articulus/getting-started/installation/),
-  [14 C++/Python tutorials](https://lar.upatras.gr/articulus/tutorials/), [Topic guides](https://lar.upatras.gr/articulus/guides/),
-  [Differentiation](https://lar.upatras.gr/articulus/differentiation/), [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
+  [Tutorials (C++, Python, PyTorch, JAX, CUDA)](https://lar.upatras.gr/articulus/tutorials/),
+  [Topic guides](https://lar.upatras.gr/articulus/guides/),
+  [Differentiation](https://lar.upatras.gr/articulus/differentiation/),
+  [Concepts](https://lar.upatras.gr/articulus/concepts/workspaces/), and
   [FAQ](https://lar.upatras.gr/articulus/faq/).
-- **Examples & benchmarks:** [11 guided C++/Python/PyTorch examples](https://lar.upatras.gr/articulus/examples/) and the
-  [benchmark report](https://lar.upatras.gr/articulus/benchmarks/).
-- **Course & PDFs:** [*Robot dynamics from scratch*](https://lar.upatras.gr/articulus/mathematics/) (12-lesson NumPy
-  course), [Mathematics and Algorithms](https://lar.upatras.gr/articulus/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
+- **Examples & benchmarks:** [Guided examples (C++, Python, PyTorch, JAX)](https://lar.upatras.gr/articulus/examples/)
+  and the [benchmark report](https://lar.upatras.gr/articulus/benchmarks/).
+- **Course & PDFs:** [*Robot dynamics from scratch*](https://lar.upatras.gr/articulus/mathematics/)
+  (12-lesson NumPy course), [Algorithms & references](https://lar.upatras.gr/articulus/mathematics/algorithms/),
+  [Mathematics and Algorithms](https://lar.upatras.gr/articulus/articulus_math.pdf) ([.tex](docs/articulus_math.tex)),
   and the [Implementation Guide](https://lar.upatras.gr/articulus/articulus_implementation.pdf)
   ([.tex](docs/articulus_implementation.tex)).
 - **Reference & development:** [Python API](https://lar.upatras.gr/articulus/reference/python/) and
-  [C++ API](https://lar.upatras.gr/articulus/reference/) references, [Developer guide](https://lar.upatras.gr/articulus/developers/), and
+  [C++ API](https://lar.upatras.gr/articulus/reference/) references,
+  [Developer guide](https://lar.upatras.gr/articulus/developers/),
+  [Testing](https://lar.upatras.gr/articulus/developers/testing/), and
   [Contributing](CONTRIBUTING.md).
 
 ## References and acknowledgments
