@@ -533,7 +533,7 @@ namespace articulus::viz
             const auto stamp = fs::last_write_time(absolute, stamp_error);
             if (!size_error && !stamp_error) {
                 url += "?v=" + std::to_string(size) + "-"
-                    + std::to_string(stamp.time_since_epoch().count());
+                    + std::to_string(static_cast<long long>(stamp.time_since_epoch().count()));
             }
             return url;
         }
