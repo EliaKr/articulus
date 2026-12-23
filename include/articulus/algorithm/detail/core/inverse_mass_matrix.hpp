@@ -317,7 +317,7 @@ namespace articulus::detail::algorithm_core
                                 const int local = column_index - column_begin;
                                 const auto fcrb_from_children
                                     = context.crba_subtree_force(body, local);
-                                T s_dot_f[cap];
+                                T s_dot_f[cap] { };
                                 for (int col = 0; col < dim; ++col) {
                                     s_dot_f[col] = motion_force_dot(
                                         context.world_subspace(vi + col), fcrb_from_children);
@@ -411,7 +411,7 @@ namespace articulus::detail::algorithm_core
                                 constexpr int N = decltype(dim_tag)::value;
                                 constexpr int cap = N > 0 ? N : 6;
                                 const int dim = N > 0 ? N : joint_dimension;
-                                T s_dot_f[cap];
+                                T s_dot_f[cap] { };
                                 for (int col = 0; col < dim; ++col) {
                                     s_dot_f[col]
                                         = motion_force_dot(context.world_subspace(vi + col), f);

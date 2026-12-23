@@ -529,10 +529,21 @@ namespace articulus_test::scalar_physics
         const int tip_a = base.frame_index("tip_a");
         const std::size_t N = static_cast<std::size_t>(base.nv());
 
-        for (const auto& [kind, frame, tag] :
-            std::vector<std::tuple<ContactKind, ReferenceFrame, std::string>> {
-                { ContactKind::Point, ReferenceFrame::LocalWorldAligned, "Point/LWA" },
-                { ContactKind::Wrench, ReferenceFrame::Local, "Wrench/Local" } }) {
+        struct ContactCase
+        {
+            ContactKind kind;
+            ReferenceFrame frame;
+            std::string tag;
+        };
+        const std::vector<ContactCase> cases {
+            { ContactKind::Point, ReferenceFrame::LocalWorldAligned, "Point/LWA" },
+            { ContactKind::Wrench, ReferenceFrame::Local, "Wrench/Local" },
+        };
+
+        for (const ContactCase& spec : cases) {
+            const ContactKind kind = spec.kind;
+            const ReferenceFrame frame = spec.frame;
+            const std::string& tag = spec.tag;
             const ContactSet<T> set(base, { { tip_a, kind, frame } });
             const std::size_t M = static_cast<std::size_t>(set.force_dimension());
             Workspace<T> ws(base);

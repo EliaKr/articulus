@@ -169,12 +169,12 @@ namespace articulus::detail::algorithm_core
 
         // Subtract W^T W with L W = U^T (symmetric PSD by construction, condition sqrt(cond(D))),
         // solving two 6-element columns at a time so no 6x6 W matrix sits on the stack.
-        value_type inverse_diagonal[6];
+        value_type inverse_diagonal[6] { };
         for (int row = 0; row < dimension; ++row) {
             inverse_diagonal[row] = value_type(1) / get_d(row, row);
         }
         for (int column = 0; column < 6; ++column) {
-            value_type w_col[6];
+            value_type w_col[6] { };
             for (int row = 0; row < dimension; ++row) {
                 w_col[row] = force_component(context.articulated_U(body, row), column);
             }
@@ -185,7 +185,7 @@ namespace articulus::detail::algorithm_core
             }
             reduced_inertia(column, column) -= diag_corr;
             for (int other = column + 1; other < 6; ++other) {
-                value_type w_other[6];
+                value_type w_other[6] { };
                 for (int row = 0; row < dimension; ++row) {
                     w_other[row] = force_component(context.articulated_U(body, row), other);
                 }
@@ -224,7 +224,7 @@ namespace articulus::detail::algorithm_core
             return true;
         }
         reduced_bias = context.articulated_bias(body) + reduced_inertia.mul(context.c(body));
-        value_type joint_bias[6];
+        value_type joint_bias[6] { };
         for (int column = 0; column < dimension; ++column) {
             joint_bias[column] = context.articulated_u(body, column);
         }
@@ -361,7 +361,7 @@ namespace articulus::detail::algorithm_core
             constexpr int N = decltype(dim_tag)::value;
             constexpr int cap = N > 0 ? N : 6;
             const int dim = N > 0 ? N : dimension;
-            value_type solved[cap];
+            value_type solved[cap] { };
             for (int column = 0; column < dim; ++column) {
                 solved[column] = context.articulated_u(body, column)
                     - motion_force_dot(

@@ -227,7 +227,7 @@ namespace articulus::detail
     {
         constexpr int cap = N > 0 ? N : 6;
         const int dimension = N > 0 ? N : runtime_dimension;
-        T inverse_diagonal[cap];
+        T inverse_diagonal[cap] { };
         for (int row = 0; row < dimension; ++row) {
             inverse_diagonal[row] = T(1) / get_factor(row, row);
         }
@@ -255,11 +255,11 @@ namespace articulus::detail
     {
         constexpr int cap = N > 0 ? N : 6;
         const int dimension = N > 0 ? N : runtime_dimension;
-        T inverse_diagonal[cap];
+        T inverse_diagonal[cap] { };
         for (int row = 0; row < dimension; ++row) {
             inverse_diagonal[row] = T(1) / get_factor(row, row);
         }
-        T z[cap];
+        T z[cap] { };
         for (int column = 0; column < dimension; ++column) {
             z[column] = inverse_diagonal[column];
             for (int row = column + 1; row < dimension; ++row) {

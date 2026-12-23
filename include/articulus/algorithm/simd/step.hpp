@@ -251,10 +251,10 @@ namespace articulus::simd
                             }
                             const auto& joint = joints[body];
                             const int v_offset = v_index[body];
-                            T joint_v[6];
-                            T joint_dq[6];
-                            T joint_dv[6];
-                            T joint_dq_next[6];
+                            T joint_v[6] { };
+                            T joint_dq[6] { };
+                            T joint_dv[6] { };
+                            T joint_dq_next[6] { };
                             for (int i = 0; i < joint.nv(); ++i) {
                                 const std::size_t entry = step_index(robot, v_offset + i, nv);
                                 joint_v[i]
@@ -280,10 +280,10 @@ namespace articulus::simd
             const int nv = model.nv();
             for_each_step_joint(
                 model, workspace, [&](int robot, const auto& joint, int, int v_offset) {
-                    T joint_v[6];
-                    T joint_dq[6];
-                    T joint_dv[6];
-                    T joint_dq_next[6];
+                    T joint_v[6] { };
+                    T joint_dq[6] { };
+                    T joint_dv[6] { };
+                    T joint_dq_next[6] { };
                     for (int i = 0; i < joint.nv(); ++i) {
                         const std::size_t entry = step_index(robot, v_offset + i, nv);
                         joint_v[i] = v[entry];
@@ -305,10 +305,10 @@ namespace articulus::simd
             const int nv = model.nv();
             for_each_step_joint(
                 model, workspace, [&](int robot, const auto& joint, int, int v_offset) {
-                    T joint_v[6];
-                    T joint_bar[6];
-                    T joint_q_bar[6];
-                    T joint_v_bar[6];
+                    T joint_v[6] { };
+                    T joint_bar[6] { };
+                    T joint_q_bar[6] { };
+                    T joint_v_bar[6] { };
                     for (int i = 0; i < joint.nv(); ++i) {
                         const std::size_t entry = step_index(robot, v_offset + i, nv);
                         joint_v[i] = v[entry];
@@ -350,10 +350,10 @@ namespace articulus::simd
                     }
                     const auto& joint = joints[body];
                     const int v_offset = v_index[body];
-                    T joint_v[6];
-                    T joint_bar[6];
-                    T joint_q_bar[6];
-                    T joint_v_bar[6];
+                    T joint_v[6] { };
+                    T joint_bar[6] { };
+                    T joint_q_bar[6] { };
+                    T joint_v_bar[6] { };
                     for (int i = 0; i < joint.nv(); ++i) {
                         const std::size_t entry = step_index(robot, v_offset + i, nv);
                         joint_v[i] = v_next[entry];
@@ -515,15 +515,15 @@ namespace articulus::simd
                     const auto& joint = joints[body];
                     const int v_offset = v_index[body];
                     const int dim = joint.nv();
-                    T joint_v[6];
+                    T joint_v[6] { };
                     for (int i = 0; i < dim; ++i) {
                         joint_v[i] = v_next[step_index(robot, v_offset + i, nv)];
                     }
                     for (int j = 0; j < count; ++j) {
                         const int row = robot * count + j;
-                        T joint_dq[6];
-                        T joint_dv[6];
-                        T joint_dq_next[6];
+                        T joint_dq[6] { };
+                        T joint_dv[6] { };
+                        T joint_dq_next[6] { };
                         for (int i = 0; i < dim; ++i) {
                             const std::size_t entry = step_index(row, v_offset + i, nv);
                             const T dv_in = tangents.dv != nullptr ? tangents.dv[entry] : T(0);

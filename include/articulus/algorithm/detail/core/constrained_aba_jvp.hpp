@@ -325,7 +325,7 @@ namespace articulus::detail::algorithm_core
             cur_body[c] = set.body[c];
         }
         value_type A[(max_m * (max_m + 1)) / 2] { };
-        value_type col_vals[max_m];
+        value_type col_vals[max_m] { };
         int active[max_contacts];
         for (int j = nb - 1; j >= 0; --j) {
             int active_count = 0;
@@ -395,7 +395,7 @@ namespace articulus::detail::algorithm_core
         const scalar_type rel_pivot = math::constants<scalar_type>::epsilon > scalar_type(1e-12)
             ? scalar_type(1e-5)
             : scalar_type(1e-6);
-        value_type ld[max_m];
+        value_type ld[max_m] { };
         if constexpr (std::is_same_v<value_type, scalar_type>) {
             for (int i = 0; i < m; ++i) {
                 const int i_base = (i * (i + 1)) / 2;

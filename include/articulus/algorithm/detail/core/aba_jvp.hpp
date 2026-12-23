@@ -67,7 +67,7 @@ namespace articulus::detail::algorithm_core
                             constexpr int N = decltype(dim_tag)::value;
                             constexpr int cap = N > 0 ? N : 6;
                             const int dim = N > 0 ? N : dimension;
-                            T rhs[cap];
+                            T rhs[cap] { };
                             for (int column = 0; column < dim; ++column) {
                                 rhs[column] = context.residual_component(body, column)
                                     - motion_force_dot(
@@ -133,7 +133,7 @@ namespace articulus::detail::algorithm_core
                     constexpr int N = decltype(dim_tag)::value;
                     constexpr int cap = N > 0 ? N : 6;
                     const int dim = N > 0 ? N : dimension;
-                    T solved[cap];
+                    T solved[cap] { };
                     for (int column = 0; column < dim; ++column) {
                         solved[column] = context.articulated_u(body, column)
                             - motion_force_dot(context.tangent_acceleration(body),

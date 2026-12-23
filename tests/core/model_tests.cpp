@@ -73,15 +73,15 @@ namespace articulus_test::scalar_model
         const auto hinge_view = articulus::JointModel<T> { hinge }.view();
         expect_near(
             hinge_view.motion_subspace(0).angular.y, 1.0, 1e-12, "hinge axis normalization");
-        const T hinge_q[] = { 0.4 };
+        const T hinge_q[7] { 0.4 };
         expect_near(hinge_view.pose(hinge_q).rotation.log().y, 0.4, 1e-12, "hinge pose");
 
         const auto continuous
             = articulus::JointModel<T>::continuous_rotation({ 0.0, 1.0, 0.0 }).view();
-        const T continuous_q[] = { 3.0 };
-        const T continuous_v[] = { 0.4 };
-        T continuous_next[1] { };
-        T continuous_difference[1] { };
+        const T continuous_q[7] { 3.0 };
+        const T continuous_v[6] { 0.4 };
+        T continuous_next[7] { };
+        T continuous_difference[6] { };
         continuous.integrate(continuous_q, continuous_v, 1.0, continuous_next);
         continuous.difference(continuous_q, continuous_next, continuous_difference);
         expect(continuous.nq() == 1 && continuous.nv() == 1, "continuous-joint dimensions");
@@ -91,13 +91,13 @@ namespace articulus_test::scalar_model
         expect_near(continuous_difference[0], 0.4, 1e-12, "continuous-joint wrapped difference");
 
         const auto prismatic = articulus::JointModel<T>::prismatic(axis).view();
-        const T prismatic_q[] = { 0.25 };
+        const T prismatic_q[7] { 0.25 };
         expect_near(prismatic.pose(prismatic_q).translation.y, 0.25, 1e-12, "prismatic pose");
         expect_near(
             prismatic.motion_subspace(0).linear.y, 1.0, 1e-12, "prismatic axis normalization");
 
         const auto translation3 = articulus::JointModel<T>::translation3().view();
-        const T translation3_q[] = { 0.1, -0.2, 0.3 };
+        const T translation3_q[7] { 0.1, -0.2, 0.3 };
         expect(translation3.nq() == 3 && translation3.nv() == 3, "3D translation dimensions");
         expect_near(
             translation3.pose(translation3_q).translation.z, 0.3, 1e-12, "3D translation pose");
@@ -105,13 +105,13 @@ namespace articulus_test::scalar_model
             translation3.motion_subspace(2).linear.z, 1.0, 1e-12, "3D translation motion subspace");
 
         const auto screw = articulus::JointModel<T>::screw({ 0.0, 0.0, 1.0 }, 0.5).view();
-        const T screw_q[] = { 0.8 };
+        const T screw_q[7] { 0.8 };
         expect_near(screw.pose(screw_q).rotation.log().z, 0.8, 1e-12, "screw rotation");
         expect_near(screw.pose(screw_q).translation.z, 0.4, 1e-12, "screw translation");
         expect_near(screw.motion_subspace(0).linear.z, 0.5, 1e-12, "screw motion subspace");
 
         const auto cylindrical = articulus::JointModel<T>::cylindrical({ 0.0, 0.0, 1.0 }).view();
-        const T cylindrical_q[] = { 0.4, 0.6 };
+        const T cylindrical_q[7] { 0.4, 0.6 };
         expect(cylindrical.nq() == 2 && cylindrical.nv() == 2, "cylindrical dimensions");
         expect_near(
             cylindrical.pose(cylindrical_q).translation.z, 0.6, 1e-12, "cylindrical translation");
@@ -119,15 +119,15 @@ namespace articulus_test::scalar_model
             cylindrical.pose(cylindrical_q).rotation.log().z, 0.4, 1e-12, "cylindrical rotation");
 
         const auto so2 = articulus::JointModel<T>::so2().view();
-        const T so2_q[] = { 0.7 };
+        const T so2_q[7] { 0.7 };
         expect(so2.nq() == 1 && so2.nv() == 1, "SO(2) dimensions");
         expect_near(so2.pose(so2_q).rotation.log().z, 0.7, 1e-12, "SO(2) pose");
 
         const auto se2 = articulus::JointModel<T>::se2().view();
-        const T se2_q[] = { 0.4, 0.2, -0.3 };
-        const T se2_v[] = { -0.1, 0.5, 0.2 };
-        T se2_next[3] { };
-        T se2_difference[3] { };
+        const T se2_q[7] { 0.4, 0.2, -0.3 };
+        const T se2_v[6] { -0.1, 0.5, 0.2 };
+        T se2_next[7] { };
+        T se2_difference[6] { };
         const auto se2_pose = se2.pose(se2_q);
         se2.integrate(se2_q, se2_v, 0.01, se2_next);
         se2.difference(se2_q, se2_next, se2_difference);
@@ -180,15 +180,15 @@ namespace articulus_test::scalar_model
 
         const articulus::Vec3<T> rotation_vector { 0.2, -0.1, 0.3 };
         const articulus::Quaternion<T> quaternion = articulus::Quaternion<T>::exp(rotation_vector);
-        const T spherical_q[] = { quaternion.w, quaternion.x, quaternion.y, quaternion.z };
+        const T spherical_q[7] { quaternion.w, quaternion.x, quaternion.y, quaternion.z };
         const auto spherical_pose = spherical.pose(spherical_q);
         expect_near(
             (spherical_pose.rotation.log() - rotation_vector).norm(), 0.0, 1e-10, "spherical pose");
 
-        const T spherical_v[] = { 0.4, -0.2, 0.1 };
-        T spherical_next[4] { };
+        const T spherical_v[6] { 0.4, -0.2, 0.1 };
+        T spherical_next[7] { };
         spherical.integrate(spherical_q, spherical_v, 0.01, spherical_next);
-        T spherical_difference[3] { };
+        T spherical_difference[6] { };
         spherical.difference(spherical_q, spherical_next, spherical_difference);
         for (int i = 0; i < 3; ++i) {
             expect_near(spherical_difference[i], 0.01 * spherical_v[i], 1e-10,
@@ -348,8 +348,8 @@ namespace articulus_test::scalar_model
 
         for (int iteration = 0; iteration < 256; ++iteration) {
             const articulus::Vec3<T> axis = random.axis();
-            const T q_scalar[] = { random.uniform(-2.5, 2.5) };
-            const T v_scalar[] = { random.uniform(-2.0, 2.0) };
+            const T q_scalar[7] { random.uniform(-2.5, 2.5) };
+            const T v_scalar[6] { random.uniform(-2.0, 2.0) };
             const auto revolute = articulus::JointModel<T>::revolute(axis).view();
             const auto prismatic = articulus::JointModel<T>::prismatic(axis).view();
             const auto screw
@@ -359,8 +359,8 @@ namespace articulus_test::scalar_model
             check_joint_subspace(screw, v_scalar, 1, 1e-13);
 
             for (const auto& joint : { revolute, prismatic, screw }) {
-                T next[1] { };
-                T difference[1] { };
+                T next[7] { };
+                T difference[6] { };
                 joint.integrate(q_scalar, v_scalar, 0.01, next);
                 joint.difference(q_scalar, next, difference);
                 expect_near(
@@ -368,31 +368,31 @@ namespace articulus_test::scalar_model
             }
 
             const auto continuous = articulus::JointModel<T>::continuous_rotation(axis).view();
-            const T continuous_q[] = { random.uniform(-pi, pi) };
-            T continuous_next[1] { };
+            const T continuous_q[7] { random.uniform(-pi, pi) };
+            T continuous_next[7] { };
             continuous.integrate(continuous_q, v_scalar, 0.01, continuous_next);
             expect(continuous_next[0] >= -pi && continuous_next[0] <= pi,
                 "continuous angle is not principal");
             check_joint_subspace(continuous, v_scalar, 1, 1e-13);
 
-            T spinning_angle = continuous_q[0];
-            const T spinning_velocity[] = { 0.7 };
+            T spinning_angle[7] { continuous_q[0] };
+            const T spinning_velocity[6] { 0.7 };
             for (int step = 0; step < 10000; ++step) {
-                T next_angle[1] { };
-                continuous.integrate(&spinning_angle, spinning_velocity, 0.1, next_angle);
-                spinning_angle = next_angle[0];
-                expect(spinning_angle >= -pi && spinning_angle <= pi,
+                T next_angle[7] { };
+                continuous.integrate(spinning_angle, spinning_velocity, 0.1, next_angle);
+                spinning_angle[0] = next_angle[0];
+                expect(spinning_angle[0] >= -pi && spinning_angle[0] <= pi,
                     "continuous angle left its principal interval while spinning");
             }
-            const T wrapped_from[] = { pi - 1e-6 };
-            const T wrapped_to[] = { -pi + 1e-6 };
-            T wrapped_difference[1] { };
+            const T wrapped_from[7] { pi - 1e-6 };
+            const T wrapped_to[7] { -pi + 1e-6 };
+            T wrapped_difference[6] { };
             continuous.difference(wrapped_from, wrapped_to, wrapped_difference);
             expect_near(
                 wrapped_difference[0], 2e-6, 1e-12, "continuous angle branch-cut difference");
 
             const auto cylindrical = articulus::JointModel<T>::cylindrical(axis).view();
-            const T cylindrical_v[] = { v_scalar[0], random.uniform(-2.0, 2.0) };
+            const T cylindrical_v[6] { v_scalar[0], random.uniform(-2.0, 2.0) };
             check_joint_subspace(cylindrical, cylindrical_v, 2, 1e-13);
         }
 
@@ -402,14 +402,14 @@ namespace articulus_test::scalar_model
             const auto se2 = articulus::JointModel<T>::se2().view();
             const auto so3 = articulus::JointModel<T>::so3().view();
             const auto se3 = articulus::JointModel<T>::se3().view();
-            const T translation_v[] = { random.uniform(-2.0, 2.0), random.uniform(-2.0, 2.0),
+            const T translation_v[6] { random.uniform(-2.0, 2.0), random.uniform(-2.0, 2.0),
                 random.uniform(-2.0, 2.0) };
-            const T so2_v[] = { random.uniform(-2.0, 2.0) };
-            const T se2_v[] = { random.uniform(-1.0, 1.0), random.uniform(-2.0, 2.0),
+            const T so2_v[6] { random.uniform(-2.0, 2.0) };
+            const T se2_v[6] { random.uniform(-1.0, 1.0), random.uniform(-2.0, 2.0),
                 random.uniform(-2.0, 2.0) };
-            const T so3_v[] = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
+            const T so3_v[6] { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
                 random.uniform(-1.0, 1.0) };
-            const T se3_v[] = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
+            const T se3_v[6] { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
                 random.uniform(-1.0, 1.0), random.uniform(-2.0, 2.0), random.uniform(-2.0, 2.0),
                 random.uniform(-2.0, 2.0) };
             check_joint_subspace(translation, translation_v, 3, 1e-13);
@@ -420,23 +420,23 @@ namespace articulus_test::scalar_model
 
             const articulus::Quaternion<T> so3_q
                 = articulus::Quaternion<T>::exp(random.axis() * random.uniform(-pi, pi));
-            const T so3_configuration[] = { so3_q.w, so3_q.x, so3_q.y, so3_q.z };
-            const T se2_configuration[]
-                = { random.uniform(-pi, pi), random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0) };
+            const T so3_configuration[7] { so3_q.w, so3_q.x, so3_q.y, so3_q.z };
+            const T se2_configuration[7] { random.uniform(-pi, pi), random.uniform(-1.0, 1.0),
+                random.uniform(-1.0, 1.0) };
             const articulus::Quaternion<T> se3_q
                 = articulus::Quaternion<T>::exp(random.axis() * random.uniform(-pi, pi));
-            const T se3_configuration[] = { se3_q.w, se3_q.x, se3_q.y, se3_q.z,
+            const T se3_configuration[7] { se3_q.w, se3_q.x, se3_q.y, se3_q.z,
                 random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0) };
-            T next_so3[4] { };
-            T difference_so3[3] { };
+            T next_so3[7] { };
+            T difference_so3[6] { };
             so3.integrate(so3_configuration, so3_v, 0.01, next_so3);
             so3.difference(so3_configuration, next_so3, difference_so3);
             for (int i = 0; i < 3; ++i) {
                 expect_near(
                     difference_so3[i], 0.01 * so3_v[i], 1e-11, "SO(3) joint integrate/difference");
             }
-            T next_se2[3] { };
-            T difference_se2[3] { };
+            T next_se2[7] { };
+            T difference_se2[6] { };
             se2.integrate(se2_configuration, se2_v, 0.01, next_se2);
             se2.difference(se2_configuration, next_se2, difference_se2);
             for (int i = 0; i < 3; ++i) {
