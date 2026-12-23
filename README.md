@@ -21,6 +21,7 @@
   <a href="https://lar.upatras.gr/articulus/">Docs</a> ·
   <a href="https://lar.upatras.gr/articulus/getting-started/quickstart/">Quickstart</a> ·
   <a href="https://lar.upatras.gr/articulus/benchmarks/">Benchmarks</a> ·
+  <a href="https://youtu.be/jFX26gHlG_Y">Video</a> ·
   <a href="https://lar.upatras.gr/articulus/articulus_math.pdf">Math PDF</a> ·
   <a href="https://lar.upatras.gr/articulus/articulus_implementation.pdf">Implementation PDF</a>
 </p>

@@ -75,6 +75,17 @@
   margin: 0.25rem;
 }
 
+.articulus-hero .articulus-button-soon,
+.articulus-hero .articulus-button-soon:hover,
+.articulus-hero .articulus-button-soon:focus {
+  opacity: 0.68;
+  cursor: default;
+  border-style: dashed;
+  background-color: transparent;
+  color: var(--md-primary-fg-color);
+  border-color: currentcolor;
+}
+
 /* Benchmark tables are wide: let them scroll rather than squeeze. */
 .md-typeset details table:not([class]) {
   display: block;

@@ -15,6 +15,8 @@ to SIMD and massively parallel CUDA batches.**
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Examples](examples/index.md){ .md-button }
+[:fontawesome-brands-youtube: Video](https://youtu.be/jFX26gHlG_Y){ .md-button target="_blank" rel="noopener" }
+<span class="md-button articulus-button-soon" aria-disabled="true" title="Preprint coming soon on arXiv">:material-file-document-outline: Paper (arXiv soon)</span>
 
 </div>
 
@@ -224,6 +226,7 @@ All clips are recorded directly from the built-in [browser viewer](guides/viewer
 | Looking for something specific | The [Guides](guides/index.md) and the [FAQ](faq.md) |
 | Differentiating through dynamics | [Differentiation](differentiation/index.md) |
 | Understanding the algorithms and their derivatives | [Mathematics](mathematics/index.md) ([Algorithms & references](mathematics/algorithms.md), [course](mathematics/course.md)) |
+| Paper, guides & overview video | Preprint (*arXiv soon*), [Mathematics PDF](articulus_math.pdf), [Implementation PDF](articulus_implementation.pdf), and the [overview video](https://youtu.be/jFX26gHlG_Y) |
 | Complete programs | [Examples](examples/index.md) |
 | The API | [Python API](reference/python/index.md) and [C++ API](reference/index.md) references |
 | Changing Articulus | [Contributing](developers/contributing.md) and the [Developer guide](developers/index.md) |
