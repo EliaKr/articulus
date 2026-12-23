@@ -31,6 +31,9 @@ permissions:
 env:
   # A fixed baseline instead of -march=native: hosted runners differ, and it keeps the AVX2 SIMD path on.
   ARCHITECTURE: x86-64-v3
+  CCACHE_NOHASHDIR: "1"
+  CCACHE_COMPRESS: "1"
+  CCACHE_MAXSIZE: 500M
 
 jobs:
   docs:
@@ -71,9 +74,22 @@ jobs:
               -DARTICULUS_WARNINGS_AS_ERRORS=ON
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Ninja and ccache
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ matrix.name }}-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('include/**', 'src/**', 'tests/**', 'examples/**', 'benchmarks/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-linux-${{ matrix.name }}-${{ runner.os }}-${{ env.ARCHITECTURE }}-
       - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -81,7 +97,10 @@ jobs:
           -DARTICULUS_DEPENDENCY_MODE=FETCH
           ${{ matrix.options }}
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4
 
@@ -96,9 +115,22 @@ jobs:
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Ninja and ccache
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-sanitizers-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('include/**', 'src/**', 'tests/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-sanitizers-${{ runner.os }}-${{ env.ARCHITECTURE }}-
       - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
@@ -109,7 +141,10 @@ jobs:
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined -Wl,--no-keep-memory"
           -DARTICULUS_DEPENDENCY_MODE=FETCH
       - name: Build
-        run: cmake --build build --parallel 2
+        run: |
+          ccache --zero-stats
+          cmake --build build --parallel 2
+          ccache --show-stats
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 2 -LE install
 
@@ -117,8 +152,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja and Boost
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-filesystem-dev libboost-serialization-dev libboost-iostreams-dev
+      - name: Install Ninja, ccache, and Boost
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build ccache libboost-filesystem-dev libboost-serialization-dev libboost-iostreams-dev
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: Restore the dependency prefix
         id: dependencies
         uses: actions/cache@v4
@@ -141,7 +179,17 @@ jobs:
       - name: Show the dependency logs
         if: failure()
         run: find build-dependencies/external -name '*-configure-*.log' -o -name '*-build-err.log' | xargs -r tail -n 40
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-pinocchio-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('include/**', 'src/**', 'tests/pinocchio/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-pinocchio-${{ runner.os }}-${{ env.ARCHITECTURE }}-
       - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -157,25 +205,43 @@ jobs:
             -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
             -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
       - name: Build
-        run: cmake --build build --target articulus_pinocchio_tests --parallel 2
+        run: |
+          ccache --zero-stats
+          cmake --build build --target articulus_pinocchio_tests --parallel 2
+          ccache --show-stats
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4 --label-regex pinocchio
 
   cuda:
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@v4
-      - name: Install the CUDA toolkit and Ninja
+      - name: Install the CUDA toolkit, Ninja, and ccache
         run: |
           curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           rm -f cuda-keyring_1.1-1_all.deb
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cuda-minimal-build-13-4 ninja-build
+          sudo apt-get install -y --no-install-recommends cuda-minimal-build-13-4 ninja-build ccache
           echo "CUDA_HOME=/usr/local/cuda-13.4" >> "$GITHUB_ENV"
           echo "CUDACXX=/usr/local/cuda-13.4/bin/nvcc" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           echo /usr/local/cuda-13.4/bin >> "$GITHUB_PATH"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-cuda-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('include/**', 'src/**', 'tests/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-cuda-${{ runner.os }}-${{ env.ARCHITECTURE }}-
       - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_CUDA_COMPILER_LAUNCHER: ccache
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -185,7 +251,10 @@ jobs:
             -DARTICULUS_BUILD_CUDA=ON \
             -DCMAKE_CUDA_ARCHITECTURES=86
       - name: Build
-        run: cmake --build build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
       # Hosted runners have no GPU: the CUDA tests exit 77, which CTest reports as skipped.
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4
@@ -202,14 +271,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install ccache
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-python-${{ matrix.python }}-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('include/**', 'src/**', 'python/**', 'third_party/**', 'CMakeLists.txt', 'cmake/**', 'pyproject.toml') }}
+          restore-keys: |
+            ccache-python-${{ matrix.python }}-${{ runner.os }}-${{ env.ARCHITECTURE }}-
       - name: Install PyTorch and JAX (CPU)
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install "jax>=0.4.35"
       - name: Install Articulus
-        run: >-
-          python -m pip install ".[test]" -Ccmake.define.ARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE
-          -Ccmake.define.ARTICULUS_WARNINGS_AS_ERRORS=ON
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          ccache --zero-stats
+          python -m pip install ".[test]" -Ccmake.define.ARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
+            -Ccmake.define.ARTICULUS_WARNINGS_AS_ERRORS=ON
+          ccache --show-stats
       # From another directory, so the tests import the installed package and not python/articulus.
       - name: Test
         working-directory: python/tests
