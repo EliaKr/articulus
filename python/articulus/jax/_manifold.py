@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import _primitives
-from ._ffi import ModelLayout, ModelRef, _require_jax, dtype_suffix, get_model_ref
+from ._ffi import ModelLayout, ModelRef, _require_jax, concat_last, dtype_suffix, get_model_ref
 
 _PYTREES_REGISTERED = False
 
@@ -107,8 +107,8 @@ def _log(group: int, p, other):
     V, D, _, _ = _GROUP_DIMS[group]
     if other is None:
         if group in (0, 1):
-            id_val = jnp.concatenate(
-                [jnp.ones_like(p.value[..., :1]), jnp.zeros_like(p.value[..., 1:])], axis=-1
+            id_val = concat_last(
+                [jnp.ones_like(p.value[..., :1]), jnp.zeros_like(p.value[..., 1:])]
             )
         else:
             id_val = jnp.zeros_like(p.value)
@@ -146,9 +146,8 @@ class SE3:
 
         _ensure_pytrees()
         dt = jnp.float32 if dtype is None else dtype
-        val = jnp.concatenate(
-            [jnp.ones((*batch_shape, 1), dtype=dt), jnp.zeros((*batch_shape, 6), dtype=dt)],
-            axis=-1,
+        val = concat_last(
+            [jnp.ones((*batch_shape, 1), dtype=dt), jnp.zeros((*batch_shape, 6), dtype=dt)]
         )
         return SE3(val, jnp.zeros((*batch_shape, 6), dtype=dt))
 
@@ -224,9 +223,8 @@ class SO3:
 
         _ensure_pytrees()
         dt = jnp.float32 if dtype is None else dtype
-        val = jnp.concatenate(
-            [jnp.ones((*batch_shape, 1), dtype=dt), jnp.zeros((*batch_shape, 3), dtype=dt)],
-            axis=-1,
+        val = concat_last(
+            [jnp.ones((*batch_shape, 1), dtype=dt), jnp.zeros((*batch_shape, 3), dtype=dt)]
         )
         return SO3(val, jnp.zeros((*batch_shape, 3), dtype=dt))
 
@@ -529,7 +527,7 @@ class Configuration:
                     cars.append(b)
             if len(vals) == 1:
                 return vals[0], cars[0]
-            return jnp.concatenate(vals, axis=-1), jnp.concatenate(cars, axis=-1)
+            return concat_last(vals), concat_last(cars)
 
         assert self._values is not None
         vals, cars = [], []
@@ -559,7 +557,7 @@ class Configuration:
                 cars.append(arr)
         if len(vals) == 1:
             return vals[0], cars[0]
-        return jnp.concatenate(vals, axis=-1), jnp.concatenate(cars, axis=-1)
+        return concat_last(vals), concat_last(cars)
 
 
 def _resolve_q(model: Any, q: Any) -> tuple[ModelRef, Any, Any, tuple[int, ...], bool]:

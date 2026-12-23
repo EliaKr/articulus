@@ -46,6 +46,98 @@ def _require_jax():
     return jax
 
 
+def concat_last(arrays: list[Any] | tuple[Any, ...]) -> Any:
+    """Concatenate arrays along the last axis.
+
+    On JAX < 0.7 (e.g. 0.6.2 on Python 3.10), XLA CPU's ``ConcatenateKernelEmitter`` aborts if an
+    unfused ``kConcatenate`` shares a computation whose root is a typed FFI ``custom-call`` (it
+    attempts to parse the root's MLIR DictionaryAttr backend_config as JSON). Building the output
+    via slice updates avoids ``kConcatenate`` while remaining fully differentiable under ``jvp``,
+    ``vjp``, and ``vmap``; JAX >= 0.7 uses plain ``jnp.concatenate``.
+    """
+    jax = _require_jax()
+    import jax.numpy as jnp
+
+    if len(arrays) == 1:
+        return arrays[0]
+    if getattr(jax, "__version_info__", (0, 7)) >= (0, 7):
+        return jnp.concatenate(arrays, axis=-1)
+    dtype = jnp.result_type(*arrays)
+    lead = arrays[0].shape[:-1]
+    total = sum(a.shape[-1] for a in arrays)
+    out = jnp.zeros((*lead, total), dtype=dtype)
+    offset = 0
+    for a in arrays:
+        width = a.shape[-1]
+        out = out.at[..., offset : offset + width].set(a.astype(dtype))
+        offset += width
+    return out
+
+
+def register_val_jvp_pe(prim: Any, pe_custom_rule: Any) -> None:
+    """Register a fused val+JVP primitive's partial-eval rule across JAX 0.6 and 0.7+.
+
+    Registers ``pe_custom_rule`` in ``partial_eval_jaxpr_custom_rules`` (used by ``remat`` and by
+    ``lax.scan`` on JAX >= 0.7), and also adapts it into ``custom_partial_eval_rules`` when present
+    (used by ``lax.scan`` on JAX 0.6.x via ``partial_eval_jaxpr_nounits`` / ``JaxprTrace``).
+    """
+    from jax._src import core as _src_core
+    from jax._src.interpreters import partial_eval as _pe
+
+    _pe.partial_eval_jaxpr_custom_rules[prim] = pe_custom_rule
+
+    if not hasattr(_pe, "custom_partial_eval_rules"):
+        return
+
+    def _jaxpr_trace_rule(trace, *tracers, **params):
+        unks_in = [not t.pval.is_known() for t in tracers]
+        if not any(unks_in):
+            consts = [t.pval.get_known() for t in tracers]
+            res = prim.bind_with_trace(trace.parent_trace, consts, params)
+            return (
+                [trace.new_const(v) for v in res]
+                if prim.multiple_results
+                else trace.new_const(res)
+            )
+
+        invars = [_src_core.Var(t.aval) for t in tracers]
+        out_avals = prim.abstract_eval(*(t.aval for t in tracers), **params)
+        if (
+            isinstance(out_avals, tuple)
+            and len(out_avals) == 2
+            and isinstance(out_avals[1], (set, frozenset))
+        ):
+            out_avals = out_avals[0]
+        if not prim.multiple_results:
+            out_avals = [out_avals]
+        outvars = [_src_core.Var(a) for a in out_avals]
+        eqn = _src_core.new_jaxpr_eqn(invars, outvars, prim, params, _src_core.no_effects)
+        eqn1, eqn2, _unks_out, _inst_out, _res = pe_custom_rule(
+            lambda *a, **kw: True, unks_in, [False] * len(unks_in), eqn
+        )
+        if eqn1 is None or eqn2 is None:
+            return trace.default_process_primitive(prim, tracers, params)
+
+        var_to_tracer = dict(zip(invars, tracers))
+        eqn1_consts = [var_to_tracer[v].pval.get_known() for v in eqn1.invars]
+        eqn1_vals = eqn1.primitive.bind_with_trace(trace.parent_trace, eqn1_consts, eqn1.params)
+        if not eqn1.primitive.multiple_results:
+            eqn1_vals = (eqn1_vals,)
+        for v, val in zip(eqn1.outvars, eqn1_vals):
+            var_to_tracer[v] = trace.new_const(val)
+
+        eqn2_tracers = [var_to_tracer[v] for v in eqn2.invars]
+        eqn2_out = trace.default_process_primitive(eqn2.primitive, eqn2_tracers, eqn2.params)
+        if not eqn2.primitive.multiple_results:
+            eqn2_out = (eqn2_out,)
+        for v, tr in zip(eqn2.outvars, eqn2_out):
+            var_to_tracer[v] = tr
+
+        return [var_to_tracer[v] for v in outvars]
+
+    _pe.custom_partial_eval_rules[prim] = _jaxpr_trace_rule
+
+
 @dataclass(frozen=True)
 class ModelLayout:
     """Hashable, immutable joint/segment layout extracted once per Model."""

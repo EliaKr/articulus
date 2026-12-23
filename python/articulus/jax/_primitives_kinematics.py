@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from ._ffi import ModelRef, _require_jax, ffi_lower
+from ._ffi import ModelRef, _require_jax, ffi_lower, register_val_jvp_pe
 
 # Frame kinematics
 frame_kinematics_p: Any = None
@@ -410,7 +410,7 @@ def register_kinematics_primitives(
             inst_out = [False] * n_primal_outs + [True] * len(tangent_outs)
             return eqn1, eqn2, unks_out, inst_out, res
 
-        _pe.partial_eval_jaxpr_custom_rules[val_jvp_prim] = _pe_rule
+        register_val_jvp_pe(val_jvp_prim, _pe_rule)
 
     def _register_model_ffi(
         prim,
@@ -1379,7 +1379,7 @@ def register_kinematics_primitives(
                 res.append(kept_var)
                 return eqn1, eqn2, [False, True], [False, True], res
 
-            _pe.partial_eval_jaxpr_custom_rules[p_val_jvp] = _val_jvp_pe_rule
+            register_val_jvp_pe(p_val_jvp, _val_jvp_pe_rule)
 
             def _can_fuse(prims, tans) -> bool:
                 for t in tans:

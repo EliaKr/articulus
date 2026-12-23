@@ -38,6 +38,8 @@ option(ARTICULUS_CACHE_BUILD_TINYXML2 "Build TinyXML2 into the private cache" ON
 option(ARTICULUS_CACHE_BUILD_EIGEN "Build/install Eigen into the private cache" ON)
 option(ARTICULUS_CACHE_BUILD_URDF "Build urdfdom dependencies into the private cache" ON)
 option(ARTICULUS_CACHE_BUILD_PINOCCHIO "Build Pinocchio into the private cache" ON)
+option(ARTICULUS_CACHE_PINOCCHIO_TEMPLATE_INSTANTIATION
+    "Pre-instantiate Pinocchio algorithm templates in libpinocchio" ON)
 option(ARTICULUS_CACHE_BUILD_SLEEF "Build SLEEF into the private cache" ON)
 option(ARTICULUS_CACHE_USE_SYSTEM_BOOST
     "Reuse static system Boost when available" ON)
@@ -353,7 +355,7 @@ if(ARTICULUS_CACHE_BUILD_PINOCCHIO)
             -DPINOCCHIO_BUILD_VISUALIZERS:BOOL=OFF
             -DINSTALL_DOCUMENTATION:BOOL=OFF
             -DPINOCCHIO_INSTALL_DEPRECATED_HEADERS:BOOL=OFF
-            -DENABLE_TEMPLATE_INSTANTIATION:BOOL=ON)
+            -DENABLE_TEMPLATE_INSTANTIATION:BOOL=${ARTICULUS_CACHE_PINOCCHIO_TEMPLATE_INSTANTIATION})
     if(_articulus_cache_boost_target STREQUAL built)
         add_dependencies(articulus_dep_pinocchio articulus_dep_boost)
     endif()

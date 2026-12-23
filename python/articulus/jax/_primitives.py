@@ -5,7 +5,15 @@ from __future__ import annotations
 from functools import partial
 from typing import Any
 
-from ._ffi import ModelRef, _require_jax, dtype_suffix, ffi_lower, ffi_lower_stateless
+from ._ffi import (
+    ModelRef,
+    _require_jax,
+    concat_last,
+    dtype_suffix,
+    ffi_lower,
+    ffi_lower_stateless,
+    register_val_jvp_pe,
+)
 
 _PRIMITIVES_INITIALIZED = False
 
@@ -250,7 +258,7 @@ def _ensure_primitives() -> None:
             inst_out = [False] * n_primal_outs + [True] * len(tangent_outs)
             return eqn1, eqn2, unks_out, inst_out, res
 
-        _pe.partial_eval_jaxpr_custom_rules[val_jvp_prim] = _pe_custom_rule
+        register_val_jvp_pe(val_jvp_prim, _pe_custom_rule)
 
     def _make_batcher(prim, opt_indices: tuple[int, ...] = ()):
         """Generic vmap batcher: flattens `(V, B, *trailing)` -> `(V*B, *trailing)` into one FFI call."""
@@ -1237,7 +1245,7 @@ def _ensure_primitives() -> None:
                     parts.append(q_next_val[:, q_off : q_off + nq_s])
                 else:
                     parts.append(jnp.zeros((q_next_val.shape[0], nv_s), dtype=q_next_val.dtype))
-            return parts[0] if len(parts) == 1 else jnp.concatenate(parts, axis=-1)
+            return parts[0] if len(parts) == 1 else concat_last(parts)
 
         return _build
 

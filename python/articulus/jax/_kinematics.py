@@ -8,7 +8,7 @@ import numpy as np
 
 from .. import ReferenceFrame
 from . import _primitives, _primitives_kinematics as _pk
-from ._ffi import _require_jax, dtype_suffix, encode_reference
+from ._ffi import _require_jax, concat_last, dtype_suffix, encode_reference
 from ._manifold import SE3, _ensure_pytrees, _resolve_q, _step_result
 
 
@@ -164,7 +164,7 @@ def _pose12_to_se3(jax, jnp, pose_12, pose_car) -> SE3:
     p12 = jax.lax.stop_gradient(pose_12)
     R = p12[..., :9].reshape(*p12.shape[:-1], 3, 3)
     t = p12[..., 9:]
-    val = jnp.concatenate([_rotation_to_quaternion(jnp, R), t], axis=-1)
+    val = concat_last([_rotation_to_quaternion(jnp, R), t])
     return SE3(val, pose_car)
 
 

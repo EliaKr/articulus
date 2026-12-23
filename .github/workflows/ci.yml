@@ -112,8 +112,9 @@ jobs:
           cmake -S cmake/dependencies -B build-dependencies \
             -DCMAKE_BUILD_TYPE=Release \
             -DARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
+            -DARTICULUS_CACHE_PINOCCHIO_TEMPLATE_INSTANTIATION=OFF \
             -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
-          cmake --build build-dependencies --parallel 4
+          cmake --build build-dependencies --parallel 2
       # The dependency builds write their output to log files that the job would otherwise lose.
       - name: Show the dependency logs
         if: failure()

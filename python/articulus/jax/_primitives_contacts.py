@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import partial
 from typing import Any
 
-from ._ffi import ContactRef, ModelRef, _require_jax, ffi_lower
+from ._ffi import ContactRef, ModelRef, _require_jax, ffi_lower, register_val_jvp_pe
 
 # ---- Lean contact primitives ---------------------------------------------------------------
 contact_acceleration_p: Any = None
@@ -614,7 +614,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
         return eqn1, eqn2, [False, True], [False, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[contact_acceleration_val_jvp_p] = _cacc_val_jvp_pe_rule
+    register_val_jvp_pe(contact_acceleration_val_jvp_p, _cacc_val_jvp_pe_rule)
 
     contact_acceleration_vjp_p = jcore.Primitive("articulus_contact_acceleration_vjp")
     contact_acceleration_vjp_p.multiple_results = True
@@ -736,7 +736,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
         return eqn1, eqn2, [False, True], [False, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[contact_jt_mv_val_jvp_p] = _cjt_val_jvp_pe_rule
+    register_val_jvp_pe(contact_jt_mv_val_jvp_p, _cjt_val_jvp_pe_rule)
 
     contact_jt_mv_vjp_p = jcore.Primitive("articulus_contact_jt_mv_vjp")
     contact_jt_mv_vjp_p.multiple_results = True
@@ -947,7 +947,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res.extend([a_out, lam_out, kept_var])
         return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
 
-    _caba_pe.partial_eval_jaxpr_custom_rules[constrained_aba_val_jvp_p] = _caba_val_jvp_pe_rule
+    register_val_jvp_pe(constrained_aba_val_jvp_p, _caba_val_jvp_pe_rule)
 
     def _can_fuse_caba_jvp(primals, tangents) -> bool:
         for t in tangents:
@@ -1177,7 +1177,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res.extend([imp_out, kept_var])
         return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[impulse_dynamics_val_jvp_p] = _imp_val_jvp_pe_rule
+    register_val_jvp_pe(impulse_dynamics_val_jvp_p, _imp_val_jvp_pe_rule)
 
     def _imp_jvp(primals, tangents, *, model_ref, contact_ref, settings, restitution, threads):
         qv, qc, v, guess = primals
@@ -1397,7 +1397,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res.extend([vn_out, lam_out, kept_var])
         return eqn1, eqn2, [False, False, False, False, True, True, True], [False, False, False, False, True, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[constrained_step_val_jvp_p] = _cstep_val_jvp_pe_rule
+    register_val_jvp_pe(constrained_step_val_jvp_p, _cstep_val_jvp_pe_rule)
 
     def _cstep_jvp(primals, tangents, *, model_ref, contact_ref, settings, dt, threads):
         qv, qc, v, tau, ext, refs, guess = primals
@@ -1679,7 +1679,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
         return eqn1, eqn2, [False, True], [False, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[param_contact_jt_mv_val_jvp_p] = _pcjt_val_jvp_pe_rule
+    register_val_jvp_pe(param_contact_jt_mv_val_jvp_p, _pcjt_val_jvp_pe_rule)
 
     param_contact_jt_mv_vjp_p = jcore.Primitive("articulus_param_contact_jt_mv_vjp")
     param_contact_jt_mv_vjp_p.multiple_results = True
@@ -1855,7 +1855,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
             res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
             return eqn1, eqn2, [False, True], [False, True], res
 
-        _src_pe.partial_eval_jaxpr_custom_rules[p_val_jvp] = _val_jvp_pe_rule
+        register_val_jvp_pe(p_val_jvp, _val_jvp_pe_rule)
 
         # VJP args (13): (q, v, x, ext, ct, u8[0..7]) -> 14 outputs (qb, vb, xb, ext_bar, g[0..9])
         p_vjp = jcore.Primitive(f"articulus_param_{op_name}_vjp")
@@ -2057,7 +2057,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res.append(vn_out)
         return eqn1, eqn2, [False, False, False, True, True], [False, False, False, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[param_step_val_jvp_p] = _pstep_val_jvp_pe_rule
+    register_val_jvp_pe(param_step_val_jvp_p, _pstep_val_jvp_pe_rule)
 
     # VJP args (15): (q, v, tau, ext, vn, qnb, vnb, u8[0..7]) -> 14 outputs
     param_step_vjp_p = jcore.Primitive("articulus_param_step_vjp")
@@ -2254,7 +2254,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
         return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[param_constrained_aba_val_jvp_p] = _pcaba_val_jvp_pe_rule
+    register_val_jvp_pe(param_constrained_aba_val_jvp_p, _pcaba_val_jvp_pe_rule)
 
     # VJP args (16): (q, v, tau, ext, refs, guess, a_bar, lam_bar, u8[0..7]) -> 14 outputs
     param_constrained_aba_vjp_p = jcore.Primitive("articulus_param_constrained_aba_vjp")
@@ -2461,7 +2461,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res = [v for v, inst in zip(eqn.invars, inst_in) if not inst and isinstance(v, _CoreVar)]
         return eqn1, eqn2, [False, False, True, True], [False, False, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[param_impulse_dynamics_val_jvp_p] = _pimp_val_jvp_pe_rule
+    register_val_jvp_pe(param_impulse_dynamics_val_jvp_p, _pimp_val_jvp_pe_rule)
 
     # VJP args (13): (q, v, guess, vpb, impb, u8[0..7]) -> 12 outputs (qb, vb, g[0..9])
     param_impulse_dynamics_vjp_p = jcore.Primitive("articulus_param_impulse_dynamics_vjp")
@@ -2668,7 +2668,7 @@ def register_contacts_primitives(*, forward_velocities_p: Any, make_step_carrier
         res.append(vn_out)
         return eqn1, eqn2, [False, False, False, False, True, True, True], [False, False, False, False, True, True, True], res
 
-    _src_pe.partial_eval_jaxpr_custom_rules[param_constrained_step_val_jvp_p] = _pcstep_val_jvp_pe_rule
+    register_val_jvp_pe(param_constrained_step_val_jvp_p, _pcstep_val_jvp_pe_rule)
 
     # VJP args (18): (q, v, tau, ext, refs, guess, vn, qnb, vnb, lb, u8[0..7]) -> 14 outputs
     param_constrained_step_vjp_p = jcore.Primitive("articulus_param_constrained_step_vjp")
