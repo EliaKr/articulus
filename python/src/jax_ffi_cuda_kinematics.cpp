@@ -3193,7 +3193,7 @@ namespace articulus_py::jax_ffi
 
 #define REG_CU_MODEL(NAME, N_IN, N_OUT, INIT_FN, EXEC_FN)                                          \
     add(#NAME,                                                                                     \
-        ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()                                                \
+        ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()                        \
                 .template Ctx<ffi::PlatformStream<cudaStream_t>>()                                 \
                 .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(N_IN, T)                   \
                     ARTICULUS_FFI_TRETS(N_OUT, T)                                                  \
@@ -3210,7 +3210,7 @@ namespace articulus_py::jax_ffi
 
             // Frame kinematics
             add("frame_kinematics",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3229,7 +3229,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("reference")
                         .To(frame_kinematics_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3250,7 +3250,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(frame_kinematics_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(6, T)
@@ -3270,7 +3270,7 @@ namespace articulus_py::jax_ffi
                         .To(frame_kinematics_val_jvp_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("frame_kinematics_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3291,7 +3291,7 @@ namespace articulus_py::jax_ffi
 
             // Frame & body Jacobians
             add("frame_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3310,7 +3310,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("reference")
                         .To(target_jacobian_exec<T, true>, { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3332,7 +3332,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_jvp_exec<T, true>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3352,7 +3352,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_val_jvp_exec<T, true>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("frame_jacobian_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3372,7 +3372,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_vjp_exec<T, true>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3392,7 +3392,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_exec<T, false>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3414,7 +3414,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_jvp_exec<T, false>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3434,7 +3434,7 @@ namespace articulus_py::jax_ffi
                         .To(target_jacobian_val_jvp_exec<T, false>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("body_jacobian_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3456,7 +3456,7 @@ namespace articulus_py::jax_ffi
 
             // Center of mass & COM Jacobian
             add("center_of_mass",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3473,7 +3473,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("level")
                         .To(center_of_mass_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3492,7 +3492,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(center_of_mass_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(6, T)
@@ -3510,7 +3510,7 @@ namespace articulus_py::jax_ffi
                         .To(center_of_mass_val_jvp_exec<T>,
                             { ffi::Traits::kCmdBufferCompatible })));
             add("center_of_mass_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(6, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3529,7 +3529,7 @@ namespace articulus_py::jax_ffi
             REG_CU_MODEL(center_of_mass_jacobian, 1, 1, center_of_mass_jacobian_init,
                 center_of_mass_jacobian_exec);
             add("center_of_mass_jacobian_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3553,7 +3553,7 @@ namespace articulus_py::jax_ffi
 
             // Configuration: integrate & difference
             add("integrate",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3570,7 +3570,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<double>("dt")
                         .To(integrate_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3587,7 +3587,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<double>("dt")
                         .To(integrate_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3604,7 +3604,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<double>("dt")
                         .To(integrate_val_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("integrate_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3740,7 +3740,7 @@ namespace articulus_py::jax_ffi
 
             // Multi-tangent dynamics JVP groups
             add("rnea_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3757,7 +3757,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(rnea_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("aba_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3774,7 +3774,7 @@ namespace articulus_py::jax_ffi
                         .template Attr<std::int64_t>("group_count")
                         .To(aba_jvp_group_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
             add("step_jvp_group",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .template Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .template Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(8, T)
                             ARTICULUS_FFI_TRETS(2, T)

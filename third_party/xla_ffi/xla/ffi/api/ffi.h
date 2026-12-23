@@ -16,6 +16,7 @@ limitations under the License.
 #ifndef XLA_FFI_API_FFI_H_
 #define XLA_FFI_API_FFI_H_
 
+#include <string_view>
 #ifdef XLA_FFI_FFI_H_
 #error Two different XLA FFI implementations cannot be included together. \
        See README.md for more details.
@@ -30,13 +31,13 @@ limitations under the License.
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>  // NOLINT
 #include <numeric>
 #include <optional>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -50,24 +51,9 @@ limitations under the License.
 
 namespace xla::ffi {
 
-//===----------------------------------------------------------------------===//
-// XLA FFI Api
-//===----------------------------------------------------------------------===//
-
-// This is a declaration of the API that returns an XLA:FFI instance for a
-// process. This API is implemented in `xla/ffi/ffi_api.cc` and implementation
-// must be linked into the target process exactly once, or it is possible to
-// have multiple global static registries of FFI handlers and types.
-const XLA_FFI_Api* GetXlaFfiApi();
-
-//===----------------------------------------------------------------------===//
-// Type aliases for XLA_FFI C structs.
-//===----------------------------------------------------------------------===//
-
 // All user data types that are passed via the execution context or state must
 // be registered with the XLA FFI ahead of time to get unique type id.
-using TypeId = XLA_FFI_TypeId;      // NOLINT
-using TypeInfo = XLA_FFI_TypeInfo;  // NOLINT
+using TypeId = XLA_FFI_TypeId;  // NOLINT
 
 enum class DataType : uint8_t {
   INVALID = XLA_FFI_DataType_INVALID,
@@ -342,46 +328,7 @@ template <typename T>
 class ErrorOr : public Expected<T, Error> {
  public:
   using Expected<T, Error>::Expected;
-
-  // Match the construction protocol of status-or types: an error status can
-  // be used directly to construct an error result.
-  ErrorOr(Error error)  // NOLINT
-      : Expected<T, Error>(Unexpected<Error>(std::move(error))) {
-    assert(this->error().failure() &&
-           "ErrorOr cannot be constructed from a successful Error");
-  }
 };
-
-//===----------------------------------------------------------------------===//
-// Error policy
-//===----------------------------------------------------------------------===//
-
-namespace internal {
-
-// Error policy for external, header-only FFI handlers.
-struct ErrorPolicy {
-  using Status = xla::ffi::Error;
-
-  template <typename T>
-  using StatusOr = xla::ffi::ErrorOr<T>;
-
-  static Status Ok() { return Status::Success(); }
-
-  static Status FromErrorCode(XLA_FFI_Error_Code errc,
-                              std::string_view message) {
-    return Status(errc, std::string(message));
-  }
-
-  static Status TakeError(const XLA_FFI_Api* api, XLA_FFI_Error* error) {
-    assert(error != nullptr);
-    ErrorDetails details = GetErrorDetails(api, error);
-    std::string message = details.message;
-    DestroyError(api, error);
-    return Status(details.errc, std::move(message));
-  }
-};
-
-}  // namespace internal
 
 //===----------------------------------------------------------------------===//
 // Future
@@ -417,11 +364,10 @@ class Future {
   enum class State : uint8_t { kPending, kAvailable, kError };
 
   struct WaiterAndState {
-    // The two low pointer bits store State.
-    static_assert(alignof(Waiter) >= 4);
+    static_assert(alignof(std::max_align_t) >= 8 && sizeof(Waiter*) == 8);
 
-    static constexpr uintptr_t kStateMask = (uintptr_t{1} << 2) - 1;
-    static constexpr uintptr_t kPointerMask = ~kStateMask;
+    static constexpr uint64_t kStateMask = (1ull << 2) - 1;
+    static constexpr uint64_t kPointerMask = ~kStateMask;
 
     WaiterAndState(Waiter* ptr, State state) {
       value = (reinterpret_cast<uintptr_t>(ptr) & kPointerMask) |
@@ -491,7 +437,7 @@ class CountDownPromise {
     assert(state_->count.load() >= count && "Invalid count down value");
 
     if (XLA_FFI_PREDICT_FALSE(!error.success())) {
-      std::lock_guard<std::mutex> lock(state_->mutex);  // NOLINT
+      const std::lock_guard<std::mutex> lock(state_->mutex);
       state_->is_error.store(true, std::memory_order_release);
       state_->error = error;
     }
@@ -502,7 +448,7 @@ class CountDownPromise {
       bool is_error = state_->is_error.load(std::memory_order_acquire);
       if (XLA_FFI_PREDICT_FALSE(is_error)) {
         auto take_error = [&] {
-          std::lock_guard<std::mutex> lock(state_->mutex);  // NOLINT
+          const std::lock_guard<std::mutex> lock(state_->mutex);
           return state_->error;
         };
         state_->promise.SetError(take_error());
@@ -530,7 +476,7 @@ class CountDownPromise {
     std::atomic<int64_t> count;
     std::atomic<bool> is_error;
 
-    std::mutex mutex;  // NOLINT
+    std::mutex mutex;
     Error error;
   };
 
@@ -651,8 +597,6 @@ class AnyBuffer {
   }
 
  private:
-  friend struct internal::BufferCast;
-
   const XLA_FFI_Buffer* buf_;
 };
 
@@ -692,6 +636,8 @@ XLA_FFI_REGISTER_DATATYPE_MAPPING(DataType::C128, std::complex<double>);
 XLA_FFI_REGISTER_DATATYPE_MAPPING(DataType::TOKEN, void);
 
 #undef XLA_FFI_REGISTER_DATATYPE_MAPPING
+
+inline constexpr size_t kDynamicRank = std::numeric_limits<size_t>::max();
 
 }  // namespace internal
 
@@ -753,7 +699,7 @@ static_assert(!IsComplexType<DataType::F32>());
 //
 // The dtype and rank are checked at decoding time. If rank is not specified,
 // any rank is accepted.
-template <DataType dtype, size_t rank = kDynamicRank>
+template <DataType dtype, size_t rank = internal::kDynamicRank>
 class Buffer {
  public:
   using Dimensions = AnyBuffer::Dimensions;
@@ -765,7 +711,8 @@ class Buffer {
   DataType element_type() const { return dtype; }
 
   Dimensions dimensions() const {
-    return Dimensions(buf_->dims, rank == kDynamicRank ? buf_->rank : rank);
+    return Dimensions(buf_->dims,
+                      rank == internal::kDynamicRank ? buf_->rank : rank);
   }
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE size_t size_bytes() const {
@@ -785,8 +732,6 @@ class Buffer {
   }
 
  private:
-  friend struct internal::BufferCast;
-
   const XLA_FFI_Buffer* buf_;
 };
 
@@ -803,12 +748,6 @@ using Token = BufferR0<DataType::TOKEN>;  // NOLINT
 namespace internal {
 
 template <DataType dtype, size_t rank>
-XLA_FFI_ATTRIBUTE_ALWAYS_INLINE bool IsaBuffer(XLA_FFI_Buffer* buf) {
-  return static_cast<DataType>(buf->dtype) == dtype &&
-         (rank == kDynamicRank || buf->rank == rank);
-}
-
-template <DataType dtype, size_t rank>
 XLA_FFI_ATTRIBUTE_ALWAYS_INLINE std::optional<Buffer<dtype, rank>> DecodeBuffer(
     XLA_FFI_Buffer* buf, DiagnosticEngine& diagnostic) {
   if (auto buf_dtype = static_cast<DataType>(buf->dtype);
@@ -817,7 +756,7 @@ XLA_FFI_ATTRIBUTE_ALWAYS_INLINE std::optional<Buffer<dtype, rank>> DecodeBuffer(
            << dtype << " but got " << buf_dtype;
   }
 
-  if constexpr (rank != kDynamicRank) {
+  if constexpr (rank != internal::kDynamicRank) {
     if (XLA_FFI_PREDICT_FALSE(buf->rank != rank)) {
       return diagnostic.Emit("Wrong buffer rank: expected ")
              << rank << " but got " << buf->rank;
@@ -829,7 +768,7 @@ XLA_FFI_ATTRIBUTE_ALWAYS_INLINE std::optional<Buffer<dtype, rank>> DecodeBuffer(
 
 }  // namespace internal
 
-template <DataType dtype, size_t rank = kDynamicRank>
+template <DataType dtype, size_t rank = internal::kDynamicRank>
 using ResultBuffer = Result<Buffer<dtype, rank>>;
 
 // clang-format off
@@ -839,85 +778,6 @@ template <DataType dtype> using ResultBufferR2 = ResultBuffer<dtype, 2>;
 template <DataType dtype> using ResultBufferR3 = ResultBuffer<dtype, 3>;
 template <DataType dtype> using ResultBufferR4 = ResultBuffer<dtype, 4>;
 // clang-format on
-
-//===----------------------------------------------------------------------===//
-// Buffer Matching
-//===----------------------------------------------------------------------===//
-
-namespace internal {
-
-struct BufferCast {
-  template <typename To, typename From>
-  static To Cast(const From& buffer) {
-    return To(buffer.buf_);
-  }
-};
-
-}  // namespace internal
-
-namespace match {
-
-// A buffer-matching pattern specialized to the external `DataType` enum.
-template <typename DTypes = DTypeSet<DataType>, typename Ranks = RankSet<>>
-using BufferPattern = internal::BufferPatternBase<DTypes, Ranks>;
-
-template <DataType dtype, size_t rank = kDynamicRank>
-auto Buffer() {
-  if constexpr (rank == kDynamicRank) {
-    return BufferPattern<DTypeSet<DataType, dtype>>();
-  } else {
-    return BufferPattern<DTypeSet<DataType, dtype>, RankSet<rank>>();
-  }
-}
-
-inline BufferPattern<> Buffer() { return {}; }
-
-}  // namespace match
-
-template <typename BufferType, typename DTypes, typename Ranks>
-Error Verify(std::string_view name, BufferType buffer,
-             const match::BufferPattern<DTypes, Ranks>& pattern) {
-  return internal::VerifyBuffer<internal::ErrorPolicy>(name, buffer, pattern);
-}
-
-// Matches an AnyBuffer and returns the concrete buffer type specified by a
-// pattern with exactly one dtype and one rank.
-template <DataType dtype, size_t rank>
-ErrorOr<Buffer<dtype, rank>> Match(
-    std::string_view name, AnyBuffer buffer,
-    const match::BufferPattern<match::DTypeSet<DataType, dtype>,
-                               match::RankSet<rank>>& pattern) {
-  return internal::MatchBuffer<internal::ErrorPolicy, Buffer<dtype, rank>>(
-      name, buffer, pattern, [](AnyBuffer buffer) {
-        return internal::BufferCast::Cast<Buffer<dtype, rank>>(buffer);
-      });
-}
-
-template <DataType dtype, size_t rank, typename DTypes, typename Ranks>
-ErrorOr<Buffer<dtype, rank>> Match(
-    std::string_view name, Buffer<dtype, rank> buffer,
-    const match::BufferPattern<DTypes, Ranks>& pattern) {
-  return internal::MatchBuffer<internal::ErrorPolicy, Buffer<dtype, rank>>(
-      name, buffer, pattern, [](Buffer<dtype, rank> buffer) { return buffer; });
-}
-
-namespace internal {
-
-template <typename Buffer>
-ErrorOr<Result<Buffer>> WrapResult(ErrorOr<Buffer> buffer) {
-  if (buffer.has_error()) {
-    return Unexpected(std::move(buffer).error());
-  }
-  return Result<Buffer>(std::move(buffer).value());
-}
-
-}  // namespace internal
-
-template <typename BufferType, typename DTypes, typename Ranks>
-auto Match(std::string_view name, Result<BufferType> buffer,
-           const match::BufferPattern<DTypes, Ranks>& pattern) {
-  return internal::WrapResult(Match(name, *buffer, pattern));
-}
 
 //===----------------------------------------------------------------------===//
 // Arguments binding
@@ -961,11 +821,6 @@ inline std::ostream& operator<<(std::ostream& os, const XLA_FFI_ArgType type) {
 template <>
 struct ArgDecoding<AnyBuffer> {
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
-  static bool Isa(XLA_FFI_ArgType type, void* arg) {
-    return type == XLA_FFI_ArgType_BUFFER;
-  }
-
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<AnyBuffer> Decode(XLA_FFI_ArgType type, void* arg,
                                          DiagnosticEngine& diagnostic) {
     if (XLA_FFI_PREDICT_FALSE(type != XLA_FFI_ArgType_BUFFER)) {
@@ -978,13 +833,6 @@ struct ArgDecoding<AnyBuffer> {
 
 template <DataType dtype, size_t rank>
 struct ArgDecoding<Buffer<dtype, rank>> {
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
-  static bool Isa(XLA_FFI_ArgType type, void* arg) {
-    return type == XLA_FFI_ArgType_BUFFER &&
-           internal::IsaBuffer<dtype, rank>(
-               reinterpret_cast<XLA_FFI_Buffer*>(arg));
-  }
-
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<Buffer<dtype, rank>> Decode(
       XLA_FFI_ArgType type, void* arg, DiagnosticEngine& diagnostic) {
@@ -1048,11 +896,6 @@ inline std::ostream& operator<<(std::ostream& os, const XLA_FFI_RetType type) {
 template <>
 struct RetDecoding<AnyBuffer> {
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
-  static bool Isa(XLA_FFI_RetType type, void* ret) {
-    return type == XLA_FFI_RetType_BUFFER;
-  }
-
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<Result<AnyBuffer>> Decode(XLA_FFI_RetType type,
                                                  void* ret,
                                                  DiagnosticEngine& diagnostic) {
@@ -1066,13 +909,6 @@ struct RetDecoding<AnyBuffer> {
 
 template <DataType dtype, size_t rank>
 struct RetDecoding<Buffer<dtype, rank>> {
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
-  static bool Isa(XLA_FFI_RetType type, void* ret) {
-    return type == XLA_FFI_RetType_BUFFER &&
-           internal::IsaBuffer<dtype, rank>(
-               reinterpret_cast<XLA_FFI_Buffer*>(ret));
-  }
-
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<Result<Buffer<dtype, rank>>> Decode(
       XLA_FFI_RetType type, void* ret, DiagnosticEngine& diagnostic) {
@@ -1165,11 +1001,6 @@ template <>
 struct AttrDecoding<std::string_view> {
   using Type = std::string_view;
 
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static bool Isa(XLA_FFI_AttrType type,
-                                                  void* attr) {
-    return type == XLA_FFI_AttrType_STRING;
-  }
-
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<std::string_view> Decode(
       XLA_FFI_AttrType type, void* attr, DiagnosticEngine& diagnostic) {
     if (XLA_FFI_PREDICT_FALSE(type != XLA_FFI_AttrType_STRING)) {
@@ -1214,20 +1045,10 @@ class Dictionary : public internal::DictionaryBase {
   using internal::DictionaryBase::DictionaryBase;
 
   template <typename T>
-  ErrorOr<T> get(const Iterator& it) const {
-    DiagnosticEngine diagnostic;
-    auto value = internal::DictionaryBase::get<T>(it, diagnostic);
-    if (XLA_FFI_PREDICT_FALSE(!value.has_value())) {
-      return Unexpected(Error::Internal(diagnostic.Result()));
-    }
-    return *value;
-  }
-
-  template <typename T>
   ErrorOr<T> get(std::string_view name) const {
     DiagnosticEngine diagnostic;
-    auto value = internal::DictionaryBase::get<T>(name, diagnostic);
-    if (XLA_FFI_PREDICT_FALSE(!value.has_value())) {
+    std::optional<T> value = internal::DictionaryBase::get<T>(name, diagnostic);
+    if (!value.has_value()) {
       return Unexpected(Error::Internal(diagnostic.Result()));
     }
     return *value;
@@ -1259,43 +1080,6 @@ struct AttrDecoding<Dictionary> {
 };
 
 //===----------------------------------------------------------------------===//
-// Type-safe wrapper for accessing context.
-//===----------------------------------------------------------------------===//
-
-class Context : public internal::ContextBase {
- public:
-  using internal::ContextBase::ContextBase;
-
-  template <typename T>
-  ErrorOr<typename CtxDecoding<T>::Type> get() const {
-    DiagnosticEngine diagnostic;
-    auto value = internal::ContextBase::get<T>(diagnostic);
-    if (XLA_FFI_PREDICT_FALSE(!value.has_value())) {
-      return Unexpected(Error::Internal(diagnostic.Result()));
-    }
-    return *value;
-  }
-};
-
-// Context decoding for catch-all `Context` type.
-template <>
-struct CtxDecoding<Context> {
-  using Type = Context;
-
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
-  static std::optional<Context> Decode(const XLA_FFI_Api* api,
-                                       XLA_FFI_InvokeContext* ctx,
-                                       DiagnosticEngine&) {
-    return Context(api, ctx);
-  }
-};
-
-// Decode per-execution custom options using the same dictionary interface.
-template <>
-struct CtxDecoding<CustomOptions>
-    : internal::CustomOptionsDecoding<Dictionary> {};
-
-//===----------------------------------------------------------------------===//
 // Error helpers
 //===----------------------------------------------------------------------===//
 
@@ -1310,6 +1094,24 @@ inline XLA_FFI_Error* CreateError(const XLA_FFI_Api* api, const Error& error) {
   return api->XLA_FFI_Error_Create(&args);
 }
 
+inline void DestroyError(const XLA_FFI_Api* api, XLA_FFI_Error* error) {
+  XLA_FFI_Error_Destroy_Args args;
+  args.struct_size = XLA_FFI_Error_Destroy_Args_STRUCT_SIZE;
+  args.extension_start = nullptr;
+  args.error = error;
+  api->XLA_FFI_Error_Destroy(&args);
+}
+
+inline const char* GetErrorMessage(const XLA_FFI_Api* api,
+                                   XLA_FFI_Error* error) {
+  XLA_FFI_Error_GetMessage_Args args;
+  args.struct_size = XLA_FFI_Error_GetMessage_Args_STRUCT_SIZE;
+  args.extension_start = nullptr;
+  args.error = error;
+  api->XLA_FFI_Error_GetMessage(&args);
+  return args.message;
+}
+
 }  // namespace internal
 
 //===----------------------------------------------------------------------===//
@@ -1321,7 +1123,7 @@ template <ExecutionStage stage>
 struct ResultEncoding<stage, Error> {
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static XLA_FFI_Error* Encode(const XLA_FFI_Api* api,
-                               XLA_FFI_InvokeContext* ctx, Error error) {
+                               XLA_FFI_ExecutionContext* ctx, Error error) {
     if (XLA_FFI_PREDICT_TRUE(error.success())) {
       return nullptr;
     }
@@ -1331,28 +1133,24 @@ struct ResultEncoding<stage, Error> {
 };
 
 // Encodes `ErrorOr<std::unique_ptr<T>>` as an FFI state.
-template <typename T, ExecutionStage stage>
-struct ResultEncoding<stage, ErrorOr<std::unique_ptr<T>>> {
-  static_assert(stage != ExecutionStage::kExecute,
-                "Execute stage doesn't support setting a state");
-
+template <typename T>
+struct ResultEncoding<ExecutionStage::kInstantiate,
+                      ErrorOr<std::unique_ptr<T>>> {
   static_assert(std::is_same_v<decltype(T::id), TypeId>,
                 "State type must have a static `TypeId id` field");
 
-  static XLA_FFI_TypeId state_type_id(const XLA_FFI_Api*) { return T::id; }
-
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static XLA_FFI_Error* Encode(const XLA_FFI_Api* api,
-                               XLA_FFI_InvokeContext* ctx,
+                               XLA_FFI_ExecutionContext* ctx,
                                ErrorOr<std::unique_ptr<T>> state) {
     if (XLA_FFI_PREDICT_TRUE(state.has_value())) {
       XLA_FFI_State_Set_Args args;
       args.struct_size = XLA_FFI_State_Set_Args_STRUCT_SIZE;
       args.extension_start = nullptr;
-      args.stage = static_cast<XLA_FFI_ExecutionStage>(stage);
       args.ctx = ctx;
       args.type_id = &T::id;
       args.state = state.value().release();
+      args.deleter = +[](void* state) { delete reinterpret_cast<T*>(state); };
       return api->XLA_FFI_State_Set(&args);
     }
 
@@ -1365,7 +1163,7 @@ template <ExecutionStage stage>
 struct ResultEncoding<stage, Future> {
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::variant<XLA_FFI_Error*, XLA_FFI_Future*> Encode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx, Future future) {
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx, Future future) {
     // Create XLA_FFI_Future object that will signal completion to the runtime.
     XLA_FFI_Future_Create_Args args;
     args.struct_size = XLA_FFI_Future_Create_Args_STRUCT_SIZE;
@@ -1437,7 +1235,7 @@ struct CtxDecoding<PlatformStream<T>> {
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<Type> Decode(const XLA_FFI_Api* api,
-                                    XLA_FFI_InvokeContext* ctx,
+                                    XLA_FFI_ExecutionContext* ctx,
                                     DiagnosticEngine& diagnostic) {
     XLA_FFI_Stream_Get_Args args;
     args.struct_size = XLA_FFI_Stream_Get_Args_STRUCT_SIZE;
@@ -1471,14 +1269,14 @@ class ScratchAllocator {
   ~ScratchAllocator();
 
   ScratchAllocator(ScratchAllocator&&) = default;
-  ScratchAllocator& operator=(ScratchAllocator&&) = delete;
+  ScratchAllocator& operator=(ScratchAllocator&&) = default;
 
   std::optional<void*> Allocate(size_t size, size_t alignment = 1);
 
  private:
   friend struct CtxDecoding<ScratchAllocator>;
 
-  ScratchAllocator(const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+  ScratchAllocator(const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
                    DiagnosticEngine& diagnostic);
 
   struct Allocation {
@@ -1487,7 +1285,7 @@ class ScratchAllocator {
   };
 
   const XLA_FFI_Api* api_;
-  XLA_FFI_InvokeContext* ctx_;
+  XLA_FFI_ExecutionContext* ctx_;
 
   DiagnosticEngine& diagnostic_;
   std::vector<Allocation> allocations_;
@@ -1502,7 +1300,7 @@ struct CtxDecoding<ScratchAllocator> {
   using Type = ScratchAllocator;
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
     return ScratchAllocator(api, ctx, diagnostic);
   }
@@ -1528,7 +1326,7 @@ inline std::optional<void*> ScratchAllocator::Allocate(size_t size,
 }
 
 inline ScratchAllocator::ScratchAllocator(const XLA_FFI_Api* api,
-                                          XLA_FFI_InvokeContext* ctx,
+                                          XLA_FFI_ExecutionContext* ctx,
                                           DiagnosticEngine& diagnostic)
     : api_(api), ctx_(ctx), diagnostic_(diagnostic) {}
 
@@ -1604,11 +1402,11 @@ class ThreadPool {
  private:
   friend struct CtxDecoding<ThreadPool>;
 
-  ThreadPool(const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+  ThreadPool(const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
              DiagnosticEngine& diagnostic);
 
   const XLA_FFI_Api* api_;
-  XLA_FFI_InvokeContext* ctx_;
+  XLA_FFI_ExecutionContext* ctx_;
   DiagnosticEngine& diagnostic_;
 };
 
@@ -1621,46 +1419,58 @@ struct CtxDecoding<ThreadPool> {
   using Type = ThreadPool;
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
     return ThreadPool(api, ctx, diagnostic);
   }
 };
 
 inline ThreadPool::ThreadPool(const XLA_FFI_Api* api,
-                              XLA_FFI_InvokeContext* ctx,
+                              XLA_FFI_ExecutionContext* ctx,
                               DiagnosticEngine& diagnostic)
     : api_(api), ctx_(ctx), diagnostic_(diagnostic) {}
+
+//===----------------------------------------------------------------------===//
+// Context decoding for FFI internals
+//===----------------------------------------------------------------------===//
+
+struct FfiApi {};
+struct FfiExecutionContext {};
+
+template <>
+struct CtxDecoding<FfiApi> {
+  using Type = const XLA_FFI_Api*;
+
+  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
+      DiagnosticEngine& diagnostic) {
+    return api;
+  }
+};
+
+template <>
+struct CtxDecoding<FfiExecutionContext> {
+  using Type = XLA_FFI_ExecutionContext*;
+
+  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
+      DiagnosticEngine& diagnostic) {
+    return ctx;
+  }
+};
 
 //===----------------------------------------------------------------------===//
 // Type Registration
 //===----------------------------------------------------------------------===//
 
-template <typename T>
-constexpr XLA_FFI_TypeInfo MakeTypeInfo() {
-  return XLA_FFI_TypeInfo{
-      XLA_FFI_TypeInfo_STRUCT_SIZE,
-      /*extension_start=*/nullptr,
-      /*deleter=*/[](void* ptr) { delete static_cast<T*>(ptr); },
-  };
-}
-
-#define XLA_FFI_REGISTER_TYPE(API, NAME, TYPE_ID, TYPE_INFO) \
-  XLA_FFI_REGISTER_TYPE_(API, NAME, TYPE_ID, TYPE_INFO, __COUNTER__)
-#define XLA_FFI_REGISTER_TYPE_(API, NAME, TYPE_ID, TYPE_INFO, N) \
-  XLA_FFI_REGISTER_TYPE__(API, NAME, TYPE_ID, TYPE_INFO, N)
-#define XLA_FFI_REGISTER_TYPE__(API, NAME, TYPE_ID, TYPE_INFO, N)             \
-  [[maybe_unused]] static const bool xla_ffi_type_##N##_registered_ = [] {    \
-    if (XLA_FFI_Error* error =                                                \
-            ::xla::ffi::Ffi::RegisterTypeId(API, NAME, TYPE_ID, TYPE_INFO)) { \
-      std::cerr << "Failed to register XLA FFI type: "                        \
-                << ::xla::ffi::internal::GetErrorMessage(API, error)          \
-                << std::endl;                                                 \
-      ::xla::ffi::internal::DestroyError(API, error);                         \
-      std::abort();                                                           \
-    }                                                                         \
-    return true;                                                              \
-  }()
+#define XLA_FFI_REGISTER_TYPE(API, NAME, TYPE_ID) \
+  XLA_FFI_REGISTER_TYPE_(API, NAME, TYPE_ID, __COUNTER__)
+#define XLA_FFI_REGISTER_TYPE_(API, NAME, TYPE_ID, N) \
+  XLA_FFI_REGISTER_TYPE__(API, NAME, TYPE_ID, N)
+#define XLA_FFI_REGISTER_TYPE__(API, NAME, TYPE_ID, N) \
+  XLA_FFI_ATTRIBUTE_UNUSED static const XLA_FFI_Error* \
+      xla_ffi_type_##N##_registered_ =                 \
+          [] { return ::xla::ffi::Ffi::RegisterTypeId(API, NAME, TYPE_ID); }()
 
 //===----------------------------------------------------------------------===//
 // UserData
@@ -1683,10 +1493,10 @@ struct CtxDecoding<UserData<T>> {
                 "UserData type must have a static `TypeId id` field");
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
-    XLA_FFI_InvokeContext_Get_Args args;
-    args.struct_size = XLA_FFI_InvokeContext_Get_Args_STRUCT_SIZE;
+    XLA_FFI_ExecutionContext_Get_Args args;
+    args.struct_size = XLA_FFI_ExecutionContext_Get_Args_STRUCT_SIZE;
     args.extension_start = nullptr;
     args.ctx = ctx;
     args.type_id = &T::id;
@@ -1694,7 +1504,7 @@ struct CtxDecoding<UserData<T>> {
 
     assert(args.type_id->type_id > 0 && "type must be registered with XLA FFI");
 
-    if (XLA_FFI_Error* err = api->XLA_FFI_InvokeContext_Get(&args); err) {
+    if (XLA_FFI_Error* err = api->XLA_FFI_ExecutionContext_Get(&args); err) {
       diagnostic.Emit("Failed to get user data from execution context: ")
           << internal::GetErrorMessage(api, err);
       internal::DestroyError(api, err);
@@ -1709,34 +1519,28 @@ struct CtxDecoding<UserData<T>> {
 // State
 //===----------------------------------------------------------------------===//
 
-// A type tag for automatic state decoding passed via the execution context.
-template <typename T, ExecutionStage stage = ExecutionStage::kInstantiate>
+// A type tag for automatic state decoding passed via the execution
+// context.
+template <typename T>
 struct State {};
-
-template <typename T>
-using Prepared = State<T, ExecutionStage::kPrepare>;
-
-template <typename T>
-using Initialized = State<T, ExecutionStage::kInitialize>;
 
 // Context decoding for state of type `T`.
 //
 // Example: Ffi::Bind().Ctx<State<MyState>>()
 //                     .To([](MyState* state) { ... });
-template <typename T, ExecutionStage stage>
-struct CtxDecoding<State<T, stage>> {
+template <typename T>
+struct CtxDecoding<State<T>> {
   using Type = T*;
 
   static_assert(std::is_same_v<decltype(T::id), TypeId>,
                 "State type must have a static `TypeId id` field");
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
     XLA_FFI_State_Get_Args args;
     args.struct_size = XLA_FFI_State_Get_Args_STRUCT_SIZE;
     args.extension_start = nullptr;
-    args.stage = static_cast<XLA_FFI_ExecutionStage>(stage);
     args.ctx = ctx;
     args.type_id = &T::id;
     args.state = nullptr;
@@ -1771,10 +1575,10 @@ struct CtxDecoding<RunId> {
   using Type = RunId;
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
     XLA_FFI_RunId_Get_Args args;
-    args.struct_size = XLA_FFI_InvokeContext_Get_Args_STRUCT_SIZE;
+    args.struct_size = XLA_FFI_ExecutionContext_Get_Args_STRUCT_SIZE;
     args.extension_start = nullptr;
     args.ctx = ctx;
     args.run_id = 0;
@@ -1805,7 +1609,7 @@ struct CtxDecoding<DeviceOrdinal> {
   using Type = int32_t;
 
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
+      const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
       DiagnosticEngine& diagnostic) {
     XLA_FFI_DeviceOrdinal_Get_Args args;
     args.struct_size = XLA_FFI_DeviceOrdinal_Get_Args_STRUCT_SIZE;

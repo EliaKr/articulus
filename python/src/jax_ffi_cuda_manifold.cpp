@@ -281,14 +281,16 @@ namespace articulus_py::jax_ffi
 
 #define ARTICULUS_DEF_CUDA_MANIFOLD(SYM, FN, NARGS, NRETS, HAS_OP)                                 \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f32, FN<float>,                                            \
-        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
-            ARTICULUS_FFI_ARGS(NARGS, ffi::F32) ARTICULUS_FFI_RETS(NRETS, ffi::F32)                \
-                ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kExecute>()                                            \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,             \
         { ffi::Traits::kCmdBufferCompatible });                                                    \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_f64, FN<double>,                                           \
-        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
-            ARTICULUS_FFI_ARGS(NARGS, ffi::F64) ARTICULUS_FFI_RETS(NRETS, ffi::F64)                \
-                ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kExecute>()                                            \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_MAN_ATTRS_##HAS_OP,             \
         { ffi::Traits::kCmdBufferCompatible })
 
         ARTICULUS_DEF_CUDA_MANIFOLD(manifold_unary_cuda_h, manifold_unary_cuda, 1, 1, true);

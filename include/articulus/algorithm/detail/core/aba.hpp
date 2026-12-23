@@ -79,7 +79,7 @@ namespace articulus::detail::algorithm_core
     // forward-substitution column vectors instead of 6x6 stack temporaries (joint_inertia[36],
     // factor[36], W[6][6]). Shared across scalar, SIMD, and CUDA backends.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE bool reduce_joint_inertia(Context& context, int body,
+    ARTICULUS_HD ARTICULUS_DEVICE_FORCEINLINE bool reduce_joint_inertia(Context& context, int body,
         SpatialMatrix6<typename Context::value_type>& reduced_inertia, bool reduce = true)
     {
         using value_type = typename Context::value_type;
@@ -204,7 +204,7 @@ namespace articulus::detail::algorithm_core
 
     // A multi-DOF joint's part of backward_aba: reduce_joint_inertia, then u and the reduced bias.
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE bool backward_aba_joint(Context& context, int body,
+    ARTICULUS_HD ARTICULUS_DEVICE_FORCEINLINE bool backward_aba_joint(Context& context, int body,
         SpatialMatrix6<typename Context::value_type>& reduced_inertia,
         SpatialForce<typename Context::value_type>& reduced_bias, bool reduce = true)
     {
@@ -353,7 +353,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_aba_multi_dof(
+    ARTICULUS_HD ARTICULUS_DEVICE_FORCEINLINE void forward_aba_multi_dof(
         Context& context, int body, int dimension)
     {
         using value_type = typename Context::value_type;

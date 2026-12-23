@@ -27,7 +27,6 @@ limitations under the License.
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -188,55 +187,9 @@ inline std::ostream& operator<<(std::ostream& os,
       return os << "prepare";
     case XLA_FFI_ExecutionStage_INITIALIZE:
       return os << "initialize";
-    case XLA_FFI_ExecutionStage_RECORD:
-      return os << "record";
     case XLA_FFI_ExecutionStage_EXECUTE:
       return os << "execute";
   }
-}
-
-//===----------------------------------------------------------------------===//
-// Builtin structs equality
-//===----------------------------------------------------------------------===//
-
-inline bool operator==(const XLA_FFI_TypeId& a, const XLA_FFI_TypeId& b) {
-  return a.type_id == b.type_id;
-}
-
-inline bool operator!=(const XLA_FFI_TypeId& a, const XLA_FFI_TypeId& b) {
-  return !(a == b);
-}
-
-inline bool operator==(const XLA_FFI_Api_Version& a,
-                       const XLA_FFI_Api_Version& b) {
-  return a.major_version == b.major_version &&
-         a.minor_version == b.minor_version;
-}
-
-inline bool operator!=(const XLA_FFI_Api_Version& a,
-                       const XLA_FFI_Api_Version& b) {
-  return !(a == b);
-}
-
-inline bool operator==(const XLA_FFI_Metadata& a, const XLA_FFI_Metadata& b) {
-  return a.api_version == b.api_version && a.traits == b.traits &&
-         a.state_type_id == b.state_type_id;
-}
-
-inline bool operator!=(const XLA_FFI_Metadata& a, const XLA_FFI_Metadata& b) {
-  return !(a == b);
-}
-
-inline bool operator==(const XLA_FFI_Handler_Bundle& a,
-                       const XLA_FFI_Handler_Bundle& b) {
-  return a.instantiate == b.instantiate && a.prepare == b.prepare &&
-         a.initialize == b.initialize && a.execute == b.execute &&
-         a.record == b.record;
-}
-
-inline bool operator!=(const XLA_FFI_Handler_Bundle& a,
-                       const XLA_FFI_Handler_Bundle& b) {
-  return !(a == b);
 }
 
 namespace xla::ffi {
@@ -245,30 +198,10 @@ enum class ExecutionStage : uint8_t {
   kInstantiate = XLA_FFI_ExecutionStage_INSTANTIATE,
   kPrepare = XLA_FFI_ExecutionStage_PREPARE,
   kInitialize = XLA_FFI_ExecutionStage_INITIALIZE,
-  kRecord = XLA_FFI_ExecutionStage_RECORD,
   kExecute = XLA_FFI_ExecutionStage_EXECUTE,
 };
 
 enum class Traits : uint32_t {
-  // Indicates that the handler is compatible with command buffers. In the
-  // XLA:GPU CUDA backend, we rely on graph capture to trace the execution of a
-  // FFI handler and record it as a command buffer (CUDA graph). For a FFI
-  // handler to be compatible with CUDA graphs, it has to satisfy certain
-  // constraints as documented in
-  // https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#prohibited-and-unhandled-operations.
-  //
-  // Broadly speaking, a handler that satisfies the following conditions should
-  // be compatible with command buffers:
-  //   1. it only launches kernels that must be captured in command buffers on
-  //      the device (e.g. it does *not* do autotuning). This is because
-  //      everything it launches will be captured in the command buffer;
-  //   2. the FFI handler only uses device allocations passed in as buffer
-  //      arguments (e.g. it does *not* do any runtime device memory
-  //      allocations);
-  //   3. the FFI handler may not query the execution status of the stream.
-  //
-  // Handler bundles that provide a `record` stage implementation are
-  // automatically marked as command-buffer compatible at registration time.
   kCmdBufferCompatible = XLA_FFI_HANDLER_TRAITS_COMMAND_BUFFER_COMPATIBLE,
 };
 
@@ -295,22 +228,10 @@ class Ffi {
   // Creates an empty binding for the instantiate stage.
   static Binding<ExecutionStage::kInstantiate> BindInstantiate();
 
-  // Creates an empty binding for the prepare stage.
-  static Binding<ExecutionStage::kPrepare> BindPrepare();
-
-  // Creates an empty binding for the initialize stage.
-  static Binding<ExecutionStage::kInitialize> BindInitialize();
-
-  // Creates an empty binding for the execute stage.
-  static Binding<ExecutionStage::kExecute> BindExecute();
-
-  // Creates an empty binding for the record stage.
-  static Binding<ExecutionStage::kRecord> BindRecord();
-
   // Automatic FFI binding that does binding specification inference from the
   // `fn` type signature and binds `fn` to it. This enables a more concise FFI
   // handler registration with fully automatic type inference at the cost of
-  // less readable error messages, template metaprograming "magic" and a risk
+  // less readable error messages, template metaprogramming "magic" and a risk
   // to accidentally change handler type without noticing it.
   template <typename Fn, ExecutionStage stage = ExecutionStage::kExecute>
   static auto BindTo(Fn fn, std::initializer_list<Traits> traits = {});
@@ -331,8 +252,7 @@ class Ffi {
       XLA_FFI_Handler* execute, XLA_FFI_Handler_Traits traits = 0) {
     return RegisterStaticHandler(
         api, name, platform,
-        XLA_FFI_Handler_Bundle{nullptr, nullptr, nullptr, execute, nullptr},
-        traits);
+        XLA_FFI_Handler_Bundle{nullptr, nullptr, nullptr, execute}, traits);
   }
 
   // Registers a custom type so that it can be used with State and UserData
@@ -342,13 +262,7 @@ class Ffi {
   // `type_id`.
   static XLA_FFI_Error* RegisterTypeId(const XLA_FFI_Api* api,
                                        std::string_view name,
-                                       XLA_FFI_TypeId* type_id,  // in-out
-                                       XLA_FFI_TypeInfo type_info);
-
-  static XLA_FFI_Error* RegisterTypeId(const XLA_FFI_Api* api,
-                                       std::string_view name,
-                                       XLA_FFI_TypeId* type_id,  // in-out
-                                       const XLA_FFI_TypeInfo* type_info);
+                                       XLA_FFI_TypeId* type_id);
 
   // This is a helper template that allows to convert function pointers from
   // the run time values to compile time values (template arguments) with
@@ -378,16 +292,16 @@ class Ffi {
   };
 
  protected:
-  static XLA_FFI_Error* Success();
+  template <typename... Args>
+  static std::string StrCat(Args... args);
+
+  static XLA_FFI_Error* Sucess();
 
   static XLA_FFI_Error* MakeError(const XLA_FFI_Api* api,
                                   XLA_FFI_Error_Code errc, std::string message);
 
   static XLA_FFI_Error* InvalidArgument(const XLA_FFI_Api* api,
                                         std::string message);
-
-  static XLA_FFI_Error* FailedPrecondition(const XLA_FFI_Api* api,
-                                           std::string message);
 
   static XLA_FFI_Error* CheckStructSize(const XLA_FFI_Api* api,
                                         std::string_view struct_name,
@@ -398,15 +312,6 @@ class Ffi {
                                                    size_t expected,
                                                    size_t actual);
 };
-
-namespace internal {
-template <typename... Args>
-std::string StrCat(Args&&... args) {
-  std::stringstream ss;
-  (ss << ... << std::forward<Args>(args));
-  return ss.str();
-}
-}  // namespace internal
 
 inline XLA_FFI_Error* Ffi::RegisterStaticHandler(
     const XLA_FFI_Api* api, std::string_view name, std::string_view platform,
@@ -423,26 +328,23 @@ inline XLA_FFI_Error* Ffi::RegisterStaticHandler(
 
 inline XLA_FFI_Error* Ffi::RegisterTypeId(const XLA_FFI_Api* api,
                                           std::string_view name,
-                                          XLA_FFI_TypeId* type_id,
-                                          XLA_FFI_TypeInfo type_info) {
-  return RegisterTypeId(api, name, type_id, &type_info);
-}
-
-inline XLA_FFI_Error* Ffi::RegisterTypeId(const XLA_FFI_Api* api,
-                                          std::string_view name,
-                                          XLA_FFI_TypeId* type_id,
-                                          const XLA_FFI_TypeInfo* type_info) {
-  assert(type_id && "type_id must not be null");
-  XLA_FFI_Type_Register_Args args;
-  args.struct_size = XLA_FFI_Type_Register_Args_STRUCT_SIZE;
+                                          XLA_FFI_TypeId* type_id) {
+  XLA_FFI_TypeId_Register_Args args;
+  args.struct_size = XLA_FFI_TypeId_Register_Args_STRUCT_SIZE;
   args.extension_start = nullptr;
   args.name = XLA_FFI_ByteSpan{name.data(), name.size()};
   args.type_id = type_id;
-  args.type_info = type_info;
-  return api->XLA_FFI_Type_Register(&args);
+  return api->XLA_FFI_TypeId_Register(&args);
 }
 
-inline XLA_FFI_Error* Ffi::Success() { return nullptr; }
+template <typename... Args>
+std::string Ffi::StrCat(Args... args) {
+  std::stringstream ss;
+  (ss << ... << args);
+  return ss.str();
+}
+
+inline XLA_FFI_Error* Ffi::Sucess() { return nullptr; }
 
 inline XLA_FFI_Error* Ffi::MakeError(const XLA_FFI_Api* api,
                                      XLA_FFI_Error_Code errc,
@@ -461,20 +363,13 @@ inline XLA_FFI_Error* Ffi::InvalidArgument(const XLA_FFI_Api* api,
                    std::move(message));
 }
 
-inline XLA_FFI_Error* Ffi::FailedPrecondition(const XLA_FFI_Api* api,
-                                              std::string message) {
-  return MakeError(api, XLA_FFI_Error_Code_FAILED_PRECONDITION,
-                   std::move(message));
-}
-
 inline XLA_FFI_Error* Ffi::CheckStructSize(const XLA_FFI_Api* api,
                                            std::string_view struct_name,
                                            size_t expected, size_t actual) {
   if (XLA_FFI_PREDICT_FALSE(expected != actual)) {
     return InvalidArgument(
-        api, internal::StrCat("Unexpected ", struct_name, " size: expected ",
-                              expected, " got ", actual,
-                              ". Check installed software versions."));
+        api, StrCat("Unexpected ", struct_name, " size: expected ", expected,
+                    " got ", actual, ". Check installed software versions."));
   }
   return nullptr;
 }
@@ -484,98 +379,25 @@ inline XLA_FFI_Error* Ffi::StructSizeIsGreaterOrEqual(
     size_t actual) {
   if (XLA_FFI_PREDICT_FALSE(actual < expected)) {
     return InvalidArgument(
-        api, internal::StrCat("Unexpected ", struct_name,
-                              " size: expected at least ", expected, " got ",
-                              actual, ". Check installed software versions."));
+        api, StrCat("Unexpected ", struct_name, " size: expected at least ",
+                    expected, " got ", actual,
+                    ". Check installed software versions."));
   }
   return nullptr;
 }
 
 //===----------------------------------------------------------------------===//
-// XLA_FFI_Error helpers
-//===----------------------------------------------------------------------===//
-
-// ErrorPolicy is a compatibility layer for shared APIs that must report errors
-// using different user-facing types: Error/ErrorOr for external FFI and
-// absl::Status/absl::StatusOr for internal FFI. Concrete internal and external
-// FFI layers define an ErrorPolicy with the following interface:
-//
-//   struct ErrorPolicy {
-//     using Status = ...;
-//
-//     template <typename T>
-//     using StatusOr = ...;
-//
-//     static Status Ok();
-//     static Status FromErrorCode(XLA_FFI_Error_Code, std::string_view);
-//     static Status TakeError(const XLA_FFI_Api*, XLA_FFI_Error*);
-//   };
-//
-// TakeError takes ownership of a non-null XLA_FFI_Error. StatusOr<T> must be
-// constructible from both T and Status.
-
-namespace internal {
-
-inline void DestroyError(const XLA_FFI_Api* api, XLA_FFI_Error* error) {
-  XLA_FFI_Error_Destroy_Args args;
-  args.struct_size = XLA_FFI_Error_Destroy_Args_STRUCT_SIZE;
-  args.extension_start = nullptr;
-  args.error = error;
-  api->XLA_FFI_Error_Destroy(&args);
-}
-
-struct ErrorDetails {
-  XLA_FFI_Error_Code errc;
-  const char* message;
-};
-
-inline ErrorDetails GetErrorDetails(const XLA_FFI_Api* api,
-                                    XLA_FFI_Error* error) {
-  XLA_FFI_Error_GetDetails_Args args;
-  args.struct_size = XLA_FFI_Error_GetDetails_Args_STRUCT_SIZE;
-  args.extension_start = nullptr;
-  args.error = error;
-  args.message = nullptr;
-  args.errc = XLA_FFI_Error_Code_INTERNAL;
-  api->XLA_FFI_Error_GetDetails(&args);
-  return ErrorDetails{args.errc, args.message};
-}
-
-inline const char* GetErrorMessage(const XLA_FFI_Api* api,
-                                   XLA_FFI_Error* error) {
-  return GetErrorDetails(api, error).message;
-}
-
-}  // namespace internal
-
-//===----------------------------------------------------------------------===//
 // Type tags for distinguishing handler argument types
 //===----------------------------------------------------------------------===//
 
-// Dictionary gives type-safe run time access to all attributes. Concrete
-// implementation is provided by the `ffi.h` header.
+// Forward declare.
 class Dictionary;
-
-// Context gives run time access to the execution context. Concrete
-// implementation is provided by the `ffi.h` header.
-class Context;
-
-// A context tag for decoding per-execution custom options as a Dictionary:
-// Ffi::Bind().Ctx<CustomOptions>().To([](Dictionary options) { ... });
-// Options are separate from static attributes. The dictionary and any decoded
-// string or array views are valid only until the handler returns, even if it
-// returns a future. Deep-copy values needed by asynchronous work.
-struct CustomOptions {};
 
 namespace internal {
 
-// WARNING: A lot of template metaprograming on top of C++ variadic templates
+// WARNING: A lot of template metaprogramming on top of C++ variadic templates
 // parameter packs. We need this to be able to pattern match FFI handler
 // signature at compile time.
-
-// A type tag for decoding argument.
-template <typename T>
-struct ArgTag {};
 
 // A type tag for decoding optional argument.
 template <typename T>
@@ -605,34 +427,31 @@ struct AttrTag {};
 
 // A type tag to forward all attributes as `Dictionary` (and optionally decode
 // it into a custom struct).
-template <typename T>
+template <typename T = Dictionary>
 struct AttrsTag {};
 
 // A type tag to distinguish parameter extracted from an execution context.
 template <typename T>
 struct CtxTag {};
 
-template <typename T, ExecutionStage stage>
-struct IsStageCompatibleCtx : std::true_type {};
-
 //----------------------------------------------------------------------------//
-// A template for counting tagged arguments in the Ts pack.
+// A template for counting tagged arguments in the Ts pack (i.e. attributes).
 //----------------------------------------------------------------------------//
 
-template <template <typename> typename Tag, typename... Ts>
+template <template <typename> class Tag, typename... Ts>
 struct NumTagged;
 
-template <template <typename> typename Tag>
+template <template <typename> class Tag>
 struct NumTagged<Tag> {
   static constexpr int64_t value = 0;
 };
 
-template <template <typename> typename Tag, typename T, typename... Ts>
+template <template <typename> class Tag, typename T, typename... Ts>
 struct NumTagged<Tag, Tag<T>, Ts...> {
   static constexpr int64_t value = 1 + NumTagged<Tag, Ts...>::value;
 };
 
-template <template <typename> typename Tag, typename T, typename... Ts>
+template <template <typename> class Tag, typename T, typename... Ts>
 struct NumTagged<Tag, T, Ts...> {
   static constexpr int64_t value = 0 + NumTagged<Tag, Ts...>::value;
 };
@@ -714,7 +533,7 @@ template <ExecutionStage stage, typename... Ts>
 class Binding {
  public:
   template <typename T>
-  Binding<stage, Ts..., internal::ArgTag<T>> Arg() && {
+  Binding<stage, Ts..., T> Arg() && {
     static_assert(!internal::HasOptionalArgTag<Ts...>::value,
                   "argument can't be passed after optional argument");
     static_assert(!internal::HasRemainingArgsTag<Ts...>::value,
@@ -760,19 +579,6 @@ class Binding {
 
   template <typename T>
   Binding<stage, Ts..., internal::CtxTag<T>> Ctx() && {
-    static_assert(internal::IsStageCompatibleCtx<T, stage>::value,
-                  "context type is not compatible with the execution stage");
-    return {std::move(*this)};
-  }
-
-  template <template <ExecutionStage> typename T>
-  Binding<stage, Ts..., internal::CtxTag<T<stage>>> Ctx() && {
-    static_assert(internal::IsStageCompatibleCtx<T<stage>, stage>::value,
-                  "context type is not compatible with the execution stage");
-    return {std::move(*this)};
-  }
-
-  Binding<stage, Ts..., internal::CtxTag<Context>> Ctx() && {
     return {std::move(*this)};
   }
 
@@ -825,28 +631,12 @@ inline Binding<ExecutionStage::kInstantiate> Ffi::BindInstantiate() {
   return Bind<ExecutionStage::kInstantiate>();
 }
 
-inline Binding<ExecutionStage::kPrepare> Ffi::BindPrepare() {
-  return Bind<ExecutionStage::kPrepare>();
-}
-
-inline Binding<ExecutionStage::kInitialize> Ffi::BindInitialize() {
-  return Bind<ExecutionStage::kInitialize>();
-}
-
-inline Binding<ExecutionStage::kExecute> Ffi::BindExecute() {
-  return Bind<ExecutionStage::kExecute>();
-}
-
-inline Binding<ExecutionStage::kRecord> Ffi::BindRecord() {
-  return Bind<ExecutionStage::kRecord>();
-}
-
 //===----------------------------------------------------------------------===//
-// Template metaprograming to automatically infer Binding from invocable
+// Template metaprogramming to automatically infer Binding from invocable
 // object.
 //===----------------------------------------------------------------------===//
 
-// A little bit of metaprograming that automatically infers the binding schema
+// A little bit of metaprogramming that automatically infers the binding schema
 // from an invocable type signature.
 
 // XLA FFI binding for an argument.
@@ -1046,9 +836,7 @@ class Result {
  public:
   Result(T value) : value_(value) {}  // NOLINT
   T& operator*() { return value_; }
-  const T& operator*() const { return value_; }
   T* operator->() { return &value_; }
-  const T* operator->() const { return &value_; }
 
  private:
   T value_;
@@ -1066,6 +854,132 @@ class Attr {
  private:
   T value_;
 };
+
+//===----------------------------------------------------------------------===//
+// Attributes bindings
+//===----------------------------------------------------------------------===//
+
+// Default attribute binding for `Attr` parameters.
+template <typename T, const char* attr_name>
+struct AttrBinding<Attr<T, attr_name>> {
+  using Attr = T;
+  static constexpr std::string_view name() { return attr_name; }
+};
+
+// Default attributes binding for `Dictionary` parameters.
+template <>
+struct AttrsBinding<Dictionary> {
+  using Attrs = Dictionary;
+};
+
+//===----------------------------------------------------------------------===//
+// Arguments decoding implementation
+//===----------------------------------------------------------------------===//
+
+// XLA FFI arguments decoding must be defined by specializing this template.
+//
+// Example: decoding for the `MyType` arguments
+//
+//   template <>
+//   struct ArgDecoding<MyType> {
+//     static std::optional<MyType> Decode(XLA_FFI_ArgType type, void* arg);
+//   };
+//
+// If argument can't be decoded it should return the empty optional.
+template <typename T>
+struct ArgDecoding;
+
+//===----------------------------------------------------------------------===//
+// Results decoding implementation
+//===----------------------------------------------------------------------===//
+
+// XLA FFI results decoding must be defined by specializing this template.
+//
+// Example: decoding for the `MyType` results
+//
+//   template <>
+//   struct RetDecoding<MyType> {
+//     static std::optional<MyType> Decode(XLA_FFI_RetType type, void* ret);
+//   };
+//
+// If argument can't be decoded it should return the empty optional.
+template <typename T>
+struct RetDecoding;
+
+//===----------------------------------------------------------------------===//
+// Attributes decoding implementation
+//===----------------------------------------------------------------------===//
+
+// XLA FFI attribute decoding must be defined by specializing this template.
+//
+// Example: decoding for the `MyType` attributes
+//
+//   template <>
+//   struct AttrDecoding<MyType> {
+//    using Type = <handler argument type for attribute type MyType>
+//    static std::optional<MyType> Decode(XLA_FFI_AttrType type, void* attr,
+//                                        DiagnosticEngine&);
+//   }
+//
+template <typename T>
+struct AttrDecoding;
+
+//===----------------------------------------------------------------------===//
+// Context decoding implementation
+//===----------------------------------------------------------------------===//
+
+// XLA FFI execution context decoding must be defined by specializing this
+// template.
+//
+// Example: decoding for the `MyType` context
+//
+//   template <>
+//   struct CtxDecoding<MyType> {
+//    using Type = <handler argument type for context type MyType>;
+//    static std::optional<Type> Decode(const XLA_FFI_Api* api,
+//                                      XLA_FFI_ExecutionContext* ctx);
+//   }
+//
+template <typename T>
+struct CtxDecoding;
+
+//===----------------------------------------------------------------------===//
+// Result encoding implementation
+//===----------------------------------------------------------------------===//
+
+// XLA FFI result encoding (conversion from a returned status-like type to FFI
+// error type) must be defined by specializing this template.
+//
+// Example: encoding `absl::Status` result
+//
+//   template<ExecutionStage stage>
+//   struct ResultEncoding<stage, absl::Status> {
+//     XLA_FFI_Error* Encode(const XLA_FFI_Api* api,
+//                           XLA_FFI_ExecutionContext* ctx,
+//                           absl::Status status) {...}
+//   };
+//
+// Result encoding is execution stage specific, for example at instantiation
+// stage FFI handler can return an FFI handler state, while at execution stage
+// we only support returning a status-like type.
+//
+// Asynchronous FFI handlers can return encoded result as an `XLA_FFI_Future*`
+// or as an `std::variant` of `XLA_FFI_Error*` and `XLA_FFI_Future*`, where an
+// error can be used to return synchronous errors (i.e., invalid arguments), and
+// a future can be used to return asynchronous completion. See example of such
+// encoding in result encoding for `Future`.
+//
+// Example: encoding `xla::ffi::Future` result
+//
+//   template<ExecutionStage stage>
+//   struct ResultEncoding<state, xla::ffi::Future> {
+//     std::variant<XLA_FFI_Error*, XLA_FFI_Future*> Encode(
+//       const XLA_FFI_Api* api, XLA_FFI_ExecutionContext* ctx,
+//       xla::ffi::Future future) {...}
+//   };
+//
+template <ExecutionStage stage, typename T>
+struct ResultEncoding;
 
 //===----------------------------------------------------------------------===//
 // Diagnostics
@@ -1113,8 +1027,7 @@ class DiagnosticEngine {
     return InFlightDiagnostic(this, std::move(message));
   }
 
-  std::string Result() const& { return acc_; }
-  std::string Result() && { return std::exchange(acc_, {}); }
+  std::string Result() const { return acc_; }
 
  private:
   friend class InFlightDiagnostic;
@@ -1127,583 +1040,6 @@ class DiagnosticEngine {
 inline InFlightDiagnostic::~InFlightDiagnostic() {
   engine_->append(stream_.str());
 }
-
-//===----------------------------------------------------------------------===//
-// Buffers
-//===----------------------------------------------------------------------===//
-
-// Sentinel rank for buffers whose rank is not statically known; a dynamic-rank
-// buffer (or pattern) accepts any rank.
-inline constexpr size_t kDynamicRank = std::numeric_limits<size_t>::max();
-
-template <size_t rank, size_t... ranks>
-constexpr bool IsDynamicRank() {
-  return rank == kDynamicRank || ((ranks == kDynamicRank) || ...);
-}
-
-//===----------------------------------------------------------------------===//
-// Buffer Matching
-//===----------------------------------------------------------------------===//
-
-namespace internal {
-
-// Unlike std::integer_sequence, this sequence also supports enum values.
-template <typename T, T... values>
-struct ValueSequence {
-  using ValueType = T;
-  static constexpr size_t size() { return sizeof...(values); }
-};
-
-}  // namespace internal
-
-namespace match {
-
-// Type-level set of the unique dtype constraints on a pattern. The dtype enum
-// type is fixed per header (DataType or PrimitiveType), so the type system
-// enforces that all dtypes share one enum type.
-template <typename DType, DType... dtypes>
-using DTypeSet = internal::ValueSequence<DType, dtypes...>;
-
-// Type-level set of the unique rank constraints on a pattern.
-template <size_t... ranks>
-using RankSet = internal::ValueSequence<size_t, ranks...>;
-
-}  // namespace match
-
-namespace internal {
-
-// Reinterprets a buffer as a concrete `Buffer<dtype, rank>` without any checks.
-// Defined by each FFI header as a friend of its buffer types, and only safe to
-// call once a successful match has confirmed the buffer's dtype and rank.
-struct BufferCast;
-
-// Prints a single constraint value into an error message. The default uses
-// `operator<<`; FFI headers specialize it for dtype enums that lack a symbolic
-// `operator<<` (see `PrimitiveType` in `xla/ffi/ffi.h`).
-template <typename T>
-struct ValuePrinter {
-  friend std::ostream& operator<<(std::ostream& os, ValuePrinter printer) {
-    return os << printer.value;
-  }
-  T value;
-};
-
-inline constexpr char kDType[] = "dtype";
-inline constexpr char kRank[] = "rank";
-
-template <const char* name, typename Values>
-class ValueSet;
-
-template <const char* name, typename T, T... values>
-class ValueSet<name, ValueSequence<T, values...>> {
-  using Values = ValueSequence<T, values...>;
-
- public:
-  static std::optional<std::string> Match(T value) {
-    if (XLA_FFI_PREDICT_TRUE(empty() ||
-                             std::find(kValues.begin(), kValues.end(), value) !=
-                                 kValues.end())) {
-      return std::nullopt;
-    }
-
-    if (kValues.size() == 1) {
-      return StrCat("expected ", name, " ", ValuePrinter<T>{kValues.front()},
-                    " but got ", ValuePrinter<T>{value});
-    }
-
-    std::ostringstream message;
-    message << "expected " << name;
-    message << " to be one of [" << ValuePrinter<T>{kValues.front()};
-    for (size_t i = 1; i < kValues.size(); ++i) {
-      message << ", " << ValuePrinter<T>{kValues[i]};
-    }
-    message << "] but got " << ValuePrinter<T>{value};
-    return message.str();
-  }
-
-  static std::string Describe() {
-    std::ostringstream description;
-    if (kValues.empty()) {
-      return description.str();
-    }
-    description << name;
-    if (kValues.size() == 1) {
-      description << " " << ValuePrinter<T>{kValues.front()};
-      return description.str();
-    }
-
-    description << " in [" << ValuePrinter<T>{kValues.front()};
-    for (size_t i = 1; i < kValues.size(); ++i) {
-      description << ", " << ValuePrinter<T>{kValues[i]};
-    }
-    description << "]";
-    return description.str();
-  }
-
-  static constexpr bool empty() { return Values::size() == 0; }
-
- private:
-  static constexpr std::array<T, Values::size()> kValues = {values...};
-};
-
-template <typename Values>
-using DTypeValues = ValueSet<kDType, Values>;  // NOLINT
-template <typename Values>
-using RankValues = ValueSet<kRank, Values>;  // NOLINT
-
-template <typename DTypes, typename Ranks>
-class BufferPatternBase;
-
-}  // namespace internal
-
-namespace match {
-
-// Matches one buffer dimension. A dimension can be unconstrained, fixed, or
-// captured.
-class DimPattern {
- public:
-  DimPattern() = default;
-
-  template <typename T, typename = std::enable_if_t<std::is_integral_v<T>>>
-  DimPattern(T value) : value_(static_cast<int64_t>(value)) {  // NOLINT
-    static_assert(sizeof(T) <= sizeof(int64_t),
-                  "Integral dimension value must fit in 64-bit integer.");
-  }
-
-  // Intentionally implicit so that capture pointers (e.g. &rows) can be passed
-  // directly to WithDims and WithDim.
-  DimPattern(int64_t* value) : value_(value) {  // NOLINT
-    assert(value != nullptr && "dimension capture must be non-null");
-  }
-
-  std::optional<std::string> Match(int64_t value, size_t index) const {
-    const int64_t* expected = std::get_if<int64_t>(&value_);
-    if (XLA_FFI_PREDICT_TRUE(expected == nullptr || value == *expected)) {
-      return std::nullopt;
-    }
-
-    return internal::StrCat("expected dimension ", index, " to be ", *expected,
-                            " but got ", value);
-  }
-
-  void Capture(int64_t value) const {
-    if (auto capture = std::get_if<int64_t*>(&value_);
-        XLA_FFI_PREDICT_FALSE(capture != nullptr)) {
-      **capture = value;
-    }
-  }
-
-  std::string Describe() const {
-    if (auto value = std::get_if<int64_t>(&value_)) {
-      return std::to_string(*value);
-    }
-    return std::holds_alternative<int64_t*>(value_) ? "any dimension (captured)"
-                                                    : "any dimension";
-  }
-
- private:
-  template <typename, typename>
-  friend class internal::BufferPatternBase;
-
-  int64_t* capture() const {
-    auto capture = std::get_if<int64_t*>(&value_);
-    return capture == nullptr ? nullptr : *capture;
-  }
-
-  // Unconstrained dimension is represented by monostate, a fixed dimension size
-  // by an int64_t value, and a captured dimension by an int64_t* pointer.
-  std::variant<std::monostate, int64_t, int64_t*> value_;
-};
-
-}  // namespace match
-
-namespace internal {
-
-// An immutable pattern for matching buffer metadata. Dtype and rank
-// constraints remain encoded in the pattern type so Match can refine an
-// AnyBuffer when both identify exactly one concrete buffer type. Patterns with
-// alternative constraints can still be used with Verify or when matching an
-// already typed Buffer.
-//
-// The concrete dtype enum (`DataType` or `PrimitiveType`) is carried by
-// `DTypes`; each FFI header exposes the pattern as its `BufferPattern` alias.
-template <typename DTypes, typename Ranks>
-class BufferPatternBase {
-  using DType = typename DTypes::ValueType;
-
- public:
-  BufferPatternBase() = default;
-
-  template <size_t rank, size_t... ranks>
-  auto WithRank() const {
-    static_assert(!IsDynamicRank<rank, ranks...>(),
-                  "dynamic rank is represented by an empty rank set");
-    using WithRankSet = match::RankSet<rank, ranks...>;
-    return BufferPatternBase<DTypes, WithRankSet>(*this);
-  }
-
-  template <DType dtype, DType... dtypes>
-  auto WithDType() const {
-    using WithDTypeSet = match::DTypeSet<DType, dtype, dtypes...>;
-    return BufferPatternBase<WithDTypeSet, Ranks>(*this);
-  }
-
-  // Constrains the complete shape to match `buffer`.
-  template <typename Buffer>
-  auto WithShapeOf(Buffer buffer) const {
-    using Pattern = BufferPatternBase<DTypes, match::RankSet<>>;
-    Pattern pattern(*this);
-    auto dimensions = buffer.dimensions();
-    pattern.rank_ = dimensions.size();
-    pattern.dimensions_.assign(dimensions.begin(), dimensions.end());
-    return pattern;
-  }
-
-  // Constrains the dtype and complete shape to match `buffer`.
-  template <typename Buffer>
-  auto Like(Buffer buffer) const {
-    auto shape = WithShapeOf(buffer);
-    using Pattern = BufferPatternBase<match::DTypeSet<DType>, match::RankSet<>>;
-    Pattern pattern(shape);
-    pattern.dtype_ = buffer.element_type();
-    return pattern;
-  }
-
-  // Constrains every dimension positionally and deduces the type-level rank
-  // from the number of arguments.
-  template <typename... Args,
-            typename = std::enable_if_t<
-                (std::is_convertible_v<Args, match::DimPattern> && ...)>>
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE auto WithDims(Args&&... dimensions) const {
-    using WithRank = match::RankSet<sizeof...(Args)>;
-    BufferPatternBase<DTypes, WithRank> pattern(*this);
-    pattern.dimensions_ = {std::forward<Args>(dimensions)...};
-    return pattern;
-  }
-
-  // Constrains a single dimension, leaving the rest (and the rank) free.
-  BufferPatternBase WithDim(size_t index, match::DimPattern dimension) const {
-    BufferPatternBase pattern(*this);
-    auto& dimensions = pattern.dimensions_;
-    dimensions.resize(std::max(dimensions.size(), index + 1));
-    dimensions[index] = std::move(dimension);
-    return pattern;
-  }
-
-  template <size_t index>
-  BufferPatternBase WithDim(match::DimPattern dimension) const {
-    return WithDim(index, std::move(dimension));
-  }
-
-  template <typename Buffer>
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE std::optional<std::string> Match(
-      Buffer buffer) const {
-    if (auto error = DTypeValues<DTypes>::Match(buffer.element_type());
-        XLA_FFI_PREDICT_FALSE(error.has_value())) {
-      return error;
-    }
-
-    if (XLA_FFI_PREDICT_FALSE(dtype_.has_value() &&
-                              buffer.element_type() != *dtype_)) {
-      return StrCat("expected dtype ", ValuePrinter<DType>{*dtype_},
-                    " but got ", ValuePrinter<DType>{buffer.element_type()});
-    }
-
-    auto dimensions = buffer.dimensions();
-    if (auto error = RankValues<Ranks>::Match(dimensions.size());
-        XLA_FFI_PREDICT_FALSE(error.has_value())) {
-      return error;
-    }
-
-    if (XLA_FFI_PREDICT_FALSE(rank_.has_value() &&
-                              dimensions.size() != *rank_)) {
-      return StrCat("expected rank ", *rank_, " but got ", dimensions.size());
-    }
-
-    if (XLA_FFI_PREDICT_FALSE(dimensions_.size() > dimensions.size())) {
-      return StrCat("expected dimension ", dimensions_.size() - 1,
-                    " but buffer rank is ", dimensions.size());
-    }
-
-    size_t count = dimensions_.size();
-    for (size_t i = 0; i < count; ++i) {
-      const match::DimPattern& dimension = dimensions_[i];
-      if (auto error = dimension.Match(dimensions[i], i);
-          XLA_FFI_PREDICT_FALSE(error.has_value())) {
-        return error;
-      }
-
-      int64_t* capture = dimension.capture();
-      if (XLA_FFI_PREDICT_TRUE(capture == nullptr)) {
-        continue;
-      }
-      for (size_t j = 0; j < i; ++j) {
-        if (dimensions_[j].capture() != capture) {
-          continue;
-        }
-        if (dimensions[i] == dimensions[j]) {
-          break;
-        }
-        return StrCat("expected dimension ", i, " to be ", dimensions[j],
-                      " but got ", dimensions[i]);
-      }
-    }
-
-    return std::nullopt;
-  }
-
-  template <typename Buffer>
-  void Capture(Buffer buffer) const {
-    auto dimensions = buffer.dimensions();
-    size_t count = std::min(dimensions_.size(), dimensions.size());
-    for (size_t i = 0; i < count; ++i) {
-      dimensions_[i].Capture(dimensions[i]);
-    }
-  }
-
-  std::string Describe() const {
-    std::ostringstream description;
-    description << "a buffer";
-    if (!DTypeValues<DTypes>::empty()) {
-      description << " with " << DTypeValues<DTypes>::Describe();
-    }
-    if (dtype_.has_value()) {
-      description << " with dtype " << ValuePrinter<DType>{*dtype_};
-    }
-    if (!RankValues<Ranks>::empty()) {
-      description << " with " << RankValues<Ranks>::Describe();
-    }
-    if (rank_.has_value()) {
-      description << " with rank " << *rank_;
-    }
-    if (!dimensions_.empty()) {
-      description << " with dimensions [";
-      for (size_t i = 0; i < dimensions_.size(); ++i) {
-        if (i != 0) {
-          description << ", ";
-        }
-        description << dimensions_[i].Describe();
-      }
-      description << "]";
-    }
-    return description.str();
-  }
-
- private:
-  template <typename, typename>
-  friend class BufferPatternBase;
-
-  template <typename OtherDTypes, typename OtherRanks>
-  explicit BufferPatternBase(
-      const BufferPatternBase<OtherDTypes, OtherRanks>& other)
-      : dtype_(other.dtype_),
-        rank_(other.rank_),
-        dimensions_(other.dimensions_) {
-    // A constraint has either a type-level or runtime representation, never
-    // both. Type-changing modifiers replace the corresponding runtime value.
-    if constexpr (DTypes::size() != 0) {
-      dtype_.reset();
-    }
-    if constexpr (Ranks::size() != 0) {
-      rank_.reset();
-    }
-  }
-
-  // Runtime constraints copied from another buffer. Each is present only when
-  // the corresponding type-level set is empty.
-  std::optional<DType> dtype_;
-  std::optional<size_t> rank_;
-  // Positional dimension constraints. Unconstrained positions (the gaps left by
-  // WithDim) hold a catch-all DimPattern that matches any extent.
-  std::vector<match::DimPattern> dimensions_;
-};
-
-}  // namespace internal
-
-namespace match {
-
-inline DimPattern Dim() { return DimPattern(); }
-
-template <typename T, typename = std::enable_if_t<std::is_integral_v<T>>>
-inline DimPattern Dim(T value) {
-  return DimPattern(value);
-}
-inline DimPattern Dim(int64_t* value) { return DimPattern(value); }
-
-}  // namespace match
-
-namespace internal {
-
-// Matches buffer metadata and returns `std::nullopt` on success or an error
-// message for the first failed constraint. Captures are applied only after all
-// constraints match.
-template <typename Buffer, typename Pattern>
-XLA_FFI_ATTRIBUTE_ALWAYS_INLINE std::optional<std::string> TryMatchBuffer(
-    std::string_view name, Buffer buffer, const Pattern& pattern) {
-  if (auto error = pattern.Match(buffer);
-      XLA_FFI_PREDICT_FALSE(error.has_value())) {
-    return StrCat("Buffer '", name, "' failed to match ", pattern.Describe(),
-                  ": ", *error);
-  }
-  pattern.Capture(buffer);
-  return std::nullopt;
-}
-
-template <typename ErrorPolicy, typename Buffer, typename Pattern>
-XLA_FFI_ATTRIBUTE_ALWAYS_INLINE typename ErrorPolicy::Status VerifyBuffer(
-    std::string_view name, Buffer buffer, const Pattern& pattern) {
-  if (auto error = TryMatchBuffer(name, buffer, pattern);
-      XLA_FFI_PREDICT_FALSE(error.has_value())) {
-    return ErrorPolicy::FromErrorCode(XLA_FFI_Error_Code_INVALID_ARGUMENT,
-                                      *error);
-  }
-  return ErrorPolicy::Ok();
-}
-
-template <typename ErrorPolicy, typename T, typename Buffer, typename Pattern,
-          typename OnMatch>
-XLA_FFI_ATTRIBUTE_ALWAYS_INLINE typename ErrorPolicy::template StatusOr<T>
-MatchBuffer(std::string_view name, Buffer buffer, const Pattern& pattern,
-            OnMatch&& on_match) {
-  using Result = typename ErrorPolicy::template StatusOr<T>;
-  if (auto error = TryMatchBuffer(name, buffer, pattern);
-      XLA_FFI_PREDICT_FALSE(error.has_value())) {
-    return Result(ErrorPolicy::FromErrorCode(
-        XLA_FFI_Error_Code_INVALID_ARGUMENT, *error));
-  }
-  return Result(std::forward<OnMatch>(on_match)(buffer));
-}
-
-}  // namespace internal
-
-//===----------------------------------------------------------------------===//
-// Attributes bindings
-//===----------------------------------------------------------------------===//
-
-// Default attribute binding for `Attr` parameters.
-template <typename T, const char* attr_name>
-struct AttrBinding<Attr<T, attr_name>> {
-  using Attr = T;
-  static constexpr std::string_view name() { return attr_name; }
-};
-
-// Default attributes binding for `Dictionary` parameters.
-template <>
-struct AttrsBinding<Dictionary> {
-  using Attrs = Dictionary;
-};
-
-//===----------------------------------------------------------------------===//
-// Arguments decoding implementation
-//===----------------------------------------------------------------------===//
-
-// XLA FFI arguments decoding must be defined by specializing this template.
-//
-// Example: decoding for the `MyType` arguments
-//
-//   template <>
-//   struct ArgDecoding<MyType> {
-//     static bool Isa(XLA_FFI_ArgType type, void* arg);
-//     static std::optional<MyType> Decode(XLA_FFI_ArgType type, void* arg);
-//   };
-//
-// If argument can't be decoded it should return the empty optional.
-template <typename T>
-struct ArgDecoding;
-
-//===----------------------------------------------------------------------===//
-// Results decoding implementation
-//===----------------------------------------------------------------------===//
-
-// XLA FFI results decoding must be defined by specializing this template.
-//
-// Example: decoding for the `MyType` results
-//
-//   template <>
-//   struct RetDecoding<MyType> {
-//     static bool Isa(XLA_FFI_RetType type, void* ret);
-//     static std::optional<MyType> Decode(XLA_FFI_RetType type, void* ret);
-//   };
-//
-// If argument can't be decoded it should return the empty optional.
-template <typename T>
-struct RetDecoding;
-
-//===----------------------------------------------------------------------===//
-// Attributes decoding implementation
-//===----------------------------------------------------------------------===//
-
-// XLA FFI attribute decoding must be defined by specializing this template.
-//
-// Example: decoding for the `MyType` attributes
-//
-//   template <>
-//   struct AttrDecoding<MyType> {
-//     using Type = <handler argument type for attribute type MyType>
-//     static bool Isa(XLA_FFI_AttrType type, void* attr);
-//     static std::optional<MyType> Decode(XLA_FFI_AttrType type, void* attr,
-//                                         DiagnosticEngine&);
-//   }
-//
-template <typename T>
-struct AttrDecoding;
-
-//===----------------------------------------------------------------------===//
-// Context decoding implementation
-//===----------------------------------------------------------------------===//
-
-// XLA FFI execution context decoding must be defined by specializing this
-// template.
-//
-// Example: decoding for the `MyType` context
-//
-//   template <>
-//   struct CtxDecoding<MyType> {
-//    using Type = <handler argument type for context type MyType>;
-//    static std::optional<Type> Decode(const XLA_FFI_Api* api,
-//                                      XLA_FFI_InvokeContext* ctx);
-//   }
-//
-template <typename T>
-struct CtxDecoding;
-
-//===----------------------------------------------------------------------===//
-// Result encoding implementation
-//===----------------------------------------------------------------------===//
-
-// XLA FFI result encoding (conversion from a returned status-like type to FFI
-// error type) must be defined by specializing this template.
-//
-// Example: encoding `absl::Status` result
-//
-//   template<ExecutionStage stage>
-//   struct ResultEncoding<stage, absl::Status> {
-//     XLA_FFI_Error* Encode(const XLA_FFI_Api* api,
-//                           XLA_FFI_InvokeContext* ctx,
-//                           absl::Status status) {...}
-//   };
-//
-// Result encoding is execution stage specific, for example at instantiation
-// stage FFI handler can return an FFI handler state, while at execution stage
-// we only support returning a status-like type.
-//
-// Asynchronous FFI handlers can return encoded result as an `XLA_FFI_Future*`
-// or as an `std::variant` of `XLA_FFI_Error*` and `XLA_FFI_Future*`, where an
-// error can be used to return synchronous errors (i.e., invalid arguments), and
-// a future can be used to return asynchronous completion. See example of such
-// encoding in result encoding for `Future`.
-//
-// Example: encoding `xla::ffi::Future` result
-//
-//   template<ExecutionStage stage>
-//   struct ResultEncoding<state, xla::ffi::Future> {
-//     std::variant<XLA_FFI_Error*, XLA_FFI_Future*> Encode(
-//       const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx,
-//       xla::ffi::Future future) {...}
-//   };
-//
-template <ExecutionStage stage, typename T>
-struct ResultEncoding;
 
 //===----------------------------------------------------------------------===//
 // Decoding arguments and attributes
@@ -1727,10 +1063,7 @@ struct DecodingContext {
 };
 
 template <typename T>
-struct Decode;
-
-template <typename T>
-struct Decode<ArgTag<T>> {
+struct Decode {
   XLA_FFI_ATTRIBUTE_ALWAYS_INLINE
   static std::optional<T> call(DecodingOffsets& offsets, DecodingContext& ctx,
                                DiagnosticEngine& diagnostic) {
@@ -1749,7 +1082,7 @@ struct Decode<OptionalArgTag<T>> {
     if (XLA_FFI_PREDICT_FALSE(offsets.args >= ctx.call_frame->args.size)) {
       return std::optional<T>(std::nullopt);
     }
-    return Decode<ArgTag<T>>::call(offsets, ctx, diagnostic);
+    return Decode<T>::call(offsets, ctx, diagnostic);
   }
 };
 
@@ -1804,7 +1137,7 @@ struct Decode<AttrTag<T>> {
         return false;
       }
       for (size_t i = 0; i < a->len; ++i) {
-        if (XLA_FFI_PREDICT_FALSE(a->ptr[i] != b[i])) {
+        if (XLA_FFI_PREDICT_FALSE(a->ptr[i] != b.data()[i])) {
           return false;
         }
       }
@@ -1836,106 +1169,7 @@ struct Decode<CtxTag<T>> {
   }
 };
 
-template <typename T, typename = void>
-struct HasExtensionSupport : std::false_type {};
-template <typename T>
-struct HasExtensionSupport<
-    T, std::enable_if_t<
-           std::is_same_v<decltype(T::Support), bool(int32_t, int32_t)>>>
-    : std::true_type {};
-
 }  // namespace internal
-
-//===----------------------------------------------------------------------===//
-// Decoding for Extensions
-//===----------------------------------------------------------------------===//
-
-// Type tag for decoding a C API extension into a C++ context. `T` must define
-// the following interface:
-//
-//   struct MyExtension {
-//     using CExtension = XLA_FFI_MyExtension;  // C API extension type
-//     using Type = MyContext;                  // decoded C++ context type
-//
-//     static constexpr auto kName = "MyExtension";
-//     static constexpr int64_t kExtensionType = ...;
-//     static constexpr int32_t kMajorVersion = ...;
-//     static constexpr int32_t kMinorVersion = ...;
-//
-//     static Type Create(const XLA_FFI_Api* api, const CExtension* ext) {
-//       return MyContext(ext->some_field);
-//     }
-//   };
-//
-// `Create` receives the API used for the handler call and a pointer to the
-// extension found in the invoke context.
-//
-// By default, both version numbers must match exactly. `T` can override this
-// by defining:
-//
-//   static bool Support(int32_t major_version, int32_t minor_version);
-//
-// Bind the decoded context with `.Ctx<Extension<MyExtension>>()`.
-template <typename T>
-struct Extension {};
-
-// Context decoding for an Extension.
-// Returned value is guaranteed to be non-null.
-template <typename T>
-struct CtxDecoding<Extension<T>> {
-  using Type = typename T::Type;
-
-  static std::optional<Type> Decode(const XLA_FFI_Api* api,
-                                    XLA_FFI_InvokeContext* ctx,
-                                    DiagnosticEngine& diagnostic) {
-    XLA_FFI_InvokeContext_FindExtension_Args args;
-    args.struct_size = XLA_FFI_InvokeContext_FindExtension_Args_STRUCT_SIZE;
-    args.extension_start = nullptr;
-    args.ctx = ctx;
-    args.extension_type = T::kExtensionType;
-    args.extension = nullptr;
-
-    XLA_FFI_Error* error = api->XLA_FFI_InvokeContext_FindExtension(&args);
-    if (error != nullptr) {
-      diagnostic.Emit("Failed to find extension ")
-          << T::kName << ": " << internal::GetErrorMessage(api, error);
-      internal::DestroyError(api, error);
-      return std::nullopt;
-    }
-
-    if (args.extension == nullptr) {
-      diagnostic.Emit("Extension ") << T::kName << " not found in context";
-      return std::nullopt;
-    }
-
-    const auto emit_version_mismatch = [&]() {
-      diagnostic.Emit("Extension version mismatch for ")
-          << T::kName << ": actual(" << args.extension->id.major_version << "."
-          << args.extension->id.minor_version << ") vs current("
-          << T::kMajorVersion << "." << T::kMinorVersion << ")";
-    };
-
-    if constexpr (internal::HasExtensionSupport<T>::value) {
-      if (!T::Support(args.extension->id.major_version,
-                      args.extension->id.minor_version)) {
-        emit_version_mismatch();
-        return std::nullopt;
-      }
-    } else {  // Default support check.
-      if (args.extension->id.major_version != T::kMajorVersion ||
-          args.extension->id.minor_version != T::kMinorVersion) {
-        emit_version_mismatch();
-        return std::nullopt;
-      }
-    }
-
-    return T::Create(
-        api,
-        // T::kExtensionType is a contract that guarantees that the
-        // extension is of type T. NOLINTNEXTLINE.
-        reinterpret_cast<const typename T::CExtension*>(args.extension));
-  }
-};
 
 //===----------------------------------------------------------------------===//
 // Type-safe wrapper for accessing a variable number of arguments.
@@ -1948,13 +1182,6 @@ class RemainingArgsBase {
   RemainingArgsBase(const XLA_FFI_Args* args, size_t offset)
       : args_(args), offset_(offset) {
     assert(offset <= args_->size && "illegal remaining args offset");
-  }
-
-  template <typename T>
-  bool isa(size_t index) const {
-    size_t idx = offset() + index;
-    assert(idx < args_->size && "illegal remaining args index");
-    return ArgDecoding<T>::Isa(args_->types[idx], args_->args[idx]);
   }
 
   size_t size() const { return args_->size - offset_; }
@@ -1982,13 +1209,6 @@ class RemainingRetsBase {
   RemainingRetsBase(const XLA_FFI_Rets* rets, size_t offset)
       : rets_(rets), offset_(offset) {
     assert(offset <= rets_->size && "illegal remaining rets offset");
-  }
-
-  template <typename T>
-  bool isa(size_t index) const {
-    size_t idx = offset_ + index;
-    assert(idx < rets_->size && "illegal remaining rets index");
-    return RetDecoding<T>::Isa(rets_->types[idx], rets_->rets[idx]);
   }
 
   size_t size() const { return rets_->size - offset_; }
@@ -2019,73 +1239,13 @@ class DictionaryBase {
  public:
   explicit DictionaryBase(const XLA_FFI_Attrs* attrs) : attrs_(attrs) {}
 
-  // Iterator for iterating over dictionary attribute names.
-  class Iterator {
-   public:
-    using iterator_category = std::forward_iterator_tag;
-    using difference_type = ptrdiff_t;
-    using value_type = std::string_view;
-
-    bool operator==(const Iterator& it) const { return idx_ == it.idx_; }
-    bool operator!=(const Iterator& it) const { return idx_ != it.idx_; }
-
-    std::string_view operator*() const {
-      return std::string_view{attrs_->names[idx_]->ptr,
-                              attrs_->names[idx_]->len};
-    }
-
-    Iterator& operator++() {
-      ++idx_;
-      return *this;
-    }
-
-   private:
-    friend class DictionaryBase;
-    Iterator(const XLA_FFI_Attrs* attrs, size_t idx)
-        : attrs_(attrs), idx_(idx) {}
-
-    const XLA_FFI_Attrs* attrs_;
-    size_t idx_ = 0;
-  };
-
   size_t size() const { return attrs_->size; }
-  bool empty() const { return size() == 0; }
 
   bool contains(std::string_view name) const { return Find(name).has_value(); }
-
-  Iterator begin() const { return Iterator(attrs_, 0); }
-  Iterator end() const { return Iterator(attrs_, size()); }
-
-  template <typename T>
-  bool contains(std::string_view name) const {
-    std::optional<size_t> idx = Find(name);
-    if (XLA_FFI_PREDICT_FALSE(!idx.has_value())) {
-      return false;
-    }
-
-    XLA_FFI_AttrType attr_type = attrs_->types[*idx];
-    void* attr = attrs_->attrs[*idx];
-    return AttrDecoding<T>::Isa(attr_type, attr);
-  }
-
-  template <typename T>
-  bool isa(const Iterator& it) const {
-    XLA_FFI_AttrType attr_type = attrs_->types[it.idx_];
-    void* attr = attrs_->attrs[it.idx_];
-    return AttrDecoding<T>::Isa(attr_type, attr);
-  }
 
  protected:
   template <typename T, typename... Ts>
   friend struct DecodeDictionaryAttr;
-
-  template <typename T>
-  std::optional<size_t> get(const Iterator& it,
-                            DiagnosticEngine& diagnostic) const {
-    XLA_FFI_AttrType attr_type = attrs_->types[it.idx_];
-    void* attr = attrs_->attrs[it.idx_];
-    return AttrDecoding<T>::Decode(attr_type, attr, diagnostic);
-  }
 
   template <typename T>
   std::optional<T> get(std::string_view name,
@@ -2102,11 +1262,6 @@ class DictionaryBase {
 
  private:
   std::optional<size_t> Find(std::string_view name) const {
-    // Empty dictionaries can have null backing arrays.
-    if (attrs_->size == 0) {
-      return std::nullopt;
-    }
-
     XLA_FFI_ByteSpan** begin = attrs_->names;
     XLA_FFI_ByteSpan** end = begin + attrs_->size;
 
@@ -2129,34 +1284,6 @@ class DictionaryBase {
   const XLA_FFI_Attrs* attrs_;
 };
 
-// Custom options (run time per-call options) use the same binary layout as
-// statically know attributes and can be decoded into the same `Dictionary`.
-template <typename Dictionary>
-struct CustomOptionsDecoding {
-  using Type = Dictionary;
-
-  static std::optional<Type> Decode(const XLA_FFI_Api* api,
-                                    XLA_FFI_InvokeContext* ctx,
-                                    DiagnosticEngine& diagnostic) {
-    if (api->struct_size <
-            XLA_FFI_STRUCT_SIZE(XLA_FFI_Api, XLA_FFI_CustomOptions_Get) ||
-        api->XLA_FFI_CustomOptions_Get == nullptr) {
-      return diagnostic.Emit(
-          "Custom options are not supported by this FFI API");
-    }
-
-    XLA_FFI_CustomOptions_Get_Args args = {
-        XLA_FFI_CustomOptions_Get_Args_STRUCT_SIZE, nullptr, ctx, nullptr};
-    if (XLA_FFI_Error* error = api->XLA_FFI_CustomOptions_Get(&args)) {
-      diagnostic.Emit("Failed to get custom options: ")
-          << GetErrorMessage(api, error);
-      DestroyError(api, error);
-      return std::nullopt;
-    }
-    return Dictionary(args.attrs);
-  }
-};
-
 }  // namespace internal
 
 //===----------------------------------------------------------------------===//
@@ -2174,61 +1301,7 @@ struct internal::Decode<internal::AttrsTag<T>> {
 };
 
 //===----------------------------------------------------------------------===//
-// Helpers for creating and reading extensions.
-//===----------------------------------------------------------------------===//
-
-// Creates an extension header for a given extension struct.
-// Eg:
-// struct MyExtension {
-//   static constexpr int64_t kExtensionType = 1234;
-//   XLA_FFI_Extension extension_base;
-//   int32_t my_data;
-// };
-// ...
-// MyExtension ext;
-// ext.extension_base = MakeExtensionHeader<MyExtension>();
-template <typename T>
-inline XLA_FFI_Extension MakeExtensionHeader() {
-  return XLA_FFI_Extension{
-      /*.struct_size=*/sizeof(typename T::CExtension),
-      /*.id=*/
-      XLA_FFI_ExtensionId{/*extension_type=*/T::kExtensionType,
-                          /*major_version=*/T::kMajorVersion,
-                          /*minor_version=*/T::kMinorVersion},
-      /*.next=*/nullptr,
-  };
-}
-
-//===----------------------------------------------------------------------===//
-// Type-safe wrapper for accessing context.
-//===----------------------------------------------------------------------===//
-
-namespace internal {
-
-class ContextBase {
- public:
-  ContextBase(const XLA_FFI_Api* api, XLA_FFI_InvokeContext* ctx)
-      : api_(api), ctx_(ctx) {}
-
-  const XLA_FFI_Api* api() const { return api_; }
-  XLA_FFI_InvokeContext* ctx() const { return ctx_; }
-
- protected:
-  template <typename T>
-  std::optional<typename CtxDecoding<T>::Type> get(
-      DiagnosticEngine& diagnostic) const {
-    return CtxDecoding<T>::Decode(api_, ctx_, diagnostic);
-  }
-
- private:
-  const XLA_FFI_Api* api_;
-  XLA_FFI_InvokeContext* ctx_;
-};
-
-}  // namespace internal
-
-//===----------------------------------------------------------------------===//
-// Template metaprograming for decoding handler signature
+// Template metaprogramming for decoding handler signature
 //===----------------------------------------------------------------------===//
 
 // Forward declare classes for decoding variadic number of arguments and
@@ -2241,10 +1314,7 @@ class RemainingRets;
 namespace internal {
 // A helper struct to extract the type of the handler argument.
 template <typename T>
-struct FnArgType;
-
-template <typename T>
-struct FnArgType<internal::ArgTag<T>> {
+struct FnArgType {
   using Type = T;
 };
 
@@ -2288,24 +1358,43 @@ struct FnArgType<internal::CtxTag<T>> {
   using Type = typename CtxDecoding<T>::Type;
 };
 
-// A template to detect result encodings that are state constructors. We use
-// this to report back the TypeId of the state as a part of the metadata.
-template <typename ResultEncoding, typename = void>
-struct IsStateConstructor : std::false_type {};
+// A template for checking if type in a parameter pack is a tagged one and has
+// a special decoding rule defined by template specialization.
+template <typename>
+struct IsTagged : std::false_type {};
 
-// Check if the ResultEncoding has a static `state_type_id(const XLA_FFI_Api*)`
-// method returning the XLA_FFI_TypeId.
-template <typename ResultEncoding>
-struct IsStateConstructor<
-    ResultEncoding,
-    std::enable_if_t<std::is_same_v<XLA_FFI_TypeId,
-                                    decltype(ResultEncoding::state_type_id(
-                                        std::declval<const XLA_FFI_Api*>()))>>>
-    : std::true_type {};
+template <typename T>
+struct IsTagged<OptionalArgTag<T>> : std::true_type {};
+template <typename T>
+struct IsTagged<RetTag<T>> : std::true_type {};
+template <typename T>
+struct IsTagged<OptionalRetTag<T>> : std::true_type {};
+template <typename T>
+struct IsTagged<AttrTag<T>> : std::true_type {};
+template <typename T>
+struct IsTagged<AttrsTag<T>> : std::true_type {};
+template <typename T>
+struct IsTagged<CtxTag<T>> : std::true_type {};
 
-template <typename ResultEncoding>
-static constexpr bool is_state_constructor_v =  // NOLINT
-    IsStateConstructor<ResultEncoding>::value;
+template <>
+struct IsTagged<RemainingArgsTag> : std::true_type {};
+template <>
+struct IsTagged<RemainingRetsTag> : std::true_type {};
+
+// A template for counting regular arguments in the Ts pack (arguments that are
+// not wrapped into a special tag).
+template <typename... Ts>
+struct NumArgs;
+
+template <>
+struct NumArgs<> {
+  static constexpr int64_t value = 0;
+};
+
+template <typename T, typename... Ts>
+struct NumArgs<T, Ts...> {
+  static constexpr int64_t value = !IsTagged<T>::value + NumArgs<Ts...>::value;
+};
 
 }  // namespace internal
 
@@ -2317,8 +1406,7 @@ template <ExecutionStage stage, typename Fn, typename... Ts>
 class Handler : public Ffi {
   static constexpr int64_t kSize = sizeof...(Ts);
 
-  static constexpr int64_t kNumArgs =
-      internal::NumTagged<internal::ArgTag, Ts...>::value;
+  static constexpr int64_t kNumArgs = internal::NumArgs<Ts...>::value;
 
   static constexpr int64_t kNumOptionalArgs =
       internal::NumTagged<internal::OptionalArgTag, Ts...>::value;
@@ -2347,10 +1435,13 @@ class Handler : public Ffi {
   using ResultType = std::invoke_result_t<Fn, FnArgType<Ts>...>;
 
  public:
-  // Note: this function is on a hot path, any any attempt to split it leads to
-  // measurable regressions in microbenchmarks. It is a straight line block of
-  // mostly constexpr conditionals, that gets optimized to a much smaller code
-  // size in all template instantiations.
+  // We deliberately opt-out from the cognitive complexity check, as this
+  // function is on a hot path, any any attempt to split it leads to measurable
+  // regressions in microbenchmarks. It is a straight line block of mostly
+  // constexpr conditionals, that gets optimized to a much smaller code size in
+  // all template instantiations.
+  //
+  // NOLINTNEXTLINE(readability-function-cognitive-complexity)
   XLA_FFI_Error* Call(XLA_FFI_CallFrame* call_frame) const override {
     // Sanity checking call frame struct size.
     if (XLA_FFI_Error* err = CheckStructSize(
@@ -2373,11 +1464,10 @@ class Handler : public Ffi {
     // Check that handler is called during correct execution stage.
     if (XLA_FFI_PREDICT_FALSE(call_frame->stage !=
                               static_cast<XLA_FFI_ExecutionStage>(stage))) {
-      return InvalidArgument(
-          call_frame->api,
-          internal::StrCat("Wrong execution stage: expected `",
-                           static_cast<XLA_FFI_ExecutionStage>(stage),
-                           "` but got `", call_frame->stage, "`"));
+      return InvalidArgument(call_frame->api,
+                             StrCat("Wrong execution stage: expected `",
+                                    static_cast<XLA_FFI_ExecutionStage>(stage),
+                                    "` but got `", call_frame->stage, "`"));
     }
 
     // Check that the number of passed arguments matches the signature. Each
@@ -2386,31 +1476,24 @@ class Handler : public Ffi {
       if (XLA_FFI_PREDICT_FALSE(call_frame->args.size < kNumArgs)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of arguments: expected at least ",
-                             kNumArgs - kNumOptionalArgs - 1, " but got ",
-                             call_frame->args.size));
+            StrCat("Wrong number of arguments: expected at least ",
+                   kNumArgs - kNumOptionalArgs - 1, " but got ",
+                   call_frame->args.size));
       }
     } else if constexpr (internal::HasOptionalArgTag<Ts...>::value) {
       if (XLA_FFI_PREDICT_FALSE(call_frame->args.size < kNumArgs)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of arguments: expected at least ",
-                             kNumArgs - kNumOptionalArgs, " but got ",
-                             call_frame->args.size));
+            StrCat("Wrong number of arguments: expected at least ",
+                   kNumArgs - kNumOptionalArgs, " but got ",
+                   call_frame->args.size));
       }
     } else {
-      // It is safe to not check the number of arguments if we don't plan to
-      // decode any of them, i.e. for prepare/initialize stages where the FFI
-      // handler might be interested only in the attributes or context.
-      if (XLA_FFI_PREDICT_FALSE(call_frame->args.size != kNumArgs &&
-                                kNumArgs > 0)) {
+      if (XLA_FFI_PREDICT_FALSE(call_frame->args.size != kNumArgs)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of arguments: expected ", kNumArgs,
-                             " but got ", call_frame->args.size));
+            StrCat("Wrong number of arguments: expected ", kNumArgs,
+                   " but got ", call_frame->args.size));
       }
     }
 
@@ -2420,52 +1503,36 @@ class Handler : public Ffi {
       if (XLA_FFI_PREDICT_FALSE(call_frame->rets.size < kNumRets)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of results: expected at least ",
-                             kNumRets - kNumOptionalRets - 1, " but got ",
-                             call_frame->rets.size));
+            StrCat("Wrong number of results: expected at least ",
+                   kNumRets - kNumOptionalRets - 1, " but got ",
+                   call_frame->rets.size));
       }
     } else if constexpr (internal::HasOptionalRetTag<Ts...>::value) {
       if (XLA_FFI_PREDICT_FALSE(call_frame->rets.size < kNumRets)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of results: expected at least ",
-                             kNumRets - kNumOptionalRets, " but got ",
-                             call_frame->rets.size));
+            StrCat("Wrong number of results: expected at least ",
+                   kNumRets - kNumOptionalRets, " but got ",
+                   call_frame->rets.size));
       }
     } else {
-      // It is safe to not check the number of results if we don't plan to
-      // decode any of them, i.e. for prepare/initialize stages where the FFI
-      // handler might be interested only in the attributes or context.
-      if (XLA_FFI_PREDICT_FALSE(call_frame->rets.size != kNumRets &&
-                                kNumRets > 0)) {
+      if (XLA_FFI_PREDICT_FALSE(call_frame->rets.size != kNumRets)) {
         return InvalidArgument(
             call_frame->api,
-            internal::StrCat("[", call_frame->stage, "] ",
-                             "Wrong number of results: expected ", kNumRets,
-                             " but got ", call_frame->rets.size));
+            StrCat("Wrong number of results: expected ", kNumRets, " but got ",
+                   call_frame->rets.size));
       }
     }
 
     // Check that the number of passed attributes matches the signature. Each
-    // individual attribute decoding will check the actual type.
-    //
-    // If we decode attributes into a dictionary (or a custom struct decoded
-    // from a dictionary), then there is no need to check the number of
-    // attributes, as the FFI handler (or a struct decoding) should be
-    // responsible for it.
-    //
-    // If the number of bound attributes is zero, then we also don't care about
-    // the number of attributes in the call frame. FFI handler can safely choose
-    // to ignore attributes in this case. We only need to check the number of
-    // attributes if we plan to decode them, as we build a mapping from the
-    // attribute name to its index in the call frame attributes.
-    if (XLA_FFI_PREDICT_FALSE(kNumDictAttrs == 0 && kNumAttrs > 0 &&
+    // individual attribute decoding will check the actual type. If we decode
+    // attributes into a dictionary (or a custom struct decoded from a
+    // dictionary), then there is no need to check attributes, as the FFI
+    // handler (or a struct decoding) should be responsible for it.
+    if (XLA_FFI_PREDICT_FALSE(kNumDictAttrs == 0 &&
                               call_frame->attrs.size != kNumAttrs)) {
       std::stringstream msg;
-      msg << "[" << call_frame->stage << "] "
-          << "Wrong number of attributes: expected " << kNumAttrs << " but got "
+      msg << "Wrong number of attributes: expected " << kNumAttrs << " but got "
           << call_frame->attrs.size;
       if (call_frame->attrs.size > 0) {
         msg << " with name(s): ";
@@ -2503,7 +1570,6 @@ class Handler : public Ffi {
       return err;
     }
 
-    // Set the API version to the version of the FFI headers used by a handler.
     extension->metadata->api_version = XLA_FFI_Api_Version{
         XLA_FFI_Api_Version_STRUCT_SIZE,
         /*extension_start=*/nullptr,
@@ -2511,28 +1577,13 @@ class Handler : public Ffi {
         XLA_FFI_API_MINOR,
     };
 
-    // Collect all traits and store them in the metadata.
     XLA_FFI_Handler_Traits traits = 0;
-    for (const Traits& trait : traits_) {
+    for (const auto& trait : traits_) {
       traits |= static_cast<XLA_FFI_Handler_Traits>(trait);
     }
     extension->metadata->traits = traits;
 
-    // Check if the handler creates a new state object and if so, record its
-    // type id in the metadata.
-    using ResultEncoding = ResultEncoding<stage, ResultType>;
-    if constexpr (internal::is_state_constructor_v<ResultEncoding>) {
-      if (ResultEncoding::state_type_id(api) == XLA_FFI_UNKNOWN_TYPE_ID) {
-        return FailedPrecondition(api,
-                                  "Types used by FFI handlers must be "
-                                  "registered before the handler registration");
-      }
-      extension->metadata->state_type_id = ResultEncoding::state_type_id(api);
-    } else {
-      extension->metadata->state_type_id = XLA_FFI_UNKNOWN_TYPE_ID;
-    }
-
-    return Success();
+    return Sucess();
   }
 
   template <size_t... Is>
@@ -2640,8 +1691,7 @@ class Handler : public Ffi {
     // Find index of every attribute in the sorted attributes vector.
     for (size_t i = 0; i < attrs_.size(); ++i) {
       attrs_idx_.push_back(std::distance(
-          sorted.begin(),
-          std::find(sorted.begin(), sorted.end(), attrs_[i])));  // NOLINT
+          sorted.begin(), std::find(sorted.begin(), sorted.end(), attrs_[i])));
     }
   }
 
@@ -2667,12 +1717,6 @@ class Handler : public Ffi {
   template <>                                                              \
   struct AttrDecoding<T> {                                                 \
     using Type = T;                                                        \
-    XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static bool Isa(XLA_FFI_AttrType type, \
-                                                    void* attr) {          \
-      return type == XLA_FFI_AttrType_SCALAR &&                            \
-             reinterpret_cast<XLA_FFI_Scalar*>(attr)->dtype == TYPE;       \
-    }                                                                      \
-                                                                           \
     XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<T> Decode(        \
         XLA_FFI_AttrType type, void* attr, DiagnosticEngine& diagnostic) { \
       if (XLA_FFI_PREDICT_FALSE(type != XLA_FFI_AttrType_SCALAR)) {        \
@@ -2707,47 +1751,6 @@ XLA_FFI_REGISTER_SCALAR_ATTR_DECODING(std::complex<double>,
                                       XLA_FFI_DataType_C128);
 
 #undef XLA_FFI_REGISTER_SCALAR_ATTR_DECODING
-
-// Decoding for an attribute of `std::variant<T0, T1, Ts...>` type.
-//
-// Returns the decoding result for a first type that matches the attribute type,
-// if no type matches, returns std::nullopt.
-template <typename T0, typename T1, typename... Ts>
-struct AttrDecoding<std::variant<T0, T1, Ts...>> {
-  using Type = std::variant<T0, T1, Ts...>;
-
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static bool Isa(XLA_FFI_AttrType type,
-                                                  void* attr) {
-    return AttrDecoding<T0>::Isa(type, attr) ||
-           AttrDecoding<T1>::Isa(type, attr) ||
-           (AttrDecoding<Ts>::Isa(type, attr) || ...);
-  };
-
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      XLA_FFI_AttrType type, void* attr, DiagnosticEngine& diagnostic) {
-    return Decode<T0, T1, Ts...>(type, attr, diagnostic);
-  }
-
- private:
-  template <typename U, typename... Us>
-  XLA_FFI_ATTRIBUTE_ALWAYS_INLINE static std::optional<Type> Decode(
-      XLA_FFI_AttrType type, void* attr, DiagnosticEngine& diagnostic) {
-    if (AttrDecoding<U>::Isa(type, attr)) {
-      if (auto decoded = AttrDecoding<U>::Decode(type, attr, diagnostic);
-          XLA_FFI_PREDICT_TRUE(decoded)) {
-        return std::move(*decoded);
-      }
-      return std::nullopt;
-    }
-
-    if constexpr (sizeof...(Us) > 0) {
-      return Decode<Us...>(type, attr, diagnostic);
-    }
-
-    return diagnostic.Emit(
-        "Wrong attribute type: it doesn't match any of the variant types");
-  }
-};
 
 //===----------------------------------------------------------------------===//
 // Automatic dictionary attributes to structs decoding.
@@ -2895,21 +1898,26 @@ auto DictionaryDecoder(Members... m) {
 // Helper macro for registering FFI implementations
 //===----------------------------------------------------------------------===//
 
-// In all macros below we use captureless lambda to function pointer conversion
-// to create a static XLA_FFI_Handler function pointer variable.
+#if (defined(__GNUC__) || defined(__APPLE__)) && !defined(SWIG)  // GCC-style
+#define XLA_FFI_ATTRIBUTE_UNUSED __attribute__((unused))
+#else  // Non-GCC equivalents
+#define XLA_FFI_ATTRIBUTE_UNUSED
+#endif
 
-// Use explicit binding specification and traits to create a handler.
-#define XLA_FFI_DEFINE_HANDLER_EXPLICIT_WITH_TRAITS(fn, impl, binding, traits) \
-  static constexpr XLA_FFI_Handler* fn = +[](XLA_FFI_CallFrame* call_frame) {  \
-    static auto* handler = binding.To(impl, traits).release();                 \
-    return handler->Call(call_frame);                                          \
-  }
+// Use captureless lambda to function pointer conversion to create a static
+// XLA_FFI_Handler function pointer variable.
 
 // Use explicit binding specification to create a handler.
 #define XLA_FFI_DEFINE_HANDLER_EXPLICIT(fn, impl, binding)                    \
   static constexpr XLA_FFI_Handler* fn = +[](XLA_FFI_CallFrame* call_frame) { \
     static auto* handler = binding.To(impl).release();                        \
     return handler->Call(call_frame);                                         \
+  }
+
+#define XLA_FFI_DEFINE_HANDLER_EXPLICIT_WITH_TRAITS(fn, impl, binding, traits) \
+  static constexpr XLA_FFI_Handler* fn = +[](XLA_FFI_CallFrame* call_frame) {  \
+    static auto* handler = binding.To(impl, traits).release();                 \
+    return handler->Call(call_frame);                                          \
   }
 
 // Automatically infer binding specification from the implementation.
@@ -2926,11 +1934,11 @@ auto DictionaryDecoder(Members... m) {
 //
 // This is a trick to define macro with optional parameters.
 // Source: https://stackoverflow.com/a/8814003
-#define XLA_FFI_DEFINE_HANDLER(fn, impl, ...)                               \
-  XLA_FFI_DEFINE_HANDLER_X(                                                 \
-      , fn, impl, ##__VA_ARGS__,                                            \
-      XLA_FFI_DEFINE_HANDLER_EXPLICIT_WITH_TRAITS(fn, impl, ##__VA_ARGS__), \
-      XLA_FFI_DEFINE_HANDLER_EXPLICIT(fn, impl, ##__VA_ARGS__),             \
+#define XLA_FFI_DEFINE_HANDLER(fn, impl, ...)                             \
+  XLA_FFI_DEFINE_HANDLER_X(                                               \
+      , fn, impl, ##__VA_ARGS__,                                          \
+      XLA_FFI_DEFINE_HANDLER_EXPLICIT_WITH_TRAITS(fn, impl, __VA_ARGS__), \
+      XLA_FFI_DEFINE_HANDLER_EXPLICIT(fn, impl, __VA_ARGS__),             \
       XLA_FFI_DEFINE_HANDLER_AUTO(fn, impl))
 
 // TODO(ezhulenev): Add a callback so that end users can log registration error
@@ -2942,7 +1950,7 @@ auto DictionaryDecoder(Members... m) {
 #define XLA_FFI_REGISTER_HANDLER_(API, NAME, PLATFORM, FUNC, N, ...) \
   XLA_FFI_REGISTER_HANDLER__(API, NAME, PLATFORM, FUNC, N, ##__VA_ARGS__)
 #define XLA_FFI_REGISTER_HANDLER__(API, NAME, PLATFORM, FUNC, N, ...)       \
-  [[maybe_unused]] static const XLA_FFI_Error*                              \
+  XLA_FFI_ATTRIBUTE_UNUSED static const XLA_FFI_Error*                      \
       xla_ffi_static_handler_##N##_registered_ = [] {                       \
         return ::xla::ffi::Ffi::RegisterStaticHandler(API, NAME, PLATFORM,  \
                                                       FUNC, ##__VA_ARGS__); \
@@ -2950,14 +1958,6 @@ auto DictionaryDecoder(Members... m) {
 
 // Following two APIs are intended for users who want to export XLA FFI handler
 // from a shared library as a C function symbol.
-
-// Declares C function that returns FFI type id.
-#define XLA_FFI_DECLARE_TYPE_ID_SYMBOL(type_id_fn) \
-  extern "C" XLA_FFI_TypeId* type_id_fn()
-
-// Declares C function that returns FFI type info.
-#define XLA_FFI_DECLARE_TYPE_INFO_SYMBOL(type_info_fn) \
-  extern "C" const XLA_FFI_TypeInfo* type_info_fn()
 
 // Declares C function that implements FFI handler.
 #define XLA_FFI_DECLARE_HANDLER_SYMBOL(fn) \

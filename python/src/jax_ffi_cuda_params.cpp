@@ -2894,7 +2894,7 @@ namespace articulus_py::jax_ffi
             };
 
             put("articulus.pack_model_params",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(5, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -2909,7 +2909,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.joint_torque_regressor",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
                             ARTICULUS_FFI_TRETS(6, T)
@@ -2923,7 +2923,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_regressor_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.rnea_gravity_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(1, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -2937,7 +2937,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_gravity_jac_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.rnea_joint_dynamics_jacobian",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(2, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -2951,7 +2951,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_joint_dyn_jac_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(3, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -2970,7 +2970,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -2991,7 +2991,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(7, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3012,7 +3012,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_contact_jt_mv_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(4, T)
                             ARTICULUS_FFI_TRETS(4, T)
@@ -3031,7 +3031,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3047,7 +3047,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_rnea_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3065,7 +3065,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_rnea_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3084,7 +3084,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_rnea_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T)
                             ARTICULUS_FFI_TRETS(14, T)
@@ -3100,7 +3100,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_rnea_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3116,7 +3116,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_aba_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(1, T)
@@ -3134,7 +3134,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_aba_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3153,7 +3153,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_aba_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T)
                             ARTICULUS_FFI_TRETS(14, T)
@@ -3169,7 +3169,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_aba_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(12, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3187,7 +3187,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_step_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3207,7 +3207,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_step_jvp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(26, T)
                             ARTICULUS_FFI_TRETS(4, T)
@@ -3228,7 +3228,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_step_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(15, T)
                             ARTICULUS_FFI_TRETS(14, T)
@@ -3246,7 +3246,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_step_vjp_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3271,7 +3271,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3298,7 +3298,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T)
                             ARTICULUS_FFI_TRETS(4, T)
@@ -3325,7 +3325,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_aba_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(16, T)
                             ARTICULUS_FFI_TRETS(14, T)
@@ -3350,7 +3350,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(11, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3376,7 +3376,7 @@ namespace articulus_py::jax_ffi
                         .To(cuda_param_impulse_exec<T>, { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(23, T)
                             ARTICULUS_FFI_TRETS(2, T)
@@ -3405,7 +3405,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(23, T)
                             ARTICULUS_FFI_TRETS(4, T)
@@ -3434,7 +3434,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_impulse_dynamics_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(13, T)
                             ARTICULUS_FFI_TRETS(12, T)
@@ -3461,7 +3461,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(14, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3488,7 +3488,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T)
                             ARTICULUS_FFI_TRETS(3, T)
@@ -3517,7 +3517,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step_val_jvp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(28, T)
                             ARTICULUS_FFI_TRETS(6, T)
@@ -3546,7 +3546,7 @@ namespace articulus_py::jax_ffi
                             { ffi::Traits::kCmdBufferCompatible })));
 
             put("articulus.param_constrained_step_vjp",
-                ARTICULUS_FFI_FN(ffi::Ffi::BindInitialize()
+                ARTICULUS_FFI_FN(ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()
                         .Ctx<ffi::PlatformStream<cudaStream_t>>()
                         .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_TARGS(18, T)
                             ARTICULUS_FFI_TRETS(14, T)

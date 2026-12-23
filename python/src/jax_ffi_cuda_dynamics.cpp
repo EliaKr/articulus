@@ -2413,24 +2413,26 @@ namespace articulus_py::jax_ffi
 
 #define ARTICULUS_DEF_CUDA_DYN(SYM, INIT_FN, EXEC_FN, NARGS, NRETS, HAS_DT)                        \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f32, INIT_FN<float>,                                  \
-        ffi::Ffi::BindInitialize()                                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()                                         \
             .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
             .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                         \
                 ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);            \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f32, EXEC_FN<float>,                                  \
-        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
-            ARTICULUS_FFI_ARGS(NARGS, ffi::F32) ARTICULUS_FFI_RETS(NRETS, ffi::F32)                \
-                ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kExecute>()                                            \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F32)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F32) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,             \
         { ffi::Traits::kCmdBufferCompatible });                                                    \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_init_f64, INIT_FN<double>,                                 \
-        ffi::Ffi::BindInitialize()                                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kInitialize>()                                         \
             .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
             .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                         \
                 ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT);            \
     XLA_FFI_DEFINE_HANDLER_SYMBOL(SYM##_exec_f64, EXEC_FN<double>,                                 \
-        ffi::Ffi::BindExecute().Ctx<ffi::PlatformStream<cudaStream_t>>().Ctx<ffi::DeviceOrdinal>() \
-            ARTICULUS_FFI_ARGS(NARGS, ffi::F64) ARTICULUS_FFI_RETS(NRETS, ffi::F64)                \
-                ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,                                                 \
+        ffi::Ffi::Bind<ffi::ExecutionStage::kExecute>()                                            \
+            .Ctx<ffi::PlatformStream<cudaStream_t>>()                                              \
+            .Ctx<ffi::DeviceOrdinal>() ARTICULUS_FFI_ARGS(NARGS, ffi::F64)                         \
+                ARTICULUS_FFI_RETS(NRETS, ffi::F64) ARTICULUS_CUDA_DYN_ATTRS_##HAS_DT,             \
         { ffi::Traits::kCmdBufferCompatible })
 
         ARTICULUS_DEF_CUDA_DYN(rnea_cu, rnea_init, rnea_exec, 4, 1, false);

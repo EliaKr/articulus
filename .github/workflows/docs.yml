@@ -9,12 +9,13 @@ on:
       - "include/**"
       - "src/**"
       - "python/**"
+      - "tests/**"
+      - "examples/**"
+      - "benchmarks/**"
       - "CMakeLists.txt"
       - "cmake/**"
       - "zensical.toml"
-      - "scripts/doxygen/**"
-      - "scripts/prepare_python_docs.py"
-      - "scripts/check_docs.py"
+      - "scripts/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths: *docs-paths
