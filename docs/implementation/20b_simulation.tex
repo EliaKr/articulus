@@ -61,7 +61,7 @@ rollouts and backward passes can be captured and replayed directly inside CUDA g
 
 \subsection{Verification}
 
-\code{tests/simd/step\_tests.cpp} and \code{python/tests/test\_torch\_step.py} verify:
+\code{tests/simd/step\_tests.cpp}, \code{python/tests/test\_torch\_step.py}, and \code{python/tests/test\_jax\_ad.py} verify:
 \begin{itemize}[leftmargin=2em]
   \item parity of \code{step} and \code{constrained\_step} with separate dynamics and integration
     calls on fixed-base, floating-base, and mimic models;

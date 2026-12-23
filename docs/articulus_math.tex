@@ -43,18 +43,20 @@ vectors, joint manifolds, forward kinematics, geometric Jacobians, inverse dynam
 algorithm, ABA), the joint-space mass matrix (the composite rigid-body algorithm,
 CRBA), its inverse computed without a dense solve, the joints' armature, damping and
 friction, the nonlinear effects, gravity, the Coriolis matrix and the energies, centroidal
-dynamics, the analytical derivatives of all of these and of the kinematics, and mimic joints.
+dynamics, bilateral contacts and impact impulses, affine mimic joints, model/inertial/placement
+parameter differentiation (including Log-Cholesky physically consistent pseudo-inertias),
+and differentiable simulation steps for trajectory optimization and learning.
 
-The derivative chapters develop explicit matrix-free analytical JVP and VJP
-recursions, including reuse of the articulated-body factorization for forward
-dynamics and inverse-mass products. This formulation makes directional
-sensitivities and loss pullbacks available directly across the supported
-robot quantities.
+The derivative chapters develop explicit dense Jacobians alongside matrix-free analytical
+JVP (single- and multi-tangent) and VJP recursions, including reuse of the articulated-body
+and contact factorizations for forward dynamics, constrained dynamics, and inverse-mass
+products. This formulation makes explicit linearizations, directional sensitivities, and
+loss pullbacks available directly across all supported robot quantities.
 
 The intended reader knows vectors, matrices, matrix multiplication, and basic calculus,
-but does not need prior robotics or Lie-group knowledge. This document is independent of implementation language; how the C++17 codebase
-realizes these results is the subject of the companion
-\emph{Articulus: Implementation Guide}.
+but does not need prior robotics or Lie-group knowledge. This document is independent of
+implementation language; how the C++17 codebase realizes these results is the subject of
+the companion \emph{Articulus: Implementation Guide}.
 \end{abstract}
 
 \clearpage
@@ -64,8 +66,8 @@ realizes these results is the subject of the companion
 \begin{ataglance}[Foundations at a glance]
 \textbf{What this part does.} It sets the mental model, scope, attribution, and global conventions
 used across the rest of the document and the companion implementation guide: tree topology, pose
-directions, angular-first spatial ordering, configuration/tangent layouts, and the running two-link
-arm used for hand-checked worked examples.
+directions, angular-first spatial ordering, configuration/tangent layouts, and the running planar
+3R arm used for hand-checked worked examples.
 \end{ataglance}
 
 \input{math/01_how_to_read.tex}
@@ -101,7 +103,7 @@ state, no masses or forces except for the center of mass.
 \textbf{How each algorithm section is organized.} Every algorithm section follows the same rhythm:
 an \emph{at a glance} box (goal, picture, prerequisites, results), step-by-step \emph{derivation}
 (with deeper proofs in orange boxes), language-neutral \emph{pseudocode}, and a hand-checkable
-\emph{worked example} on the running two-link arm of Section~\ref{sec:running-example}.
+\emph{worked example} on the running planar 3R arm of Section~\ref{sec:running-example}.
 \end{ataglance}
 
 \input{math/07_model.tex}

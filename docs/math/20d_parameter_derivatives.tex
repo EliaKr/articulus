@@ -108,10 +108,11 @@ and the linear bijection $\boldsymbol{J}_i \leftrightarrow \boldsymbol{\pi}_i$:
   \label{eq:log-cholesky-vjp}
 \end{align}
 where $\bar{\boldsymbol{\Sigma}}_i = \operatorname{tr}(\bar{\boldsymbol{I}}_{o,i})\boldsymbol{I}_3 - \bar{\boldsymbol{I}}_{o,i}$
-and $\bar{\boldsymbol{J}}_i = \mat{\bar{\boldsymbol{\Sigma}}_i & \tfrac{1}{2}\bar{\boldsymbol{h}}_i \\ \tfrac{1}{2}\bar{\boldsymbol{h}}_i\transpose & \bar{m}_i}$
-(using the symmetric off-diagonal convention $\bar{I}_{ab}^o = \tfrac{1}{2}\bar{\pi}_{ab}$ for $a\neq b$).
+and $\bar{\boldsymbol{J}}_i = \mat{\bar{\boldsymbol{\Sigma}}_i & \tfrac{1}{2}\bar{\boldsymbol{h}}_i \\ \tfrac{1}{2}\bar{\boldsymbol{h}}_i\transpose & \bar{m}_i}$.
+Throughout, symmetric $3\times 3$ inertia cotangents $\bar{\boldsymbol{I}}_{C,i}=\bar{\boldsymbol{I}}_{C,i}\transpose$ and $\bar{\boldsymbol{I}}_{o,i}=\bar{\boldsymbol{I}}_{o,i}\transpose$ use the full Frobenius inner product $\operatorname{tr}(\bar{\boldsymbol{I}}_{C,i}\delta\boldsymbol{I}_{C,i})$, so their off-diagonal entries satisfy $\bar{I}_{ab}^o = \tfrac{1}{2}\bar{\pi}_{ab}$ for $a\neq b$ relative to the six independent symmetric entries in $\boldsymbol{\pi}_i$.
+Note that physical consistency ($\boldsymbol{J}_i \succ 0$) is a feasibility property of the parameterization and does not by itself guarantee structural identifiability or conditioning of $\boldsymbol{\pi}_i$ on an under-excited trajectory.
 Articulus natively exposes the forward map, inverse Cholesky check/map, JVP, and VJP in C++, Python,
-and PyTorch, composing directly with the standard-parameter derivatives below so unconstrained
+PyTorch, and JAX, composing directly with the standard-parameter derivatives below so unconstrained
 optimization stays strictly physically consistent at every iteration.
 
 \paragraph{Body placements (`parent\_to\_child\_at\_zero`) and 3D link offsets.}

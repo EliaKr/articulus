@@ -179,11 +179,11 @@ state skip connections alongside the acceleration path.
   \draw[rev, draw=red!50!black] (bint.north) -- ++(0,0.40) -| node[lbl, above, pos=0.22, text=red!65!black] {direct $(\bar{\boldsymbol{q}}_{\mathrm{int}},\boldsymbol{b}) + \nabla_x\ell_t$} (bxt.north);
 
   % Legend
-  \node[pol, minimum height=4.2mm, inner xsep=3pt, font=\scriptsize] at (9.6, -2.75) {Autograd (PyTorch)};
+  \node[pol, minimum height=4.2mm, inner xsep=3pt, font=\scriptsize] at (9.4, -2.75) {Autograd (PyTorch / JAX)};
   \node[phys, minimum height=4.2mm, inner xsep=3pt, font=\scriptsize] at (12.6, -2.75) {Articulus analytical};
 \end{tikzpicture}
 \caption{Computational graph of one closed-loop differentiable simulation step.
-Blue blocks run in an ML autograd framework (e.g.\ PyTorch), while teal blocks
+Blue blocks run in an ML autograd framework (PyTorch or JAX), while teal blocks
 are Articulus's matrix-free analytical kernels. The reverse pass pulls
 $\bar{\boldsymbol{x}}_{t+1}$ back through integration and one $O(N_b)$
 $\mathrm{ABA\text{-}VJP}$ without taping the physics, summing direct state
@@ -283,7 +283,7 @@ forward sensitivity in a parameter direction $\delta\boldsymbol{\theta}$ is
 \end{equation}
 In reverse mode (Figure~\ref{fig:bptt-step}), compute the step VJP and control
 cotangent $\boldsymbol{g}_t$ as in~\eqref{eq:learning-rollout-vjp}, then seed
-the policy's reverse pass (typically a PyTorch autograd backward) with
+the policy's reverse pass (e.g.\ PyTorch autograd or JAX reverse-mode AD) with
 $\boldsymbol{g}_t$:
 \begin{equation}
   \bar{\boldsymbol{x}}_t=\nabla_x\ell_t+\boldsymbol{S}_{t,x}\transpose \bar{\boldsymbol{x}}_{t+1}+\boldsymbol{\pi}_x\transpose \boldsymbol{g}_t,
@@ -348,7 +348,12 @@ Articulus's dynamics VJP is matrix-free and requires no operation tape,
 storing the primal trajectory $(\boldsymbol{q}_t,\boldsymbol{v}_t,\boldsymbol{u}_t)$
 costs only $O(B N(n_q+n_v))$ scalars; checkpointing every $K$ steps reduces
 memory further to $O(B (N/K + K)(n_q+n_v))$ at the cost of one extra forward
-re-simulation per segment.
+re-simulation per segment. In forward mode, propagating $k$ grouped tangents
+(\code{TangentGroup}) shares a single primal factorization per step and keeps
+working memory $O(B k N_b)$ independent of horizon $N$ whenever outputs or
+residual statistics are streamed rather than retained across all time steps
+(streaming Gauss--Newton normal equations $\boldsymbol{H}_{\mathrm{GN}}=\sum_t\boldsymbol{J}_t\transpose\boldsymbol{J}_t$
+and $\boldsymbol{g}=\sum_t\boldsymbol{J}_t\transpose\boldsymbol{r}_t$ add only $O(k^2)$ storage).
 
 \begin{table}[htbp]
 \centering

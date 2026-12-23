@@ -222,8 +222,7 @@ on every backend.
 \subsection{Verification}
 
 The tests (\code{constrained\_dynamics\_tests} in \code{tests/core}, \code{tests/simd}, \code{tests/cuda} and
-\code{tests/pinocchio}; \code{python/tests/test\_constrained\_dynamics.py} and
-\code{python/tests/test\_torch\_constrained.py}) check:
+\code{tests/pinocchio}; \code{python/tests/test\_constrained\_dynamics.py}, \code{python/tests/test\_torch\_constrained.py}, and \code{python/tests/test\_jax\_contacts.py}) check:
 \begin{itemize}
 \item the residuals of Section~\ref{sec:impl-contacts} at the solution;
 \item both solvers against each other, including redundant contacts and their least-norm forces;

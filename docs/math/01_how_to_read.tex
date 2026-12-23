@@ -143,6 +143,13 @@ generic automatic-differentiation tape:
   matrix-free $\boldsymbol{C}\boldsymbol{x}$ and $\boldsymbol{C}\transpose\boldsymbol{x}$
   with their JVPs/VJPs, and a direct $O(N_b)$ floating-base kinetic-energy
   gradient $\partial T/\partial\boldsymbol{q}$.
+  \item \textbf{Unified $O(N_b)$ physical, inertial, and placement parameter
+  differentiation} (Section~\ref{sec:parameter-derivatives}): extends the same
+  local-frame transport identity and implicit factor reuse to physical and
+  standard barycentric inertias, Log-Cholesky strictly physically consistent
+  pseudo-inertias, body mount placements and 3D link offsets, world gravity,
+  and joint dynamics (armature, viscous damping, smooth Coulomb friction),
+  alongside an $O(N_b\bar{d})$ dense RNEA torque regressor.
 \end{enumerate}
 
 These recursions preserve one consistent set of frame, tangent, and cotangent

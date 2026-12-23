@@ -171,10 +171,10 @@ accelerations' VJP with $\bar{\boldsymbol{r}}=\boldsymbol{w}_2$, plus the transp
 \paragraph{The Baumgarte cotangent.} Map $\bar{\boldsymbol{r}}_c$ to the frame, $\bar{\boldsymbol{g}}=\boldsymbol{Q}_c\transpose\bar{\boldsymbol{r}}_c$ (read as a force),
 and project it, $\bar{\boldsymbol{g}}\to \boldsymbol{P}_c\bar{\boldsymbol{g}}$. The tangent~\eqref{eq:constraint-baumgarte-tangent} then transposes term by term:
 \begin{itemize}
-\item $\boldsymbol{K}_d$: the frame velocity's cotangent gains $\boldsymbol{K}_d\bar{\boldsymbol{g}}$, carried to the body by $\Ad{{}^f\boldsymbol{T}_b}\transpose$;
-\item $\boldsymbol{K}_p$, point: with $s=\boldsymbol{K}_p\bar{\boldsymbol{g}}_{\mathrm{lin}}$, $s\transpose(\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e})=s\transpose \boldsymbol{v}_t+\boldsymbol{\omega}_t\transpose(s\times \boldsymbol{e})$,
-  so the pose cotangent gains $(s\times \boldsymbol{e},\ s)$;
-\item $\boldsymbol{K}_p$, wrench: the pose cotangent gains $\boldsymbol{J}_r^{-\mathsf T}(\boldsymbol{e})\,\boldsymbol{K}_p\bar{\boldsymbol{g}}$;
+\item $\boldsymbol{K}_d$: the frame velocity's cotangent gains $\boldsymbol{K}_d\transpose\bar{\boldsymbol{g}}$, carried to the body by $\Ad{{}^f\boldsymbol{T}_b}\transpose$;
+\item $\boldsymbol{K}_p$, point: with $\boldsymbol{s}=\boldsymbol{K}_p\transpose\bar{\boldsymbol{g}}_{\mathrm{lin}}$, $\boldsymbol{s}\transpose(\boldsymbol{v}_t-\boldsymbol{\omega}_t\times \boldsymbol{e})=\boldsymbol{s}\transpose \boldsymbol{v}_t+\boldsymbol{\omega}_t\transpose(\boldsymbol{s}\times \boldsymbol{e})$,
+  so the pose cotangent gains $(\boldsymbol{s}\times \boldsymbol{e},\ \boldsymbol{s})$;
+\item $\boldsymbol{K}_p$, wrench: the pose cotangent gains $\boldsymbol{J}_r^{-\mathsf T}(\boldsymbol{e})\,\boldsymbol{K}_p\transpose\bar{\boldsymbol{g}}$;
 \item the turn: by $m\transpose(t\times \boldsymbol{x})=t\transpose(\boldsymbol{x}\times^*m)$, the pose cotangent gains $(\boldsymbol{P}_c\boldsymbol{g}_c)\times^*\bar{\boldsymbol{g}}$ for World and
   its torque $\boldsymbol{\gamma}_{\mathrm{ang}}\times\bar{\boldsymbol{g}}_{\mathrm{ang}}+\boldsymbol{\gamma}_{\mathrm{lin}}\times\bar{\boldsymbol{g}}_{\mathrm{lin}}$ for
   LocalWorldAligned, with $\boldsymbol{\gamma}=\boldsymbol{P}_c\boldsymbol{g}_c$.
@@ -359,7 +359,7 @@ for $(\boldsymbol{B}_1, \boldsymbol{B}_2) \in \{(\boldsymbol{I}_{n_v}, \boldsymb
 
 \subsection{Impulses}
 
-The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system with
+The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system at a prescribed impact configuration, active contact set, and fixed restitution coefficient $\boldsymbol{e}$ (if $\boldsymbol{e}$ itself is differentiated, add $-(\delta\boldsymbol{e})\boldsymbol{J}_c\boldsymbol{v}$ to the lower tangent right-hand side and accumulate $\bar{\boldsymbol{e}}=-\boldsymbol{w}_2\transpose\boldsymbol{J}_c\boldsymbol{v}$ in reverse mode; sensitivities with respect to a state-dependent impact event time additionally require saltation matrices):
 \begin{equation}
   \boldsymbol{r}_1=\boldsymbol{M}\Delta \boldsymbol{v}-\boldsymbol{J}_c\transpose\Lambda ,\qquad \boldsymbol{r}_2=\boldsymbol{J}_c\bigl(\Delta \boldsymbol{v}+(1+\boldsymbol{e})\,\boldsymbol{v}\bigr) ,
   \label{eq:impulse-residuals}
