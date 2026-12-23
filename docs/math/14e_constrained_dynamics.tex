@@ -251,7 +251,7 @@ for $k = n_v, \dots, 1$:
         for $j = i, \pi(i), \dots$:  $M_{ij} \mathrel{-}= L_{ki} M_{kj}$
 
 # 2. Free dynamics, frame-space Jacobian $\boldsymbol{J}_{\mathrm{loc}}$, and Delassus $\boldsymbol{G}_f$
-$\boldsymbol{h} \leftarrow \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ (gravity-included physical bias);  $\boldsymbol{o} \leftarrow$ gravity-free contact offsets $\boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$
+$\boldsymbol{h} \leftarrow \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ (physical bias);  $\boldsymbol{o}_c \leftarrow \boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$ (gravity-free offsets)
 $\boldsymbol{a}_{\mathrm{free}} \leftarrow \boldsymbol{L}^{-1}\boldsymbol{D}^{-1}\boldsymbol{L}^{-\mathsf{T}}(\boldsymbol{\tau} - \boldsymbol{h})$,   $\boldsymbol{\rho}_{\mathrm{free}} \leftarrow \boldsymbol{J}_{\mathrm{loc}} \boldsymbol{a}_{\mathrm{free}} + \boldsymbol{o}$
 $\boldsymbol{\mathcal{U}} \leftarrow \boldsymbol{J}_{\mathrm{loc}} \boldsymbol{L}^{-1}$ (sparse $\boldsymbol{L}^{-\mathsf{T}}$ solve per contact row),   $\boldsymbol{G}_f \leftarrow \boldsymbol{\mathcal{U}}\boldsymbol{D}^{-1}\boldsymbol{\mathcal{U}}\transpose$
 
@@ -264,15 +264,15 @@ $\boldsymbol{a} \leftarrow \boldsymbol{a}_{\mathrm{free}} + \boldsymbol{L}^{-1}\
 \begin{lstlisting}[style=pseudocode,caption={Method 2: Proximal recursive constrained ABA (with regularization $\mu$ and $k = 1/\mu$)}]
 # 1. Setup: physical bias $\boldsymbol{h}$, gravity-free offsets $\boldsymbol{o}$, and penalized inertia factorization
 $\boldsymbol{h} \leftarrow \operatorname{RNEA}(\boldsymbol{q},\boldsymbol{v},\boldsymbol{0})$ (original physical inertias, gravity-included)
-run gravity-free forward kinematics ($\boldsymbol{a}=\boldsymbol{0}$) for $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{A}}_i^{\mathrm{kin}}|_{\boldsymbol{a}=\boldsymbol{0}}$, and complete offsets $\boldsymbol{o}_c = \boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$
-set $\boldsymbol{\mathcal{I}}_b^A \leftarrow \boldsymbol{\mathcal{I}}_b + \sum_{c:\,b(c)=b} k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{\Pi}_c \Ad{{}^{f}\!\boldsymbol{T}_b}$ ($\boldsymbol{\Pi}_c = \boldsymbol{P}_c\transpose\boldsymbol{P}_c$); factorize once via ABA backward pass ($\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$, incl. armature $\boldsymbol{A}$)
+run gravity-free FK ($\boldsymbol{a}=\boldsymbol{0}$) for $\boldsymbol{\mathcal{V}}_i$, $\boldsymbol{\mathcal{A}}_i^{\mathrm{kin}}|_{\boldsymbol{a}=\boldsymbol{0}}$, and offsets $\boldsymbol{o}_c = \boldsymbol{Q}_c^{-1}(\boldsymbol{b}_{c,\mathrm{block}} + \boldsymbol{\gamma}_c)$
+$\boldsymbol{\mathcal{I}}_b^A \leftarrow \boldsymbol{\mathcal{I}}_b + \sum_{c:\,b(c)=b} k\,(\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{\Pi}_c \Ad{{}^{f}\!\boldsymbol{T}_b}$ ($\boldsymbol{\Pi}_c = \boldsymbol{P}_c\transpose\boldsymbol{P}_c$); factor via ABA ($\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i$, with $\boldsymbol{A}$)
 initialize $\boldsymbol{\lambda}_f \leftarrow \boldsymbol{\lambda}_{\mathrm{warm}}$ (or $\boldsymbol{0}$)
 
-# 2. Proximal refinement loop (each pass is $O(N_b + n_c)$ via zero-gravity, zero-Coriolis MassSolve)
+# 2. Proximal refinement loop ($O(N_b + n_c)$ per pass via zero-gravity, zero-Coriolis MassSolve)
 repeat until $\|\boldsymbol{\rho}\|_{\infty} \le \mathrm{tol}$ or max iterations:
     reset body bias $\boldsymbol{\mathcal{B}}_b \leftarrow \boldsymbol{0}$;  for each contact $c$ on body $b$:
         $\boldsymbol{\mathcal{B}}_b \mathrel{+}= (\Ad{{}^{f}\!\boldsymbol{T}_b})\transpose \boldsymbol{P}_c\transpose (k\,\boldsymbol{o}_c - \boldsymbol{\lambda}_{f,c})$
-    solve $(\boldsymbol{M} + k\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}})\,\boldsymbol{a} = \boldsymbol{\tau} - \boldsymbol{h} + \boldsymbol{J}_{\mathrm{loc}}\transpose(\boldsymbol{\lambda}_f - k\boldsymbol{o})$ via zero-gravity, zero-Coriolis RHS-only pass on cached $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$ $\to \boldsymbol{a},\; \boldsymbol{\mathcal{Y}}_b = \boldsymbol{J}_b\boldsymbol{a}$
+    solve $(\boldsymbol{M} + k\boldsymbol{J}_{\mathrm{loc}}\transpose\boldsymbol{J}_{\mathrm{loc}})\,\boldsymbol{a} = \boldsymbol{\tau} - \boldsymbol{h} + \boldsymbol{J}_{\mathrm{loc}}\transpose(\boldsymbol{\lambda}_f - k\boldsymbol{o})$ via cached $(\boldsymbol{\mathcal{U}}_i, \boldsymbol{D}_i)$ RHS-only pass $\to \boldsymbol{a},\; \boldsymbol{\mathcal{Y}}_b = \boldsymbol{J}_b\boldsymbol{a}$
     for each contact $c$:
         $\boldsymbol{\rho}_c \leftarrow \boldsymbol{P}_c \Ad{{}^{f}\!\boldsymbol{T}_b} \boldsymbol{\mathcal{Y}}_b + \boldsymbol{o}_c$    # exact $\boldsymbol{J}_{\mathrm{loc},c}\boldsymbol{a} + \boldsymbol{o}_c$ (no gravity or double-counted bias)
         $\boldsymbol{\lambda}_{f,c} \mathrel{-}= k\,\boldsymbol{\rho}_c$
