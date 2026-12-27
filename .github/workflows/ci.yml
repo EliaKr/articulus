@@ -104,6 +104,95 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 4
 
+  linux-arm:
+    name: linux-arm (${{ matrix.name }})
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            cxx: g++
+            packages: ninja-build ccache
+          - name: clang
+            cxx: clang++
+            packages: ninja-build ccache clang
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja and ccache
+        run: |
+          sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-arm-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('include/**', 'src/**', 'tests/**', 'examples/**', 'benchmarks/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-linux-arm-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DARTICULUS_DEPENDENCY_MODE=FETCH
+          -DARTICULUS_NATIVE_ARCHITECTURE=armv8-a
+          -DARTICULUS_ENABLE_SLEEF=OFF
+          -DARTICULUS_WARNINGS_AS_ERRORS=ON
+          -DARTICULUS_BUILD_VIEWER=ON
+          -DARTICULUS_BUILD_EXAMPLES=ON
+          -DARTICULUS_BUILD_BENCHMARKS=ON
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+
+  macos:
+    name: macos (arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja and ccache
+        run: |
+          brew install ninja ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('include/**', 'src/**', 'tests/**', 'examples/**', 'benchmarks/**', 'CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-macos-${{ runner.os }}-${{ runner.arch }}-
+      - name: Configure
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DARTICULUS_DEPENDENCY_MODE=FETCH
+          -DARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF
+          -DARTICULUS_ENABLE_SLEEF=OFF
+          -DARTICULUS_WARNINGS_AS_ERRORS=ON
+          -DARTICULUS_BUILD_VIEWER=ON
+          -DARTICULUS_BUILD_EXAMPLES=ON
+          -DARTICULUS_BUILD_BENCHMARKS=ON
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build
+          ccache --show-stats
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+
   # Debug assertions with AddressSanitizer and UndefinedBehaviorSanitizer (any report fails the test),
   # the AVX2 SIMD path included: the CPU tests (core, SIMD, structural, URDF). Built at -O1 -g1 so
   # ASan/UBSan keep full file:line stack traces and assert() checks without -O0/-g OOMs or slowdowns.
@@ -297,6 +386,62 @@ jobs:
             -Ccmake.define.ARTICULUS_WARNINGS_AS_ERRORS=ON
           ccache --show-stats
       # From another directory, so the tests import the installed package and not python/articulus.
+      - name: Test
+        working-directory: python/tests
+        run: python -m pytest .
+
+  python-arm:
+    name: python-arm (${{ matrix.name }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-24.04-arm
+            python: "3.13"
+            cmake_arch: "-Ccmake.define.ARTICULUS_NATIVE_ARCHITECTURE=armv8-a"
+          - name: macos
+            os: macos-15
+            python: "3.13"
+            cmake_arch: "-Ccmake.define.ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install ccache (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Install ccache (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ccache
+          echo "CCACHE_DIR=$HOME/.cache/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-python-arm-${{ matrix.name }}-${{ matrix.python }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('include/**', 'src/**', 'python/**', 'third_party/**', 'CMakeLists.txt', 'cmake/**', 'pyproject.toml') }}
+          restore-keys: |
+            ccache-python-arm-${{ matrix.name }}-${{ matrix.python }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install PyTorch and JAX (CPU)
+        run: |
+          python -m pip install torch "jax>=0.4.35"
+      - name: Install Articulus
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          ccache --zero-stats
+          python -m pip install ".[test]" ${{ matrix.cmake_arch }} \
+            -Ccmake.define.ARTICULUS_ENABLE_SLEEF=OFF \
+            -Ccmake.define.ARTICULUS_WARNINGS_AS_ERRORS=ON
+          ccache --show-stats
       - name: Test
         working-directory: python/tests
         run: python -m pytest .
