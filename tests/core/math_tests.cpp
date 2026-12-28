@@ -29,7 +29,7 @@ namespace articulus_test::scalar_math
         using namespace articulus::math;
         expect_near(constants<double>::pi, std::acos(-1.0), 0.0, "double pi constant");
         expect_near(
-            constants<float>::pi, static_cast<float>(std::acos(-1.0F)), 0.0F, "float pi constant");
+            constants<float>::pi, static_cast<float>(std::acos(-1.0)), 0.0F, "float pi constant");
         expect(constants<float>::epsilon > constants<double>::epsilon,
             "type-dependent machine epsilon");
         expect(constants<float>::finite_difference_step > constants<double>::finite_difference_step,
